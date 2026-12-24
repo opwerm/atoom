@@ -1,0 +1,12 @@
+{
+  "fields": [
+    {"name": "kind", "type": "FIELD_TYPE_TEXT", "facet": true},
+    {"name": "label", "type": "FIELD_TYPE_TEXT", "many": true, "facet": true},
+    {"name": "due", "type": "FIELD_TYPE_INT"},
+    {"name": "membership", "type": "FIELD_TYPE_GROUP", "members": [
+      {"name": "folder", "type": "FIELD_TYPE_TEXT", "facet": true},
+      {"name": "seen", "type": "FIELD_TYPE_INT"}
+    ]}
+  ],
+  "languages": ["en", "nl", "pt-BR"]
+}
