@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The OCI images of the drivers, built from the executables of the tarballs in dist/release (the bytes the candidate built), one image for
-# each driver of tools/release/drivers.tsv, named ghcr.io/truvity/atoom-<id> and tagged <version> (no `latest`, no floating tag):
+# each driver of tools/release/drivers.tsv, named ghcr.io/opwerm/atoom-<id> and tagged <version> (no `latest`, no floating tag):
 #
 #   tools/release/images.sh context <version>                 render the build contexts into dist/images/<id>/
 #   tools/release/images.sh smoke <version>                   build each image for THIS host's architecture (not pushed), run it, check it
@@ -9,7 +9,7 @@
 #   tools/release/images.sh sboms <list> <directory>          an SPDX SBOM of every image of the list, from the registry (syft)
 #
 # `push` writes dist/release-images.txt, `<registry>/atoom-<id>:<version>@sha256:<digest>` one a line, and `dist/pushed.txt` as it goes.
-# The registry is ghcr.io/truvity unless ATOOM_REGISTRY or the argument says otherwise (the rehearsal pushes to a throw-away registry
+# The registry is ghcr.io/opwerm unless ATOOM_REGISTRY or the argument says otherwise (the rehearsal pushes to a throw-away registry
 # on a loopback port). An image that is already in the registry under this tag is kept if its revision label is this commit (a run of the
 # same release that failed after the push, run again) AND it is an index of exactly the release's platforms whose every image has the
 # config the release builds and the tarball's executable byte for byte (the label alone is the word of whoever pushed it); it is refused
@@ -163,7 +163,7 @@ this_release() {
 }
 
 push() {
-    local version=$1 registry=${2:-${ATOOM_REGISTRY:-ghcr.io/truvity}} id ref bld meta digest commit have platforms
+    local version=$1 registry=${2:-${ATOOM_REGISTRY:-ghcr.io/opwerm}} id ref bld meta digest commit have platforms
     platforms=$(for a in $(release_arches); do printf 'linux/%s,' "$a"; done)
     platforms=${platforms%,}
     commit=$(git rev-parse HEAD)

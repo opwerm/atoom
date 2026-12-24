@@ -92,12 +92,12 @@ jobs:
   # tree that is not the prepared release, keeps a tag that is already there on this commit and refuses one on another, makes the missing tags annotated
   # and unsigned, and pushes them together (all or none), so the job can be run again.
   #
-  # The tags are pushed with an installation token of the catalogue App (truvity-ci-automation), not GITHUB_TOKEN: the tag rulesets (`v*` and `*/v*`) name
+  # The tags are pushed with an installation token of the catalogue App that vars.AUTO_RELEASE_APP names, not GITHUB_TOKEN: the tag rulesets (`v*` and `*/v*`) name
   # that App as a bypass actor and cannot name GitHub Actions, so the App is the one identity that this job can create them as. The job's OIDC token is
   # exchanged at the issuer for it: no key, no secret in the repository. The issuer must grant this workflow file a token of the App for this repository
-  # (contents: write, which covers tags), and the repository must see the variable ACCESS_ROSTER_ISSUER; without it the job fails, loudly, rather than push
-  # with a token that a ruleset refuses. The break-glass way makes all the tags by hand with `just release-tag` and pushes them (the library tags first, then
-  # the root tag); this job then finds every tag there and has nothing to do.
+  # (contents: write, which covers tags). With ACCESS_ROSTER_ISSUER set and no token, the job fails, loudly, rather than push with a token that a ruleset
+  # refuses. With ACCESS_ROSTER_ISSUER unset there is no App: a person makes all the tags with `just release-tag` and pushes them (the library tags first,
+  # then the root tag); this job then finds every tag there and has nothing to do, and a missing tag fails it, because it has no credential to push with.
   tag-modules:
     name: tag-modules (a tag for every Go library, on the commit of the root tag)
     needs: gate
@@ -118,21 +118,28 @@ jobs:
       - uses: truvity/ci-actions/setup-devbox@3152a8b146886d783af7d999cd1b594c4d89d228 # v3.15.0
       - name: The token of the release App
         id: app
+        if: vars.ACCESS_ROSTER_ISSUER != ''
         uses: truvity/ci-actions/token-exchange@3152a8b146886d783af7d999cd1b594c4d89d228 # v3.15.0
         with:
           issuer: ${{ vars.ACCESS_ROSTER_ISSUER }}
-          github-app: truvity-ci-automation
+          github-app: ${{ vars.AUTO_RELEASE_APP }}
           repositories: ${{ github.event.repository.name }}
           permissions: contents:write
       - name: The module tags
         env:
           GH_TOKEN: ${{ steps.app.outputs.github-token }}
-          GIT_COMMITTER_NAME: truvity-ci-automation[bot]
-          GIT_COMMITTER_EMAIL: truvity-ci-automation[bot]@users.noreply.github.com
+          # The tagger of a tag that this job makes; used only with the App's token.
+          GIT_COMMITTER_NAME: ${{ vars.AUTO_RELEASE_APP }}[bot]
+          GIT_COMMITTER_EMAIL: ${{ vars.AUTO_RELEASE_APP }}[bot]@users.noreply.github.com
+          ISSUER: ${{ vars.ACCESS_ROSTER_ISSUER }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          [ -n "$GH_TOKEN" ] || { echo "tag-modules: refused: no token of the release App (is vars.ACCESS_ROSTER_ISSUER set for this repository, and does the issuer grant this workflow?)" >&2; exit 1; }
+          if [ -z "$ISSUER" ]; then
+            echo "tag-modules: no release App (vars.ACCESS_ROSTER_ISSUER is unset): every module tag must be there already, pushed after just release-tag"
+          else
+            [ -n "$GH_TOKEN" ] || { echo "tag-modules: refused: no token of the release App (does the issuer grant this workflow, and is vars.AUTO_RELEASE_APP set?)" >&2; exit 1; }
+          fi
           devbox run -- tools/release/tag-modules.sh "$TAG"
       # The set is whole: the root tag names this commit, the tree is the prepared release, and every library has its tag on the same commit.
       - name: The tag set

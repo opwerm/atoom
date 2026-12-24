@@ -59,7 +59,7 @@ binary_name() { echo "atoom-$1"; }          # the executable in the tarball, the
 package_name() {                            # the .deb and the .rpm: atoom-driver-<id> for a driver, atoom-<id> (atoom-block-<name>) for a block
     case "$(kind_of "$1")" in block) echo "atoom-$1" ;; *) echo "atoom-driver-$1" ;; esac
 }
-image_name() { echo "atoom-$1"; }           # ghcr.io/truvity/atoom-<id>
+image_name() { echo "atoom-$1"; }           # ghcr.io/opwerm/atoom-<id>
 tarball_name() { echo "atoom-$1_$2_$3_$4.tar.gz"; } # id version os arch
 # The Lambda extension zip of a row whose lambda column says extension (record 0038, the shape lambda-extension): <project>-<component>_
 # <version>_linux_<arch>.zip, as the tarball's name with .zip; it holds the executable alone, as extensions/atoom-<id>.

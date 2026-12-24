@@ -63,7 +63,7 @@ section: admin
 priority: optional
 maintainer: Truvity B.V.
 vendor: Truvity B.V.
-homepage: https://github.com/truvity/atoom
+homepage: https://github.com/opwerm/atoom
 license: MIT
 description: |
   $summary.

@@ -37,7 +37,7 @@ Each product keeps its own repository and pins the atoom version it uses. The ta
 
 ## Status
 
-The current version is the latest tag on the [releases page](https://github.com/truvity/atoom/releases); the [changelog](CHANGELOG.md) says what each release holds and what is on `master` since. Eight ports with kits and their drivers are built, one version for the whole repository:
+The repository moved here from `truvity/atoom`, with the same commits and tags ([record 0063](docs/decisions/0063-the-repository-moves-to-opwerm.md)); the releases and images made before the move stay [there](https://github.com/truvity/atoom/releases). The current version is the latest tag on the [releases page](https://github.com/opwerm/atoom/releases); the [changelog](CHANGELOG.md) says what each release holds and what is on `master` since. Eight ports with kits and their drivers are built, one version for the whole repository:
 
 | Port | What it abstracts | Drivers built |
 | --- | --- | --- |

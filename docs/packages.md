@@ -4,7 +4,7 @@ Every driver of atoom is released three ways, under the one version of the repos
 
 The table of what is released is [`tools/release/drivers.tsv`](../tools/release/drivers.tsv), one row for each driver; every script reads it, and `just release-check-table` fails when a thin main of the tree is neither a row nor one of the programs that are not released (the conformance kits, the bench of the card driver).
 
-| Driver | Executable (`/usr/bin`) | Package | Image `ghcr.io/truvity/…` | Tarballs | Lambda extension zip |
+| Driver | Executable (`/usr/bin`) | Package | Image `ghcr.io/opwerm/…` | Tarballs | Lambda extension zip |
 | --- | --- | --- | --- | --- | --- |
 | `key/software` | `atoom-key-software` | `atoom-driver-key-software` | `atoom-key-software` | linux | extension zip; a Go function links the library instead |
 | `key/yubikeypiv` | `atoom-key-yubikeypiv` | `atoom-driver-key-yubikeypiv` | `atoom-key-yubikeypiv` | linux | no: Lambda has no hardware |
@@ -61,7 +61,7 @@ One name for each driver, the **id**, `<port>-<driver>`: the directory of the dr
 | --- | --- | --- |
 | The executable, in the tarball, the package and the image | `atoom-<id>`, at `/usr/bin/atoom-<id>` | The thin mains are called `software`, `awskms`, `dynamodb`, `yubikeypiv` in Go and `store-rqlite`, `source-file` in Rust: two rules in one directory. The `atoom-` prefix keeps a driver off the name of anything else in `/usr/bin`, and the port is in the name because a driver name alone (`memory`, `file`, `dir`) says nothing. The program's own help and `--version` still print the name of the thin main. |
 | The package | `atoom-driver-<id>` for a driver; `atoom-<id>`, so `atoom-block-<name>`, for a block | A package of a driver, as sluis names its own (`sluis-driver-<owner>-<name>`), so that a sluis package can depend on it. A block is not a driver, and its package says so; its id already starts with `block-`. |
-| The image | `ghcr.io/truvity/atoom-<id>:<version>` | One image for each driver. The tag is the version, `0.2.0`: there is no `latest` and no floating tag, and a tag is never moved. A consumer pins the digest, which `release-images.txt` lists. |
+| The image | `ghcr.io/opwerm/atoom-<id>:<version>` (releases made before the [move](decisions/0063-the-repository-moves-to-opwerm.md) are under `ghcr.io/truvity/`) | One image for each driver. The tag is the version, `0.2.0`: there is no `latest` and no floating tag, and a tag is never moved. A consumer pins the digest, which `release-images.txt` lists. |
 | The tarball | `atoom-<id>_<version>_<os>_<arch>.tar.gz` | Holds `atoom-<id>`, `LICENSE` and `README.md`, at the top. |
 | The Lambda extension zip | `atoom-<id>_<version>_linux_arm64.zip` | The group's name of a Lambda asset, `<project>-<component>_<version>_linux_<arch>.zip`: the tarball's name with `.zip`, so the two never take one name. Holds `extensions/atoom-<id>` alone, mode 0755; Lambda's name of the extension is its file name. |
 
@@ -104,7 +104,7 @@ The packages come out as `atoom-driver-<id>_<version>-1_<amd64|arm64>.deb` and `
 
 - `SHA256SUMS` over every file of the release, and a `.sha256` beside every tarball, package and Lambda zip (`sha256sum --check`).
 - An **SPDX SBOM** beside every tarball and Lambda zip (syft; the Go modules from the build information of the executable, the Rust crates from the list `cargo auditable` records in it) and one for every image, made from the registry after the push.
-- A **GitHub artifact attestation** (keyless, Sigstore) of the digests in `SHA256SUMS`, made by the release workflow after it held every file to the evidence of the candidate: `gh attestation verify FILE --repo truvity/atoom`. It attests that these digests were published by that workflow run on that tag; the candidate run that built them is named in the evidence.
+- A **GitHub artifact attestation** (keyless, Sigstore) of the digests in `SHA256SUMS`, made by the release workflow after it held every file to the evidence of the candidate: `gh attestation verify FILE --repo opwerm/atoom` (`--repo truvity/atoom` for a release made before the [move](decisions/0063-the-repository-moves-to-opwerm.md)). It attests that these digests were published by that workflow run on that tag; the candidate run that built them is named in the evidence.
 - `release-images.txt`: the reference with the digest of every image.
 - Nothing is signed beyond that, as in sluis: the tags are annotated and unsigned, cut by the release bot ([record 0045](decisions/0045-release-tags-are-cut-by-the-release-bot.md); an owner's break-glass tags are signed), and signing of artifacts waits.
 

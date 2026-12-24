@@ -3,7 +3,7 @@
 # file gives the card's serial and the numeric ids, and nothing in this unit changes with where it runs.
 [Unit]
 Description=atoom key driver: YubiKey PIV
-Documentation=https://github.com/truvity/atoom/tree/master/key/yubikeypiv
+Documentation=https://github.com/opwerm/atoom/tree/master/key/yubikeypiv
 Requires=pcscd.socket
 After=pcscd.socket
 StartLimitIntervalSec=0

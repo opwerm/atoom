@@ -4,7 +4,7 @@ What is built and what comes next. The decisions behind it are the [records](dec
 
 ## Built
 
-The current version is the latest tag on the [releases page](https://github.com/truvity/atoom/releases); the [changelog](../CHANGELOG.md) says what each release holds and what is on `master` since. 0.2.0 was the first release with every port below. It holds:
+The current version is the latest tag on the [releases page](https://github.com/opwerm/atoom/releases) (the issues linked below and the releases made before the [move](decisions/0063-the-repository-moves-to-opwerm.md) are in `truvity/atoom`); the [changelog](../CHANGELOG.md) says what each release holds and what is on `master` since. 0.2.0 was the first release with every port below. It holds:
 
 - the types every port speaks, [common](../common/README.md), and the socket host with its caller guard and the call context, [socket](../socket/README.md);
 - seven ports, each with a contract, Go and Rust stubs, a page and a conformance kit: [key](../key/README.md), [store](../store/README.md), [source](../source/README.md), [blob](../blob/README.md), [transport](../transport/README.md), [index](../index/README.md) and [destination](../destination/README.md) ([architecture](architecture.md#ports));
