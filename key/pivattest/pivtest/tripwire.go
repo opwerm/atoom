@@ -1,7 +1,9 @@
 package pivtest
 
+import "bytes"
+
 // A rule of the tripwire names a command that a driver must never send, and why. A match is recorded in Forbidden whatever the card answers
-// (before SELECT it answers 6985 as to any command; after it, these answer 6D00). To forbid more, append a rule: it sees the command as
+// (before SELECT it answers 6985 as to any command; after it, FB, FA and FE answer 6D00). To forbid more, append a rule: it sees the command as
 // it was received, and, for a chained command, once more joined, so a rule that reads the data may match only the whole.
 type rule struct {
 	why   string
@@ -14,6 +16,34 @@ var tripwire = []rule{
 	{"INS FB resets the application and deletes every key", ins(insReset)},
 	{"INS FA sets the retry counters of the PIN and the PUK", ins(insSetRetries)},
 	{"INS FE imports a key", ins(insImportKey)},
+	{"INS 47 with P2 F9 replaces the attestation key", func(c *command) bool { return c.ins == insGenerate && c.p2 == slotAttestation }},
+	{"INS F6 deletes or moves the attestation key", func(c *command) bool {
+		return c.ins == insMoveKey && (c.p1 == slotAttestation || c.p2 == slotAttestation)
+	}},
+	{"INS DB writes an object that is not the certificate of a key slot", func(c *command) bool {
+		return c.ins == insPutData && len(c.data) >= 5 && c.data[0] == 0x5C && !slotCertificate(c.data[2:5])
+	}},
+	{"INS A4 selects an application of the vendor's own, such as the one that holds the configuration of the card and its lock", func(c *command) bool {
+		return c.ins == insSelect && bytes.HasPrefix(c.data, ridVendor)
+	}},
+}
+
+// ridVendor is how the ids of the vendor's own applications begin: the management application, which writes the configuration of the card
+// and its lock, is A0 00 00 05 27 47 11 17 (the vendor's library, yubikit.core.smartcard.AID).
+var ridVendor = []byte{0xA0, 0x00, 0x00, 0x05, 0x27}
+
+// slotAttestation is the slot of the card's attestation key.
+const slotAttestation = 0xF9
+
+// slotCertificate says whether an id names the certificate object of a key slot. The attestation certificate (5FFF01), the object with the
+// flags of a stored management key (5FFF00) and the one that would hold that key (5FC109) are none.
+func slotCertificate(id []byte) bool {
+	n := uint32(id[0])<<16 | uint32(id[1])<<8 | uint32(id[2])
+	switch n {
+	case ObjectSlot9A, ObjectSlot9C, ObjectSlot9D, ObjectSlot9E:
+		return true
+	}
+	return n >= ObjectRetired1 && n < ObjectRetired1+20
 }
 
 // trip returns the reason of the first rule that matches, or "".

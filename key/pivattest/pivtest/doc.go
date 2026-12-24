@@ -45,6 +45,9 @@
 //	GENERATE ASYMMETRIC KEY 00 47 00 <slot> AC { 80 <alg>, [AA <PIN policy>], [AB <touch policy>] }: needs the management key
 //	ATTEST                  00 F9 <slot> 00 the certificate of the key of a slot, made by Options.Attest
 //	SET MANAGEMENT KEY      00 FF FF FF/FE  <alg> 9B <length> <key>, FE for a key that needs a touch: needs the management key
+//	RESET RETRY COUNTER     00 2C 00 80     the PUK, then the new PIN
+//	PUT DATA                00 DB 3F FF     5C 03 <id>, 53 L <the bytes>: needs the management key; an empty 53 removes the object
+//	DELETE KEY              00 F6 FF <slot> the key of a slot, from firmware 5.7: needs the management key
 //
 // A PIN or a PUK is 6 to 8 bytes and travels padded with FF to 8, so a value never ends in FF (New refuses one that does). VERIFY and
 // CHANGE REFERENCE DATA answer 63Cx for a wrong value, with x the tries left; 6983 for a PIN or a PUK that is blocked (no tries left) when
@@ -83,7 +86,7 @@
 // after that time, NoTouch is none, and with nothing said the wait gets none. The wait is returned from Exchange; a wait that gets none
 // lasts TouchTimeout and the command is refused with 6982.
 //
-// PUT DATA, delete, move, an imported key, RSA, Triple-DES and the biometric policies are not part of this card yet.
+// Moving a key, an imported key, RSA, Triple-DES and the biometric policies are not part of this card yet.
 //
 // # The data objects
 //
@@ -105,7 +108,10 @@
 // the data of a command: not the PIN of a VERIFY or of a CHANGE REFERENCE DATA, not the body of an object. Forbidden returns the commands
 // that a driver must never send: INS FB (reset of the application, which deletes every key), FA (set the retry counters) and FE (import
 // a key). They answer 6D00 and are recorded whatever the card answers. RequireNoForbidden fails a test that sent one. The tripwire is a
-// list of rules in tripwire.go: a later rule is one more entry.
+// list of rules in tripwire.go: a later rule is one more entry. It records as well what would touch the attestation slot f9 (GENERATE or
+// MOVE KEY that names it), a PUT DATA to any object but the certificate of a key slot (so the attestation certificate, and the two objects
+// in which the vendor's tools keep a stored management key and its flags), and a SELECT of an application of the vendor's
+// own: the configuration of the card and its lock are in one.
 //
 // Log and Forbidden are instrumentation, not card state: they are not cleared by a power cycle.
 //
@@ -114,6 +120,8 @@
 // Each row is a rule that is a guess, not a measurement. The source marks it "assumed: R<n>" at the code and at its test.
 //
 //	R2   A SELECT answered 9000 clears "PIN verified"; one that is not changes nothing.
+//	     SP 800-73-4 part 2 says otherwise for a SELECT of the application that is selected already: the security status stays. A
+//	     driver that must end an authentication powers the card on anew, and does not rely on SELECT.
 //	R7   Before SELECT, every instruction other than SELECT answers 6985.
 //	R8   The refusals for a command that is not well formed: 6700 for a data length that the command does not take, 6A88 for a P2 of VERIFY,
 //	     CHANGE REFERENCE DATA or GET METADATA that is not a reference, 6A86 for a P1 or P2 that the command does not take, 6A80 for a new
@@ -128,7 +136,7 @@
 //	R14  GET METADATA of the PIN and the PUK carries the algorithm tag 01 with the value FF ("none"); the vendor's page does not say that a
 //	     PIN has the tag.
 //	R20  A wrong value in VERIFY, or a wrong old PIN in CHANGE REFERENCE DATA, leaves the PIN not verified. A change of
-//	     the PIN that succeeds leaves "PIN verified" as it was.
+//	     the PIN that succeeds leaves "PIN verified" as it was, where SP 800-73-4 part 2 lets it become true.
 //	R21  Chaining: a part with an INS, P1 or P2 other than the first drops the chain and answers 6700, so does a chain of more than 65535
 //	     bytes, counting the last part, and a last part with another header than the chain runs alone.
 //	R22  A command with no Le is read as a command with the largest Le: 256 bytes, or 65536 when it came extended in the mode Extended.
@@ -153,6 +161,14 @@
 //	R45  A digest to sign is exactly the size of the curve (32 bytes for P-256, 48 for P-384), and a point to agree with is the
 //	     uncompressed point of the curve: another length is 6A80, where a card might cut or pad a digest.
 //	R46  ATTEST of a slot with no key, and of any slot on a card made without Options.Attest, is 6A82.
+//	R47  RESET RETRY COUNTER with a right PUK brings the counter of the PUK back to its maximum too (the standard leaves it open), works
+//	     on a PIN that is not blocked, and clears the default flag of the PIN. Its refusals of a malformed command are those of R8.
+//	R48  PUT DATA: an object of more than 3063 bytes with its 53 is 6A84 (the size is the buffer of the vendor's library, not a stated
+//	     limit of the card); an empty 53 removes the object, so that GET DATA answers 6A82; the management key is asked for before the
+//	     data is read; data of another shape is 6A80. The id is not checked: a card may refuse one it does not know.
+//	R49  DELETE KEY of a slot with no key is 6A88, and any other P1 than FF (a move) or a P2 that is no key slot is 6A86. A card below
+//	     firmware 5.7.0 answers 6D00. The vendor's technical manual names 5.7.4 as the first firmware, its library and tools 5.7.0. A
+//	     deletion leaves the certificate object of the slot.
 //
 // What the research pages measured, and is built as measured: an empty VERIFY reads the counter and spends no try (63Cx when the PIN is
 // not verified, 9000 when it is), a wrong PIN answers 63Cx with x the tries left, and a right PIN brings the counter back to its maximum.

@@ -751,7 +751,7 @@ func TestWrongCLAAndINS(t *testing.T) {
 		_, sw := send(t, c, []byte{cla, insGetVersion, 0, 0})
 		wantSW(t, "CLA", sw, swClaNotAllowed)
 	}
-	for _, ins := range []byte{0x00, 0x01, 0x2C, 0xDB, 0xF6, 0xF2, 0xFC} {
+	for _, ins := range []byte{0x00, 0x01, 0x2D, 0xDA, 0xF5, 0xF2, 0xFC} {
 		_, sw := send(t, c, []byte{0, ins, 0, 0})
 		wantSW(t, "INS", sw, swInsNotAllowed)
 	}

@@ -26,7 +26,7 @@ import (
 // ecdsa, SignASN1 draws its nonce from the system itself (Go 1.26), which decides no outcome of the card; nothing else here reads
 // randomness, and crypto/rand stays off the list.
 var allowedIdentifiers = map[string][]string{
-	"bytes":           {"Clone", "Equal", "Join", "TrimRight"},
+	"bytes":           {"Clone", "Equal", "HasPrefix", "Join", "TrimRight"},
 	"crypto":          {"PublicKey"},
 	"crypto/aes":      {"BlockSize", "NewCipher"},
 	"crypto/ecdh":     {"P256", "P384"},
