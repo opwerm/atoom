@@ -3,8 +3,8 @@ package pivtest
 // The administration of the card beyond CHANGE REFERENCE DATA and SET MANAGEMENT KEY: RESET RETRY COUNTER, PUT DATA and the vendor's DELETE
 // KEY (firmware 5.7).
 
-// maxObject is the most bytes of a data object the card stores: the vendor's library gives a buffer of 3072 bytes, of which the header of
-// PUT DATA takes 9 (assumed: R48).
+// maxObject is the most bytes inside the 53 of a data object the card stores: the vendor's library gives a buffer of 3072 bytes, of which
+// the tag list and the header of the 53 take 9 (assumed: R48).
 const maxObject = 3072 - 9
 
 // resetRetry is RESET RETRY COUNTER: 00 2C 00 80, the PUK and the new PIN, 8 bytes each. A right PUK sets the PIN, brings both counters
@@ -54,7 +54,7 @@ func (c *state) putData(cmd *command) reply {
 	if !ok || tag != tagObject || len(rest) != 0 {
 		return status(swWrongData) // assumed: R48
 	}
-	if len(d)-5 > maxObject {
+	if len(value) > maxObject {
 		return status(swNoSpace) // assumed: R48
 	}
 	if len(value) == 0 {

@@ -163,7 +163,7 @@
 //	R46  ATTEST of a slot with no key, and of any slot on a card made without Options.Attest, is 6A82.
 //	R47  RESET RETRY COUNTER with a right PUK brings the counter of the PUK back to its maximum too (the standard leaves it open), works
 //	     on a PIN that is not blocked, and clears the default flag of the PIN. Its refusals of a malformed command are those of R8.
-//	R48  PUT DATA: an object of more than 3063 bytes with its 53 is 6A84 (the size is the buffer of the vendor's library, not a stated
+//	R48  PUT DATA: an object with more than 3063 bytes inside its 53 is 6A84 (the size is the buffer of the vendor's library, not a stated
 //	     limit of the card); an empty 53 removes the object, so that GET DATA answers 6A82; the management key is asked for before the
 //	     data is read; data of another shape is 6A80. The id is not checked: a card may refuse one it does not know.
 //	R49  DELETE KEY of a slot with no key is 6A88, and any other P1 than FF (a move) or a P2 that is no key slot is 6A86. A card below
