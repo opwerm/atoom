@@ -2,6 +2,8 @@ package s3_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -537,6 +539,87 @@ func TestOptions(t *testing.T) {
 		if _, err := s3.New(o); !errors.Is(err, s3.ErrOptions) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Every PutObject (create-only, the pointer that must be absent, the replace under a tag) carries the SHA-256 of its bytes in a header,
+// never in a trailer of a chunked body, whatever the host's client does about checksums. Over TLS with a client that computes checksums
+// whenever it can, the SDK's own choice would be a CRC32 in a trailer.
+func TestEveryWriteCarriesItsSHA256InAHeader(t *testing.T) {
+	for _, calculation := range []aws.RequestChecksumCalculation{aws.RequestChecksumCalculationWhenRequired, aws.RequestChecksumCalculationWhenSupported} {
+		for _, secure := range []bool{false, true} {
+			t.Run(fmt.Sprintf("calculation %d, TLS %v", calculation, secure), func(t *testing.T) {
+				fake := s3fake.New(bucket)
+				var (
+					mu   sync.Mutex
+					sent []http.Header
+				)
+				h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodPut {
+						mu.Lock()
+						sent = append(sent, r.Header.Clone())
+						mu.Unlock()
+					}
+					fake.ServeHTTP(w, r)
+				})
+				srv := httptest.NewUnstartedServer(h)
+				if secure {
+					srv.StartTLS()
+				} else {
+					srv.Start()
+				}
+				defer srv.Close()
+				c := awss3.New(awss3.Options{
+					Region: "us-east-1", BaseEndpoint: aws.String(srv.URL), UsePathStyle: true, Credentials: aws.AnonymousCredentials{},
+					HTTPClient: srv.Client(), RequestChecksumCalculation: calculation, RetryMaxAttempts: 1,
+				})
+				svc, err := s3.New(s3.Options{S3: c, Bucket: bucket, Pointers: []string{"head"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx := context.Background()
+				if _, err := svc.Create(ctx, connect.NewRequest(&blobv1alpha1.CreateRequest{Path: "log/tile", Data: []byte("tile")})); err != nil {
+					t.Fatal(err)
+				}
+				first, err := svc.Put(ctx, connect.NewRequest(&blobv1alpha1.PutRequest{Path: "log/head", Data: []byte("c1")}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := svc.Put(ctx, connect.NewRequest(&blobv1alpha1.PutRequest{Path: "log/head", Data: []byte("c2"), IfMatch: first.Msg.GetEtag()})); err != nil {
+					t.Fatal(err)
+				}
+				if len(sent) != 3 {
+					t.Fatalf("%d PutObject requests", len(sent))
+				}
+				for i, data := range []string{"tile", "c1", "c2"} {
+					sum := sha256.Sum256([]byte(data))
+					got := sent[i]
+					if got.Get("X-Amz-Checksum-Sha256") != base64.StdEncoding.EncodeToString(sum[:]) || got.Get("X-Amz-Sdk-Checksum-Algorithm") != "SHA256" {
+						t.Errorf("write %d: checksum %q, algorithm %q", i, got.Get("X-Amz-Checksum-Sha256"), got.Get("X-Amz-Sdk-Checksum-Algorithm"))
+					}
+					if got.Get("X-Amz-Trailer") != "" || got.Get("Content-Encoding") != "" || got.Get("X-Amz-Checksum-Crc32") != "" {
+						t.Errorf("write %d: trailer %q, content encoding %q, CRC32 %q", i, got.Get("X-Amz-Trailer"), got.Get("Content-Encoding"),
+							got.Get("X-Amz-Checksum-Crc32"))
+					}
+				}
+			})
+		}
+	}
+}
+
+// A bucket with a default retention of Object Lock refuses a PutObject with no checksum: every write of the driver goes through.
+func TestABucketThatRequiresAChecksumTakesEveryWrite(t *testing.T) {
+	r := start(t, s3.Options{Pointers: []string{"head"}})
+	r.fake.RequireChecksum(bucket)
+	if _, err := r.create("log/tile", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	t1, err := r.put("log/head", []byte("c1"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.put("log/head", []byte("c2"), t1); err != nil {
+		t.Fatal(err)
 	}
 }
 

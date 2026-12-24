@@ -11,6 +11,8 @@
 //     the replace are one step, also between two processes.
 //   - Get is GetObject; List is ListObjectsV2 under the prefix, in byte order.
 //
+// Every PutObject carries the SHA-256 of its bytes in a header, which a bucket with a default retention of S3 Object Lock requires.
+//
 // A conditional write is one attempt, whatever retries the host's client makes: only S3's refusal of the condition is already_exists or
 // aborted, and a write whose outcome is unknown (no answer, a 5xx) is unavailable, for the caller to read back. Only NoSuchKey is an
 // absent object; any other 404 (NoSuchBucket, an endpoint that is not the store's) is unavailable.
@@ -27,7 +29,9 @@ package s3
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -256,9 +260,15 @@ func precondition(err error) bool {
 
 // put is one conditional PutObject, made once (singleAttempt). Only S3's own refusal of the condition is a refusal; an error that leaves
 // the outcome unknown (no answer, a 5xx) is unavailable / engine for the caller, who reads the path to learn whether the write was made.
+//
+// It carries the SHA-256 of the bytes in a header (x-amz-checksum-sha256), which S3 requires of a write to a bucket with a default
+// retention of Object Lock. The driver computes it, so that it is sent however the host made its client, and because the header is there
+// the SDK computes none of its own and sends no trailer.
 func (s *Service) put(ctx context.Context, key string, data []byte, ifNoneMatch, ifMatch string) error {
+	sum := sha256.Sum256(data)
 	in := &awss3.PutObjectInput{
 		Bucket: aws.String(s.bucket), Key: aws.String(key), Body: bytes.NewReader(data), ContentLength: aws.Int64(int64(len(data))),
+		ChecksumAlgorithm: types.ChecksumAlgorithmSha256, ChecksumSHA256: aws.String(base64.StdEncoding.EncodeToString(sum[:])),
 	}
 	if ifNoneMatch != "" {
 		in.IfNoneMatch = aws.String(ifNoneMatch)
