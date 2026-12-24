@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Fixed
+
+- `blob/s3`: every write failed on a bucket that gives new objects a default retention of S3 Object Lock, when the host's client computed checksums only where required (as the thin main's does). Every `PutObject` now carries the SHA-256 of its bytes in a header. Nothing to change in a host's code.
+
 ## v0.26.0 - 2026-12-24
 
 One version for the whole repository: every library is tagged 0.26.0, changed or not.

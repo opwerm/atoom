@@ -51,8 +51,9 @@ var newClient = func(ctx context.Context, pathStyle bool) (s3.API, error) {
 	}
 	return awss3.NewFromConfig(cfg, func(o *awss3.Options) {
 		o.UsePathStyle = pathStyle
-		// Checksums only where S3 requires them: the body goes plain, so that a server of S3's protocol that does not take chunked
-		// trailers serves it too. The port's own tag is the SHA-384 of the bytes either way.
+		// The SDK's own checksums only where S3 requires them: the body goes plain, so that a server of S3's protocol that does not take
+		// chunked trailers serves it too. The driver puts the SHA-256 of each write in a header itself. The port's own tag is the SHA-384
+		// of the bytes either way.
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 		// The SDK's retries stay as configured: the driver makes each conditional write one attempt itself, and a read may retry.

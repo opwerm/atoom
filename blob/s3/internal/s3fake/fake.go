@@ -1,13 +1,17 @@
 // Package s3fake is an in-process fake of the part of S3 the blob driver calls, for its tests and its conformance run: PutObject with
-// If-None-Match: * and If-Match, GetObject and ListObjectsV2, on path-style URLs (/bucket/key). Objects are kept in memory. The ETag is
-// the MD5 of the bytes, quoted, as S3 answers for an object written in one part without KMS; an object written with SSE-KMS gets an ETag
-// that is not the MD5 of its bytes, as on S3. The fake records the server-side encryption headers of each write (Encryption) and answers
-// them back; it encrypts nothing and calls no KMS. It checks no signature. A test can lose the answer to a write the fake made (AfterPut),
-// as a network or a server that fails after S3 committed, and take a bucket away (DeleteBucket).
+// If-None-Match: * and If-Match, GetObject and ListObjectsV2, on path-style URLs (/bucket/key). Objects are kept
+// in memory. The ETag is the MD5 of the bytes, quoted, as S3 answers for an object written in one part without KMS; an object written with
+// SSE-KMS gets an ETag that is not the MD5 of its bytes, as on S3. A PutObject whose x-amz-checksum-sha256 is not that of its body is
+// refused, and a bucket can be made to require a checksum, as one with a default retention of S3 Object Lock does (RequireChecksum); no
+// retention is kept. The fake records the server-side encryption headers of each write (Encryption) and answers them back; it encrypts
+// nothing and calls no KMS. It checks no signature. A test can lose the answer to a write the fake made (AfterPut), as a network or a
+// server that fails after S3 committed, and take a bucket away (DeleteBucket).
 package s3fake
 
 import (
 	"crypto/md5" //nolint:gosec // S3's own ETag of a single-part object, not a security function
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"io"
@@ -31,6 +35,31 @@ type Fake struct {
 	AfterPut    func(bucket, key string) Loss
 	puts        int
 	putRequests int
+	locked      map[string]bool // the buckets that require a checksum of a PutObject
+}
+
+// RequireChecksum makes bucket refuse a PutObject that carries neither Content-MD5 nor an x-amz-checksum- header, as S3 does for a bucket
+// with a default retention of Object Lock.
+func (f *Fake) RequireChecksum(bucket string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.locked == nil {
+		f.locked = map[string]bool{}
+	}
+	f.locked[bucket] = true
+}
+
+// hasChecksum says whether the request carries a checksum of its body in a header.
+func hasChecksum(h http.Header) bool {
+	if h.Get("Content-Md5") != "" {
+		return true
+	}
+	for name := range h {
+		if strings.HasPrefix(name, "X-Amz-Checksum-") && name != "X-Amz-Checksum-Algorithm" {
+			return true
+		}
+	}
+	return false
 }
 
 // Loss is what becomes of the answer to a PutObject that wrote (Fake.AfterPut).
@@ -198,6 +227,19 @@ func (f *Fake) put(w http.ResponseWriter, r *http.Request, bucket, key string) {
 	}
 	if r.Header.Get("Content-Encoding") == "aws-chunked" || strings.HasPrefix(r.Header.Get("X-Amz-Content-Sha256"), "STREAMING-") {
 		fail(w, http.StatusNotImplemented, "NotImplemented") // the client must send the body plain (checksums when required)
+		return
+	}
+	if want := r.Header.Get("X-Amz-Checksum-Sha256"); want != "" {
+		if sum := sha256.Sum256(data); want != base64.StdEncoding.EncodeToString(sum[:]) {
+			fail(w, http.StatusBadRequest, "BadDigest")
+			return
+		}
+	}
+	f.mu.Lock()
+	locked := f.locked[bucket]
+	f.mu.Unlock()
+	if locked && !hasChecksum(r.Header) {
+		fail(w, http.StatusBadRequest, "InvalidRequest")
 		return
 	}
 	o := object{data: data, etag: etag(data), sse: r.Header.Get(HeaderSSE), kmsKey: r.Header.Get(HeaderSSEKMSKey)}
