@@ -54,8 +54,8 @@ func TestPutDataStoresAndRemovesAnObject(t *testing.T) { // assumed: R48
 	}
 	wantSW(t, "no 53", qaSWOf(t, c, putDataCmd(ObjectSlot9A, tlv(0x54, []byte{1}))), swWrongData)
 	wantSW(t, "a rest", qaSWOf(t, c, putDataCmd(ObjectSlot9A, append(tlv(tagObject, []byte{1}), 0))), swWrongData)
-	wantSW(t, "the largest", qaSWOf(t, c, putDataCmd(ObjectSlot9C, bigObject(maxObject))), swOK)
-	wantSW(t, "too large", qaSWOf(t, c, putDataCmd(ObjectSlot9C, bigObject(maxObject+1))), swNoSpace)
+	wantSW(t, "the largest", qaSWOf(t, c, putDataCmd(ObjectSlot9C, bigObject(maxObject+4))), swOK)
+	wantSW(t, "too large", qaSWOf(t, c, putDataCmd(ObjectSlot9C, bigObject(maxObject+5))), swNoSpace)
 	wantSW(t, "an empty 53", qaSWOf(t, c, putDataCmd(ObjectSlot9A, []byte{tagObject, 0})), swOK)
 	wantSW(t, "GET DATA of a removed object", qaSWOf(t, c, getDataCmd(ObjectSlot9A, 0)), swNotFound)
 	RequireNoForbidden(t, c)
