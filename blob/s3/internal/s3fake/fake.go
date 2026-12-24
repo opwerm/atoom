@@ -1,5 +1,5 @@
 // Package s3fake is an in-process fake of the part of S3 the blob driver calls, for its tests and its conformance run: PutObject with
-// If-None-Match: * and If-Match, GetObject and ListObjectsV2, on path-style URLs (/bucket/key). Objects are kept
+// If-None-Match: * and If-Match, GetObject and ListObjectsV2 (with encoding-type=url), on path-style URLs (/bucket/key). Objects are kept
 // in memory. The ETag is the MD5 of the bytes, quoted, as S3 answers for an object written in one part without KMS; an object written with
 // SSE-KMS gets an ETag that is not the MD5 of its bytes, as on S3. A PutObject whose x-amz-checksum-sha256 is not that of its body is
 // refused, and a bucket can be made to require a checksum, as one with a default retention of S3 Object Lock does (RequireChecksum); no
@@ -319,6 +319,8 @@ type listResult struct {
 	XMLName               xml.Name  `xml:"ListBucketResult"`
 	Name                  string    `xml:"Name"`
 	Prefix                string    `xml:"Prefix"`
+	StartAfter            string    `xml:"StartAfter,omitempty"`
+	EncodingType          string    `xml:"EncodingType,omitempty"`
 	KeyCount              int       `xml:"KeyCount"`
 	MaxKeys               int       `xml:"MaxKeys"`
 	IsTruncated           bool      `xml:"IsTruncated"`
@@ -355,7 +357,14 @@ func (f *Fake) list(w http.ResponseWriter, r *http.Request, bucket string) {
 		}
 	}
 	sort.Strings(keys)
-	res := listResult{Name: bucket, Prefix: prefix, MaxKeys: maxKeys}
+	// With encoding-type=url S3 encodes the keys, the prefix, start-after (and a delimiter), not the continuation tokens, which are its
+	// own opaque strings. A space is "+" and "/" stays itself. Without it, a character XML 1.0 cannot carry comes out as U+FFFD.
+	encode := func(s string) string { return s }
+	encodingType := q.Get("encoding-type")
+	if encodingType == "url" {
+		encode = func(s string) string { return strings.ReplaceAll(url.QueryEscape(s), "%2F", "/") }
+	}
+	res := listResult{Name: bucket, Prefix: encode(prefix), StartAfter: encode(q.Get("start-after")), EncodingType: encodingType, MaxKeys: maxKeys}
 	switch {
 	case maxKeys == 0:
 		res.IsTruncated = len(keys) > 0
@@ -368,7 +377,7 @@ func (f *Fake) list(w http.ResponseWriter, r *http.Request, bucket string) {
 	}
 	for _, k := range keys {
 		o := f.buckets[bucket][k]
-		res.Contents = append(res.Contents, content{Key: k, ETag: o.etag, Size: len(o.data)})
+		res.Contents = append(res.Contents, content{Key: encode(k), ETag: o.etag, Size: len(o.data)})
 	}
 	f.mu.Unlock()
 	res.KeyCount = len(res.Contents)

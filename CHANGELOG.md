@@ -10,6 +10,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Fixed
 
 - `blob/s3`: every write failed on a bucket that gives new objects a default retention of S3 Object Lock, when the host's client computed checksums only where required (as the thin main's does). Every `PutObject` now carries the SHA-256 of its bytes in a header. Nothing to change in a host's code.
+- `blob/s3`: `List` answered a wrong path for a key with a control character such as `\x01`, or with `U+FFFE` or `U+FFFF`. It now asks S3 for URL encoded keys (`encoding-type=url`). Nothing to change in a host's code.
 
 ## v0.26.0 - 2026-12-24
 

@@ -623,6 +623,97 @@ func TestABucketThatRequiresAChecksumTakesEveryWrite(t *testing.T) {
 	}
 }
 
+// listAll is every page of a listing of size, one after another.
+func (r *rig) listAll(t *testing.T, prefix string, size int32) []string {
+	t.Helper()
+	var got []string
+	token := ""
+	for range 100 {
+		res, err := r.c.List(context.Background(), connect.NewRequest(&blobv1alpha1.BlobListRequest{Prefix: prefix, PageToken: token, PageSize: size}))
+		if err != nil {
+			t.Fatalf("size %d after %q: %v", size, token, err)
+		}
+		got = append(got, res.Msg.GetPaths()...)
+		if token = res.Msg.GetNextPageToken(); token == "" {
+			return got
+		}
+	}
+	t.Fatalf("size %d: the pages do not end", size)
+	return nil
+}
+
+// A path may hold characters XML 1.0 cannot carry, and characters the URL encoding of a listing changes: List answers every one of them as
+// it was written, in byte order, in pages of any size.
+func TestListAnswersEveryPathAsItWasWritten(t *testing.T) {
+	const prefix = "p q+%41\x02/"
+	r := start(t, s3.Options{Prefix: prefix})
+	want := []string{
+		"d/\x01", "d/\x01/x", "d/\x1f", "d/ ", "d/%", "d/%41", "d/+", "d/A", "d/a b", "d/a+b", "d/a\tb", "d/a\nb", "d/a&<>\"'", "d/é",
+		"d/\ufffe", "d/\uffff", "d/\U0001f600",
+	}
+	slices.Sort(want)
+	for _, p := range want {
+		if _, err := r.create(p, []byte("x")); err != nil {
+			t.Fatalf("create %q: %v", p, err)
+		}
+	}
+	for _, size := range []int32{0, 1, 2, 3, 5} {
+		if got := r.listAll(t, "", size); !slices.Equal(got, want) {
+			t.Errorf("size %d: %q", size, got)
+		}
+	}
+	if got := r.listAll(t, "d/\x01", 1); !slices.Equal(got, []string{"d/\x01", "d/\x01/x"}) {
+		t.Errorf("a prefix with a control character: %q", got)
+	}
+}
+
+// The keys of a listing are decoded when the answer says they are URL encoded, and only then: a server that does not take encoding-type
+// answers them as they are. An answer that says url and does not decode is a failure of the store, and a key that is not UTF-8 is not a
+// path of the contract.
+func TestListDecodesOnlyWhatTheAnswerSaysIsEncoded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		encodingType string
+		key          string
+		want         []string
+		fails        bool
+	}{
+		"not encoded":   {key: "a+b%41", want: []string{"a+b%41"}},
+		"encoded":       {encodingType: "url", key: "a+b%2541", want: []string{"a b%41"}},
+		"not decodable": {encodingType: "url", key: "a%zz", fails: true},
+		"not UTF-8":     {encodingType: "url", key: "a%FF"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked = r.URL.Query().Get("encoding-type")
+				encodingType := ""
+				if tc.encodingType != "" {
+					encodingType = "<EncodingType>" + tc.encodingType + "</EncodingType>"
+				}
+				w.Header().Set("Content-Type", "application/xml")
+				_, _ = fmt.Fprintf(w, "<ListBucketResult>%s<IsTruncated>false</IsTruncated><Contents><Key>%s</Key></Contents></ListBucketResult>",
+					encodingType, tc.key)
+			}))
+			defer srv.Close()
+			svc, err := s3.New(s3.Options{S3: client(srv.URL), Bucket: bucket})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := svc.List(context.Background(), connect.NewRequest(&blobv1alpha1.BlobListRequest{}))
+			if asked != "url" {
+				t.Errorf("asked for encoding-type %q", asked)
+			}
+			if tc.fails {
+				reasonOf(t, err, connect.CodeUnavailable, "engine")
+				return
+			}
+			if err != nil || !slices.Equal(res.Msg.GetPaths(), tc.want) {
+				t.Fatalf("list = %q, %v; want %q", res.Msg.GetPaths(), err, tc.want)
+			}
+		})
+	}
+}
+
 // Against a real S3-compatible server when the conformance run gives one (ATOOM_S3_ENDPOINT, a bucket that exists, path style): the
 // conditional writes are the server's, not the fake's.
 func TestAgainstARealServer(t *testing.T) {
@@ -658,4 +749,26 @@ func TestAgainstARealServer(t *testing.T) {
 	}
 	_, err = svc.Put(ctx, connect.NewRequest(&blobv1alpha1.PutRequest{Path: "x/head", Data: []byte("c3"), IfMatch: t1}))
 	reasonOf(t, err, connect.CodeAborted, "version")
+
+	// The server's URL encoding of a listing is decoded to the paths as they were written, a page at a time.
+	odd := []string{"odd/\x01", "odd/%41", "odd/a b+c", "odd/\ufffe"}
+	for _, p := range odd {
+		if _, err := svc.Create(ctx, connect.NewRequest(&blobv1alpha1.CreateRequest{Path: p, Data: []byte("x")})); err != nil {
+			t.Fatalf("create %q: %v", p, err)
+		}
+	}
+	var listed []string
+	for token := ""; len(listed) <= len(odd); {
+		page, err := svc.List(ctx, connect.NewRequest(&blobv1alpha1.BlobListRequest{Prefix: "odd/", PageToken: token, PageSize: 1}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed = append(listed, page.Msg.GetPaths()...)
+		if token = page.Msg.GetNextPageToken(); token == "" {
+			break
+		}
+	}
+	if !slices.Equal(listed, odd) {
+		t.Fatalf("list = %q; want %q", listed, odd)
+	}
 }
