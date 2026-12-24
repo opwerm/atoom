@@ -1,3 +1,5 @@
+# The index port
+
 `atoom.index.v1alpha2`: an **index** makes the entries of append-only logs searchable. It is derived data: whatever it holds can be rebuilt from the logs. The index does not know what an entry means: which columns an entry has and which logs have an index are the host's, declared when it starts the driver ([record 0025](../../docs/decisions/0025-generic-blob-transport-and-index.md)). The audit model that first used this port lives in [truvity/audit](https://github.com/truvity/audit), not here.
 
 The contract is [index.proto](../proto/atoom/index/v1alpha2/index.proto); this page is its rules in prose, and the conformance kit ([README](../conformance/README.md), [the suite](../conformance/docs/suite.md)) holds every driver to them.

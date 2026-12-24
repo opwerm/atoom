@@ -36,7 +36,6 @@ Planned drivers, each released in every form it can run in once it is built:
 
 | Driver | Backend | Lambda | Step |
 | --- | --- | --- | --- |
-| `source/ssm` | SSM Parameter Store | extension zip | B9 |
 | `index/rqlite`, `index/postgres` | rqlite; PostgreSQL with row-level security | `index/postgres`: extension zip | B15 |
 
 ## The Lambda extension
@@ -124,4 +123,4 @@ The scripts are in `tools/release/`: `drivers.tsv` (the table), `build.sh`, `nat
 
 ## Why not GoReleaser
 
-sluis generates a GoReleaser configuration from its tree and builds its packages with its own tool. atoom has a table of sixteen drivers and one exception that no single build stage can hold (the card driver is built on two native hosts), so the same table drives plain scripts for the build, the tarballs, the packages (nfpm) and the images, and nothing is generated that could drift. What is the same as in sluis: the build once and promotion by hash, static musl through zig, `cargo auditable`, syft, the sums, the draft-then-publish order, the candidate and its mutants, the native build for the C library.
+sluis generates a GoReleaser configuration from its tree and builds its packages with its own tool. atoom has one table of its drivers and blocks, and one exception that no single build stage can hold (the card driver is built on two native hosts), so the same table drives plain scripts for the build, the tarballs, the packages (nfpm) and the images, and nothing is generated that could drift. What is the same as in sluis: the build once and promotion by hash, static musl through zig, `cargo auditable`, syft, the sums, the draft-then-publish order, the candidate and its mutants, the native build for the C library.

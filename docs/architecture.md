@@ -19,7 +19,7 @@ flowchart TB
     C1["sluis, session, audit, ritueel"]
   end
   subgraph atoom["opwerm/atoom (one version)"]
-    B["Blocks: seal, token (built); state, export (planned)"]
+    B["Blocks: seal, token, state (built); export (planned)"]
     E["policy: the Cedar loader (a library around an engine)"]
     P["Ports: contract + stubs + docs + kit"]
     D["Drivers: library + thin main"]
@@ -106,8 +106,8 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 
 | Port | Page | What it abstracts | Drivers built |
 | --- | --- | --- | --- |
-| `key` | [key port](../key/docs/key-port.md) | private keys: sign, agree, attest | `software`, `yubikeypiv`, `awskms` |
-| `store` | [store port](../store/docs/store-port.md) | items with versions, expiry, indexes and a change log | `rqlite`, `memory`, `dynamodb` |
+| `key` | [key port](../key/docs/key-port.md) | private keys: sign, agree, attest | `software`, `yubikeypiv`, `awskms`, `yubikey` |
+| `store` | [store port](../store/docs/store-port.md) | items with versions, expiry, indexes and a change log | `rqlite`, `memory`, `dynamodb`, `postgres` |
 | `source` | [source port](../source/docs/source-port.md) | named values and their bytes, watched or not | `file`, `credential`, `appconfig`, `ssm` |
 | `blob` | [blob port](../blob/docs/blob-port.md) | write-once objects and a few conditional pointers | `fs`, `fsreadonly`, `s3` |
 | `transport` | [transport port](../transport/docs/transport-port.md) | a durable ordered queue to one consumer | `spool`, `nats`, `sqs` |

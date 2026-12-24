@@ -1,6 +1,6 @@
 # store
 
-The item port: a store of versioned items with expiry, indexes and a change log, as a ConnectRPC contract (`atoom.store.v1alpha1.ItemService`: `Capabilities`, `Get`, `Query`, `Transact`, `TailLog`), its stubs in Go and Rust, its documentation, and a conformance kit.
+The item port: a store of versioned items with expiry, indexes and a change log, as a ConnectRPC contract (`atoom.store.v1alpha1.ItemService`: `Capabilities`, `Get`, `Query`, `Transact`, `TailLog`, and the optional `Add`), its stubs in Go and Rust, its documentation, and a conformance kit.
 
 | | Go | Rust |
 | --- | --- | --- |

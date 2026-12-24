@@ -120,7 +120,7 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 | [store/rqlite](../rqlite/README.md) | rqlite (replicated SQLite on Raft) | strict | yes | yes, a table of keys, the newest 128 of an item | a board or a local installation, one node or a cluster |
 | [store/memory](../memory/README.md) | a map under a mutex | lossy: a restart loses every write | yes | yes, the newest 128 keys of an item | tests, and a consumer that needs no backend |
 | [store/dynamodb](../dynamodb/README.md) | DynamoDB | strict | yes | yes, the newest 16 keys of an item by default, up to 128 (N to 2N) | AWS, serverless; a Go library that links into a Lambda function; no change log |
-| [store/postgres](../postgres/README.md) | PostgreSQL | strict: an acknowledged commit survives a crash; a failover keeps it with a synchronous standby, which is the host's | yes | yes, a table of keys, the newest 128 of an item (an option) | Kubernetes on CloudNativePG, or any PostgreSQL; a Go library or a sidecar (unreleased) |
+| [store/postgres](../postgres/README.md) | PostgreSQL | strict: an acknowledged commit survives a crash; a failover keeps it with a synchronous standby, which is the host's | yes | yes, a table of keys, the newest 128 of an item (an option) | Kubernetes on CloudNativePG, or any PostgreSQL; a Go library or a sidecar |
 
 ## A scoped handler
 
