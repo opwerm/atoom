@@ -1,6 +1,6 @@
 # 0063. The repository continues at `opwerm/atoom`
 
-Status: proposed, 2026-12-24. Partly supersedes [0061](0061-modules-are-named-under-atoom-id.md): where the repository is. The names of the modules and of the crates stay as 0061 set them.
+Status: accepted, 2026-12-24 (owner decision). Partly supersedes [0061](0061-modules-are-named-under-atoom-id.md): where the repository is. The names of the modules and of the crates stay as 0061 set them.
 
 ## Context
 

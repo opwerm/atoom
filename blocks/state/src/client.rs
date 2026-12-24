@@ -3,8 +3,8 @@
 //! The client binds the kind; the declaration describes it. It names no caller (the host learns it from the transport) and no scope (the
 //! instance's).
 //!
-//! It has `get`, `list`, the writes and, for a counter kind, `count` (record 0041), and [`watch`] follows a kind: the list-watch loop
-//! with its resume point, resyncs, reconnects and the confirmation that the stream is caught up.
+//! It has `get`, `list`, `list_tenants` (record 0064), the writes and, for a counter kind, `count` (record 0041), and [`watch`] follows a
+//! kind: the list-watch loop with its resume point, resyncs, reconnects and the confirmation that the stream is caught up.
 
 use std::fmt;
 use std::time::{Duration, SystemTime};
@@ -18,8 +18,8 @@ use connectrpc::error::ErrorCode;
 use crate::address::{invalid_id_part, valid_part};
 use crate::atoom::common::v1alpha1::IndexEntry;
 use crate::atoom::state::v1alpha1::{
-    Address, Consistency, CountRequest, GetRequest, Item as WireItem, ListRequest, Operation,
-    StateServiceClient, Verb, WriteRequest,
+    Address, Consistency, CountRequest, GetRequest, Item as WireItem, ListRequest,
+    ListTenantsRequest, Operation, StateServiceClient, Verb, WriteRequest,
 };
 use crate::service::from_timestamp;
 
@@ -390,6 +390,29 @@ impl<K: Kind> State<K> {
                 sequence: resp.resume_point,
             },
         })
+    }
+
+    /// One page of the tenants that hold items of the kind, each as [`State::list`] takes it (the empty one stands for the items of an
+    /// either kind with no tenant), and the token of the next page (record 0064). A page may be short, even empty, before the last: go
+    /// on until there is no token. The walk names every tenant that held a live item from its first call to its last; a tenant made
+    /// during it may be missing, and one that holds none any more may be named. A token is good for five minutes at the instance of the
+    /// block that gave it; after a refusal of one, start again without it.
+    ///
+    /// # Errors
+    ///
+    /// The block's refusal, which includes a kind with no tenants.
+    pub async fn list_tenants(
+        &self,
+        page: Option<String>,
+    ) -> Result<(Vec<String>, Option<String>), Error> {
+        let req = ListTenantsRequest {
+            kind: K::SEGMENT.to_owned(),
+            page_token: page.unwrap_or_default(),
+            ..ListTenantsRequest::default()
+        };
+        let resp = self.client.list_tenants(req).await?.into_owned();
+        let next = (!resp.next_page_token.is_empty()).then_some(resp.next_page_token);
+        Ok((resp.tenants, next))
     }
 
     /// A TTL as the wire's duration.

@@ -14,6 +14,7 @@ mod config_secrets;
 mod counters;
 mod lease;
 mod list_watch;
+mod tenants;
 mod thin_main;
 
 use std::future::Future;

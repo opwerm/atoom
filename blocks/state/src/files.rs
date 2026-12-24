@@ -18,7 +18,7 @@ use futures::future::BoxFuture;
 use serde::Deserialize;
 
 use crate::address::valid_part;
-use crate::atoom::state::v1alpha1::{Class, Declaration};
+use crate::atoom::state::v1alpha1::{Class, Declaration, Scope};
 use crate::hooks::{Allow, Call, Event, Events, Refusal, Rules, Verb};
 use crate::registry::Registry;
 
@@ -141,6 +141,7 @@ fn verb_of(word: &str) -> Option<Verb> {
         "watch" => Verb::Watch,
         "describe" => Verb::Describe,
         "count" => Verb::Count,
+        "list_tenants" => Verb::ListTenants,
         _ => return None,
     })
 }
@@ -162,12 +163,13 @@ fn verb_of(word: &str) -> Option<Verb> {
 ///   and a uid are each given once. A call from a uid the file does not name is refused (`permission_denied`, reason `rule`), even
 ///   when the guard admitted it.
 /// - A rule names a caller of the file, a kind by its name (`AuditLog`) and the verbs it allows: `get`,
-///   `list`, `watch`, `create`, `update`, `delete`, `apply`, `count`; `describe` is a rule with no kind. `own_ids` narrows the rule to
+///   `list`, `watch`, `create`, `update`, `delete`, `apply`, `count`, `list_tenants` (the names of the tenants that hold the kind, which
+///   `list` does not allow; record 0064); `describe` is a rule with no kind. `own_ids` narrows the rule to
 ///   the caller's own ids ([`Allow::OwnIds`], record 0031). On a self-scoped kind every rule is narrowed so for a call that names an id
 ///   (`get`, `create`, `update`, `delete`, `apply`, `count`), `own_ids` or not: the kind's ids start with an owner's name, and the file
 ///   checks whose. A caller, kind and verb is allowed by one rule at most. A counter kind takes
-///   `get`, `list`, `delete` and `count`, and only a counter kind takes `count` (record 0041); [`RulesFile::check`] holds the file to
-///   it.
+///   `get`, `list`, `list_tenants`, `delete` and `count`, and only a counter kind takes `count` (record 0041); only a kind with tenants
+///   takes `list_tenants`; [`RulesFile::check`] holds the file to it.
 /// - Everything else is refused, `permission_denied` with the rule [`RULE`]. The rules do not read a write's `authorization`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RulesFile {
@@ -210,7 +212,7 @@ impl RulesFile {
             for (j, w) in r.verbs.iter().enumerate() {
                 let Some(verb) = verb_of(w) else {
                     return fail(format!(
-                        "rules[{i}].verbs[{j}]: not get, list, watch, create, update, delete, apply, count or describe"
+                        "rules[{i}].verbs[{j}]: not get, list, watch, create, update, delete, apply, count, list_tenants or describe"
                     ));
                 };
                 if (verb == Verb::Describe) != r.kind.is_none() {
@@ -236,7 +238,8 @@ impl RulesFile {
     }
 
     /// Checks the file against the registry in force: every kind a rule names is declared, `count` is a rule of a counter kind only,
-    /// and a counter kind is allowed nothing but `get`, `list`, `delete` and `count` (record 0041).
+    /// a counter kind is allowed nothing but `get`, `list`, `list_tenants`, `delete` and `count` (record 0041), and `list_tenants` is a
+    /// rule of a kind with tenants only (record 0064).
     ///
     /// # Errors
     ///
@@ -249,14 +252,19 @@ impl RulesFile {
                     "the rule of {caller} to {verb} names a kind that is not declared"
                 ));
             };
+            if *verb == "list_tenants" && k.scope == Scope::SCOPE_SCOPE {
+                return fail(format!(
+                    "the rule of {caller} to {verb} names a kind that has no tenants"
+                ));
+            }
             let takes = if k.class == Class::CLASS_COUNTER {
-                matches!(*verb, "get" | "list" | "delete" | "count")
+                matches!(*verb, "get" | "list" | "list_tenants" | "delete" | "count")
             } else {
                 *verb != "count"
             };
             if !takes {
                 return fail(format!(
-                    "the rule of {caller} to {verb} names a kind that does not take it: a counter kind takes get, list, delete and count, and only a counter kind count"
+                    "the rule of {caller} to {verb} names a kind that does not take it: a counter kind takes get, list, list_tenants, delete and count, and only a counter kind count"
                 ));
             }
         }
@@ -365,7 +373,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-    use crate::atoom::state::v1alpha1::{Class, KindDeclaration, PayloadForm, Scope, Treatment};
+    use crate::atoom::state::v1alpha1::{KindDeclaration, PayloadForm, Treatment};
 
     fn registry() -> Registry {
         Registry::merge(&[crate::conformance::declaration()]).expect("the kit's declaration")
@@ -631,6 +639,36 @@ mod tests {
         );
         let f = rule("Hits", "count");
         assert_eq!(f.allows("w", Some("Hits"), Verb::Count), Some(Allow::Any));
+    }
+
+    #[test]
+    fn list_tenants_is_a_verb_of_its_own_and_of_a_kind_with_tenants() {
+        let rule = |kind: &str, verb: &str| {
+            RulesFile::parse(
+                format!(
+                    r#"{{"callers": [{{"name": "w", "uid": 1}}], "rules": [{{"caller": "w", "kind": "{kind}", "verbs": ["{verb}"]}}]}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let reg = registry();
+        for kind in ["Note", "Wrap", "Ticket", "Hits"] {
+            let f = rule(kind, "list_tenants");
+            f.check(&reg).unwrap();
+            assert_eq!(
+                f.allows("w", Some(kind), Verb::ListTenants),
+                Some(Allow::Any)
+            );
+            assert_eq!(f.allows("w", Some(kind), Verb::List), None);
+            assert_eq!(
+                rule(kind, "list").allows("w", Some(kind), Verb::ListTenants),
+                None
+            );
+        }
+        for kind in ["Setting", "Claim", "Total", "Plan", "Token"] {
+            assert!(rule(kind, "list_tenants").check(&reg).is_err(), "{kind}");
+        }
     }
 
     #[test]

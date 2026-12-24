@@ -162,7 +162,7 @@ func (c *Client[T]) Get(ctx context.Context, tenant, id string, opts ...GetOptio
 	return c.decode(res.Msg.GetItem())
 }
 
-// ListOption modifies a List.
+// ListOption modifies a List or a ListTenants.
 type ListOption func(*listOpts)
 
 type listOpts struct {
@@ -219,6 +219,29 @@ func (c *Client[T]) List(ctx context.Context, tenant string, opts ...ListOption)
 		items = append(items, d)
 	}
 	return items, res.Msg.GetNextPageToken(), nil
+}
+
+// ListTenants returns one page of the tenants that hold items of the kind, each named once over the pages, and the token of the next page,
+// empty on the last (record 0064). A page may be short or empty with more to come: the token says whether the walk goes on. "" stands for
+// the items of an either kind written with no tenant, as List takes it. A tenant that held a live item for the whole walk is named, one
+// that came or went meanwhile may or may not be. PageSize and PageToken apply; the walk is always linearizable, so Linearizable changes
+// nothing, and ByIndex is refused before the call. A token is good for five minutes and at the instance of the block that made it: the
+// refusal schema of page_token means start again.
+func (c *Client[T]) ListTenants(ctx context.Context, opts ...ListOption) ([]string, string, error) {
+	var o listOpts
+	for _, f := range opts {
+		f(&o)
+	}
+	if o.index != "" || len(o.indexValue) > 0 {
+		return nil, "", describe("list tenants", refusal.New(connect.CodeInvalidArgument, "index", "index"))
+	}
+	res, err := c.c.ListTenants(ctx, connect.NewRequest(&statev1alpha1.ListTenantsRequest{
+		Kind: c.segment, PageSize: o.pageSize, PageToken: o.pageToken,
+	}))
+	if err != nil {
+		return nil, "", mapErr("list tenants", err)
+	}
+	return res.Msg.GetTenants(), res.Msg.GetNextPageToken(), nil
 }
 
 // WriteOption modifies a write.

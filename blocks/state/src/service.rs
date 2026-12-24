@@ -29,8 +29,8 @@ use crate::atoom::common::v1alpha1::IndexEntry;
 use crate::atoom::state::v1alpha1::{
     Address, ChangeType, Class, Consistency, CountRequest, CountResponse, Declaration,
     DescribeRequest, DescribeResponse, GetRequest, GetResponse, Item, ListRequest, ListResponse,
-    Scope, StateService, StateServiceExt, Treatment, Verb as WireVerb, WatchRequest, WatchResponse,
-    WriteRequest, WriteResponse,
+    ListTenantsRequest, ListTenantsResponse, Scope, StateService, StateServiceExt, Treatment,
+    Verb as WireVerb, WatchRequest, WatchResponse, WriteRequest, WriteResponse,
 };
 use crate::config::{Config, ConfigBinding, ConfigError, Reloader, Snap};
 use crate::hooks::{Allow, Call, ConfigSet, Event, Events, Identify, Refusal, Rules, Values, Verb};
@@ -38,6 +38,7 @@ use crate::lease;
 use crate::registry::{DeclarationError, Kind, Registry, duration_of};
 use crate::secret::{SecretError, Secrets, secret_name};
 use crate::store::{AddError, Binding, Declared, Store, StoreError};
+use crate::tenants::{Tokens, Walk};
 use crate::watch::{self, LogWatch, Slots};
 
 /// A write batch holds at most this many operations.
@@ -57,6 +58,9 @@ const LEASE_ATTEMPTS: u32 = 3;
 /// The default and the largest page of a `List` (the driver's page is at most 500).
 const PAGE_DEFAULT: i32 = 100;
 const PAGE_MAX: i32 = 500;
+/// The default and the largest page of a `ListTenants`, as of a `List`.
+const TENANTS_PAGE_DEFAULT: usize = 100;
+const TENANTS_PAGE_MAX: usize = 500;
 /// A page token is good for this long.
 const PAGE_TOKEN_TTL: Duration = Duration::from_secs(300);
 const PAGE_TOKEN_VERSION: u8 = 1;
@@ -281,6 +285,8 @@ pub struct StateBlock {
     /// The watches that are open, by caller (at most [`watch::MAX_WATCHES_PER_CALLER`] each).
     watches: Slots,
     bookmark_every: Duration,
+    /// Seals the page tokens of `ListTenants`, with a key of this instance.
+    tenant_tokens: Tokens,
 }
 
 /// The longest idempotency key of a `Count`, as the store port bounds it (record 0044).
@@ -444,6 +450,7 @@ pub async fn start(o: Options) -> Result<StateBlock, StartError> {
         clock: o.clock,
         watches: Slots::default(),
         bookmark_every: o.bookmark_every,
+        tenant_tokens: Tokens::new(),
     };
     block
         .emit(Event::Started {
@@ -600,14 +607,18 @@ pub(crate) fn wire_item(address: Address, item: &DriverItem) -> Item {
 /// The 16 bytes that bind a page token to its query and its caller: a SHA-384 of each part, length-prefixed, so two queries cannot
 /// collide by moving a byte across a boundary.
 fn query_binding(caller: &str, r: &ListRequest) -> [u8; 16] {
-    let mut ctx = digest::Context::new(&digest::SHA384);
-    for part in [
+    bind(&[
         caller.as_bytes(),
         r.kind.as_bytes(),
         r.tenant.as_bytes(),
         r.index.as_bytes(),
         &r.index_value,
-    ] {
+    ])
+}
+
+fn bind(parts: &[&[u8]]) -> [u8; 16] {
+    let mut ctx = digest::Context::new(&digest::SHA384);
+    for part in parts {
         ctx.update(&(part.len() as u64).to_be_bytes());
         ctx.update(part);
     }
@@ -1209,15 +1220,24 @@ impl StateBlock {
 
     // ---- List ----
 
-    /// An opaque page token, bound to the query and the caller, with an expiry.
-    fn seal_token(&self, binding: [u8; 16], inner: &[u8]) -> String {
-        let expires = self
-            .now()
+    /// The seconds since the epoch at which a page token made now ends.
+    fn token_expiry(&self) -> u64 {
+        self.now()
             .checked_add(PAGE_TOKEN_TTL)
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs());
+            .map_or(0, |d| d.as_secs())
+    }
+
+    fn now_secs(&self) -> u64 {
+        self.now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+    }
+
+    /// An opaque page token, bound to the query and the caller, with an expiry.
+    fn seal_token(&self, binding: [u8; 16], inner: &[u8]) -> String {
         let mut raw = vec![PAGE_TOKEN_VERSION];
-        raw.extend_from_slice(&expires.to_be_bytes());
+        raw.extend_from_slice(&self.token_expiry().to_be_bytes());
         raw.extend_from_slice(&binding);
         raw.extend_from_slice(inner);
         URL_SAFE_NO_PAD.encode(raw)
@@ -1233,11 +1253,7 @@ impl StateBlock {
             return Err(bad());
         }
         let expires = u64::from_be_bytes(raw[1..9].try_into().map_err(|_| bad())?);
-        let now = self
-            .now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        if expires <= now || raw[9..25] != binding {
+        if expires <= self.now_secs() || raw[9..25] != binding {
             return Err(bad());
         }
         Ok(raw[25..].to_vec())
@@ -1424,6 +1440,78 @@ impl StateBlock {
                 })
             }
         }
+    }
+
+    // ---- ListTenants ----
+
+    /// The tenants that hold items of a kind (record 0064): the kind, the rules hook with a verb of its own, then a bounded part of the
+    /// walk over the store's keys (`tenants.rs`). The values are never read, so the store's expiry alone judges an item: a tenant of a
+    /// lease kind is named while the store keeps an item of it, also when its leases have ended.
+    async fn list_tenants_inner(
+        &self,
+        caller: &str,
+        req: ListTenantsRequest,
+    ) -> Res<ListTenantsResponse> {
+        let bad_kind = || refuse(ErrorCode::InvalidArgument, "address", "kind");
+        let kind = self.registry.by_segment(&req.kind).ok_or_else(bad_kind)?;
+        let blame = |mut r: Refuse| {
+            r.kind = Some(kind.name.clone());
+            r.verb = Some(Verb::ListTenants);
+            r
+        };
+        // Whether the kind has tenants is a fact of the kind, judged before the rules, as for a watch. Config and secret kinds have none:
+        // the registry keeps them to the scope.
+        let untenanted = match kind.scope {
+            Scope::SCOPE_TENANT => false,
+            Scope::SCOPE_EITHER => true,
+            _ => return Err(blame(bad_kind())),
+        };
+        let allow = self
+            .authorise(Call {
+                caller,
+                verb: Verb::ListTenants,
+                kind: Some(kind),
+                tenant: "",
+                id: None,
+                authorization: &[],
+            })
+            .await?;
+        let schema = |path: &str| blame(refuse(ErrorCode::InvalidArgument, "schema", path));
+        let page = match usize::try_from(req.page_size).map_err(|_| schema("page_size"))? {
+            0 => TENANTS_PAGE_DEFAULT,
+            n => n.min(TENANTS_PAGE_MAX),
+        };
+        let binding = bind(&[b"list_tenants", caller.as_bytes(), req.kind.as_bytes()]);
+        let at = if req.page_token.is_empty() {
+            Vec::new()
+        } else {
+            self.tenant_tokens
+                .open(&binding, self.now_secs(), &req.page_token)
+                .ok_or_else(|| schema("page_token"))?
+        };
+        // A self-scoped kind, and a call the rules allowed to the caller's own ids only, name the tenants where those ids are.
+        let own = Self::own_ids(kind, caller, allow);
+        let walked = Walk {
+            scope: &self.scope,
+            segment: &kind.segment,
+            own: &own,
+            untenanted,
+        }
+        .run(self.store(kind.store_class()).map_err(blame)?, at, page)
+        .await
+        .map_err(|e| blame(e.into()))?;
+        let next_page_token = match walked.at {
+            Some(at) => self
+                .tenant_tokens
+                .seal(&binding, self.token_expiry(), &at)
+                .ok_or_else(|| blame(engine_down()))?,
+            None => String::new(),
+        };
+        Ok(ListTenantsResponse {
+            tenants: walked.tenants,
+            next_page_token,
+            ..ListTenantsResponse::default()
+        })
     }
 
     // ---- Watch ----
@@ -1863,6 +1951,18 @@ impl StateService for StateBlock {
     ) -> ServiceResult<CountResponse> {
         let who = self.caller(&ctx).await?;
         let r = self.count_inner(&who, request.to_owned_message()).await;
+        self.answer(&who, r).await
+    }
+
+    async fn list_tenants(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, ListTenantsRequest>,
+    ) -> ServiceResult<ListTenantsResponse> {
+        let who = self.caller(&ctx).await?;
+        let r = self
+            .list_tenants_inner(&who, request.to_owned_message())
+            .await;
         self.answer(&who, r).await
     }
 }

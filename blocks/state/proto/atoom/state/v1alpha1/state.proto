@@ -19,6 +19,7 @@ service StateService {
   rpc Watch(WatchRequest) returns (stream WatchResponse);   // the changes of a kind from a resume point
   rpc Describe(DescribeRequest) returns (DescribeResponse); // the registry in force: its kinds and who declared each
   rpc Count(CountRequest) returns (CountResponse);          // adds to a counter of a counter kind, up to a ceiling, in one conditional write
+  rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse);  // the tenants that hold items of a kind
 }
 
 // Address names an item: the text form at a store driver is <scope>/<tenant | ->/<kind>/<id>, and the scope is the instance's, never a
@@ -120,6 +121,26 @@ message ListResponse {
   string next_page_token = 2;  // empty on the last page
   uint64 resume_point = 3;     // the change-log position that the snapshot reflects or is older than; Watch from it misses nothing (at-least-once). 0 for a config kind
   uint64 log_epoch = 4;        // the epoch of the change log that resume_point belongs to: hand it back with the point. 0 where resume_point is 0
+}
+
+// ListTenantsRequest asks for the tenants that hold items of a kind (record 0064). The rules hook is asked for a verb of its own,
+// list_tenants: a caller that may list a kind in a tenant may not, for that, learn the names of the tenants.
+message ListTenantsRequest {
+  // The kind's segment: a kind of a tenant or of either scope that a store holds (durable, temp or counter). A kind with no tenant, a
+  // config and a secret kind among them, is refused (invalid_argument, reason address, at kind).
+  string kind = 1;
+  int32 page_size = 2;    // the most tenants of a page: 0 is 100, above 500 is 500
+  string page_token = 3;  // opaque; bound to the kind, the caller and the running instance of the block, good for five minutes
+}
+
+// ListTenantsResponse is one page of tenants. A walk is the calls from an empty page_token to an empty next_page_token. It names, once,
+// every tenant that held a live item of the kind from its first call to its last. A tenant made during the walk may be missing, and one
+// that holds no item any more may be named; so may a tenant of a lease kind whose leases have all ended.
+message ListTenantsResponse {
+  // Each as ListRequest.tenant takes it, in no promised order. The empty name stands for the items of an either kind with no tenant.
+  repeated string tenants = 1;
+  // Empty on the last page, and only there: a page before it may be short, even with no tenant at all.
+  string next_page_token = 2;
 }
 
 // WriteRequest is a batch of operations, applied all or none.
