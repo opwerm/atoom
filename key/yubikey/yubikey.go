@@ -12,6 +12,10 @@
 // A card that is unplugged or reset, or whose session is lost, is a new session: the driver drops everything it held, the PIN
 // included, and is locked again; the next call finds the card again by its serial.
 //
+// CardService of atoom.key.card.v1alpha1 sets up the card itself: its PIN, PUK and management key, its keys and their certificate
+// objects (record 0064, docs/card-service.md). It is off unless the host turns it on with a rule that decides each call
+// (Options.Card, CardHandler). It uses the same card, session and queue as the key port.
+//
 // It is a library: a host mounts Handler and UnlockHandler in its process (record 0009) or on servers of its own. It knows no
 // deployment shape (record 0021): the host declares the purposes and their policies, delivers the PIN and decides who may call.
 package yubikey
@@ -82,6 +86,9 @@ type Options struct {
 	// bounds an exchange that waits for a touch (the card gives up after about 15 seconds); zero is DefaultTouchTimeout. Each is at most
 	// ccid.MaxBudget.
 	ExchangeTimeout, TouchTimeout time.Duration
+	// Card turns on the card service (CardHandler), the calls that set up the card itself, and gives the rule that decides them. nil,
+	// the default: the service is off.
+	Card *CardOptions
 	// Caller names the caller of a call for the journal line of a refusal; none when nil.
 	Caller func(context.Context) string
 	// Logger receives every line the driver writes. nil means slog.Default(), read at each line.
@@ -125,6 +132,7 @@ type Service struct {
 	idle    time.Duration
 	budget  time.Duration
 	touchB  time.Duration
+	admin   *CardOptions // nil: the card service is off
 	caller  func(context.Context) string
 	logger  *slog.Logger
 	d       deps
@@ -136,7 +144,7 @@ type Service struct {
 	sess   *session
 	signer []byte // the card's attestation certificate (slot f9), DER
 	keys   map[string]*slotKey
-	pin    pinMemory
+	pin    secretMemory
 	hold   keyv1alpha1.PinHold // how the held PIN serves a key with the PIN policy always
 	used   time.Time           // the last use of a PIN held for the session
 	closed bool
@@ -154,6 +162,9 @@ func New(opts Options) (*Service, error) {
 func newService(opts Options, d deps) (*Service, error) {
 	if opts.Serial == 0 {
 		return nil, ErrSerial
+	}
+	if opts.Card != nil && opts.Card.Allow == nil {
+		return nil, ErrCardRule
 	}
 	set, err := purpose.New(opts.Purposes)
 	if err != nil {
@@ -188,7 +199,12 @@ func newService(opts Options, d deps) (*Service, error) {
 		}
 		s.d.verifier = v
 	}
-	if err := s.connect(true); err != nil {
+	strict := true
+	if opts.Card != nil {
+		admin := *opts.Card
+		s.admin, strict = &admin, !admin.StartWithRefusedKeys
+	}
+	if err := s.connect(strict); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -294,6 +310,9 @@ func (s *Service) adopt(sess *session, signer []byte, e entry) (*slotKey, error)
 		return nil, refused("touch_policy: not the declared policy")
 	}
 	der, err := sess.card.Attest(e.slot, s.budget)
+	if err != nil && lost(err) {
+		return nil, fmt.Errorf("attestation: %w", err)
+	}
 	if err != nil {
 		return nil, refused("attestation: the card made none: " + err.Error())
 	}
@@ -570,17 +589,29 @@ func (s *Service) generate(sess *session, e entry) (*slotKey, error) {
 	if err := sess.card.Authenticate(piv.AlgAES192, factoryManagementKey, s.budget); err != nil {
 		return nil, err
 	}
-	point, err := sess.card.Generate(e.slot, e.cardAlg, e.pin, e.touch, s.budget)
+	return s.makeKey(sess, e, s.budget)
+}
+
+// notAdoptedError is a key that the card made and that the driver does not take: its attestation failed. The slot holds the key.
+type notAdoptedError struct{ err error }
+
+func (e *notAdoptedError) Error() string { return "the attestation of the new key: " + e.err.Error() }
+func (e *notAdoptedError) Unwrap() error { return e.err }
+
+// makeKey generates the key of a slot with the declared policies, and adopts it. The caller has read that the slot is empty and has
+// authenticated the management key.
+func (s *Service) makeKey(sess *session, e entry, budget time.Duration) (*slotKey, error) {
+	point, err := sess.card.Generate(e.slot, e.cardAlg, e.pin, e.touch, budget)
 	if err != nil {
 		return nil, err
 	}
 	k, err := s.adopt(sess, s.signer, e)
 	if err != nil {
-		return nil, fmt.Errorf("the attestation of the new key: %w", err)
+		return nil, &notAdoptedError{err}
 	}
 	mine, err := k.pub.Bytes()
 	if err != nil || string(mine) != string(point) {
-		return nil, errors.New("the key the card returned is not the key it attests")
+		return nil, &notAdoptedError{errors.New("the key the card returned is not the key it attests")}
 	}
 	return k, nil
 }

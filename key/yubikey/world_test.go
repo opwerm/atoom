@@ -18,6 +18,7 @@ import (
 	"connectrpc.com/connect"
 
 	"atoom.id/common/refusal"
+	"atoom.id/key/gen/atoom/key/card/v1alpha1/cardv1alpha1connect"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/pivattest"
@@ -44,7 +45,8 @@ type fakeCard struct {
 type fakeBus struct {
 	mu    sync.Mutex
 	cards []*fakeCard
-	lists int // how many times the driver listed the candidates
+	lists int     // how many times the driver listed the candidates
+	cut   *cutter // when set, the card is pulled out as it says
 }
 
 func (b *fakeBus) candidates(portPath string) ([]usbccid.Candidate, error) {
@@ -68,6 +70,9 @@ func (b *fakeBus) open(cand usbccid.Candidate) (usbccid.Port, error) {
 			p, err := c.dev.Open()
 			if err != nil {
 				return nil, err
+			}
+			if b.cut != nil {
+				return &cutPort{Port: p, cut: b.cut}, nil
 			}
 			return p, nil
 		}
@@ -181,6 +186,7 @@ type running struct {
 	s      *Service
 	key    keyv1alpha1connect.KeyStoreServiceClient
 	unlock keyv1alpha1connect.UnlockServiceClient
+	card   cardv1alpha1connect.CardServiceClient // nil when the card service is off
 }
 
 func (w *world) run(o Options) running {
@@ -189,14 +195,29 @@ func (w *world) run(o Options) running {
 	if err != nil {
 		w.t.Fatalf("start: %v", err)
 	}
-	w.t.Cleanup(func() { _ = s.Close() })
+	return serve(w.t, s, o.Card != nil)
+}
+
+// serve serves a driver over HTTP, the card service too when it is on, and closes it at the end of the test.
+func serve(t *testing.T, s *Service, cards bool) running {
+	t.Helper()
+	t.Cleanup(func() { _ = s.Close() })
 	mux := http.NewServeMux()
 	mux.Handle(s.Handler())
 	mux.Handle(s.UnlockHandler())
 	srv := httptest.NewServer(mux)
-	w.t.Cleanup(srv.Close)
-	return running{s: s, key: keyv1alpha1connect.NewKeyStoreServiceClient(srv.Client(), srv.URL),
+	t.Cleanup(srv.Close)
+	r := running{s: s, key: keyv1alpha1connect.NewKeyStoreServiceClient(srv.Client(), srv.URL),
 		unlock: keyv1alpha1connect.NewUnlockServiceClient(srv.Client(), srv.URL)}
+	if cards {
+		path, h, err := s.CardHandler()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mux.Handle(path, h)
+		r.card = cardv1alpha1connect.NewCardServiceClient(srv.Client(), srv.URL)
+	}
+	return r
 }
 
 // decl is one purpose of a test declaration.

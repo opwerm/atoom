@@ -4,21 +4,20 @@ package yubikey
 
 // The tests against a REAL YubiKey, by hand. They build only with the tag atoom_card and skip unless ATOOM_YUBIKEY_SERIAL names the
 // card; they refuse to run when CI is set, except in the hand-started hardware workflow (realcard_gate_test.go). The card must be in factory state (PIN 123456, PUK 12345678, the factory management key) and
-// at firmware 5.7 or later. They write keys to slots 87, 90, 91, 93 and 94 (and 95 for the touch test); they never change a PIN, a PUK
-// or a management key, and never reset the card. Run them as a user who may open the card's usbfs node, with no smart-card service
+// at firmware 5.7 or later. They write keys to slots 87, 90, 91, 93 and 94 (and 95 for the touch test); only TestRealCardService changes
+// the PIN, the PUK and the management key, and puts the factory values back; none resets the card. Run them as a user who may open the card's usbfs node, with no smart-card service
 // holding its CCID interface (pcscd, scdaemon): the driver claims the interface for itself and refuses a busy one as interface_busy.
 //
 //	cd key/yubikey
 //	ATOOM_YUBIKEY_SERIAL=<serial> go test -tags atoom_card -count=1 -v -run 'TestRealCard$' .
 //	ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_TOUCH=1 go test -tags atoom_card -count=1 -v -run 'TestRealCardTouch$' .
+//	ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_SETUP=1 go test -tags atoom_card -count=1 -v -timeout 15m -run 'TestRealCardService$' .
 //
 // ATOOM_YUBIKEY_PORT, when set, narrows the search to a USB port path (for example 1-2.4).
 
 import (
 	"bytes"
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
@@ -28,7 +27,6 @@ import (
 
 	"atoom.id/key/conformance"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
-	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/purpose"
 )
 
@@ -55,14 +53,7 @@ func serveReal(t *testing.T, o Options) running {
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
-	mux := http.NewServeMux()
-	mux.Handle(s.Handler())
-	mux.Handle(s.UnlockHandler())
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return running{s: s, key: keyv1alpha1connect.NewKeyStoreServiceClient(srv.Client(), srv.URL),
-		unlock: keyv1alpha1connect.NewUnlockServiceClient(srv.Client(), srv.URL)}
+	return serve(t, s, o.Card != nil)
 }
 
 // The kit against the real card, with the keys made from factory defaults; the attestation of a key, checked against the vendor's pinned
