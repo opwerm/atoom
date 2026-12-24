@@ -8,7 +8,7 @@ The driver is tested without hardware against a fake card (`just go-card`). Hard
 
 | Buy | Why | Price (date) |
 |---|---|---|
-| **A YubiKey 5 series with firmware 5.7.0 or later** | The device the driver serves. 5.7.0 is the driver's floor: it refuses an older card (`FirmwareFloor` in `plan.go`). The bench needs a card in factory state, so buy one for it and keep it for it. | About 75 to 80 EUR each. Not re-checked on the live store; confirm before you buy. |
+| **A YubiKey 5 series with firmware 5.7.4 or later** | The device the driver serves. It refuses a card below its floor of 5.7.0 (`FirmwareFloor` in `plan.go`), and it is expected to refuse the attestation of 5.7.0 to 5.7.3 too: those cards chain to an older Yubico root that is not pinned here ([the attestation library](../../pivattest/README.md)). The bench needs a card in factory state, so buy one for it and keep it for it. | About 75 to 80 EUR each. Not re-checked on the live store; confirm before you buy. |
 | **One Nitrokey 3 NFC (3A NFC with USB-A or 3C NFC with USB-C; pick the one that matches your port)** | The second device to test: open firmware, an OpenPGP card with P-384 and touch confirmation, and a PIV applet with P-384. Read the gaps below first. | 3C NFC 65 EUR and 3A NFC 60 EUR on the maker's shop (2026-11-01). |
 
 Leave on the shelf: OnlyKey, SoloKeys and Token2, for the reasons below.
