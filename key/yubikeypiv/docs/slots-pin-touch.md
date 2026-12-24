@@ -12,7 +12,7 @@ What the `key/yubikeypiv` driver does with the keys of a card, with its PIN and 
 ## Touch and PIN policy
 
 - **Keys are PIN once and touch never,** except the `pin-release` key in slot `87`, whose PIN policy is never. A host signs unattended. The policies are fixed when the key is made and the attestation shows them. The driver makes only PIN never and PIN once, and touch never, and refuses a key with another policy in a slot of the plan (`pin_policy` or `touch_policy`).
-- **The firmware floor is 5.7.** The driver refuses a card that runs older firmware, by what the card reports and by what the attestation of each key reports. Firmware 5.7 fixes the EUCLEAK flaw (Yubico advisory YSA-2024-03) and adds Ed25519 in PIV. `FirmwareFloor` is in `plan.go`.
+- **The firmware floor is 5.7.** The driver refuses a card that runs older firmware, by what the card reports and by what the attestation of each key reports. Firmware 5.7 fixes the EUCLEAK flaw (Yubico advisory YSA-2024-03) and adds Ed25519 in PIV. `FirmwareFloor` is in `plan.go`. In practice a card needs 5.7.4: Yubico signs with the root that is pinned here only since that version ([the attestation library](../../pivattest/README.md)).
 
 ## The locked start and the admin socket
 
