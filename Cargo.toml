@@ -39,7 +39,7 @@ members = [
 version = "0.26.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/truvity/atoom"
+repository = "https://github.com/opwerm/atoom"
 rust-version = "1.100.1"
 
 [workspace.lints.rust]

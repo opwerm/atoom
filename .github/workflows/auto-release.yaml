@@ -15,8 +15,9 @@
 # release (a human cuts v0.1.0); it makes no tag for a module (release.yaml does); it needs the `v` in the heading, which is why `release-prepare`
 # writes it. It waits for the checks of the commit for `changelog-wait-minutes` (the candidate takes about 20 minutes, CI the same).
 #
-# DOUBLY GUARDED, off until the estate arms it: the issuer must be configured for the organisation AND vars.AUTO_RELEASE must be "true". The `v*` tag
-# ruleset must carry the tagging App's bypass or the push is rejected (it does; so does the `*/v*` one for the module tags).
+# DOUBLY GUARDED, off until the organisation arms it: vars.ACCESS_ROSTER_ISSUER must be set AND vars.AUTO_RELEASE must be "true"; the App is named by
+# vars.AUTO_RELEASE_APP. opwerm has no such App yet, so this workflow does nothing there and a person makes the tags (`just release-tag`,
+# docs/release.md). The `v*` and `*/v*` tag rulesets must carry the tagging App's bypass or the push is rejected.
 #
 # NO APP KEY HERE. The job exchanges its own GitHub identity token at the access-roster issuer for an installation token of the catalogue App,
 # narrowed to this repository. `id-token: write` below is what the exchange needs; the shared workflow can only narrow what is granted here.
@@ -63,6 +64,6 @@ jobs:
     with:
       token-source: access-roster
       access-roster-issuer: ${{ vars.ACCESS_ROSTER_ISSUER }}
-      github-app: truvity-ci-automation
+      github-app: ${{ vars.AUTO_RELEASE_APP }}
       # CI and the candidate take about 20 minutes each, and run together; the shared job's own limit is 45.
       changelog-wait-minutes: "35"

@@ -18,7 +18,7 @@ flowchart TB
   subgraph consumers["Consumers"]
     C1["sluis, session, audit, ritueel"]
   end
-  subgraph atoom["truvity/atoom (one version)"]
+  subgraph atoom["opwerm/atoom (one version)"]
     B["Blocks: seal, token (built); state, export (planned)"]
     E["policy: the Cedar loader (a library around an engine)"]
     P["Ports: contract + stubs + docs + kit"]
@@ -71,7 +71,7 @@ atoom/
 - A directory with a `go.mod` is a Go library, one with a `Cargo.toml` a Rust library. Both files may sit side by side in one directory (Go sources at the root, Rust in `src/`), which is how a port holds stubs in two languages.
 - Each library has its own `README.md` and a `docs/` folder.
 - Cargo members and `go.work` `use` lines are listed explicitly, so that a Go-only directory needs no exclusion.
-- The module path is `atoom.id/<dir>`, the crate `atoom-<dir with dashes>`, the proto package `atoom.<port>.v1alpha1`. A Rust consumer takes a git dependency on `https://atoom.id/git` at the release tag. The repository is <https://github.com/truvity/atoom>; the site `atoom.id` points Go and Cargo at it ([0061](decisions/0061-modules-are-named-under-atoom-id.md)).
+- The module path is `atoom.id/<dir>`, the crate `atoom-<dir with dashes>`, the proto package `atoom.<port>.v1alpha1`. A Rust consumer takes a git dependency on `https://atoom.id/git` at the release tag. The repository is <https://github.com/opwerm/atoom>; the site `atoom.id` points Go and Cargo at it ([0061](decisions/0061-modules-are-named-under-atoom-id.md), [0063](decisions/0063-the-repository-moves-to-opwerm.md)).
 - A block lives in `blocks/<name>/`: its contract, stubs, README, `docs/`, kit and implementation, one library in the language of its main host ([0008](decisions/0008-blocks.md)). The first block, [`seal`](../blocks/seal/README.md), sets the pattern that the others follow:
 
   | Part | Where (for a block `<name>`) |

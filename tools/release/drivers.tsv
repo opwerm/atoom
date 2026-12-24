@@ -2,7 +2,7 @@
 # put in an image (docs/packages.md). Columns, separated by a tab:
 #   id          <port>-<driver> for a driver, block-<name> for the thin main of a block (blocks/<name>): the name of the tarball
 #               (atoom-<id>_<version>_<os>_<arch>.tar.gz), of the executable in the package and the image (/usr/bin/atoom-<id>), of the image
-#               (ghcr.io/truvity/atoom-<id>); the package is atoom-driver-<id> for a driver and atoom-<id> (atoom-block-<name>) for a block
+#               (ghcr.io/opwerm/atoom-<id>); the package is atoom-driver-<id> for a driver and atoom-<id> (atoom-block-<name>) for a block
 #   lang        go or rust
 #   dir         the directory of the driver or the block in the repository
 #   target      go: the main package, below dir (the Go module); rust: <cargo package>:<bin name>

@@ -19,7 +19,7 @@ version=${1:?usage: rehearse-images.sh <version>}
 
 port=${ATOOM_REHEARSAL_PORT:-5055}
 name=atoom-rehearsal-registry-$$
-registry=localhost:$port/truvity
+registry=localhost:$port/opwerm
 docker run --detach --rm --name "$name" --publish "127.0.0.1:$port:5000" \
     'registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373' >/dev/null
 trap 'docker stop "$name" >/dev/null 2>&1 || true; docker buildx rm atoom-release >/dev/null 2>&1 || true' EXIT
