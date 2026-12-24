@@ -4,8 +4,10 @@
 //
 // What it sends, and nothing else: SELECT, GET VERSION, GET SERIAL, VERIFY (with the PIN, empty to read the counter, and with P1 FF to end
 // the verification), GET METADATA, GET DATA of a certificate object, GET RESPONSE, GENERAL AUTHENTICATE (the management key, a signature
-// and a key agreement), GENERATE ASYMMETRIC KEY PAIR and ATTEST. It never sends the reset of the application (INS FB), the setting of the
-// retry counters (INS FA) or an import of a key (INS FE), and has no function that could.
+// and a key agreement), GENERATE ASYMMETRIC KEY PAIR and ATTEST; and for the administration of the card (admin.go, record 0064) CHANGE
+// REFERENCE DATA, RESET RETRY COUNTER, SET MANAGEMENT KEY, DELETE KEY and PUT DATA of the certificate object of a key slot. It never sends
+// the reset of the application (INS FB), the setting of the retry counters (INS FA) or an import of a key (INS FE), writes nothing to the
+// attestation slot f9 and to no object but those certificates, selects no other application, and has no function that could.
 package piv
 
 import (
@@ -33,6 +35,9 @@ const (
 	SWNotFound      = 0x6A82
 	SWWrongData     = 0x6A80
 	SWNoReference   = 0x6A88 // referenced data not found
+	SWConditions    = 0x6985 // conditions of use not satisfied: a new PIN or PUK that the card does not take
+	SWNoSpace       = 0x6A84 // an object that does not fit
+	SWUnknownINS    = 0x6D00 // the card does not know the command
 	swMore          = 0x61   // SW1 of "more data waits": SW2 bytes, 00 for 256 or more
 	swTriesLeftMask = 0xFFF0 // 63Cx
 	swTriesLeft     = 0x63C0
@@ -62,10 +67,28 @@ func commandName(ins, p1, p2 byte, data []byte) string {
 	case 0x20:
 		return "VERIFY"
 	case 0xF7:
-		if p2 == refManagement {
+		switch p2 {
+		case refManagement:
 			return "GET METADATA of the management key"
+		case RefPIN:
+			return "GET METADATA of the PIN"
+		case RefPUK:
+			return "GET METADATA of the PUK"
 		}
 		return fmt.Sprintf("GET METADATA of slot %02x", p2)
+	case 0x24:
+		if p2 == RefPUK {
+			return "CHANGE REFERENCE DATA of the PUK"
+		}
+		return "CHANGE REFERENCE DATA of the PIN"
+	case 0x2C:
+		return "RESET RETRY COUNTER"
+	case 0xFF:
+		return "SET MANAGEMENT KEY"
+	case 0xF6:
+		return fmt.Sprintf("DELETE KEY in slot %02x", p2)
+	case 0xDB:
+		return "PUT DATA"
 	case 0xCB:
 		if len(data) == 5 {
 			return fmt.Sprintf("GET DATA of object %X", data[2:])
@@ -123,39 +146,51 @@ func New(t Transmitter) *Card { return &Card{t: t} }
 // do sends one command: CLA 00 (chained with CLA 10 when the data is longer than 255 bytes), the data and Le 00, and reads the whole
 // answer, following 61xx with GET RESPONSE. A status word other than 9000 is a *StatusError. budget bounds each exchange with the card.
 func (c *Card) do(ins, p1, p2 byte, data []byte, budget time.Duration) ([]byte, error) {
+	out, _, err := c.send(ins, p1, p2, data, true, budget)
+	return out, err
+}
+
+// send is do with the choice of Le. given says that the whole command was given to the reader: the card may have carried it out. The parts
+// of a chained command before the last run nothing, so a command that ends there was not given. Each APDU is cleared once it is sent.
+func (c *Card) send(ins, p1, p2 byte, data []byte, le bool, budget time.Duration) (out []byte, given bool, err error) {
 	name := commandName(ins, p1, p2, data)
 	for len(data) > 255 {
-		resp, err := c.t.Transmit(apdu(0x10, ins, p1, p2, data[:255], false), budget)
+		resp, err := c.transmit(apdu(0x10, ins, p1, p2, data[:255], false), budget)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if sw, _ := split(resp); sw != SWOK {
-			return nil, &StatusError{SW: sw, Command: name}
+			return nil, false, &StatusError{SW: sw, Command: name}
 		}
 		data = data[255:]
 	}
-	resp, err := c.t.Transmit(apdu(0x00, ins, p1, p2, data, true), budget)
+	resp, err := c.transmit(apdu(0x00, ins, p1, p2, data, le), budget)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
-	var out []byte
 	for {
 		sw, body := split(resp)
 		if len(out)+len(body) > MaxResponse {
-			return nil, ErrMalformed
+			return nil, true, ErrMalformed
 		}
 		out = append(out, body...)
 		if sw>>8 != swMore {
 			if sw != SWOK {
-				return nil, &StatusError{SW: sw, Command: name}
+				return nil, true, &StatusError{SW: sw, Command: name}
 			}
-			return out, nil
+			return out, true, nil
 		}
 		resp, err = c.t.Transmit([]byte{0x00, 0xC0, 0x00, 0x00, 0x00}, budget)
 		if err != nil {
-			return nil, err
+			return nil, true, err
 		}
 	}
+}
+
+// transmit sends one APDU and clears it: it may hold a PIN, a PUK or a management key.
+func (c *Card) transmit(cmd []byte, budget time.Duration) ([]byte, error) {
+	defer clear(cmd)
+	return c.t.Transmit(cmd, budget)
 }
 
 // apdu builds a short command APDU: the header, Lc and the data when there is data, and Le 00 when an answer is expected.
@@ -284,12 +319,16 @@ const (
 	TouchNever  byte = 0x01
 	TouchAlways byte = 0x02
 	TouchCached byte = 0x03
+
+	OriginGenerated byte = 0x01
+	OriginImported  byte = 0x02
 )
 
 // Metadata is what GET METADATA states of the key of a slot.
 type Metadata struct {
 	Algorithm  byte
 	PIN, Touch byte
+	Origin     byte   // OriginGenerated or OriginImported
 	Generated  bool   // the origin: true for a key generated on the card, false for an imported one
 	Point      []byte // the public key, the uncompressed point
 }
@@ -316,7 +355,7 @@ func (c *Card) SlotMetadata(slot byte, budget time.Duration) (Metadata, error) {
 	if len(alg) != 1 || len(pol) != 2 || len(origin) != 1 {
 		return Metadata{}, ErrMalformed
 	}
-	m := Metadata{Algorithm: alg[0], PIN: pol[0], Touch: pol[1], Generated: origin[0] == 0x01}
+	m := Metadata{Algorithm: alg[0], PIN: pol[0], Touch: pol[1], Origin: origin[0], Generated: origin[0] == OriginGenerated}
 	if len(pub) > 0 {
 		inner, err := readAll(pub)
 		if err != nil {
@@ -410,19 +449,24 @@ func keyLen(alg byte) int {
 }
 
 // Generate is GENERATE ASYMMETRIC KEY PAIR with the policies named, and returns the point of the new key. It needs the management key
-// authenticated in this session.
+// authenticated in this session. A key that was in the slot is gone: the caller has read that the slot is empty. A slot that is no key slot
+// (f9 above all) is ErrSlot. The command changes the card: see UncertainError; an answer that cannot be read is one.
 func (c *Card) Generate(slot, alg, pin, touch byte, budget time.Duration) ([]byte, error) {
-	b, err := c.do(0x47, 0x00, slot, tlv(0xAC, tlv(0x80, []byte{alg}), tlv(0xAA, []byte{pin}), tlv(0xAB, []byte{touch})), budget)
+	if !keySlot(slot) {
+		return nil, ErrSlot
+	}
+	b, err := c.change(0x47, 0x00, slot, tlv(0xAC, tlv(0x80, []byte{alg}), tlv(0xAA, []byte{pin}), tlv(0xAB, []byte{touch})), true, budget)
 	if err != nil {
 		return nil, err
 	}
+	malformed := &UncertainError{Command: commandName(0x47, 0x00, slot, nil), err: ErrMalformed}
 	t, v, rest, ok := readTLV(b)
 	if !ok || t != 0x7F49 || len(rest) != 0 {
-		return nil, ErrMalformed
+		return nil, malformed
 	}
 	inner, err := readAll(v)
 	if err != nil || len(inner[0x86]) == 0 {
-		return nil, ErrMalformed
+		return nil, malformed
 	}
 	return inner[0x86], nil
 }
@@ -462,10 +506,20 @@ const ObjectAttestation uint32 = 0x5FFF01
 // Certificate is GET DATA of a certificate object: the DER certificate inside 53 { 70 <DER>, 71 <info>, ... }. An object that is not
 // there is a *StatusError 6A82; a compressed certificate (71 01) is refused as malformed.
 func (c *Card) Certificate(id uint32, budget time.Duration) ([]byte, error) {
-	b, err := c.do(0xCB, 0x3F, 0xFF, []byte{0x5C, 0x03, byte(id >> 16), byte(id >> 8), byte(id)}, budget) //nolint:gosec // an object id is three octets
+	b, err := c.object(id, budget)
 	if err != nil {
 		return nil, err
 	}
+	return unwrapCertificate(b)
+}
+
+// object is GET DATA of an object, as the card holds it.
+func (c *Card) object(id uint32, budget time.Duration) ([]byte, error) {
+	return c.do(0xCB, 0x3F, 0xFF, []byte{0x5C, 0x03, byte(id >> 16), byte(id >> 8), byte(id)}, budget) //nolint:gosec // an object id is three octets
+}
+
+// unwrapCertificate returns the octets of the tag 70 of a certificate object.
+func unwrapCertificate(b []byte) ([]byte, error) {
 	t, v, _, ok := readTLV(b)
 	if !ok || t != 0x53 {
 		return nil, ErrMalformed
