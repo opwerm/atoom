@@ -21,6 +21,9 @@ const (
 	insGenerate    = 0x47 // GENERATE ASYMMETRIC KEY PAIR
 	insAttest      = 0xF9 // the vendor's ATTEST
 	insSetMgmtKey  = 0xFF // the vendor's SET MANAGEMENT KEY
+	insResetRetry  = 0x2C // RESET RETRY COUNTER: a new PIN with the PUK
+	insPutData     = 0xDB
+	insMoveKey     = 0xF6 // the vendor's MOVE KEY, of which this card has the deletion
 
 	insReset      = 0xFB // reset of the application
 	insSetRetries = 0xFA // set the retry counters of the PIN and the PUK
@@ -38,6 +41,7 @@ const (
 	swNotAllowed    = 0x6985 // conditions of use not satisfied
 	swWrongData     = 0x6A80
 	swNotFound      = 0x6A82
+	swNoSpace       = 0x6A84
 	swWrongP1P2     = 0x6A86
 	swRefNotFound   = 0x6A88
 	swInsNotAllowed = 0x6D00
@@ -347,6 +351,12 @@ func (c *state) dispatch(cmd *command, justPIN bool, witness []byte) reply {
 		return c.attestSlot(cmd)
 	case insSetMgmtKey:
 		return c.setManagementKey(cmd)
+	case insResetRetry:
+		return c.resetRetry(cmd)
+	case insPutData:
+		return c.putData(cmd)
+	case insMoveKey:
+		return c.deleteKey(cmd)
 	}
 	// Includes the three instructions of the tripwire: they are recorded in Forbidden and answered as an instruction the card does not know.
 	return status(swInsNotAllowed)
