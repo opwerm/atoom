@@ -1,0 +1,141 @@
+`atoom.search.v1alpha1`: a **search** finds documents by their words and their fields. The documents change: they are replaced, relabelled and removed. The search is derived data: whatever it holds can be built again from the host's own store ([record 0063](../../docs/decisions/0063-search-is-a-port-of-its-own-beside-index.md)). To make an append-only log searchable, use the [index port](../../index/docs/index-port.md).
+
+> **The search holds the text in all but form.** It keeps no text, but the word index holds every word, folded, with its place, and ids, tenants, times and fields are in clear. Who can read the database can put a text together again. Protect the database as you protect the texts: an encrypted disk, a file mode or a role for the driver alone. Do not back it up: a backup keeps what was removed. A document that may not be in clear text on that machine is not sent to the search.
+
+The contract is [search.proto](../proto/atoom/search/v1alpha1/search.proto); this page is its rules in prose, and the [conformance kit](../conformance/README.md) holds every driver to them.
+
+Two services, which a host puts on two sockets, so that a driver serves the read side with no way to write:
+
+| Service | Call | Who | What it does |
+| --- | --- | --- | --- |
+| `SearchWriteService` | `Capabilities` | the host | what the driver serves and what it was built with |
+| `SearchWriteService` | `GetCursor` | the feeder | where the feeder stands in one scope |
+| `SearchWriteService` | `Apply` | the feeder | changes of one scope and, in the same transaction, the next cursor |
+| `SearchWriteService` | `Erase` | the host | frees what removed and replaced documents left in the driver's storage (optional) |
+| `SearchReadService` | `Search` | the reader | documents that match, newest first |
+| `SearchReadService` | `Facets` | the reader | how many match, in all and for each value of a field |
+| `SearchReadService` | `Mark` | the reader | where the words of a query are in a text the caller has; reads no data |
+
+## Documents, parts and places
+
+- **A document** has an id, a tenant, a time, declared fields, and parts. Its id is unique in its **scope**, the host's partition key.
+- **A part** is one text and where it is: a name and a number, such as `page` 12 or `second` 221. Words reach parts only. A subject or a file name that words must reach is a part.
+- **A place is what words are matched in.** A part is one place. A part that is longer than the cut is several places, all with the name and the number of the part; a part without a word is none.
+- **The cut:** a place ends before the word that would be its 4,001st, or the 256th that is written the same, or that would take the words of the place over 500,000 bytes (each word as written, and each different base form once). The databases cannot hold more in one row and still give the same answers. Two words on two sides of a cut are not found together, nor is a phrase across it. A page of a book is far below the cut; a table with 300 equal cells is above it. A host that has long texts cuts them where it makes sense.
+
+## The declaration
+
+The host declares its fields and its languages when it starts the driver (`atoom.search.v1alpha1.Declaration`; its JSON form is the file of a thin main's `--declaration`):
+
+```json
+{
+  "fields": [
+    {"name": "kind", "type": "FIELD_TYPE_TEXT", "facet": true},
+    {"name": "label", "type": "FIELD_TYPE_TEXT", "many": true, "facet": true},
+    {"name": "size", "type": "FIELD_TYPE_INT"},
+    {"name": "membership", "type": "FIELD_TYPE_GROUP", "members": [
+      {"name": "folder", "type": "FIELD_TYPE_TEXT", "facet": true},
+      {"name": "seen", "type": "FIELD_TYPE_INT"}
+    ]}
+  ],
+  "languages": ["en", "ru", "nl"]
+}
+```
+
+- **Fields:** at most 32; a name of `[a-z][a-z0-9_]{0,31}`, not `scope`, `id`, `tenant`, `time_ms`, `fields`, `parts` or `text`, none twice. A type: text (at most 1024 bytes, no NUL, compared as it is), int (a signed 64-bit integer; a time is one, in milliseconds), or group. `many`: several values, at most 1,000, each once. `facet`: counted by `Facets`.
+- **A group** is a list of elements whose members belong together, such as a folder and the flags a mail has in it: from 1 to 8 members, text or int, one value each. A filter on a group asks for **one element** that satisfies every condition.
+- **Languages:** from 1 to 32 tags that the words library knows. `word_lists` is the digest of its word lists, or empty for the rules alone.
+- **A declaration is part of the build.** A driver keeps a digest of the declaration, of the words library and of its own tables with its data (`Capabilities.build`), and refuses data of another build at its start. The way is a new build beside the running one (below), not a migration.
+- The checks are `search.ParseDeclaration` and `search.NewSchema`, held to the vectors in `search/testdata/declarations`.
+
+## Writing
+
+- **There is one cursor for each scope**: a revision, 0 before the first `Apply` and plus 1 at each, and a state that is the feeder's own, at most 64 KiB.
+- **Every `Apply` names the revision its feeder read** before it read the documents. At another revision it is refused (`aborted`, reason `version`) and writes nothing, so that a slow feeder never puts an old text over a new one. The changes, the state and the revision are one transaction.
+- **The changes are applied in their order**, at most 1,000. A `put` writes the whole document, in place of one with its id: fields, parts, tenant and time. A `set` replaces the fields it names, whole, and leaves the texts, the tenant and the time; an empty value clears a field. A `set` of a document that is not there at that point writes nothing, and `absent_ids` names it, once. A removal of one that is not there is no error.
+- **One bad change refuses the whole request.** A field that is not declared, or a value of another type, is refused and not dropped, so that a filter never misses in silence.
+
+## Reading
+
+- **A query names its scopes and its tenants.** Both are mandatory, from 1 to 100: they are the reader's grant, a filter that no query can leave out. `*` as a tenant means every tenant and stands alone. A document of another scope or tenant is never returned, never counted and never told by a page token.
+- **Answers are newest first:** by time, then by scope, then by id, each from the largest down, and names compared byte by byte. There is no order by best match.
+- **The port returns no text.** A hit is a document's scope, id, tenant and time, its first matching place (in the order of its parts) and how many places match. The host reads the document in its own store, where its own rules hold.
+- **Pages:** at most `page_size` hits (0 is 50, and no page is larger than 200). The token of the next page is empty on the last one. A token is good for the same query on the same build only. A list by pages over data that changes can miss or repeat a document whose time changed between two pages.
+- **Filters**, at most 16, must all hold. `any_of` (from 1 to 100 values), `range` (an int; from `at_least` up to and without `below`), and `element` (a group). A field without a value satisfies none of them. `none` turns a filter round: no value satisfies it, so a document without the field passes. "Unread in `inbox`" and "not in `trash`" are both plain filters.
+- **Facets** count the documents that match, and for each field asked the documents that have each value, a document once per value. The largest counts come first, then the smaller value; at most `limit` values (0 is 20, and never more than 100).
+
+## The words of a query
+
+| Written | Finds |
+| --- | --- |
+| `word` | the word in any form of the query's languages |
+| `"a phrase"` | these words as written, in this order, with nothing between them |
+| `begin*` | a word that begins so, as written |
+| `a OR b` | either; it binds closer than the space: `a OR b c` is "a or b, and c" |
+| `-word`, `-"a phrase"`, `-begin*` | hides every document that the same thing without the minus finds |
+
+- **All that is asked must hold in one place**, so that a hit can say where it is.
+- **`-word` holds for the whole document:** the word in another part hides it too, and so does another form of it.
+- **"As written" is without case and accents**, and never another form of the word.
+- **The star** takes at least 3 letters or digits before it. With fewer, inside a word or inside a phrase it means nothing: `co*` is the word `co`, and `"invoice* paid"` is the phrase `invoice paid`.
+- **Words are runs of letters, digits and marks.** Everything else is a separator: `e-mail` asks for `e` and `mail` in one place, and `-e-mail` hides a document that has both in one place. `e-mai*` asks for `e` and for a word that begins with `mai`.
+- **`OR`** in capitals joins the two things on its sides. At the start, at the end or beside a minus it means nothing.
+- A quote opens a phrase at the start of a word, after a minus or not; a phrase without its second quote ends with the text.
+- **At most 1,024 bytes and 64 words.** A text that is empty or white space asks for the filters alone; one that has no word to look for (`???`, or only `-word`) is refused.
+- No sign of the text is ever a sign for the database: a driver writes its own query from the words.
+
+## Languages
+
+The language work is done before the database, in a words library (`search.Words`), so that every database gives the same answers. The library splits a text into words, folds them, and gives each its base forms, which carry their language (`nl:kopen`): a Spanish "que" is not an English word. `Part.language` is a hint for a text that is too short to tell. `Query.languages` names the languages the words of a query may be in; empty is every declared one.
+
+The library in this repository, [`search/words`](../words/README.md), is its first form: English, Dutch and Russian by stemming rules, no word lists, and a text without a hint is taken to be in every declared language.
+
+## Removing for good
+
+**A removal hides a document at once, and frees its words later.** After it no query finds the document, but databases leave deleted bytes in their files. `Erase` takes out what was removed and replaced before it, words, ids and fields, and answers when it is done. It is optional (`Capabilities.erase`; without it the call is `unimplemented`, reason `rule`). It can take long and needs free space for a copy of the data: a host calls it after a purge, not after each change. Each driver's page says what it does.
+
+`Erase` does not reach a database's archive or backup, a write-ahead log beyond what the driver's page says, a replica that is behind, or a disk's spare blocks. A host that promises a purge states those times itself.
+
+## Building again beside the running version
+
+A new declaration, a new words library, new word lists or new tables are a new build:
+
+1. The host starts a second driver with the new declaration, in another place: a file, a PostgreSQL schema.
+2. The feeder reads the cursor of both before it reads documents, and applies every change to both.
+3. It walks the store page by page and puts every document into the new build, with the position of the walk in the cursor's state, so that a restart goes on from there.
+4. At the end of the walk the host points its readers at the new driver and stops the old one. A page token of the old build is refused; the reader asks again from the first page.
+
+## Limits
+
+Those of a request are above. Besides: a scope, a tenant and an id have from 1 to 512 bytes and no control character, and a document's tenant is not `*`; a part's name has at most 128 bytes; a document has at most 65,536 places; a text to mark has at most 1 MiB. The largest message is the server's: a thin main reads one of up to 64 MiB on the write side.
+
+## Refusals
+
+Every refusal is a Connect error with the `Refusal` detail of [common](../../common/docs/refusal.md): a reason from a closed list and the path of the field at fault, never a value.
+
+| Code | Reason | When |
+| --- | --- | --- |
+| `invalid_argument` | `argument` | a field that is not acceptable; the path says which (`query.scopes`, `query.tenants`, `query.text`, `query.filters.field`, `changes.put.fields`, `page_token`, ...) |
+| `aborted` | `version` | `Apply` at a revision that is not the scope's (`expect_revision`) |
+| `unimplemented` | `rule` | `Erase` of a driver that does not serve it |
+| `unavailable` | `engine` | the database failed; the message is the reason only |
+
+Nothing of a text, a query or a word is logged.
+
+## Drivers
+
+| Driver | Backend | `Erase` | Where it fits |
+| --- | --- | --- | --- |
+| [search/sqlite](../sqlite/README.md) | one SQLite file with FTS5 | yes | a search that fits on one disk and one writer |
+| [search/postgres](../postgres/README.md) | one PostgreSQL schema | yes | a server that several processes reach |
+| `search/rqlite` | rqlite, replicated SQLite | not found yet | planned (record 0063) |
+
+The SQL of the drivers is in one place, [`search/engine`](../engine/README.md): a driver gives it a database that runs a list of statements in one transaction.
+
+A very common word is slow in a large search: newest first means that every match is read before the first page. The drivers' pages have measurements.
+
+**What a reader can learn from the time of an answer:** the word index is one for all tenants, so the time of a query grows with the matches of every tenant, also of those the query may not see. Their number is never answered, but a reader who measures many queries can tell a word that is common elsewhere from one that is not. A host for which that matters gives each such tenant a search of its own: a file, a schema.
+
+## A driver of your own
+
+Serve the two services on sockets or mount them in a process, and run the kit against them: `search-conformance --socket PATH --read-socket PATH`, with the driver started under the kit's declaration (`search-conformance --print-declaration`). A driver passes the suite or it is not a driver. The kit compares with its own model over the words library of this repository, so a driver must use the same one.

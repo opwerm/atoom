@@ -30,6 +30,7 @@ use (
 	./key/yubikey
 	./key/yubikeypiv
 	./policy
+	./search
 	./socket
 	./source
 	./source/appconfig
@@ -95,7 +96,9 @@ replace atoom.id/key/yubikeypiv v0.27.1 => ./key/yubikeypiv
 
 replace atoom.id/policy v0.27.1 => ./policy
 
-replace atoom.id/socket v0.27.1 => ./socket
+replace atoom.id/search v0.26.0 => ./search
+
+replace atoom.id/socket v0.27.0 => ./socket
 
 replace atoom.id/source v0.27.1 => ./source
 

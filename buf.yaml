@@ -10,6 +10,7 @@ modules:
   - path: destination/proto
   - path: directory/proto
   - path: index/proto
+  - path: search/proto
   - path: source/proto
   - path: store/proto
   - path: key/proto
