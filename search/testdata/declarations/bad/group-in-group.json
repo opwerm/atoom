@@ -1,0 +1,1 @@
+{"languages": ["en"], "fields": [{"name": "a", "type": "FIELD_TYPE_GROUP", "members": [{"name": "b", "type": "FIELD_TYPE_GROUP", "members": [{"name": "c", "type": "FIELD_TYPE_TEXT"}]}]}]}
