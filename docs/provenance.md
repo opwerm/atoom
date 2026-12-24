@@ -197,8 +197,8 @@ The card driver of [record 0026](decisions/0026-one-yubikey-driver-over-direct-u
 
 | Here | From | Changed |
 | --- | --- | --- |
-| `pinmem_linux.go`, `pinmem_other.go` | `key/yubikeypiv/pinmem_linux.go`, `pinmem_other.go` of this repository | the package is `yubikey`; the process hardening (`hardenProcess`) is not here, as a library does not set the limits of its host's process |
-| `yubikey.go`, `unlock.go`, `plan.go`, `card.go`, `internal/piv/`, `*_test.go` | new | |
+| `secretmem.go` | `key/yubikeypiv/pinmem_linux.go` of this repository | the package is `yubikey`; one file for every system, as `harden.NewLocked` refuses on the ones it does not serve; it holds a PIN, a PUK or a management key, and `view` reads it with no copy |
+| `yubikey.go`, `unlock.go`, `plan.go`, `card.go`, `card_service.go`, `describe.go`, `internal/piv/`, `*_test.go` | new | |
 
 ## store
 
