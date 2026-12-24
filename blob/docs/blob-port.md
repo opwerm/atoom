@@ -48,7 +48,7 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 | [blob/fsreadonly](../fsreadonly/README.md) | the same directory, read only | a second process under another user that reads the log and can change nothing |
 | [blob/s3](../s3/README.md) (Go) | an S3 bucket under a key prefix, with S3's conditional writes | Lambda and Kubernetes: a Go driver a host mounts in process, so that audit's writer keeps its log in S3 with no sidecar (step B12, the owner's decision, [record 0025](../../docs/decisions/0025-generic-blob-transport-and-index.md)) |
 
-Both built drivers are Linux only (they open every path with `openat2`), and say so in their manifests; the macOS jobs of CI leave them out.
+There are three built drivers. `fs` and `fsreadonly` are Linux only (they open every path with `openat2`), and say so in their manifests; the macOS jobs of CI leave them out. `s3` is also built for macOS.
 
 ## The call context
 

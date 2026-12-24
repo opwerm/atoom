@@ -24,16 +24,16 @@ What atoom proves, and what each consumer proves, is [record 0014](docs/decision
 
 ## Built on atoom
 
-Each product keeps its own repository and pins the atoom version it uses. The table was checked against the products' `go.mod` and `Cargo.toml` files on 2026-12-18 (the session row on 2026-12-24); the pins move with each product's own releases.
+Each product keeps its own repository and pins the atoom version it uses. What each product uses was checked against its `go.mod` and `Cargo.toml` files on 2026-12-18 (session on 2026-12-24); the version it pins is in those files and moves with its own releases.
 
 | Product | What it uses from atoom | Status |
 | --- | --- | --- |
-| [session](https://github.com/truvity/session) | 16 Go modules at 0.22.2: the `seal` and `token` blocks, the key, store, source and transport ports with their drivers, [policy](policy/README.md) and [socket](socket/README.md). It runs a `seal` block, mints tokens and hardens its process. | In use, on 0.22.2. |
-| [audit](https://github.com/truvity/audit) | The `seal` block, with its key and store drivers, in its seal service; blob, store and transport drivers in its writer; the source driver in its config reader; the transport port in its emitter. | In use, on 0.21.0 in Go. The Rust crates at the repository root are on 0.13.0. |
-| [quota](https://github.com/truvity/quota) | The store port, [common](common/README.md), [socket](socket/README.md) and the transport port. quota is a block that lives in its own repository and moves here at its second consumer. | In use, on 0.21.0. |
+| [session](https://github.com/truvity/session) | The `seal` and `token` blocks, the key, store, source and transport ports with their drivers, [policy](policy/README.md) and [socket](socket/README.md). It runs a `seal` block, mints tokens and hardens its process. | In use. |
+| [audit](https://github.com/truvity/audit) | The `seal` block, with its key and store drivers, in its seal service; blob, store and transport drivers in its writer; the source driver in its config reader; the transport port in its emitter. | In use, in Go and in Rust. |
+| [quota](https://github.com/truvity/quota) | The store port, [common](common/README.md), [socket](socket/README.md) and the transport port. quota is a block that lives in its own repository and moves here at its second consumer. | In use. |
 | [url-shortener](https://github.com/truvity/url-shortener) | quota, and from atoom the store port with its postgres driver, the transport port with its NATS driver, [common](common/README.md) and [socket](socket/README.md). It is quota's first consumer. | In use, on older pins (0.17 and 0.18). |
 | [ritueel](https://github.com/truvity/ritueel) | The key port and its [software](key/software/README.md) driver, in process, for the keys of a test root. | In use, pinned at 0.10.0 on purpose. |
-| [sluis](https://github.com/truvity/sluis) | v1 does not use atoom. v2, on the `main` branch, uses the store, key, source, blob, transport, index and destination ports with drivers, and its store actor hosts the `state` block. | In development, pinned at 0.20.0. |
+| [sluis](https://github.com/truvity/sluis) | v1 does not use atoom. v2 uses the store, key, source, blob, transport, index and destination ports with drivers, and its store actor hosts the `state` block. | In development. |
 
 ## Status
 
@@ -41,7 +41,7 @@ The repository moved here from `truvity/atoom`, with the same commits and tags (
 
 | Port | What it abstracts | Drivers built |
 | --- | --- | --- |
-| [key](key/README.md) | private keys: sign, agree, attest | [software](key/software/README.md), [yubikeypiv](key/yubikeypiv/README.md), [awskms](key/awskms/README.md), [yubikey](key/yubikey/README.md) (a library, first slice, unreleased) |
+| [key](key/README.md) | private keys: sign, agree, attest | [software](key/software/README.md), [yubikeypiv](key/yubikeypiv/README.md), [awskms](key/awskms/README.md), [yubikey](key/yubikey/README.md) (a library, first slice) |
 | [store](store/README.md) | items with versions, expiry, indexes and a change log | [rqlite](store/rqlite/README.md), [memory](store/memory/README.md), [dynamodb](store/dynamodb/README.md), [postgres](store/postgres/README.md) |
 | [source](source/README.md) | named values and their bytes | [file](source/file/README.md), [credential](source/credential/README.md), [appconfig](source/appconfig/README.md), [ssm](source/ssm/README.md) |
 | [blob](blob/README.md) | write-once objects and conditional pointers | [fs](blob/fs/README.md), [fsreadonly](blob/fsreadonly/README.md), [s3](blob/s3/README.md) |
