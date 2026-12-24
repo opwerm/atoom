@@ -356,7 +356,8 @@ func TestQaTheCardStateSurvivesAPowerCycleAndTheSessionStateDoesNot(t *testing.T
 // list that says what is "not part of this card yet".
 func TestQaEveryInstructionAndEveryClassAnswersAsTheDocSays(t *testing.T) {
 	known := map[byte]bool{insSelect: true, insGetVersion: true, insGetSerial: true, insVerify: true, insChange: true, insGetMetadata: true,
-		insGetData: true, insGetResponse: true, insGenAuth: true, insGenerate: true, insAttest: true, insSetMgmtKey: true}
+		insGetData: true, insGetResponse: true, insGenAuth: true, insGenerate: true, insAttest: true, insSetMgmtKey: true,
+		insResetRetry: true, insPutData: true, insMoveKey: true}
 	for ins := 0; ins < 256; ins++ {
 		c := New(Options{})
 		c.PowerOn()
@@ -384,7 +385,7 @@ func TestQaEveryInstructionAndEveryClassAnswersAsTheDocSays(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		ins  byte
-	}{{"PUT DATA", 0xDB}, {"MOVE KEY", 0xF6}, {"DELETE KEY", 0xF2}, {"IMPORT ASYMMETRIC KEY", 0xFE}} {
+	}{{"INS F2", 0xF2}, {"IMPORT ASYMMETRIC KEY", 0xFE}} {
 		c := newSelected(t, Options{})
 		wantSW(t, tc.name, qaSWOf(t, c, short(0, tc.ins, 0, 0x9A, []byte{1, 2, 3}, -1)), swInsNotAllowed)
 	}
