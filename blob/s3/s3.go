@@ -9,7 +9,7 @@
 //     PutObject with If-None-Match: *; with a tag it reads the pointer, compares the tag of the bytes it read with if_match, and writes
 //     with If-Match on the S3 ETag of what it read, so that a write between the read and the replace makes S3 refuse it: the compare and
 //     the replace are one step, also between two processes.
-//   - Get is GetObject; List is ListObjectsV2 under the prefix, in byte order.
+//   - Get is GetObject; List is ListObjectsV2 under the prefix, in byte order, with the keys asked for URL encoded.
 //
 // Every PutObject carries the SHA-256 of its bytes in a header, which a bucket with a default retention of S3 Object Lock requires.
 //
@@ -37,9 +37,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -378,6 +380,16 @@ func (s *Service) Get(ctx context.Context, req *connect.Request[blobv1alpha1.Blo
 	return connect.NewResponse(&blobv1alpha1.BlobGetResponse{Data: data, Etag: Tag(data)}), nil
 }
 
+// listedKey is a key as the object was written, from the key of a listing: decoded when the answer says its keys are URL encoded (S3 writes
+// a space as "+" and a "+" as %2B), and as it is when the answer says nothing, as of a server that does not take encoding-type. The
+// continuation token is the server's own string, not encoded: it goes back as it came.
+func listedKey(encoding types.EncodingType, key string) (string, error) {
+	if encoding != types.EncodingTypeUrl {
+		return key, nil
+	}
+	return url.QueryUnescape(key)
+}
+
 // List answers one page of the paths under a prefix, in byte order. The page token is the last path of the page before.
 func (s *Service) List(ctx context.Context, req *connect.Request[blobv1alpha1.BlobListRequest]) (*connect.Response[blobv1alpha1.BlobListResponse], error) {
 	prefix, after, size := req.Msg.GetPrefix(), req.Msg.GetPageToken(), req.Msg.GetPageSize()
@@ -390,7 +402,8 @@ func (s *Service) List(ctx context.Context, req *connect.Request[blobv1alpha1.Bl
 	case size > PageMax:
 		size = PageMax
 	}
-	in := &awss3.ListObjectsV2Input{Bucket: aws.String(s.bucket), Prefix: aws.String(s.prefix + prefix)}
+	// A key may hold characters XML 1.0 cannot carry (most control characters, U+FFFE), so S3 is asked to answer the keys URL encoded.
+	in := &awss3.ListObjectsV2Input{Bucket: aws.String(s.bucket), Prefix: aws.String(s.prefix + prefix), EncodingType: types.EncodingTypeUrl}
 	if after != "" {
 		in.StartAfter = aws.String(s.prefix + after)
 	}
@@ -406,8 +419,12 @@ func (s *Service) List(ctx context.Context, req *connect.Request[blobv1alpha1.Bl
 			return nil, s.engine("ListObjectsV2", err)
 		}
 		for _, o := range out.Contents {
-			p := strings.TrimPrefix(aws.ToString(o.Key), s.prefix)
-			if !validPath(p, false) || p <= after {
+			key, err := listedKey(out.EncodingType, aws.ToString(o.Key))
+			if err != nil {
+				return nil, s.engine("ListObjectsV2", err)
+			}
+			p := strings.TrimPrefix(key, s.prefix)
+			if !utf8.ValidString(p) || !validPath(p, false) || p <= after {
 				continue // not an object of the contract, or one a lenient store answered again
 			}
 			if n == size {
