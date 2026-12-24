@@ -18,7 +18,8 @@ use super::config_secrets::{KitConfig, RATE_BYTES, SECRET};
 use super::list_watch::{id_of, kind_of, list, listing, watch_in};
 use super::{Case, run_case};
 use crate::atoom::state::v1alpha1::{
-    ChangeType, CountRequest, DescribeRequest, StateServiceClient, Verb as WireVerb,
+    ChangeType, CountRequest, DescribeRequest, ListTenantsRequest, StateServiceClient,
+    Verb as WireVerb,
 };
 use crate::files::RULE;
 
@@ -34,7 +35,7 @@ fn rules(name: &str, uid: u32) -> serde_json::Value {
     serde_json::json!({
         "callers": [{"name": name, "uid": uid}],
         "rules": [
-            {"caller": name, "kind": "Note", "verbs": ["get", "list", "watch", "create", "update", "delete", "apply"]},
+            {"caller": name, "kind": "Note", "verbs": ["get", "list", "watch", "create", "update", "delete", "apply", "list_tenants"]},
             {"caller": name, "kind": "Setting", "verbs": ["get", "create"], "own_ids": true},
             {"caller": name, "kind": "Plan", "verbs": ["get", "list"]},
             {"caller": name, "kind": "Rate", "verbs": ["get"]},
@@ -272,6 +273,7 @@ pub async fn thin_main(binary: &Path, store: &Path) -> Vec<Case> {
         run_case("thin_main_own_ids", own_ids(&served)).await,
         run_case("thin_main_self_scoped", self_scoped(&served)).await,
         run_case("thin_main_count", count(&served)).await,
+        run_case("thin_main_list_tenants", list_tenants(&served)).await,
         run_case("thin_main_lease", lease(&served)).await,
         run_case("thin_main_watch_over_its_socket", Box::pin(watch(&served))).await,
         run_case("thin_main_config_and_secrets", config_and_secrets(&served)).await,
@@ -409,6 +411,31 @@ async fn count(s: &Served) -> anyhow::Result<()> {
         "",
     )
     .context("a delete with no rule")
+}
+
+/// The verb `list_tenants` of the rules file (record 0064): the tenants of a kind it is allowed for are named over the socket; a rule
+/// of `list` does not allow it.
+async fn list_tenants(s: &Served) -> anyhow::Result<()> {
+    let c = s.rpc();
+    let a = addr("named", "note", "a");
+    write(&c, vec![op(WireVerb::CREATE, a, b"v", 0)], "").await?;
+    let ask = |kind: &str| ListTenantsRequest {
+        kind: kind.into(),
+        ..ListTenantsRequest::default()
+    };
+    let r = c.list_tenants(ask("note")).await?.into_owned();
+    ensure!(
+        r.tenants.iter().any(|t| t == "named") && r.next_page_token.is_empty(),
+        "the tenants of note: {:?}",
+        r.tenants
+    );
+    refused(
+        c.list_tenants(ask("hits")).await,
+        ErrorCode::PermissionDenied,
+        RULE,
+        "",
+    )
+    .context("a kind whose rule allows list and not list_tenants")
 }
 
 /// A lease kind declared in a file (`leaseHold`, record 0042) keeps its version across a release, over the socket.

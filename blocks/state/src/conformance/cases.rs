@@ -55,14 +55,14 @@ pub(super) const LEASE_HOLD: Duration = Duration::from_secs(3600);
 pub(super) const HITS_DEFAULT: Duration = Duration::from_secs(60);
 pub(super) const HITS_MAX: Duration = Duration::from_secs(600);
 
-fn pb(d: Duration) -> PbDuration {
+pub(super) fn pb(d: Duration) -> PbDuration {
     PbDuration {
         seconds: i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
         ..PbDuration::default()
     }
 }
 
-fn kind_decl(name: &str, segment: &str, class: Class, scope: Scope) -> KindDeclaration {
+pub(super) fn kind_decl(name: &str, segment: &str, class: Class, scope: Scope) -> KindDeclaration {
     KindDeclaration {
         name: name.into(),
         segment: segment.into(),
@@ -262,6 +262,8 @@ pub(super) struct Setup {
     /// The host's rules hook answers [`Allow::Any`] to every call ([`AllowAll`]) instead of the kit's rules: the block's own checks
     /// are all that stands.
     pub(super) allow_all: bool,
+    /// A declaration beside the kit's own, for kinds that only one group of cases needs.
+    pub(super) declare: Option<Declaration>,
 }
 
 impl Default for Setup {
@@ -271,6 +273,7 @@ impl Default for Setup {
             binding: None,
             config: None,
             allow_all: false,
+            declare: None,
         }
     }
 }
@@ -315,6 +318,10 @@ impl Host {
             Options::new(scope.clone(), AllowAll, identify)
         } else {
             Options::new(scope.clone(), KitRules, identify)
+        };
+        let opts = match setup.declare {
+            Some(d) => opts.declare(d),
+            None => opts,
         };
         let opts = opts
             .declare(declaration())
@@ -474,6 +481,7 @@ pub async fn suite(store: Client) -> Vec<Case> {
     cases.extend(Box::pin(config_secrets::suite(&store)).await);
     cases.extend(Box::pin(super::counters::suite(&store)).await);
     cases.extend(Box::pin(super::lease::suite(&store)).await);
+    cases.extend(Box::pin(super::tenants::suite(&store)).await);
     cases
 }
 

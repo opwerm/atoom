@@ -18,7 +18,8 @@ use futures::future::BoxFuture;
 use crate::registry::Kind;
 
 /// What a call does, as the rules hook sees it. A write names the verb of each operation. A verb may be added (as `Count` was, record
-/// 0041), so a host matches it with a wildcard arm that refuses.
+/// 0041, and `ListTenants`, record 0064), so a host names the verbs it allows and matches the rest with a wildcard arm that refuses. A
+/// host that allows "every verb that does not write" ([`Verb::writes`]) allows each new read as well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Verb {
@@ -40,10 +41,15 @@ pub enum Verb {
     Describe,
     /// `Count`: an add to the counter of an item of a counter kind (record 0041).
     Count,
+    /// `ListTenants`: the names of the tenants that hold items of a kind (record 0064). The call names no tenant ([`Call::tenant`] is
+    /// empty, as it is for a listing of an either kind with no tenant), because it is about every tenant of the scope: a host decides it
+    /// by the verb, never by the tenant.
+    ListTenants,
 }
 
 impl Verb {
-    /// The verb as a word: `get`, `list`, `create`, `update`, `delete`, `apply`, `watch`, `describe`, `count`.
+    /// The verb as a word: `get`, `list`, `create`, `update`, `delete`, `apply`, `watch`, `describe`, `count`,
+    /// `list_tenants`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -56,6 +62,7 @@ impl Verb {
             Verb::Watch => "watch",
             Verb::Describe => "describe",
             Verb::Count => "count",
+            Verb::ListTenants => "list_tenants",
         }
     }
 
@@ -79,9 +86,9 @@ pub struct Call<'a> {
     pub verb: Verb,
     /// The kind; None for `Describe`.
     pub kind: Option<&'a Kind>,
-    /// The tenant of the address (or of the listing); empty for none.
+    /// The tenant of the address (or of the listing); empty for none, and for `ListTenants`, which is about every tenant.
     pub tenant: &'a str,
-    /// The id of the address; None for a call that names none (`List`, `Watch`, `Describe`).
+    /// The id of the address; None for a call that names none (`List`, `Watch`, `Describe`, `ListTenants`).
     pub id: Option<&'a str>,
     /// `WriteRequest.authorization` or `CountRequest.authorization`, as the caller sent it; empty for every other call. The block never
     /// reads it.
@@ -141,7 +148,8 @@ pub enum Allow {
     Any,
     /// The caller's own ids only. The block applies it: a `Get` or a write of an id that is not the caller's own is `permission_denied`
     /// with the reason `rule` at the id; a `List` or a `Watch` sees the caller's own ids only, and a listing by an index is
-    /// `permission_denied`/`rule` at `index`, as for a self-scoped kind. `Describe` names no id, and it means nothing there.
+    /// `permission_denied`/`rule` at `index`, as for a self-scoped kind. `ListTenants` names only the tenants in which the caller's own
+    /// ids are. `Describe` names no id, and it means nothing there.
     OwnIds,
 }
 

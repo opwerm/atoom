@@ -7,6 +7,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Added
+
+- **`blocks/state`: `ListTenants`, the tenants that hold items of a kind** ([record 0064](docs/decisions/0064-the-tenants-of-a-kind.md)). `List` takes one tenant, and nothing named them all, so a job that reads all of a kind, such as a backup, could not know that it had. `ListTenants(kind, page_size, page_token)` names once every tenant that held a live item of the kind for the whole walk; the empty name stands for the items of an either kind with no tenant. A page can be short or empty, and only an empty `next_page_token` ends the walk: a call makes at most 250 linearizable reads of the store, one or two a tenant. A kind with no tenant is `invalid_argument`/`address` at `kind`. The rules hook is asked for the new verb `hooks::Verb::ListTenants` (`list_tenants` in a rules file of the thin main); an allow of `List` does not include it, and a host that allows every verb that does not write (`Verb::writes`) allows it with this release. A caller kept to its own ids is told only the tenants where those are. The page token is sealed with a key of the running instance, so it is not good after a restart or at another instance. `State::list_tenants` in Rust and `Client.ListTenants` in Go; twelve cases of the state kit and one of the thin main. Additive in `atoom.state.v1alpha1`, with no change to the store port or a driver; a program that implements the generated Rust trait `StateService` gains a method to write.
+
 ### Fixed
 
 - `blob/s3`: every write failed on a bucket that gives new objects a default retention of S3 Object Lock, when the host's client computed checksums only where required (as the thin main's does). Every `PutObject` now carries the SHA-256 of its bytes in a header. Nothing to change in a host's code.

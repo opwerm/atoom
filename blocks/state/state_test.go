@@ -76,12 +76,13 @@ func TestTheVectorsOfTheAddressEncoding(t *testing.T) {
 // fake is a block over a map, with the refusals of the real one for the cases the client meets.
 type fake struct {
 	statev1alpha1connect.UnimplementedStateServiceHandler
-	mu     sync.Mutex
-	items  map[string]*statev1alpha1.Item
-	last   *statev1alpha1.WriteRequest
-	lists  []*statev1alpha1.ListRequest
-	counts []*statev1alpha1.CountRequest
-	keyed  map[string]*statev1alpha1.CountResponse // the first answer of each idempotency key, by item and key
+	mu      sync.Mutex
+	items   map[string]*statev1alpha1.Item
+	last    *statev1alpha1.WriteRequest
+	lists   []*statev1alpha1.ListRequest
+	tenants []*statev1alpha1.ListTenantsRequest
+	counts  []*statev1alpha1.CountRequest
+	keyed   map[string]*statev1alpha1.CountResponse // the first answer of each idempotency key, by item and key
 }
 
 func key(a *statev1alpha1.Address) string { return a.GetTenant() + "/" + a.GetKind() + "/" + a.GetId() }
@@ -190,6 +191,36 @@ func (f *fake) List(_ context.Context, r *connect.Request[statev1alpha1.ListRequ
 	res := &statev1alpha1.ListResponse{Items: all[start:end]}
 	if end < len(all) {
 		res.NextPageToken = strconv.Itoa(end)
+	}
+	return connect.NewResponse(res), nil
+}
+
+// ListTenants answers one tenant a page, and an empty page with a token before the first.
+func (f *fake) ListTenants(_ context.Context, r *connect.Request[statev1alpha1.ListTenantsRequest]) (*connect.Response[statev1alpha1.ListTenantsResponse], error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tenants = append(f.tenants, r.Msg)
+	held := map[string]bool{}
+	for _, it := range f.items {
+		if it.GetAddress().GetKind() == r.Msg.GetKind() {
+			held[it.GetAddress().GetTenant()] = true
+		}
+	}
+	names := make([]string, 0, len(held))
+	for t := range held {
+		names = append(names, t)
+	}
+	sort.Strings(names)
+	if r.Msg.GetPageToken() == "" {
+		return connect.NewResponse(&statev1alpha1.ListTenantsResponse{NextPageToken: "0"}), nil
+	}
+	n, err := strconv.Atoi(r.Msg.GetPageToken())
+	if err != nil || n >= len(names) {
+		return nil, refusal.New(connect.CodeInvalidArgument, "schema", "page_token")
+	}
+	res := &statev1alpha1.ListTenantsResponse{Tenants: names[n : n+1]}
+	if n+1 < len(names) {
+		res.NextPageToken = strconv.Itoa(n + 1)
 	}
 	return connect.NewResponse(res), nil
 }
@@ -334,6 +365,48 @@ func TestTheClientListsPages(t *testing.T) {
 }
 
 // A kind with no tenant is listed with the tenant "", which is empty on the wire (only the text address carries "-").
+// The tenants of a kind are walked by the token, past an empty page; the request carries the kind and the page, and an index is refused
+// before the call.
+func TestTheClientListsTheTenantsOfAKind(t *testing.T) {
+	ctx := context.Background()
+	c, f := newClient(t)
+	v := &commonv1alpha1.IndexEntry{Name: "n"}
+	for _, tenant := range []string{"acme", "", "globex"} {
+		if _, err := c.Create(ctx, tenant, "a", v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var names []string
+	token, pages := "", 0
+	for {
+		page, next, err := c.ListTenants(ctx, state.PageSize(7), state.PageToken(token), state.Linearizable())
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages++
+		names = append(names, page...)
+		if next == "" {
+			break
+		}
+		token = next
+	}
+	if pages != 4 || strings.Join(names, ",") != ",acme,globex" {
+		t.Fatalf("pages %d tenants %q", pages, names)
+	}
+	last := f.tenants[len(f.tenants)-1]
+	if last.GetKind() != "setting" || last.GetPageSize() != 7 || last.GetPageToken() != "2" {
+		t.Fatalf("the request = %v", last)
+	}
+	_, _, err := c.ListTenants(ctx, state.ByIndex("by-x", []byte("v")))
+	if r, _ := refusal.Reason(err); r != "index" || len(f.tenants) != 4 {
+		t.Errorf("an index: %v after %d calls", err, len(f.tenants))
+	}
+	_, _, err = c.ListTenants(ctx, state.PageToken("x"))
+	if r, _ := refusal.Reason(err); r != "schema" {
+		t.Errorf("a bad token: %v", err)
+	}
+}
+
 func TestTheTenantOfAListingIsEmptyOnTheWire(t *testing.T) {
 	ctx := context.Background()
 	c, f := newClient(t)

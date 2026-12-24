@@ -510,11 +510,12 @@ impl Rig {
         Ok(())
     }
 
-    fn set_down(&self, down: bool) {
+    pub(super) fn set_down(&self, down: bool) {
         self.knobs().down = down;
     }
 
-    fn queries(&self) -> Vec<bool> {
+    /// Whether each query asked for a linearizable read, in order.
+    pub(super) fn queries(&self) -> Vec<bool> {
         self.knobs().queries.clone()
     }
 
