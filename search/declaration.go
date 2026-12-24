@@ -1,0 +1,231 @@
+package search
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
+)
+
+// The limits of the contract (docs/search-port.md, "Limits").
+const (
+	MaxFields     = 32       // the declared fields
+	MaxMembers    = 8        // the members of a group
+	MaxLanguages  = 32       // the declared languages
+	MaxName       = 512      // bytes of a scope, a tenant and an id
+	MaxPartName   = 128      // bytes of a part's name
+	MaxText       = 1024     // bytes of a text value
+	MaxValues     = 1000     // values of a field, elements of a group
+	MaxChanges    = 1000     // changes of an Apply
+	MaxState      = 64 << 10 // bytes of a cursor's state
+	MaxPlaces     = 1 << 16  // places of a document
+	MaxGrant      = 100      // scopes of a query, and tenants of a query
+	MaxFilters    = 16       // filters of a query, and conditions on one element
+	MaxSet        = 100      // values of a filter
+	MaxQueryText  = 1024     // bytes of the words of a query
+	MaxQueryWords = 64       // words of a query
+	MaxFacets     = 32       // fields of a Facets
+	MaxMarkText   = 1 << 20  // bytes of a text to mark
+	PlaceWords    = 4000     // words of a place
+	PlaceRepeats  = 255      // times that one word, as written, is in a place
+	PlaceBytes    = 500_000  // bytes of the words of a place, as written, and of their different base forms
+	MinPrefix     = 3        // letters and digits before the star of pref*
+	AnyTenant     = "*"      // the tenant of a query that means every tenant
+)
+
+// fixed are the names of what every document has, which no declared field may take.
+var fixed = []string{"scope", "id", "tenant", "time_ms", "fields", "parts", "text"}
+
+var (
+	fieldName   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	languageTag = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,4}$`)
+	digestText  = regexp.MustCompile(`^[0-9a-f]{96}$`)
+)
+
+// ErrDeclaration matches every *DeclarationError with errors.Is.
+var ErrDeclaration = errors.New("search: the declaration is refused")
+
+// DeclarationError is a declaration that is refused: every problem, each naming the field at fault.
+type DeclarationError struct {
+	Problems []string
+}
+
+func (e *DeclarationError) Error() string {
+	return "the search declaration is refused: " + strings.Join(e.Problems, "; ")
+}
+
+// Is makes errors.Is(err, ErrDeclaration) true for a *DeclarationError.
+func (e *DeclarationError) Is(target error) bool { return target == ErrDeclaration }
+
+// ParseDeclaration reads the JSON form of a declaration (the proto JSON mapping of atoom.search.v1alpha1.Declaration, the file of a thin
+// main's --declaration) and checks it.
+func ParseDeclaration(b []byte) (*Schema, error) {
+	d := &searchv1alpha1.Declaration{}
+	if err := protojson.Unmarshal(b, d); err != nil {
+		return nil, &DeclarationError{Problems: []string{"file: not the JSON of a declaration"}}
+	}
+	return NewSchema(d)
+}
+
+// Schema is a declaration that was checked. It does not change.
+type Schema struct {
+	d      *searchv1alpha1.Declaration
+	fields map[string]*searchv1alpha1.FieldDeclaration
+}
+
+// NewSchema holds a declaration to the rules of the port and keeps a copy of it.
+func NewSchema(d *searchv1alpha1.Declaration) (*Schema, error) {
+	if d == nil {
+		return nil, &DeclarationError{Problems: []string{"declaration: none"}}
+	}
+	d = proto.CloneOf(d)
+	var p []string
+	if len(d.GetFields()) > MaxFields {
+		p = append(p, fmt.Sprintf("fields: at most %d", MaxFields))
+	}
+	s := &Schema{d: d, fields: map[string]*searchv1alpha1.FieldDeclaration{}}
+	for i, f := range d.GetFields() {
+		at := fmt.Sprintf("fields[%d]", i)
+		switch _, twice := s.fields[f.GetName()]; {
+		case !fieldName.MatchString(f.GetName()):
+			p = append(p, at+".name: [a-z][a-z0-9_]{0,31}")
+		case slices.Contains(fixed, f.GetName()):
+			p = append(p, at+".name: the name of something every document has")
+		case twice:
+			p = append(p, at+".name: declared twice")
+		default:
+			s.fields[f.GetName()] = f
+		}
+		p = append(p, checkField(at, f)...)
+	}
+	if n := len(d.GetLanguages()); n == 0 || n > MaxLanguages {
+		p = append(p, fmt.Sprintf("languages: from 1 to %d", MaxLanguages))
+	}
+	for i, l := range d.GetLanguages() {
+		if !languageTag.MatchString(l) {
+			p = append(p, fmt.Sprintf("languages[%d]: a BCP 47 tag, such as nl", i))
+		} else if slices.Index(d.GetLanguages(), l) != i {
+			p = append(p, fmt.Sprintf("languages[%d]: declared twice", i))
+		}
+	}
+	if w := d.GetWordLists(); w != "" && !digestText.MatchString(w) {
+		p = append(p, "word_lists: a SHA-384 in lower-case hex, or empty")
+	}
+	if len(p) > 0 {
+		return nil, &DeclarationError{Problems: p}
+	}
+	return s, nil
+}
+
+func checkField(at string, f *searchv1alpha1.FieldDeclaration) (p []string) {
+	switch f.GetType() {
+	case searchv1alpha1.FieldType_FIELD_TYPE_TEXT, searchv1alpha1.FieldType_FIELD_TYPE_INT:
+		if len(f.GetMembers()) > 0 {
+			p = append(p, at+".members: only a group has members")
+		}
+		return p
+	case searchv1alpha1.FieldType_FIELD_TYPE_GROUP:
+	default:
+		return []string{at + ".type: FIELD_TYPE_TEXT, FIELD_TYPE_INT or FIELD_TYPE_GROUP"}
+	}
+	if f.GetMany() {
+		p = append(p, at+".many: a group always has several elements")
+	}
+	if f.GetFacet() {
+		p = append(p, at+".facet: a member of a group is counted, not the group")
+	}
+	if n := len(f.GetMembers()); n == 0 || n > MaxMembers {
+		p = append(p, fmt.Sprintf("%s.members: from 1 to %d", at, MaxMembers))
+	}
+	var names []string
+	for i, m := range f.GetMembers() {
+		at := fmt.Sprintf("%s.members[%d]", at, i)
+		switch {
+		case !fieldName.MatchString(m.GetName()):
+			p = append(p, at+".name: [a-z][a-z0-9_]{0,31}")
+		case slices.Contains(names, m.GetName()):
+			p = append(p, at+".name: declared twice")
+		}
+		names = append(names, m.GetName())
+		if t := m.GetType(); t != searchv1alpha1.FieldType_FIELD_TYPE_TEXT && t != searchv1alpha1.FieldType_FIELD_TYPE_INT {
+			p = append(p, at+".type: FIELD_TYPE_TEXT or FIELD_TYPE_INT")
+		}
+		if m.GetMany() {
+			p = append(p, at+".many: a member has one value")
+		}
+		if len(m.GetMembers()) > 0 {
+			p = append(p, at+".members: a group has no group inside")
+		}
+	}
+	return p
+}
+
+// Fields are the declared fields, in the order of the declaration. The caller does not change them.
+func (s *Schema) Fields() []*searchv1alpha1.FieldDeclaration { return s.d.GetFields() }
+
+// Languages are the declared languages, in the order of the declaration.
+func (s *Schema) Languages() []string { return slices.Clone(s.d.GetLanguages()) }
+
+// WordLists is the digest of the word lists the declaration names, or empty.
+func (s *Schema) WordLists() string { return s.d.GetWordLists() }
+
+// Field is the declared field of a name, or nil.
+func (s *Schema) Field(name string) *searchv1alpha1.FieldDeclaration { return s.fields[name] }
+
+// Member is the declared member of a group, or nil.
+func Member(group *searchv1alpha1.FieldDeclaration, name string) *searchv1alpha1.FieldDeclaration {
+	for _, m := range group.GetMembers() {
+		if m.GetName() == name {
+			return m
+		}
+	}
+	return nil
+}
+
+// Canonical is a text that two declarations share exactly when they mean the same: the order of the fields, of the members and of the
+// languages does not count. A driver puts it into the digest of its build.
+func (s *Schema) Canonical() string {
+	var lines []string
+	line := func(kind, name string, f *searchv1alpha1.FieldDeclaration) {
+		lines = append(lines, strings.Join([]string{kind, name, f.GetType().String(), "many=" + strconv.FormatBool(f.GetMany()),
+			"facet=" + strconv.FormatBool(f.GetFacet())}, " "))
+	}
+	for _, f := range s.d.GetFields() {
+		line("field", f.GetName(), f)
+		for _, m := range f.GetMembers() {
+			line("member", f.GetName()+"."+m.GetName(), m)
+		}
+	}
+	for _, l := range s.d.GetLanguages() {
+		lines = append(lines, "language "+l)
+	}
+	slices.Sort(lines)
+	return strings.Join(append(lines, "word_lists "+s.d.GetWordLists()), "\n")
+}
+
+// CheckWords says whether a words library was opened for this declaration: with its languages and its word lists.
+func (s *Schema) CheckWords(w Words) error {
+	if w == nil {
+		return errors.New("search: no words library")
+	}
+	have, want := slices.Sorted(slices.Values(w.Languages())), slices.Sorted(slices.Values(s.d.GetLanguages()))
+	if !slices.Equal(have, want) {
+		return fmt.Errorf("search: the words library has the languages %v, the declaration %v", have, want)
+	}
+	if w.Lists() != s.d.GetWordLists() {
+		return errors.New("search: the words library has other word lists than the declaration names")
+	}
+	return nil
+}
+
+func nameOK(n string, most int) bool {
+	return n != "" && len(n) <= most && !strings.ContainsFunc(n, unicode.IsControl)
+}
