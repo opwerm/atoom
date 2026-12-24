@@ -1,0 +1,1001 @@
+package conformance
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"connectrpc.com/connect"
+
+	"atoom.id/common/refusal"
+	"atoom.id/search"
+	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
+)
+
+var cases = []testCase{
+	{"capabilities_name_the_engine_and_the_build", capabilities},
+	{"a_cursor_begins_at_0_and_moves_by_1", cursorMoves},
+	{"another_revision_is_refused_and_writes_nothing", cursorRefuses},
+	{"of_many_writers_at_one_revision_one_wins", writersRace},
+	{"a_put_replaces_the_whole_document", putReplaces},
+	{"a_set_replaces_fields_and_leaves_the_texts", setReplaces},
+	{"the_changes_of_a_request_keep_their_order", changesInOrder},
+	{"one_bad_change_refuses_the_whole_request", badChanges},
+	{"a_reader_sees_a_whole_apply_or_none_of_it", wholeApply},
+	{"a_query_names_its_scopes_and_tenants", grantIsMandatory},
+	{"nothing_of_another_tenant_or_scope_is_told", grantHolds},
+	{"words_are_folded", wordsFolded},
+	{"a_phrase_is_as_written_and_in_order", phrases},
+	{"the_beginning_of_a_word", beginnings},
+	{"or_joins_two_things", ors},
+	{"all_words_are_in_one_place", onePlace},
+	{"a_minus_hides_the_whole_document", minus},
+	{"a_query_with_nothing_to_look_for", nothingToLookFor},
+	{"signs_in_a_query_mean_nothing_to_the_database", signs},
+	{"a_long_part_is_cut", cuts},
+	{"word_forms_and_languages", languages},
+	{"filters_on_fields", filtersOnFields},
+	{"filters_on_groups", filtersOnGroups},
+	{"what_is_not_declared_is_refused", undeclared},
+	{"facets_count_documents", facets},
+	{"pages_hold_every_document_once", pagesCase},
+	{"a_page_token_is_for_its_query", tokens},
+	{"marks_are_in_the_text_as_sent", marks},
+	{"erase_changes_no_answer", erase},
+	{"the_same_answers_as_the_model", random},
+}
+
+func capabilities(r *run) {
+	c, err := r.c.Write.Capabilities(r.ctx, connect.NewRequest(&searchv1alpha1.CapabilitiesRequest{}))
+	r.must("Capabilities", err)
+	if c.Msg.GetEngine() == "" || len(c.Msg.GetBuild()) == 0 {
+		r.errorf("the engine is %q and the build has %d bytes", c.Msg.GetEngine(), len(c.Msg.GetBuild()))
+	}
+	want, _ := r.m.Capabilities(r.ctx, nil)
+	if !slices.Equal(slices.Sorted(slices.Values(c.Msg.GetLanguages())), slices.Sorted(slices.Values(want.Msg.GetLanguages()))) {
+		r.errorf("the languages are %v: is the driver started under the kit's declaration?", c.Msg.GetLanguages())
+	}
+}
+
+func (r *run) cursor(short string) *searchv1alpha1.Cursor {
+	c, err := r.c.Write.GetCursor(r.ctx, connect.NewRequest(&searchv1alpha1.GetCursorRequest{Scope: r.scope(short)}))
+	r.must("GetCursor", err)
+	return c.Msg.GetCursor()
+}
+
+func cursorMoves(r *run) {
+	if c := r.cursor("s"); c.GetRevision() != 0 || len(c.GetState()) != 0 {
+		r.errorf("a scope nobody wrote is at %v", c)
+	}
+	for i, state := range [][]byte{{}, []byte("where I am\x00\xff"), bytes.Repeat([]byte{7}, search.MaxState), {}} {
+		a, err := r.c.Write.Apply(r.ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: r.scope("s"), ExpectRevision: uint64(i), NextState: state}))
+		r.must("an Apply without changes", err)
+		if c := r.cursor("s"); a.Msg.GetRevision() != uint64(i+1) || c.GetRevision() != uint64(i+1) || !bytes.Equal(c.GetState(), state) {
+			r.errorf("after Apply %d: it answers %d, and the cursor is at %d with a state of %d bytes, want %d", i+1, a.Msg.GetRevision(), c.GetRevision(), len(c.GetState()), len(state))
+		}
+	}
+	if c := r.cursor("other"); c.GetRevision() != 0 {
+		r.errorf("another scope moved to %d", c.GetRevision())
+	}
+	_, err := r.c.Write.GetCursor(r.ctx, connect.NewRequest(&searchv1alpha1.GetCursorRequest{}))
+	r.refused("GetCursor of no scope", err, connect.CodeInvalidArgument, search.ReasonArgument, "scope")
+}
+
+func cursorRefuses(r *run) {
+	try := func(revision uint64) {
+		_, err := r.c.Write.Apply(r.ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: r.scope("s"), ExpectRevision: revision, NextState: []byte("no"),
+			Changes: []*searchv1alpha1.Change{remove("a"), put(doc("b", 1, nil, "beta"))}}))
+		r.refused(fmt.Sprint("Apply at ", revision), err, connect.CodeAborted, search.ReasonVersion, "expect_revision")
+	}
+	try(1)
+	r.finds("", "")
+	r.apply("s", put(doc("a", 1, nil, "alpha")))
+	r.apply("s")
+	for _, revision := range []uint64{0, 1, 3, 1 << 63, ^uint64(0)} {
+		try(revision)
+	}
+	r.finds("", "a")
+	if c := r.cursor("s"); c.GetRevision() != 2 || string(c.GetState()) != "state 2" {
+		r.errorf("a refused Apply moved the cursor to %v", c)
+	}
+}
+
+func writersRace(r *run) {
+	const writers = 8
+	for round := range uint64(5) {
+		var wg sync.WaitGroup
+		won := make([]bool, writers)
+		for w := range writers {
+			wg.Go(func() {
+				_, err := r.c.Write.Apply(r.ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: r.scope("s"), ExpectRevision: round,
+					Changes: []*searchv1alpha1.Change{put(doc("a", 1, nil, fmt.Sprintf("writer%d round%d", w, round))), put(doc(fmt.Sprint("w", w, "r", round), 0, nil, "mine"))}}))
+				if won[w] = err == nil; err != nil {
+					r.refused("an Apply that lost", err, connect.CodeAborted, search.ReasonVersion, "expect_revision")
+				}
+			})
+		}
+		wg.Wait()
+		r.ids["s"] = map[string]bool{"a": true}
+		n, who := 0, 0
+		for w, ok := range won {
+			if ok {
+				n, who = n+1, w
+			}
+		}
+		if n != 1 {
+			r.fatalf("round %d: %d of %d writers at one revision won", round, n, writers)
+		}
+		// The model follows the one that won.
+		_, err := r.m.Apply(r.ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: r.scope("s"), ExpectRevision: round,
+			Changes: []*searchv1alpha1.Change{put(doc("a", 1, nil, fmt.Sprintf("writer%d round%d", who, round))), put(doc(fmt.Sprint("w", who, "r", round), 0, nil, "mine"))}}))
+		r.must("the model", err)
+		r.finds(fmt.Sprintf("writer%d round%d", who, round), "a")
+		if hits := r.same(r.query("", []string{"*"}, "s"), 0); uint64(len(hits)) != round+2 {
+			r.errorf("round %d: %d documents, want %d", round, len(hits), round+2)
+		}
+	}
+	for i := range 5 {
+		for w := range writers {
+			r.ids["s"][fmt.Sprint("w", w, "r", i)] = true
+		}
+	}
+}
+
+func putReplaces(r *run) {
+	r.apply("s", put(doc("a", 5, fields{"kind": texts("mail"), "size": ints(7), "label": texts("x", "y"), "membership": elements(members{"folder": text("inbox")})}, "first page", "second page")))
+	r.finds("second", "a")
+	r.finds("", "a", anyOf("label", text("y")))
+	r.apply("s", put(doc("a", 5, fields{"kind": texts("pdf")}, "third page")))
+	r.finds("second", "")
+	r.finds("first", "")
+	r.finds("third", "a")
+	r.finds("page", "a")
+	r.finds("", "", anyOf("label", text("y")))
+	r.finds("", "", anyOf("size", integer(7)))
+	r.finds("", "", element("membership", memberIs("folder", text("inbox"))))
+	r.finds("", "a", anyOf("kind", text("pdf")))
+	// The tenant and the time are replaced too.
+	d := doc("a", 9, nil, "third page")
+	d.Tenant = "u"
+	r.apply("s", put(d))
+	if h := r.same(r.query("third", []string{"u"}, "s"), 0); len(h) != 1 || h[0].GetTimeMs() != 9 {
+		r.errorf("after a move to another tenant: %s", brief(h))
+	}
+	if h := r.same(r.query("third", []string{"t"}, "s"), 0); len(h) != 0 {
+		r.errorf("the tenant before still finds %s", brief(h))
+	}
+	r.apply("s", remove("a"))
+	r.finds("", "")
+	r.finds("third", "")
+	r.apply("s", put(doc("a", 1, nil)))
+	r.finds("", "a")
+	r.finds("third", "")
+}
+
+func setReplaces(r *run) {
+	r.apply("s", put(doc("a", 5, fields{"kind": texts("mail"), "size": ints(7), "label": texts("x", "y"), "membership": elements(members{"folder": text("inbox"), "seen": integer(0)})}, "some words")),
+		put(doc("b", 4, fields{"kind": texts("mail"), "label": texts("x")}, "other words")))
+	r.apply("s", set("a", fields{"label": texts("z"), "membership": elements(members{"folder": text("work"), "seen": integer(1)}, members{"folder": text("inbox"), "seen": integer(1)})}))
+	r.finds("words", "a b")
+	r.finds("some", "a", anyOf("label", text("z")), anyOf("kind", text("mail")), anyOf("size", integer(7)))
+	r.finds("", "b", anyOf("label", text("x")))
+	r.finds("", "a", element("membership", memberIs("folder", text("inbox")), memberIs("seen", integer(1))))
+	r.finds("", "", element("membership", memberIs("seen", integer(0))))
+	// An empty value clears a field.
+	r.apply("s", set("a", fields{"label": {}, "size": {}, "membership": {}, "kind": texts("pdf")}))
+	r.finds("", "b", anyOf("label", text("x"), text("y"), text("z")))
+	r.finds("", "a b", none(between("size", integer(-100), nil)))
+	r.finds("", "", element("membership", memberIn("seen", integer(-5), nil)))
+	r.finds("some", "a", anyOf("kind", text("pdf")))
+	// One that is not there stays absent and is named, once.
+	a := r.apply("s", set("nobody", fields{"kind": texts("x"), "label": texts("x")}), set("b", fields{"kind": texts("y")}), set("no-one", fields{"kind": texts("x")}), set("nobody", fields{"size": ints(1)}))
+	if got := fmt.Sprint(a.GetAbsentIds()); got != "[nobody no-one]" {
+		r.errorf("the absent documents are %s", got)
+	}
+	r.finds("", "a b")
+	r.finds("", "b", anyOf("label", text("x")))
+}
+
+func changesInOrder(r *run) {
+	k := func(s string) fields { return fields{"kind": texts(s), "label": texts(s)} }
+	kind := func(s string) *searchv1alpha1.Filter { return anyOf("kind", text(s)) }
+	label := func(s string) *searchv1alpha1.Filter { return anyOf("label", text(s)) }
+	a := r.apply("s",
+		set("a", k("early")), // not there yet
+		put(doc("a", 1, k("one"), "one")), set("a", k("two")), remove("a"),
+		set("a", k("gone")), // gone again
+		put(doc("a", 2, k("three"), "three")), set("a", fields{"kind": texts("four")}),
+		put(doc("b", 1, k("b"), "bee")), remove("b"),
+		put(doc("c", 3, k("c"), "first")), put(doc("c", 0, k("d"), "last")))
+	if got := fmt.Sprint(a.GetAbsentIds()); got != "[a]" {
+		r.errorf("the absent documents are %s", got)
+	}
+	r.finds("", "a c")
+	r.finds("three", "a", kind("four"), label("three"))
+	r.finds("one OR first OR bee", "")
+	r.finds("last", "c", kind("d"))
+	// The same over documents that were there before the request.
+	a = r.apply("s", set("a", k("five")), remove("a"), set("a", k("gone")), remove("c"), put(doc("c", 7, nil, "again")), set("c", k("six")), remove("never"))
+	if got := fmt.Sprint(a.GetAbsentIds()); got != "[a]" {
+		r.errorf("the absent documents are %s", got)
+	}
+	r.finds("", "c")
+	r.finds("again", "c", kind("six"), label("six"))
+	// A set before a put of a document that was there, and before one that was not.
+	a = r.apply("s", set("c", k("x")), put(doc("c", 7, nil, "anew")), set("e", k("x")), put(doc("e", 6, nil, "anew")))
+	if got := fmt.Sprint(a.GetAbsentIds()); got != "[e]" {
+		r.errorf("the absent documents are %s", got)
+	}
+	r.finds("anew", "c e", none(kind("x")), none(label("x")))
+}
+
+func badChanges(r *run) {
+	r.apply("s", put(doc("a", 1, fields{"kind": texts("old")}, "alpha")))
+	long := strings.Repeat("x", search.MaxName+1)
+	tenant := func(name string) *searchv1alpha1.Change {
+		d := doc("z", 1, nil)
+		d.Tenant = name
+		return put(d)
+	}
+	part := func(p *searchv1alpha1.Part) *searchv1alpha1.Change {
+		return put(&searchv1alpha1.Document{Id: "z", Tenant: "t", Parts: []*searchv1alpha1.Part{p}})
+	}
+	const f = "changes.put.fields"
+	for _, c := range []struct {
+		what, path string
+		change     *searchv1alpha1.Change
+	}{
+		{"no change", "changes", &searchv1alpha1.Change{}},
+		{"no id", "changes.put.id", put(doc("", 1, nil))},
+		{"a long id", "changes.put.id", put(doc(long, 1, nil))},
+		{"an id with a NUL", "changes.put.id", put(doc("a\x00b", 1, nil))},
+		{"no tenant", "changes.put.tenant", tenant("")},
+		{"the tenant *", "changes.put.tenant", tenant("*")},
+		{"a tenant with a line break", "changes.put.tenant", tenant("a\nb")},
+		{"a long part name", "changes.put.parts.name", part(&searchv1alpha1.Part{Name: long})},
+		{"a language that is no tag", "changes.put.parts.language", part(&searchv1alpha1.Part{Language: "Dutch!"})},
+		{"a field that is not declared", f, put(doc("z", 1, fields{"colour": texts("red")}))},
+		{"a text in an int field", f, put(doc("z", 1, fields{"size": texts("7")}))},
+		{"an int in a text field", f, put(doc("z", 1, fields{"kind": ints(7)}))},
+		{"two values in a field of one", f, put(doc("z", 1, fields{"kind": texts("a", "b")}))},
+		{"a value of no kind", f, put(doc("z", 1, fields{"kind": {Values: []*searchv1alpha1.Value{{}}}}))},
+		{"a text with a NUL", f, put(doc("z", 1, fields{"kind": texts("a\x00")}))},
+		{"a long text", f, put(doc("z", 1, fields{"kind": texts(strings.Repeat("x", search.MaxText+1))}))},
+		{"elements in a text field", f, put(doc("z", 1, fields{"kind": elements(members{"folder": text("x")})}))},
+		{"values in a group", f, put(doc("z", 1, fields{"membership": texts("x")}))},
+		{"a member that is not declared", f, put(doc("z", 1, fields{"membership": elements(members{"colour": text("x")})}))},
+		{"a member of another type", f, put(doc("z", 1, fields{"membership": elements(members{"seen": text("x")})}))},
+		{"an element with nothing in it", f, put(doc("z", 1, fields{"membership": elements(members{})}))},
+		{"a set without an id", "changes.set.id", set("", fields{"kind": texts("x")})},
+		{"a set of nothing", "changes.set.fields", set("a", nil)},
+		{"a set of a field that is not declared", "changes.set.fields", set("a", fields{"colour": texts("x")})},
+		{"a removal without an id", "changes.remove_id", remove("")},
+	} {
+		_, err := r.c.Write.Apply(r.ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: r.scope("s"), ExpectRevision: 1,
+			Changes: []*searchv1alpha1.Change{set("a", fields{"kind": texts("new")}), put(doc("before", 1, nil, "beta")), c.change}}))
+		r.refused(c.what, err, connect.CodeInvalidArgument, search.ReasonArgument, c.path)
+	}
+	refuse := func(what, path string, req *searchv1alpha1.ApplyRequest) {
+		_, err := r.c.Write.Apply(r.ctx, connect.NewRequest(req))
+		r.refused(what, err, connect.CodeInvalidArgument, search.ReasonArgument, path)
+	}
+	refuse("no scope", "scope", &searchv1alpha1.ApplyRequest{Changes: []*searchv1alpha1.Change{remove("a")}})
+	refuse("a long state", "next_state", &searchv1alpha1.ApplyRequest{Scope: r.scope("s"), ExpectRevision: 1, NextState: make([]byte, search.MaxState+1)})
+	many := make([]*searchv1alpha1.Change, search.MaxChanges+1)
+	for i := range many {
+		many[i] = remove("a")
+	}
+	refuse("1001 changes", "changes", &searchv1alpha1.ApplyRequest{Scope: r.scope("s"), ExpectRevision: 1, Changes: many})
+	r.finds("", "a", anyOf("kind", text("old")))
+	r.finds("beta", "")
+	if c := r.cursor("s"); c.GetRevision() != 1 {
+		r.errorf("a refused Apply moved the cursor to %d", c.GetRevision())
+	}
+	// The largest of what is allowed.
+	big := strings.Repeat("é", search.MaxText/2)
+	r.apply("s", put(&searchv1alpha1.Document{Id: strings.Repeat("i", search.MaxName), Tenant: strings.Repeat("t", search.MaxName), TimeMs: -1 << 63,
+		Fields: fields{"kind": texts(big), "label": texts(big, big), "size": ints(1<<63 - 1), "number": ints(-1<<63, 0, 1<<63-1)},
+		Parts:  []*searchv1alpha1.Part{{Name: strings.Repeat("p", search.MaxPartName), Position: -1 << 63, Text: "largest"}}}))
+	r.finds("largest", strings.Repeat("i", search.MaxName), anyOf("label", text(big)), anyOf("size", integer(1<<63-1)), anyOf("number", integer(-1<<63)))
+}
+
+func wholeApply(r *run) {
+	const docs = 40
+	state := func(kind string) (cs []*searchv1alpha1.Change) {
+		for i := range docs {
+			cs = append(cs, put(doc(fmt.Sprint("d", i), int64(i), fields{"kind": texts(kind)}, "same "+kind)))
+		}
+		return cs
+	}
+	r.apply("s", state("red")...)
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	reads := 0
+	wg.Go(func() {
+		q := &searchv1alpha1.FacetsRequest{Query: r.query("same", []string{"*"}, "s"), Fields: []*searchv1alpha1.FacetField{{Field: "kind"}}}
+		for {
+			f, err := r.c.Read.Facets(r.ctx, connect.NewRequest(q))
+			if err != nil {
+				r.errorf("a read beside a writer: %w", err)
+				return
+			}
+			if v := f.Msg.GetFacets()[0].GetValues(); f.Msg.GetDocuments() != docs || len(v) != 1 || v[0].GetDocuments() != docs {
+				r.errorf("a read beside a writer saw a part of an Apply: %v", f.Msg)
+				return
+			}
+			reads++
+			select {
+			case <-done:
+				return
+			default:
+			}
+		}
+	})
+	defer wg.Wait()
+	defer close(done)
+	for i := range 12 {
+		r.apply("s", state([]string{"blue", "red"}[i%2])...)
+	}
+}
+
+func grantIsMandatory(r *run) {
+	r.apply("s", put(doc("a", 1, fields{"kind": texts("x")}, "alpha")))
+	s := r.scope("s")
+	many := make([]string, search.MaxGrant+1)
+	for i := range many {
+		many[i] = fmt.Sprint("n", i)
+	}
+	for _, c := range []struct {
+		what, path string
+		q          *searchv1alpha1.Query
+	}{
+		{"no query", "query.scopes", nil},
+		{"no scope", "query.scopes", &searchv1alpha1.Query{Tenants: []string{"t"}}},
+		{"an empty scope", "query.scopes", &searchv1alpha1.Query{Scopes: []string{s, ""}, Tenants: []string{"t"}}},
+		{"101 scopes", "query.scopes", &searchv1alpha1.Query{Scopes: many, Tenants: []string{"t"}}},
+		{"no tenant", "query.tenants", &searchv1alpha1.Query{Scopes: []string{s}}},
+		{"an empty tenant", "query.tenants", &searchv1alpha1.Query{Scopes: []string{s}, Tenants: []string{""}}},
+		{"* beside a tenant", "query.tenants", &searchv1alpha1.Query{Scopes: []string{s}, Tenants: []string{"t", "*"}}},
+		{"* twice", "query.tenants", &searchv1alpha1.Query{Scopes: []string{s}, Tenants: []string{"*", "*"}}},
+		{"101 tenants", "query.tenants", &searchv1alpha1.Query{Scopes: []string{s}, Tenants: many}},
+	} {
+		_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: c.q}))
+		r.refused("Search with "+c.what, err, connect.CodeInvalidArgument, search.ReasonArgument, c.path)
+		_, err = r.c.Read.Facets(r.ctx, connect.NewRequest(&searchv1alpha1.FacetsRequest{Query: c.q, Fields: []*searchv1alpha1.FacetField{{Field: "kind"}}}))
+		r.refused("Facets with "+c.what, err, connect.CodeInvalidArgument, search.ReasonArgument, c.path)
+	}
+	// * is no scope, and no pattern.
+	r.findsQuery(&searchv1alpha1.Query{Scopes: []string{"*"}, Tenants: []string{"*"}, Text: "alpha"}, "")
+	r.findsQuery(&searchv1alpha1.Query{Scopes: []string{r.prefix + "%"}, Tenants: []string{"*"}, Text: "alpha"}, "")
+	r.findsQuery(r.query("alpha", []string{"t%"}, "s"), "")
+	r.findsQuery(r.query("alpha", []string{"T"}, "s"), "")
+	r.findsQuery(r.query("alpha", many[:search.MaxGrant], "s"), "")
+}
+
+func grantHolds(r *run) {
+	of := func(tenant, id, word string, time int64) *searchv1alpha1.Change {
+		d := doc(id, time, fields{"kind": texts(tenant), "label": texts(tenant, "all"), "number": ints(time), "membership": elements(members{"folder": text(tenant), "seen": integer(time)})}, "shared "+word, "secret of "+word)
+		d.Tenant = tenant
+		return put(d)
+	}
+	r.apply("s", of("ann", "a1", "ann", 1), of("bob", "b1", "bob", 2), of("ann", "a2", "ann", 3), of("bob", "b2", "bob", 4), of("cy", "c1", "cy", 5))
+	r.apply("s2", of("ann", "a1", "ann", 6), of("bob", "a2", "bob", 7))
+	all := []*searchv1alpha1.FacetField{{Field: "kind"}, {Field: "label"}, {Field: "number"}, {Field: "membership", Member: "folder"}, {Field: "membership", Member: "seen"}}
+	for _, words := range []string{"", "shared", "secret", `"secret of"`, "shar*", "bob OR ann", "shared -bob", "bob", "shared -ann"} {
+		for _, filter := range []*searchv1alpha1.Filter{nil, anyOf("label", text("all")), anyOf("kind", text("bob")), none(anyOf("kind", text("bob"))), element("membership", memberIs("folder", text("bob"))),
+			none(element("membership", memberIs("folder", text("bob"))))} {
+			for _, tenants := range [][]string{{"ann"}, {"bob"}, {"ann", "cy"}, {"nobody"}, {"*"}} {
+				for _, scopes := range [][]string{{"s"}, {"s2"}, {"s", "s2"}, {"none"}} {
+					q := r.query(words, tenants, scopes...)
+					if filter != nil {
+						q.Filters = append(q.Filters, filter)
+					}
+					for _, h := range r.same(q, 1) {
+						if tenants[0] != "*" && !slices.Contains(tenants, h.GetTenant()) || !slices.ContainsFunc(scopes, func(s string) bool { return r.scope(s) == h.GetScope() }) {
+							r.errorf("LEAK: a query of %v over %v tells of %v", tenants, scopes, h)
+						}
+					}
+					f := r.sameFacets(&searchv1alpha1.FacetsRequest{Query: q, Fields: all})
+					for _, x := range f.GetFacets() {
+						if n := x.GetField().GetField(); n != "kind" && x.GetField().GetMember() != "folder" {
+							continue
+						}
+						for _, v := range x.GetValues() {
+							if tenants[0] != "*" && !slices.Contains(tenants, v.GetValue().GetText()) {
+								r.errorf("LEAK: a count of %v over %v tells of %v", tenants, scopes, v)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	// The last page of a tenant is the last, whatever others have after it.
+	p, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query("shared", []string{"ann"}, "s"), PageSize: 2}))
+	r.must("Search", err)
+	if len(p.Msg.GetHits()) != 2 || len(p.Msg.GetNextPageToken()) != 0 {
+		r.errorf("a page of all that ann has: %d hits, and a token of %d bytes", len(p.Msg.GetHits()), len(p.Msg.GetNextPageToken()))
+	}
+	// A token does not carry the grant it was made under.
+	p, err = r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query("shared", []string{"*"}, "s"), PageSize: 1}))
+	r.must("Search", err)
+	_, err = r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query("shared", []string{"ann"}, "s"), PageSize: 1, PageToken: p.Msg.GetNextPageToken()}))
+	r.refused("the token of another grant", err, connect.CodeInvalidArgument, search.ReasonArgument, "page_token")
+	// A write to one scope does not reach the document with the same id in another.
+	r.apply("s2", remove("a1"), set("a2", fields{"kind": texts("moved")}))
+	r.findsQuery(r.query("shared", []string{"ann"}, "s", "s2"), "a2 a1")
+	r.findsQuery(r.query("shared", []string{"*"}, "s2"), "a2")
+}
+
+func wordsFolded(r *run) {
+	r.apply("s", put(doc("a", 3, nil, "Das Straßenfest in ŁÓDŹ; ΟΔΟΣ οδός, İzmir, Æsir")),
+		put(doc("b", 2, nil, "Ёлка и Йод: МОЙ дом")),
+		put(doc("c", 1, nil, "№7 x² ﬁn e\u0301te\u0301 O'Neil a_b@x.org 1.5e3 "+strings.Repeat("Q", 3000)+" nul\x00end")))
+	for q, want := range map[string]string{
+		"strassenfest": "a", "STRASSENFEST": "a", "Straßenfest": "a", "lodz": "a", "Łódź": "a", "οδος": "a", "ΟΔΌΣ": "a", "izmir": "a", "aesir": "a",
+		"елка": "b", "ЁЛКА": "b", "йод": "b", "иод": "", "мой": "b", `"мои"`: "",
+		"no7": "c", "x2": "c", "fin": "c", "été": "c", "ete": "c", `"o neil"`: "c", "o'neil": "c", "a_b@x.org": "c", `"1 5e3"`: "c",
+		strings.Repeat("q", 1000): "c", `"nul end"`: "c",
+	} {
+		r.finds(q, want)
+	}
+}
+
+func phrases(r *run) {
+	r.apply("s", put(doc("a", 3, nil, "The invoice is paid, not the contracts", "blue whale")),
+		put(doc("b", 2, nil, "invoices paid: the contract")),
+		put(doc("c", 1, nil, "paid invoice", "whale", "blue")))
+	for q, want := range map[string]string{
+		`"invoice is paid"`: "a", `"invoice paid"`: "", `"invoices paid"`: "b", `"paid invoice"`: "c", `"INVOICES, paid!"`: "b",
+		`"contract"`: "b", `"contracts"`: "a", `"blue whale"`: "a", `"whale blue"`: "", `"the contract`: "b", // no second quote
+		`"invoice" "paid"`: "a c", `"blue"whale`: "a", `"paid the"`: "b", `""`: "", `"" whale`: "a c", `"invoice* paid"`: "", `"invoices* paid"`: "b",
+		`whale"blue`: "a", // a quote inside a word is a separator
+	} {
+		if q == `""` {
+			_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query(q, []string{"*"}, "s")}))
+			r.refused("an empty phrase", err, connect.CodeInvalidArgument, search.ReasonArgument, "query.text")
+			continue
+		}
+		r.finds(q, want)
+	}
+}
+
+func beginnings(r *run) {
+	r.apply("s", put(doc("a", 6, nil, "Подписали договорённости вчера")), put(doc("b", 5, nil, "My résumés, and the contractor")),
+		put(doc("c", 4, nil, "huurcontract, foo-barbecue")), put(doc("d", 3, nil, "coffee and 20261224")), put(doc("e", 2, nil, "the co foo bar")),
+		put(doc("f", 1, nil, "she ran while running")))
+	for q, want := range map[string]string{
+		"договор*": "a", "ДОГОВ*": "a", "договорен*": "a", "говор*": "", "resum*": "b", "RÉSUM*": "b", "contract*": "b", "(contract*),": "b", "contract**": "b",
+		"huur*": "c", "ract*": "", "2026*": "d", "cof*": "d", "co*": "e", "c*": "", "foo-bar*": "c e", "foo*bar": "e", "foo*barb": "",
+		"runn*": "f", "rann*": "", "the* contract*": "b", "contract* -resum*": "", "and -contract*": "d", "contract* OR cof*": "b d", `"contract*"`: "", "contractor* and": "b",
+	} {
+		if q == "c*" { // a star after one letter means nothing: the word "c"
+			r.finds(q, "")
+			continue
+		}
+		r.finds(q, want)
+	}
+}
+
+func ors(r *run) {
+	r.apply("s", put(doc("a", 4, nil, "red fish")), put(doc("b", 3, nil, "blue fish")), put(doc("c", 2, nil, "green e mail")), put(doc("d", 1, nil, "e or f")))
+	for q, want := range map[string]string{
+		"red OR blue": "a b", "red OR blue fish": "a b", "fish red OR green": "a", "red OR blue OR green": "a b c", "red or blue": "", "or": "d", "OR red": "a", "red OR": "a",
+		"red OR OR blue": "a b", "red OR ! blue": "a b", `"red fish" OR gre*`: "a c", "red OR e-mail": "a c", "red OR -blue": "a", "fish -red OR blue": "b", "red -green OR fish": "a",
+		`"OR"`: "d", "e -OR": "c",
+	} {
+		r.finds(q, want)
+	}
+}
+
+func onePlace(r *run) {
+	d := doc("a", 2, nil, "hola", "la reunion", "hola otra reunion")
+	d.Parts[1].Name, d.Parts[1].Position = "second", 221
+	r.apply("s", put(d), put(doc("b", 1, nil, "hola", "reunion")), put(doc("c", 0, nil, " .,!? ", "", "\n")))
+	r.finds("hola reunion", "a")
+	r.finds("hola", "a b")
+	h := r.same(r.query("reunion", []string{"*"}, "s"), 0)
+	if len(h) != 2 || h[0].GetPlaces() != 2 || h[0].GetFirst().GetName() != "second" || h[0].GetFirst().GetPosition() != 221 || h[1].GetPlaces() != 1 {
+		r.errorf("places of reunion: %s", brief(h))
+	}
+	h = r.same(r.query("", []string{"*"}, "s"), 0)
+	if len(h) != 3 || h[0].GetFirst() != nil || h[0].GetPlaces() != 0 {
+		r.errorf("a query without words tells of places: %s", brief(h))
+	}
+}
+
+func minus(r *run) {
+	long := "alpha " + strings.Repeat("filler many words ", 1500) + " omega"
+	r.apply("s", put(doc("a", 5, nil, "house for sale", "nothing here")), put(doc("b", 4, nil, "house", "sale")), put(doc("c", 3, nil, "house alone")),
+		put(doc("d", 2, nil, long)), put(doc("e", 1, nil, "house with contracts")))
+	r.finds("house -sale", "c e")
+	r.finds("house -nothing", "b c e")
+	r.finds("alpha -omega", "") // on the two sides of a cut
+	r.finds("alpha -sale", "d")
+	r.finds("house -contract", "a b c")
+	r.finds(`house -"contract"`, "a b c e")
+	r.finds(`house -"for sale"`, "b c e")
+	r.finds("house -cont*", "a b c")
+	r.finds("house -sale -alone", "e")
+	r.finds("house - sale", "a")
+	r.finds("house --sale", "c e")
+	r.finds("-sale house", "c e")
+	r.finds("house -house", "")
+	r.finds("house -for-sale", "b c e") // both in one place
+	// What a minus hides is what the same thing finds.
+	for _, x := range []string{"sale", `"for sale"`, "cont*", "for-sale", "nothing", "co*", "wor-contr*"} {
+		found, hidden := r.same(r.query(x, []string{"*"}, "s"), 0), r.same(r.query("house -"+x, []string{"*"}, "s"), 0)
+		for _, h := range hidden {
+			if slices.ContainsFunc(found, func(f *searchv1alpha1.Hit) bool { return f.GetId() == h.GetId() }) {
+				r.errorf("%s finds %s and -%s does not hide it", x, h.GetId(), x)
+			}
+		}
+	}
+}
+
+func nothingToLookFor(r *run) {
+	r.apply("s", put(doc("a", 1, nil, "alpha")))
+	r.finds("", "a")
+	r.finds(" \t\n\u00a0\u2003", "a")
+	for _, q := range []string{"-alpha", "-other", "???", "*", "-", `"`, `" , "`, "OR", "OR OR", "-a -b", "\x00", "😀"} {
+		_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query(q, []string{"*"}, "s")}))
+		r.refused(fmt.Sprintf("Search for %q", q), err, connect.CodeInvalidArgument, search.ReasonArgument, "query.text")
+		_, err = r.c.Read.Facets(r.ctx, connect.NewRequest(&searchv1alpha1.FacetsRequest{Query: r.query(q, []string{"*"}, "s")}))
+		r.refused(fmt.Sprintf("Facets for %q", q), err, connect.CodeInvalidArgument, search.ReasonArgument, "query.text")
+	}
+	word := strings.Repeat("a ", search.MaxQueryWords)
+	r.finds(word, "")
+	for what, q := range map[string]string{"65 words": word + "a", "65 words of a phrase": `"` + word + `a"`, "65 words to hide": "alpha -" + strings.Repeat("a-", search.MaxQueryWords), "1025 bytes": strings.Repeat("a", search.MaxQueryText+1)} {
+		_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query(q, []string{"*"}, "s")}))
+		r.refused(what, err, connect.CodeInvalidArgument, search.ReasonArgument, "query.text")
+	}
+}
+
+// hostile are texts with signs that a database's own query language, or SQL, would read.
+var hostile = []string{
+	`alpha" OR "beta`, `alpha") OR (exact : "beta`, `exact:alpha`, `forms : alpha`, `{exact forms} : alpha`, `NEAR(alpha beta)`, `NEAR(alpha beta, 5)`, `alpha AND beta`, `alpha NOT beta`,
+	`alpha + beta`, `^alpha`, `alpha:*`, `alpha:A`, `'alpha':*A`, `alpha & beta`, `alpha | beta`, `!alpha`, `alpha & !beta`, `alpha <-> beta`, `alpha <2> beta`, `(alpha`, `alpha)`, `((((alpha))))`,
+	`alpha\`, `\'alpha`, `alpha'; drop table doc; --`, `' OR ''='`, `alpha' OR 1=1 --`, `alpha /* beta */`, `$1 alpha`, `? alpha`, `:alpha @beta`, `alpha% _lpha`, "alpha\x00beta", "alpha\tbeta\r\n", `"alpha''beta"`,
+	`"alpha ' beta"`, `alpha"beta"`, `rank:alpha`, `en:alpha`, `alpha\u0000`, "alpha\ufeffbeta", "\u202ealpha", `alpha*beta*`, `*alpha`, `al*ha`,
+}
+
+func signs(r *run) {
+	r.apply("s", put(doc("a", 4, nil, "alpha beta")), put(doc("b", 3, nil, "beta")), put(doc("c", 2, nil, `alpha'); delete from doc; -- "beta" \' $1 ? :x`)),
+		put(doc("d", 1, nil, "exact alpha forms 1 and not near rank en u0000 beta or a lpha drop table doc")))
+	for _, q := range hostile {
+		r.same(r.query(q, []string{"*"}, "s"), 0)
+		r.same(r.query("beta -"+q, []string{"*"}, "s"), 0)
+		r.same(r.query(`"`+q+`" OR beta`, []string{"*"}, "s"), 0)
+	}
+	// And names, values and ids are values.
+	var cs []*searchv1alpha1.Change
+	for i, s := range hostile {
+		if strings.ContainsAny(s, "\x00\t\r\n") || strings.Contains(s, "\ufeff") {
+			continue
+		}
+		d := doc(s, int64(100+i), fields{"kind": texts(s), "label": texts(s, "x"), "membership": elements(members{"folder": text(s)})}, s)
+		d.Tenant = s
+		cs = append(cs, put(d))
+	}
+	r.apply(`it's "s"; --`, cs...)
+	for _, c := range cs {
+		s := c.GetPut().GetId()
+		q := r.query("", []string{s}, `it's "s"; --`)
+		r.findsQuery(q, s)
+		q = r.query("", []string{"*"}, `it's "s"; --`)
+		q.Filters = []*searchv1alpha1.Filter{anyOf("kind", text(s)), anyOf("label", text(s)), element("membership", memberIs("folder", text(s)))}
+		r.findsQuery(q, s)
+	}
+	r.sameFacets(&searchv1alpha1.FacetsRequest{Query: r.query("", []string{"*"}, `it's "s"; --`), Limit: 100,
+		Fields: []*searchv1alpha1.FacetField{{Field: "kind"}, {Field: "label"}, {Field: "membership", Member: "folder"}}})
+}
+
+func cuts(r *run) {
+	filler := func(from, n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "f%d ", from+i)
+		}
+		return b.String()
+	}
+	wide := func(n int) string { // different words of about 390 bytes
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "%s%05d ", strings.Repeat("w", 385), i)
+		}
+		return b.String()
+	}
+	r.apply("s",
+		put(doc("words", 9, nil, "start "+filler(0, search.PlaceWords-2)+"last over the cut")), // "last" is word 4000
+		put(doc("fits", 8, nil, "begin "+filler(0, search.PlaceWords-2)+"finish")),
+		put(doc("repeats", 7, nil, "head "+strings.Repeat("cell ", search.PlaceRepeats)+"cell tail")),
+		put(doc("equal", 6, nil, "front "+strings.Repeat("Cell cell ", search.PlaceRepeats/2)+"cell back")),
+		put(doc("bytes", 5, nil, "wideone "+wide(3000)+"widetwo")),
+		put(doc("one", 4, nil, strings.Repeat("z", 200_000)+" zebra")))
+	r.finds(`"last"`, "words")
+	r.finds(`"over the cut"`, "words")
+	r.finds(`"last over"`, "")
+	r.finds("start last", "words")
+	r.finds("start over", "")
+	r.finds("start -over", "")
+	r.finds("begin finish", "fits")
+	r.finds("head cell", "repeats")
+	r.finds("tail cell", "repeats")
+	r.finds("head tail", "")
+	r.finds(`"cell cell"`, "repeats equal")
+	r.finds("front back", "equal")
+	r.finds("wideone", "bytes")
+	r.finds("widetwo", "bytes")
+	r.finds("wideone widetwo", "")
+	r.finds("zebra", "one")
+	h := r.same(r.query("cell", []string{"*"}, "s"), 0)
+	if len(h) != 2 || h[0].GetPlaces() != 2 || h[1].GetPlaces() != 1 {
+		r.errorf("places of a part that is cut: %s", brief(h))
+	}
+	r.apply("s", put(doc("words", 9, nil, "short")))
+	r.finds("start OR over", "")
+	// More places than a document may have.
+	many := &searchv1alpha1.Document{Id: "many", Tenant: "t"}
+	for range search.MaxPlaces + 1 {
+		many.Parts = append(many.Parts, &searchv1alpha1.Part{Text: "a"})
+	}
+	_, err := r.c.Write.Apply(r.ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: r.scope("s"), ExpectRevision: r.revision["s"], Changes: []*searchv1alpha1.Change{put(many)}}))
+	r.refused("65,537 parts", err, connect.CodeInvalidArgument, search.ReasonArgument, "changes.put.parts")
+}
+
+func languages(r *run) {
+	in := func(id, language, s string) *searchv1alpha1.Change {
+		d := doc(id, 1, nil, s)
+		d.Parts[0].Language = language
+		return put(d)
+	}
+	r.apply("s", in("en", "en", "two contracts were signed"), in("nl", "nl", "twee contracten getekend"), in("ru", "ru", "подписали договоры"), in("none", "", "his contracts and договоры"),
+		in("odd", "xx", "these contracts"))
+	find := func(q, want string, tags ...string) {
+		x := r.query(q, []string{"*"}, "s")
+		x.Languages = tags
+		r.findsQuery(x, want)
+	}
+	find("contract", "odd none nl en")
+	find("contract", "odd none en", "en")
+	find("contract", "nl", "nl")
+	find("договор", "ru none", "ru")
+	find("договор", "ru none")
+	find("договор", "", "en", "nl")
+	find("contracten", "nl", "en")
+	x := r.query("contract", []string{"*"}, "s")
+	x.Languages = []string{"xx"}
+	_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: x}))
+	r.refused("a language that is not declared", err, connect.CodeInvalidArgument, search.ReasonArgument, "query.languages")
+	// Pairs of a form and its base, both ways.
+	for tag, pairs := range map[string]string{
+		"en": "contracts/contract deliveries/delivery invoices/invoice signed/signs",
+		"nl": "contracten/contract boeken/boek rekeningen/rekening",
+		"ru": "договоры/договор квитанции/квитанция платежей/платежи",
+	} {
+		for i, p := range strings.Fields(pairs) {
+			a, b, _ := strings.Cut(p, "/")
+			scope := fmt.Sprint(tag, i)
+			for id, w := range map[string]string{"a": a, "b": b} {
+				d := doc(id, 1, nil, "x "+w+" y")
+				d.Parts[0].Language = tag
+				r.apply(scope, put(d))
+			}
+			for _, w := range []string{a, b} {
+				q := r.query(w, []string{"*"}, scope)
+				q.Languages = []string{tag}
+				r.findsQuery(q, "b a")
+			}
+		}
+	}
+}
+
+func filtersOnFields(r *run) {
+	r.apply("s", put(doc("a", 40, fields{"kind": texts("mail"), "size": ints(5), "label": texts("open", "work"), "number": ints(1, 2, 3)}, "word")),
+		put(doc("b", 30, fields{"kind": texts("Mail"), "size": ints(50), "due": ints(-1000), "label": texts("open")}, "word")),
+		put(doc("c", 20, fields{"kind": texts(""), "size": ints(-5), "label": texts("open", "open", ""), "number": ints(3, 3)}, "word")),
+		put(doc("d", 10, nil, "word")))
+	for _, text := range []string{"", "word"} {
+		find := func(want string, f ...*searchv1alpha1.Filter) { r.finds(text, want, f...) }
+		find("a", anyOf("kind", sv("mail")))
+		find("a b", anyOf("kind", sv("mail"), sv("Mail"), sv("x")))
+		find("c", anyOf("kind", sv("")))
+		find("b c d", none(anyOf("kind", sv("mail"))))
+		find("a", anyOf("label", sv("work"), sv("none")))
+		find("a b c", anyOf("label", sv("open")))
+		find("d", none(anyOf("label", sv("open"))))
+		find("b c d", none(anyOf("label", sv("work"), sv("none"))))
+		find("a c", anyOf("number", integer(3)))
+		find("a", between("number", integer(2), integer(3)))
+		find("b d", none(between("number", integer(3), nil)))
+		find("a b", between("size", integer(5), nil))
+		find("a c", between("size", nil, integer(50)))
+		find("a", between("size", integer(-4), integer(50)))
+		find("", between("size", integer(7), integer(7)))
+		find("c d", none(between("size", integer(5), nil)))
+		find("b", anyOf("due", integer(-1000)))
+		find("a c d", none(anyOf("due", integer(-1000))))
+		find("a", anyOf("label", sv("open")), anyOf("label", sv("work")))
+		find("b c", anyOf("label", sv("open")), none(anyOf("label", sv("work"))))
+	}
+	at := func(want string, atLeast, below *searchv1alpha1.Value) {
+		for _, text := range []string{"", "word"} {
+			q := r.query(text, []string{"*"}, "s")
+			q.TimeMs = &searchv1alpha1.Range{AtLeast: atLeast, Below: below}
+			r.findsQuery(q, want)
+		}
+	}
+	at("a b", integer(30), nil)
+	at("c d", nil, integer(30))
+	at("b", integer(30), integer(40))
+}
+
+func sv(s string) *searchv1alpha1.Value { return text(s) }
+
+func filtersOnGroups(r *run) {
+	in := func(folder string, flags ...int64) members {
+		m := members{}
+		if folder != "" {
+			m["folder"] = text(folder)
+		}
+		for i, n := range flags {
+			m[[]string{"seen", "flagged"}[i]] = integer(n)
+		}
+		return m
+	}
+	r.apply("s", put(doc("a", 5, fields{"membership": elements(in("inbox", 0, 1), in("work", 1, 0))}, "word")),
+		put(doc("b", 4, fields{"membership": elements(in("inbox", 1), in("trash", 0))}, "word")),
+		put(doc("c", 3, fields{"membership": elements(in("", 0), in("inbox"))}, "word")),
+		put(doc("d", 2, nil, "word")),
+		put(doc("e", 1, fields{"participant": elements(members{"role": text("from"), "address": text("a@x")}, members{"role": text("to"), "address": text("b@x")}, members{"role": text("to"), "address": text("b@x")})}, "word")))
+	folder := func(s ...string) *searchv1alpha1.MemberFilter {
+		m := &searchv1alpha1.ValueSet{}
+		for _, x := range s {
+			m.Values = append(m.Values, text(x))
+		}
+		return &searchv1alpha1.MemberFilter{Member: "folder", Condition: &searchv1alpha1.MemberFilter_AnyOf{AnyOf: m}}
+	}
+	for _, words := range []string{"", "word"} {
+		find := func(want string, f ...*searchv1alpha1.Filter) { r.finds(words, want, f...) }
+		find("a b c", element("membership", folder("inbox")))
+		find("a", element("membership", folder("inbox"), memberIs("seen", integer(0)))) // its flag, not another folder's
+		find("a b", element("membership", memberIs("seen", integer(1))))
+		find("a", element("membership", folder("work"), memberIs("seen", integer(1)), memberIs("flagged", integer(0))))
+		find("", element("membership", folder("work"), memberIs("flagged", integer(1))))
+		find("b c d e", none(element("membership", folder("inbox"), memberIn("seen", nil, integer(1)))))
+		find("a c d e", none(element("membership", folder("trash"))))
+		find("d e", none(element("membership", folder("inbox", "work"))))
+		find("a", element("membership", memberIn("seen", integer(0), nil), memberIn("flagged", integer(1), integer(2))))
+		find("a", element("membership", folder("inbox")), element("membership", folder("work")))
+		find("", element("membership", folder("inbox"), folder("work")))
+		find("e", element("participant", memberIs("role", text("to")), memberIs("address", text("b@x"))))
+		find("", element("participant", memberIs("role", text("to")), memberIs("address", text("a@x"))))
+	}
+}
+
+func undeclared(r *run) {
+	r.apply("s", put(doc("a", 1, nil, "alpha")))
+	for _, c := range []struct {
+		path string
+		f    *searchv1alpha1.Filter
+	}{
+		{"query.filters.field", anyOf("colour", text("x"))},
+		{"query.filters.field", anyOf("tenant", text("x"))},
+		{"query.filters.field", anyOf("", text("x"))},
+		{"query.filters", &searchv1alpha1.Filter{Field: "kind"}},
+		{"query.filters.any_of", anyOf("kind")},
+		{"query.filters.any_of", anyOf("kind", integer(1))},
+		{"query.filters.any_of", anyOf("size", text("1"))},
+		{"query.filters.any_of", anyOf("membership", text("x"))},
+		{"query.filters.any_of", anyOf("size", make([]*searchv1alpha1.Value, search.MaxSet+1)...)},
+		{"query.filters.range", between("kind", integer(1), nil)},
+		{"query.filters.range", between("size", text("1"), nil)},
+		{"query.filters.range", between("size", nil, nil)},
+		{"query.filters.element", element("kind", memberIs("folder", text("x")))},
+		{"query.filters.element", element("membership")},
+		{"query.filters.element.members.member", element("membership", memberIs("colour", text("x")))},
+		{"query.filters.element.members.any_of", element("membership", memberIs("seen", text("x")))},
+		{"query.filters.element.members.range", element("membership", memberIn("folder", integer(1), nil))},
+	} {
+		q := r.query("alpha", []string{"*"}, "s")
+		q.Filters = []*searchv1alpha1.Filter{c.f}
+		if a := c.f.GetAnyOf().GetValues(); len(a) > search.MaxSet {
+			for i := range a {
+				a[i] = integer(int64(i))
+			}
+		}
+		_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: q}))
+		r.refused(fmt.Sprintf("Search with %v", c.f.GetField()), err, connect.CodeInvalidArgument, search.ReasonArgument, c.path)
+		_, err = r.c.Read.Facets(r.ctx, connect.NewRequest(&searchv1alpha1.FacetsRequest{Query: q}))
+		r.refused(fmt.Sprintf("Facets with %v", c.f.GetField()), err, connect.CodeInvalidArgument, search.ReasonArgument, c.path)
+	}
+	for _, c := range []struct{ field, member, path string }{{"colour", "", "fields.field"}, {"note", "", "fields.field"}, {"membership", "", "fields.member"}, {"membership", "colour", "fields.member"},
+		{"membership", "flagged", "fields.field"}, {"kind", "x", "fields.member"}} {
+		_, err := r.c.Read.Facets(r.ctx, connect.NewRequest(&searchv1alpha1.FacetsRequest{Query: r.query("", []string{"*"}, "s"), Fields: []*searchv1alpha1.FacetField{{Field: c.field, Member: c.member}}}))
+		r.refused("Facets of "+c.field+"."+c.member, err, connect.CodeInvalidArgument, search.ReasonArgument, c.path)
+	}
+	q := r.query("alpha", []string{"*"}, "s")
+	for range search.MaxFilters + 1 {
+		q.Filters = append(q.Filters, none(anyOf("kind", text("x"))))
+	}
+	_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: q}))
+	r.refused("17 filters", err, connect.CodeInvalidArgument, search.ReasonArgument, "query.filters")
+	q.Filters = q.Filters[1:]
+	r.findsQuery(q, "a")
+	q = r.query("alpha", []string{"*"}, "s")
+	q.TimeMs = &searchv1alpha1.Range{}
+	_, err = r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: q}))
+	r.refused("a time without a bound", err, connect.CodeInvalidArgument, search.ReasonArgument, "query.time_ms")
+}
+
+func facets(r *run) {
+	var cs []*searchv1alpha1.Change
+	for i := range 130 {
+		cs = append(cs, put(doc(fmt.Sprintf("d%03d", i), int64(i), fields{"kind": texts(fmt.Sprintf("k%03d", i)), "size": ints(int64(i % 4)), "label": texts("all", fmt.Sprint("m", i%3), "all"),
+			"number": ints(-1, int64(i%2)), "membership": elements(members{"folder": text("inbox"), "seen": integer(int64(i % 2))}, members{"folder": text("inbox")})}, "word", fmt.Sprint("word odd", i%2))))
+	}
+	cs = append(cs, put(doc("bare", 1000, nil, "word")))
+	r.apply("s", cs...)
+	ask := func(q *searchv1alpha1.Query, limit int32, want string, field, member string) {
+		f := r.sameFacets(&searchv1alpha1.FacetsRequest{Query: q, Limit: limit, Fields: []*searchv1alpha1.FacetField{{Field: field, Member: member}}})
+		var got []string
+		if len(f.GetFacets()) == 1 {
+			for _, v := range f.GetFacets()[0].GetValues() {
+				if _, ok := v.GetValue().GetKind().(*searchv1alpha1.Value_Text); ok {
+					got = append(got, fmt.Sprintf("%s=%d", v.GetValue().GetText(), v.GetDocuments()))
+				} else {
+					got = append(got, fmt.Sprintf("%d=%d", v.GetValue().GetInt(), v.GetDocuments()))
+				}
+			}
+		}
+		if s := strings.Join(got, " "); s != want {
+			r.errorf("%s.%s: %s, want %s", field, member, s, want)
+		}
+	}
+	for _, words := range []string{"", "word"} {
+		q := r.query(words, []string{"*"}, "s")
+		ask(q, 0, "0=33 1=33 2=32 3=32", "size", "")
+		ask(q, 0, "all=130 m0=44 m1=43 m2=43", "label", "")
+		ask(q, 2, "all=130 m0=44", "label", "")
+		ask(q, 0, "-1=130 0=65 1=65", "number", "")
+		ask(q, 0, "inbox=130", "membership", "folder")
+		ask(q, 0, "0=65 1=65", "membership", "seen")
+		ask(q, 3, "k000=1 k001=1 k002=1", "kind", "")
+		for limit, n := range map[int32]int{100: 100, 1000: 100, 0: 20} {
+			f := r.sameFacets(&searchv1alpha1.FacetsRequest{Query: q, Limit: limit, Fields: []*searchv1alpha1.FacetField{{Field: "kind"}, {Field: "size"}, {Field: "kind"}}})
+			if len(f.GetFacets()) != 3 || len(f.GetFacets()[0].GetValues()) != n || f.GetDocuments() != 131 {
+				r.errorf("a limit of %d: %d facets, %d documents", limit, len(f.GetFacets()), f.GetDocuments())
+			}
+		}
+	}
+	ask(r.query("odd1", []string{"*"}, "s"), 0, "1=33 3=32", "size", "")
+	ask(r.query("word -odd1", []string{"*"}, "s"), 0, "0=33 2=32", "size", "")
+	ask(r.query("absent", []string{"*"}, "s"), 0, "", "size", "")
+	_, err := r.c.Read.Facets(r.ctx, connect.NewRequest(&searchv1alpha1.FacetsRequest{Query: r.query("", []string{"*"}, "s"), Limit: -1}))
+	r.refused("a limit below 0", err, connect.CodeInvalidArgument, search.ReasonArgument, "limit")
+}
+
+func pagesCase(r *run) {
+	for _, scope := range []string{"s", "s2"} {
+		var cs []*searchv1alpha1.Change
+		for i := range 230 {
+			d := doc(fmt.Sprint("d", i), int64(i/50), nil, "word") // many of one time, and one id in both scopes
+			d.Tenant = []string{"t", "u"}[i%2]
+			cs = append(cs, put(d))
+		}
+		r.apply(scope, cs...)
+	}
+	for _, words := range []string{"", "word"} {
+		for _, tenants := range [][]string{{"*"}, {"u"}, {"t", "u"}} {
+			for _, scopes := range [][]string{{"s"}, {"s", "s2"}, {"s2", "s", "s"}} {
+				for _, size := range []int32{0, 7, 200, 1000} {
+					r.same(r.query(words, tenants, scopes...), size)
+				}
+			}
+		}
+	}
+	r.same(r.query("word", []string{"u"}, "s"), 1)
+	r.same(r.query("", []string{"u"}, "s"), 2)
+	for size, want := range map[int32]int{0: 50, 200: 200, 201: 200, 1 << 30: 200} {
+		p, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query("word", []string{"*"}, "s"), PageSize: size}))
+		r.must("Search", err)
+		if len(p.Msg.GetHits()) != want {
+			r.errorf("a page size of %d gives %d hits, want %d", size, len(p.Msg.GetHits()), want)
+		}
+	}
+	_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query("word", []string{"*"}, "s"), PageSize: -1}))
+	r.refused("a page size below 0", err, connect.CodeInvalidArgument, search.ReasonArgument, "page_size")
+}
+
+func tokens(r *run) {
+	r.apply("s", put(doc("a", 2, nil, "alpha beta")), put(doc("b", 1, nil, "alpha beta")))
+	p, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query("alpha", []string{"*"}, "s"), PageSize: 1}))
+	r.must("Search", err)
+	token := p.Msg.GetNextPageToken()
+	try := func(what string, q *searchv1alpha1.Query, token []byte) {
+		_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: q, PageSize: 1, PageToken: token}))
+		r.refused(what, err, connect.CodeInvalidArgument, search.ReasonArgument, "page_token")
+	}
+	try("the token of other words", r.query("beta", []string{"*"}, "s"), token)
+	try("the token of another scope", r.query("alpha", []string{"*"}, "s", "s2"), token)
+	filtered := r.query("alpha", []string{"*"}, "s")
+	filtered.Filters = []*searchv1alpha1.Filter{none(anyOf("kind", text("x")))}
+	try("the token of other filters", filtered, token)
+	try("a token of nothing", r.query("alpha", []string{"*"}, "s"), []byte("x"))
+	try("a token that lost its end", r.query("alpha", []string{"*"}, "s"), token[:len(token)-1])
+	try("a token with more behind it", r.query("alpha", []string{"*"}, "s"), append(slices.Clone(token), 0))
+	// Another page size is the same query.
+	p, err = r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query("alpha", []string{"*"}, "s"), PageSize: 5, PageToken: token}))
+	r.must("the next page, larger", err)
+	if h := p.Msg.GetHits(); len(h) != 1 || h[0].GetId() != "b" {
+		r.errorf("the next page is %s", brief(h))
+	}
+}
+
+func marks(r *run) {
+	mark := func(query, in string, want ...string) {
+		var got []string
+		end := int64(0)
+		for _, s := range r.sameMark(&searchv1alpha1.MarkRequest{Query: query, Text: in, Language: "en"}) {
+			if s.GetStart() < end || s.GetEnd() <= s.GetStart() || s.GetEnd() > int64(len(in)) {
+				r.errorf("Mark %q in %q: the span %v", query, in, s)
+				return
+			}
+			end = s.GetEnd()
+			got = append(got, in[s.GetStart():s.GetEnd()])
+		}
+		if !slices.Equal(got, want) {
+			r.errorf("Mark %q in %q: %q, want %q", query, in, got, want)
+		}
+	}
+	mark("strasse", "Die Straße, die STRASSE", "Straße", "STRASSE")
+	mark("ete", "İİ: e\u0301te\u0301 и été", "e\u0301te\u0301", "été") // the text is longer than its folded form
+	mark("contract", "two contracts, one Contract", "contracts", "Contract")
+	mark(`"contract"`, "two contracts, one Contract", "Contract")
+	mark(`"blue whale"`, "a blue, WHALE; whale blue whale", "blue, WHALE", "blue whale")
+	mark("contr* whale", "contractor and whale", "contractor", "whale")
+	mark(`"a b" "b c"`, "x a b c a b", "a b c", "a b") // one over the other is one
+	mark("blue OR red -whale", "blue red whale", "blue", "red")
+	mark("-whale", "a whale")
+	mark("", "a whale")
+	mark("???", "a whale")
+	mark("whale", "")
+	mark("co*", "co coffee", "co")
+	for _, q := range hostile {
+		r.sameMark(&searchv1alpha1.MarkRequest{Query: q, Text: "Alpha, beta; alphabet 'alpha' \x00 exact"})
+	}
+	refuse := func(what, path string, m *searchv1alpha1.MarkRequest) {
+		_, err := r.c.Read.Mark(r.ctx, connect.NewRequest(m))
+		r.refused(what, err, connect.CodeInvalidArgument, search.ReasonArgument, path)
+	}
+	refuse("Mark of a long query", "query", &searchv1alpha1.MarkRequest{Query: strings.Repeat("a", search.MaxQueryText+1)})
+	refuse("Mark of 65 words", "query", &searchv1alpha1.MarkRequest{Query: strings.Repeat("a ", search.MaxQueryWords+1)})
+	refuse("Mark in a language that is not declared", "languages", &searchv1alpha1.MarkRequest{Languages: []string{"xx"}})
+	refuse("Mark in a long text", "text", &searchv1alpha1.MarkRequest{Text: strings.Repeat("a", search.MaxMarkText+1)})
+	refuse("Mark with a hint that is no tag", "language", &searchv1alpha1.MarkRequest{Language: "Dutch!"})
+}
+
+func erase(r *run) {
+	c, err := r.c.Write.Capabilities(r.ctx, connect.NewRequest(&searchv1alpha1.CapabilitiesRequest{}))
+	r.must("Capabilities", err)
+	r.apply("s", put(doc("a", 2, fields{"label": texts("x")}, "alpha")), put(doc("b", 1, nil, "beta gone")))
+	r.apply("s", remove("b"), put(doc("a", 2, fields{"label": texts("y")}, "alpha anew")))
+	_, err = r.c.Write.Erase(r.ctx, connect.NewRequest(&searchv1alpha1.EraseRequest{}))
+	if !c.Msg.GetErase() {
+		r.refused("Erase of a driver that does not serve it", err, connect.CodeUnimplemented, search.ReasonRule, "")
+		r.note = "the driver does not serve Erase"
+	} else if err != nil {
+		reason, _ := refusal.Reason(err)
+		r.fatalf("Erase: %s/%s", connect.CodeOf(err), reason)
+	}
+	r.finds("alpha", "a", anyOf("label", text("y")))
+	r.finds("gone", "")
+	r.finds("", "a")
+	r.apply("s", put(doc("b", 1, nil, "beta again")))
+	r.finds("again OR anew", "a b")
+	if c := r.cursor("s"); c.GetRevision() != 3 {
+		r.errorf("the cursor is at %d", c.GetRevision())
+	}
+}

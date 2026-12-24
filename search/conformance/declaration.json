@@ -1,0 +1,20 @@
+{
+  "fields": [
+    {"name": "kind", "type": "FIELD_TYPE_TEXT", "facet": true},
+    {"name": "note", "type": "FIELD_TYPE_TEXT"},
+    {"name": "size", "type": "FIELD_TYPE_INT", "facet": true},
+    {"name": "due", "type": "FIELD_TYPE_INT"},
+    {"name": "label", "type": "FIELD_TYPE_TEXT", "many": true, "facet": true},
+    {"name": "number", "type": "FIELD_TYPE_INT", "many": true, "facet": true},
+    {"name": "membership", "type": "FIELD_TYPE_GROUP", "members": [
+      {"name": "folder", "type": "FIELD_TYPE_TEXT", "facet": true},
+      {"name": "seen", "type": "FIELD_TYPE_INT", "facet": true},
+      {"name": "flagged", "type": "FIELD_TYPE_INT"}
+    ]},
+    {"name": "participant", "type": "FIELD_TYPE_GROUP", "members": [
+      {"name": "role", "type": "FIELD_TYPE_TEXT"},
+      {"name": "address", "type": "FIELD_TYPE_TEXT", "facet": true}
+    ]}
+  ],
+  "languages": ["en", "nl", "ru"]
+}
