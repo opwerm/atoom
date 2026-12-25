@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/codec"
 	cardv1alpha1 "atoom.id/key/gen/atoom/key/card/v1alpha1"
 	"atoom.id/key/gen/atoom/key/card/v1alpha1/cardv1alpha1connect"
 	"atoom.id/key/keyid"
@@ -112,7 +113,7 @@ func (s *Service) CardHandler(opts ...connect.HandlerOption) (string, http.Handl
 	// After the host's options, so that none of them undoes these. Without compression the body is the message, so that the bound on the
 	// body below is one on the message too, also for a host that set a higher limit, or none.
 	all = append(all, connect.WithCompression("gzip", nil, nil), connect.WithRequestGate(binaryOnly))
-	path, h := cardv1alpha1connect.NewCardServiceHandler(cardService{s: s}, all...)
+	path, h := cardv1alpha1connect.NewCardServiceHandler(cardService{s: s}, codec.HandlerOptions(all...)...)
 	return path, http.MaxBytesHandler(h, cardReadLimit+envelopeHeader), nil
 }
 
