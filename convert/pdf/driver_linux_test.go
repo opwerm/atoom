@@ -186,7 +186,6 @@ func TestSettingsThatNoDriverStartsWith(t *testing.T) {
 	for name, change := range map[string]func(*pdf.Options){
 		"too little memory": func(o *pdf.Options) { o.Limits.MemoryBytes = pdf.MinMemoryBytes - 1 },
 		"no wall time":      func(o *pdf.Options) { o.Limits.WallMs = 0 },
-		"audio limit":       func(o *pdf.Options) { o.Limits.DurationMs = 1 },
 		"part of a second":  func(o *pdf.Options) { o.CPUTime = 1500 * time.Millisecond },
 		"output below text": func(o *pdf.Options) { o.OutputBytes = o.Limits.TextBytes },
 		"no child":          func(o *pdf.Options) { o.Child = []string{"/nonexistent"} },

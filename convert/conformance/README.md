@@ -25,6 +25,6 @@ The kit uses no file of a third party. A driver of another kind gives `Options.F
 
 `marker` is a word the file must hold and no refusal may repeat.
 
-The case `one_page_more_than_the_limit_is_input_cut` covers a page limit. A limit on time (`duration_ms`) has no case yet: it comes with the first maker of audio.
+The case `one_page_more_than_the_limit_is_input_cut` covers a page limit.
 
 Dependencies: the port ([`convert`](../README.md)), [`common`](../../common/README.md) for the refusals and [`socket`](../../socket/README.md) for the clients.

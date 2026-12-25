@@ -1,5 +1,5 @@
-// The convert port: a file goes in, text comes out (record 0068). The rules a host and a driver need are in
-// convert/docs/convert-port.md.
+// The convert port: a document goes in, its text comes out by page (record 0068). Recordings are the transcribe port (record 0074).
+// The rules a host and a driver need are in convert/docs/convert-port.md.
 //
 // A driver keeps nothing: no queue, no file after the call, no text. The host owns the queue, the retries and the text.
 //
@@ -94,9 +94,6 @@ message Attempt {
   string build = 2;
   Usage usage = 3;
   optional uint64 retry_after_ms = 4;  // with quota, when the service says
-  // A driver that sends a known sample after a failure, to tell the file from a server that cannot work: whether the server took
-  // it. Unset: no sample was sent.
-  optional bool sample_read = 5;
 }
 
 // Engine is the program or the model that reads the file.
@@ -117,7 +114,8 @@ message Engine {
 message Limits {
   uint64 input_bytes = 1;  // the largest file
   uint32 pages = 2;        // the pages that are read; more are left out and marked
-  uint64 duration_ms = 3;  // the audio that is read; more is left out and marked
+  reserved 3;
+  reserved "duration_ms";  // recordings are the transcribe port's (record 0074)
   // The text that is kept; more is cut and marked. Always set, from 1 byte to 16 MiB: the 0 above does not apply. It counts, for
   // each piece, the bytes of its text, its language and its section's unit, and 128 more; see ConvertResponse.
   uint64 text_bytes = 4;
@@ -137,7 +135,7 @@ message ConvertRequest {
 message Source {
   uint64 size = 1;                // the length of the file; a stream of another length is schema
   string media_type = 2;          // what the host believes the file is; the driver checks the bytes itself
-  repeated string languages = 3;  // BCP 47 hints for a driver that reads pictures or speech; may be empty
+  repeated string languages = 3;  // BCP 47 hints for a driver that reads pictures; may be empty
   // The widest reach the host allows for this file. A driver whose reach is wider refuses with reach and sends nothing: a driver
   // that leaves the machine needs it. Unset is enough for a driver that stays on its machine.
   Reach allowed_reach = 4;
@@ -163,31 +161,19 @@ message ConvertResponse {
 // hostile: a host treats it as data.
 message Piece {
   string text = 1;  // never empty
+  reserved 3, 7;
+  reserved "time", "no_speech";  // recordings are the transcribe port's (record 0074)
   oneof place {
     uint32 page = 2;      // the page, from 1
-    TimeSpan time = 3;    // the part of the audio
     Section section = 4;  // a named kind of part, such as a sheet or a slide
   }
   string language = 5;  // BCP 47, when the engine says; else empty
   // How sure the engine is of the text, from 0 to 1. Unset: the engine does not say. It is the engine's own estimate and no
   // measurement: compare it only between answers of one engine and one build. A host may use it to ask another engine.
   optional double confidence = 6;
-  // Speech only: how likely it is, from 0 to 1, that there was no speech here and the engine made the text up. Unset: the engine
-  // does not say.
-  optional double no_speech = 7;
-  // Speech only: how sure the engine is that language is the language of the recording, from 0 to 1. It is the engine's own
-  // estimate, for the recording and not for this piece, so the pieces of one answer hold the same value. Unset: the engine does
-  // not say, or was not asked, or the host named the language.
-  optional double language_confidence = 8;
 }
 
-// TimeSpan is a part of a recording, from its start.
-message TimeSpan {
-  uint64 start_ms = 1;
-  uint64 end_ms = 2;
-}
-
-// Section is a numbered part of a file that is neither a page nor a time.
+// Section is a numbered part of a file that is not a page.
 message Section {
   string unit = 1;    // "sheet", "slide"
   uint32 number = 2;  // from 1
@@ -197,9 +183,9 @@ message Section {
 message Extent {
   uint32 pages_total = 1;  // the pages of the file; 0 = not known, as when the engine does not say
   uint32 pages_read = 2;   // the pages that were read, those without text included
-  uint64 total_ms = 3;     // the length of the recording
-  uint64 read_ms = 4;      // the part that was read
-  bool input_cut = 5;      // the file has more than was read: "only the first pages or minutes were read"
+  reserved 3, 4;
+  reserved "total_ms", "read_ms";  // recordings are the transcribe port's (record 0074)
+  bool input_cut = 5;      // the file has more than was read: "only the first pages were read"
   bool text_cut = 6;       // text of what was read was cut at the text limit
   // The file holds, or may hold, text that is not in the answer and that no cut at a limit of the port explains: a part that the
   // driver leaves unread on purpose, such as the value of a password field, or one whose reading it gave up, such as a form too

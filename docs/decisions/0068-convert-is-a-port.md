@@ -2,6 +2,8 @@
 
 Status: accepted, 2026-12-25. Decided by the owner before this record: converters are ports and drivers of atoom, if the licence allows; PDF first; speech runs only on a separate GPU machine behind an HTTP address (`POST /v1/audio/transcriptions`, the OpenAI shape); 8 to 10 % wrong words in Dutch are accepted; text is derived, and a newer converter must be able to make it again; consumers share converters and never each other's data. The rest was proposed here and accepted with it.
 
+Partly superseded by [0074](0074-voice-is-a-port-of-its-own.md): speech is not a driver of `convert` but of a port of its own, `transcribe`.
+
 ## Context
 
 A consumer that makes files searchable needs their text. The first consumer has built a PDF helper: it starts `pdftotext` for one file under hard limits in a container of its own, and a worker keeps the queue. Its limits and isolation are finished and reviewed. A second archive needs the same converter, and later others: plain text, office files, scans, speech.

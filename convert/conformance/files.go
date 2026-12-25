@@ -7,13 +7,13 @@ import (
 	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
 )
 
-// Files makes the kit's test files of one media type. The kit uses no file of a third party: a new kind of driver (PDF, audio) adds a
+// Files makes the kit's test files of one media type. The kit uses no file of a third party: a new kind of driver (PDF, a scan) adds a
 // Files of its own. Every file but the one of Blank and Text is one the driver must refuse, and holds marker, a word that no refusal
 // may repeat, somewhere in its content.
 type Files interface {
 	// MediaType is the media type the files are of, as a driver declares it.
 	MediaType() string
-	// Text makes a good file of one part (a page, a stretch of a recording, a sheet) for each of texts, holding that text in that
+	// Text makes a good file of one part (a page, a sheet) for each of texts, holding that text in that
 	// order. The text is UTF-8 with no line feed; it may hold control characters, which the maker puts in as far as its kind can.
 	Text(texts []string) (File, error)
 	// Blank makes a good file with nothing in it, such as a page with no text.

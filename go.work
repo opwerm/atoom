@@ -15,7 +15,6 @@ use (
 	./convert/conformance
 	./convert/pdf
 	./convert/scan-openai
-	./convert/speech-openai
 	./describe
 	./describe/conformance
 	./describe/openai
@@ -56,6 +55,9 @@ use (
 	./store/postgres
 	./strictjson
 	./tools
+	./transcribe
+	./transcribe/conformance
+	./transcribe/openai
 	./transport
 	./transport/nats
 	./transport/sqs
@@ -80,8 +82,6 @@ replace atoom.id/convert/conformance v0.30.0 => ./convert/conformance
 replace atoom.id/convert/pdf v0.30.0 => ./convert/pdf
 
 replace atoom.id/convert/scan-openai v0.30.0 => ./convert/scan-openai
-
-replace atoom.id/convert/speech-openai v0.30.0 => ./convert/speech-openai
 
 replace atoom.id/describe v0.30.0 => ./describe
 
@@ -160,6 +160,12 @@ replace atoom.id/store/dynamodb v0.30.0 => ./store/dynamodb
 replace atoom.id/store/postgres v0.30.0 => ./store/postgres
 
 replace atoom.id/strictjson v0.30.0 => ./strictjson
+
+replace atoom.id/transcribe v0.30.0 => ./transcribe
+
+replace atoom.id/transcribe/conformance v0.30.0 => ./transcribe/conformance
+
+replace atoom.id/transcribe/openai v0.30.0 => ./transcribe/openai
 
 replace atoom.id/transport v0.30.0 => ./transport
 

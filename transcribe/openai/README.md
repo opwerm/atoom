@@ -1,0 +1,72 @@
+# transcribe/openai
+
+The driver of the [transcribe port](../docs/transcribe-port.md) for speech, voice messages first, with a Whisper model on a server with the OpenAI shape (`POST /v1/audio/transcriptions`). The library is `atoom.id/transcribe/openai`, the program `atoom-transcribe-openai`.
+
+It has been tried with the whisper.cpp server 1.9.6 on a processor, with `large-v3-turbo` (q5_0) and voice detection, on a few short and five-minute recordings; the tests run against a stand-in. No quality or speed is promised. The rules come from [record 0074](../../docs/decisions/0074-voice-is-a-port-of-its-own.md) and from reading the source of that server.
+
+A recording gives one segment for each stretch the server heard: its text, its time, `confidence` (`exp(avg_logprob)`) and `no_speech` (`no_speech_prob`), as far as the server says. The answer has one `language` and, when asked (`--language-confidence`), `language_confidence` (`detected_language_probability`, only when the language found is the one of the answer). The whisper.cpp server repeats the language of the recording before for one in which it hears nothing: **an answer with no segment has no language**. The whole-text field of the server is not read. The text is a model's: it can hold words that were not said.
+
+The driver decodes no audio. It reads the structure at the start of a file (two audio frames of an MP3, the first page of Ogg, the chunks of WAV, the first block of FLAC, the `ftyp` box of MP4, the document type of WebM), takes the ID3 tags off an MP3 file, refuses what is not of the kind the host named (`kind`), and also refuses a recording of any of these kinds with `<MPD`, `#EXTM3U`, `ffconcat`, `<CompositionPlaylist` or `c=IN IP` (the words of DASH, HLS, ffconcat, IMF and SDP) in the first 4 KiB it would send.
+
+**This narrows what reaches the server; it does not make a file safe.** A converter such as ffmpeg picks its reader from the content, and a file that passes these checks can still hold text that it takes for a playlist of other files or addresses. **The server needs its own restriction** of the formats and protocols its converter opens, and no access to files or addresses it does not need. It goes to the address of the settings and nowhere else: no redirect is followed and no proxy is taken from the environment. One request, no retry. No text of a transcript and no byte of a recording is logged or put into an error.
+
+```sh
+atoom-transcribe-openai --socket /run/atoom/speech --address http://127.0.0.1:8081 \
+  --model large-v3-turbo --engine-name whisper.cpp --engine-version 1.9.6 --service local --reach machine
+```
+
+## The server
+
+The whisper.cpp server needs:
+
+- `--inference-path /v1/audio/transcriptions`;
+- `--convert`, with `ffmpeg` on its machine, to read voice messages (Ogg Opus), MP4 and WebM. Without it, it reads WAV, FLAC and MP3;
+- voice detection (`--vad`, `--vad-model`), or silence can give invented text;
+- **a limit of its own on the size and the time of a request**, such as in a proxy in front of it. The driver refuses a recording whose header says it is longer than `--max-duration-ms`, but a header can lie, and it does not read the length of MP3, MP4 or WebM.
+
+It has no login: a network rule is its only wall. It does one recording after another. The version and the model in every answer are your settings: the HTTP shape does not report them.
+
+## Media types
+
+`audio/ogg`, `audio/wav`, `audio/mpeg`, `audio/flac`, `audio/mp4`, `audio/webm`.
+
+## What the host reads
+
+| What happened | The answer |
+| --- | --- |
+| speech | one segment for each stretch |
+| nothing heard | no segment, no language |
+| longer than `--duration-ms` | the segments that start within it, with `input_cut`. The server still works through the whole file |
+| more text than `--text-bytes` | cut, with `text_cut` |
+| the header says it is longer than `--max-duration-ms` | `bound`, and nothing is sent |
+| the server cannot read it (400, 415) and then takes a sample of the same container | `broken` |
+| the server fails on it (500) and then takes the sample | `killed`: a limited number of tries. The whisper.cpp server with `--convert` answers so for a damaged file |
+| it refuses or fails on the file and on the sample | `engine`: the server cannot work, such as one without `--convert` for a voice message |
+| 400, 415 or 500 for a container the driver has no sample of (FLAC, MP4, WebM) | `killed` |
+| no more calls, a refused credential, too slow, too large | `quota`, `denied`, `slow`, `bound` |
+| the start of the file is not that of the kind named | `kind` |
+
+The sample is half a second of silence in the same container as the file (WAV, Ogg Opus, MP3), sent with the same language. A refusal of a call that reached the server has an `Attempt` detail; `sample_read` in it says whether the server took the sample, and is unset when none was sent. A speech server counts no tokens, so its `usage` is empty. A recording of a second or so is heard poorly, and its language can be taken for another.
+
+## Settings
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--address` | required | `http://host:port`, `https://...` or `unix:/path` |
+| `--reach` | required | `machine` (a Unix socket or loopback only), `network` or `hosted` |
+| `--allow-plain-http` | off | http without TLS to an address that is not loopback |
+| `--model`, `--model-version` | required, none | the model |
+| `--engine-name`, `--engine-version` | `openai-compatible`, required | the serving program |
+| `--service` | required | where the model runs, as every answer says |
+| `--region`, `--token-file` | none | as in [describe/openai](../../describe/openai/README.md) |
+| `--temperature` | 0 | of the sampling |
+| `--language` | `auto` | sent when the host names no one language the driver knows. `auto` is for whisper.cpp, whose own default is English; empty sends none, as for a server that does not take `auto` |
+| `--input-bytes` | 25 MiB | the largest file |
+| `--language-confidence` | `short` | when the server is asked how sure it is of a language it guessed: `never`, `short` (the recording is known to be shorter than 30 s) or `guessed` (always). It costs the server one more run of its encoder |
+| `--duration-ms` | 1 hour | the part of a recording that is kept |
+| `--max-duration-ms` | 2 hours | the longest recording that is sent, as its WAV, FLAC or Ogg header says |
+| `--text-bytes` | 256 KiB | the text that is kept |
+| `--wall` | 15 min | the longest one recording may take |
+| `--concurrency` | 1 | recordings at once; a busy driver answers `busy` |
+
+The socket flags are those of [the socket guard](../../docs/socket-guard.md).

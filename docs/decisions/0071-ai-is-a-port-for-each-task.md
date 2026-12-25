@@ -1,6 +1,8 @@
 # 0071. AI is a port for each task
 
-Status: accepted in its shape, 2026-12-25: the owner decided that AI is a port for each task, with the model part as a library underneath. The other points, the hosted ways among them, are proposals. The library of section 1, the port of section 2 with its OpenAI driver, the added fields of section 4, `convert/scan-openai` and `convert/speech-openai` are built. It partly supersedes [0069](0069-a-language-or-vision-model-is-a-port.md) and adds to [0068](0068-convert-is-a-port.md).
+Status: accepted in its shape, 2026-12-25: the owner decided that AI is a port for each task, with the model part as a library underneath. The other points, the hosted ways among them, are proposals. The library of section 1, the port of section 2 with its OpenAI driver, the added fields of section 4, `convert/scan-openai` and the speech driver are built. It partly supersedes [0069](0069-a-language-or-vision-model-is-a-port.md) and adds to [0068](0068-convert-is-a-port.md).
+
+Partly superseded by [0074](0074-voice-is-a-port-of-its-own.md): speech to text is a port of its own, `transcribe`, with the drivers `transcribe/openai` and, proposed, `transcribe/aws`.
 
 ## Context
 
@@ -13,7 +15,7 @@ The port `model` of record 0069 takes instructions, material and a schema from t
 | Task | Port |
 | --- | --- |
 | read a scan | a driver of `convert` |
-| speech to text | a driver of `convert` |
+| speech to text | a driver of `transcribe` ([0074](0074-voice-is-a-port-of-its-own.md)) |
 | describe a picture | **`describe`**, new: record 0068 keeps descriptions out of `convert` |
 | fields of an invoice | out of scope; a later record |
 
@@ -184,8 +186,8 @@ People rated the photo text blind, on 29 photos with 4 models, **as one free tex
 | `scan-openai` | a picture to a vision model; one piece, page 1 | `generated` true; cut by tokens sets `text_cut`. A small model can reach its token limit on many scans |
 | `scan-bedrock` | the same, a hosted model | filters decline some pictures |
 | `scan-textract` | the hosted reader of text | `generated` false. One call takes JPEG, PNG, or a PDF or TIFF of one page, up to 10 MB; more pages need object storage ([limits](https://docs.aws.amazon.com/textract/latest/dg/limits-document.html)). Its [language page](https://docs.aws.amazon.com/textract/latest/dg/supported-languages.html) lists Dutch and Russian, its limits page only Latin characters: measure first |
-| `speech-openai` | Whisper behind an HTTP server, as 0068 describes | voice detection in the server, or silence gives invented text |
-| `speech-transcribe` | the hosted service, as a stream | takes FLAC, Ogg Opus and PCM ([formats](https://docs.aws.amazon.com/transcribe/latest/dg/how-input.html)), Dutch and Russian among its [languages](https://docs.aws.amazon.com/transcribe/latest/dg/supported-languages.html). Its page says content may be kept to improve the service |
+| `transcribe/openai` (port `transcribe`) | Whisper behind an HTTP server, as 0068 describes | voice detection in the server, or silence gives invented text |
+| `transcribe/aws` (port `transcribe`, proposed) | the hosted service, as a stream | takes FLAC, Ogg Opus and PCM ([formats](https://docs.aws.amazon.com/transcribe/latest/dg/how-input.html)), Dutch and Russian among its [languages](https://docs.aws.amazon.com/transcribe/latest/dg/supported-languages.html). Its page says content may be kept to improve the service |
 
 **Scanned PDFs** need their pages drawn first. It is needed: many of the first consumer's PDFs have only pictures on their pages. The PDF parser of 0068 runs with no network and no credential, and the scan drivers have both.
 
@@ -203,10 +205,10 @@ People rated the photo text blind, on 29 photos with 4 models, **as one free tex
 
 | Choice | Pro | Contra |
 | --- | --- | --- |
-| `<port>/<way>`: `describe/openai`, `describe/bedrock`, `convert/scan-openai`, `convert/scan-bedrock`, `convert/scan-textract`, `convert/speech-openai`, `convert/speech-transcribe` | says task and way, one pattern | longer |
+| `<port>/<way>`: `describe/openai`, `describe/bedrock`, `convert/scan-openai`, `convert/scan-bedrock`, `convert/scan-textract`, `transcribe/openai`, `transcribe/aws` | says task and way, one pattern | longer |
 | `convert/scan`, `convert/speech`, `convert/textract` | short | mixes tasks and services |
 
-**Pick: `<port>/<way>`**. Each way is a library of its own. A home way has its own program, `atoom-<port>-<way>` ([0010](0010-distribution-per-driver-and-lambda.md)). How the hosted ways (`describe/bedrock`, `scan-bedrock`, `scan-textract`, `speech-transcribe`) are packed is record 0072, proposed: one AWS program with switches.
+**Pick: `<port>/<way>`**. Each way is a library of its own. A home way has its own program, `atoom-<port>-<way>` ([0010](0010-distribution-per-driver-and-lambda.md)). How the hosted ways (`describe/bedrock`, `scan-bedrock`, `scan-textract`, `transcribe/aws`) are packed is record 0072, proposed: one AWS program with switches.
 
 | Installation | Drivers | Models | Reach of the drivers |
 | --- | --- | --- | --- |

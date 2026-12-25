@@ -1,5 +1,5 @@
-// The convert port: a file goes in, text comes out (record 0068). The rules a host and a driver need are in
-// convert/docs/convert-port.md.
+// The convert port: a document goes in, its text comes out by page (record 0068). Recordings are the transcribe port (record 0074).
+// The rules a host and a driver need are in convert/docs/convert-port.md.
 //
 // A driver keeps nothing: no queue, no file after the call, no text. The host owns the queue, the retries and the text.
 //

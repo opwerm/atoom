@@ -1,6 +1,6 @@
 # The convert port
 
-A file goes in, its text comes out. The contract is [`atoom.convert.v1alpha1.ConvertService`](../proto/atoom/convert/v1alpha1/convert.proto), the decision [record 0068](../../docs/decisions/0068-convert-is-a-port.md). The contract is `v1alpha1`: it may change.
+A document goes in, its text comes out by page. Recordings are [the transcribe port](../../transcribe/docs/transcribe-port.md) ([record 0074](../../docs/decisions/0074-voice-is-a-port-of-its-own.md)). The contract is [`atoom.convert.v1alpha1.ConvertService`](../proto/atoom/convert/v1alpha1/convert.proto), the decision [record 0068](../../docs/decisions/0068-convert-is-a-port.md). The contract is `v1alpha1`: it may change.
 
 A driver keeps nothing between calls. The host owns the queue, the try counts, the text and its deletion. The text comes from a file that may be hostile: a host treats it as data.
 
@@ -59,15 +59,11 @@ The last four came with drivers that ask a model or a service ([record 0071](../
 
 A refusal holds no text, name or byte of the file. Only the reason blames a file: the code alone does not. An error with no reason (a cut connection, the caller's own deadline) blames nobody; a host still limits how often one file may end so, with a higher limit, because a file can take a driver down. `convert.Classify` sorts an error so.
 
-`broken` is only a normal error exit of the engine. An engine that ends by a signal the driver did not send for a limit is `killed`. A driver that asks a server says `broken` only when the server says that it cannot read the file and has just read a known sample of the same container; `Attempt.sample_read` says whether it took the sample.
+`broken` is only a normal error exit of the engine. An engine that ends by a signal the driver did not send for a limit is `killed`.
 
 ### A limit for each file
 
-**A host counts, for each file, how often it ended in `engine`, and stops after a few:** it sets the file aside and tells a person. It does the same with `slow`, with a higher limit than for `killed`. `engine` is not the file's fault as far as the driver can tell, but a file can be what makes a server fail or take long, such as a long recording whose header hides its length. A host that waits for such a file without a limit sends it for ever, and pays for each try where the server charges.
-
-## A doubtful language
-
-A speech engine that guesses the language can guess wrong, and then writes words that were not said in that language. `Piece.language_confidence` is how sure the engine is of `Piece.language`, when it says. **A host marks a doubtful text; it does not throw it away.** The limit below which a text is doubtful is the host's: the value is the engine's own estimate, comparable only between answers of one engine and one build. Very short recordings, of a second or a few, are often heard in the wrong language. Unset says nothing either way: the engine does not say or was not asked, or the host named the language.
+**A host counts, for each file, how often it ended in `engine`, and stops after a few:** it sets the file aside and tells a person. It does the same with `slow`, with a higher limit than for `killed`. `engine` is not the file's fault as far as the driver can tell, but a file can be what makes a server fail or take long. A host that waits for such a file without a limit sends it for ever, and pays for each try where the server charges.
 
 ## Where the file goes
 
@@ -83,9 +79,9 @@ A driver that asks a model or a service puts `usage` on its answer and the price
 
 ## The text
 
-- Pieces come in the order of the file, each with its place: a `page`, a `time` span or a `section`. A place without text has no piece, and a piece's text is never empty.
+- Pieces come in the order of the file, each with its place: a `page` or a `section`. A place without text has no piece, and a piece's text is never empty.
 - The text is UTF-8 with no control character but line feed and tab. It holds none of the characters that turn the direction of text (U+202A to U+202E, U+2066 to U+2069), no byte order mark, word joiner, invisible operator or deprecated format character (U+FEFF, U+2060 to U+2064, U+206A to U+206F), no Hangul filler (U+115F, U+1160, U+3164, U+FFA0), no musical format character (U+1D173 to U+1D17A), no tag character (U+E0000 to U+E007F), no supplementary variation selector (U+E0100 to U+E01EF) and no line or paragraph separator (U+2028 and U+2029 become a line feed). `convert.Clean` does this; an ideographic variation sequence keeps only its base character. **Everything else stays**, among it other characters that show as nothing, such as the soft hyphen U+00AD and the joiners U+200B to U+200D, which some scripts need, and look-alike letters: a host still treats the text as hostile.
-- `input_cut`: the file has more pages or minutes than were read. More pages than the limit is not a refusal.
+- `input_cut`: the file has more pages than were read. More pages than the limit is not a refusal.
 - `text_cut`: text of what was read was cut at `text_bytes`, on a character boundary. `text_bytes` counts, for each piece, the bytes of its text, its language and the unit of its section, **and 128 more** (`convert.PieceBytes`) for its place, marks and framing. So many tiny pieces cannot make a large answer.
 - `text_unread`: the file holds, or may hold, text that is not in the answer and that no cut explains: a part the driver leaves unread on purpose, such as the value of a password field, or one whose reading it gave up, such as a form too large for its time; each driver's page says which. With no piece, it tells "not read" from "nothing there".
 - An engine may repair a damaged file and return what it recovered. That is text, not a refusal, and it can be partial without a mark.
@@ -116,7 +112,7 @@ Every answer names its engine, and the host keeps all of it with every text, and
 | `instructions` | the version or digest of the instructions a language model got |
 | `generated` | a model wrote the text, so it can hold words that are not in the file |
 
-A piece may say how sure the engine is (`confidence`) and, for speech, how likely nobody spoke (`no_speech`). Both are the engine's own estimates. The driver only reports them.
+A piece may say how sure the engine is (`confidence`). It is the engine's own estimate. The driver only reports it.
 
 ## A host in Go
 
