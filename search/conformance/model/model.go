@@ -19,6 +19,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"atoom.id/common/codec"
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
 	"atoom.id/search/gen/atoom/search/v1alpha1/searchv1alpha1connect"
@@ -67,12 +68,12 @@ func New(schema *search.Schema, lists string) (*Model, error) {
 
 // WriteHandler is the write side, to mount.
 func (m *Model) WriteHandler(o ...connect.HandlerOption) (string, http.Handler) {
-	return searchv1alpha1connect.NewSearchWriteServiceHandler(m, o...)
+	return searchv1alpha1connect.NewSearchWriteServiceHandler(m, codec.HandlerOptions(o...)...)
 }
 
 // ReadHandler is the read side, to mount.
 func (m *Model) ReadHandler(o ...connect.HandlerOption) (string, http.Handler) {
-	return searchv1alpha1connect.NewSearchReadServiceHandler(m, o...)
+	return searchv1alpha1connect.NewSearchReadServiceHandler(m, codec.HandlerOptions(o...)...)
 }
 
 func (m *Model) build() []byte {
