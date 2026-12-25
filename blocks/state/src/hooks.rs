@@ -17,6 +17,11 @@ use futures::future::BoxFuture;
 
 use crate::registry::Kind;
 
+/// What [`Call::tenant`] holds for a call that is about every tenant of a kind: `ListTenants`, and `Export` of a kind that has
+/// tenants. It is not a tenant name (a name holds no `*`), so a rule that allows the tenants it names, or the empty one for a kind
+/// with none, refuses it. A host that means to allow such a call names this value.
+pub const EVERY_TENANT: &str = "*";
+
 /// What a call does, as the rules hook sees it. A write names the verb of each operation. A verb may be added (as `Count` was, record
 /// 0041, `ListTenants`, record 0064, and `Restore`, record 0065), so a host names the verbs it allows and matches the rest with a
 /// wildcard arm that refuses. A host that allows "every verb that does not write" ([`Verb::writes`]) allows each new read as well.
@@ -41,16 +46,15 @@ pub enum Verb {
     Describe,
     /// `Count`: an add to the counter of an item of a counter kind (record 0041).
     Count,
-    /// `ListTenants`: the names of the tenants that hold items of a kind (record 0064). The call names no tenant ([`Call::tenant`] is
-    /// empty, as it is for a listing of an either kind with no tenant), because it is about every tenant of the scope: a host decides it
-    /// by the verb, never by the tenant.
+    /// `ListTenants`: the names of the tenants that hold items of a kind (record 0064). It is about every tenant of the scope, so
+    /// [`Call::tenant`] is [`EVERY_TENANT`].
     ListTenants,
     /// `Restore`: one item written at the version it had, where the store holds none (docs/state-block.md, "Restore"). It is asked for each
     /// item of the call. The caller chooses the version and the expiry, which no other verb lets it do, and the flag of a self-scoped kind
     /// does not narrow it: this hook alone decides. A host gives it to the job that restores a backup and to no one else.
     Restore,
     /// `Export`: every item of a kind in the scope, every tenant and every owner (docs/state-block.md, "Export"). It is asked for each
-    /// kind of the call, with no tenant and no id. It does not write, so a host that allows every verb that does not write allows it,
+    /// kind of the call, with no id; [`Call::tenant`] is [`EVERY_TENANT`] for a kind that has tenants. It does not write, so a host that allows every verb that does not write allows it,
     /// and with it a read of everything; no other verb includes it. An allow to the caller's own ids only refuses it, and the flag of
     /// a self-scoped kind does not narrow it. A host gives it to the job that makes backups and to no one else.
     Export,
@@ -97,7 +101,8 @@ pub struct Call<'a> {
     pub verb: Verb,
     /// The kind; None for `Describe`.
     pub kind: Option<&'a Kind>,
-    /// The tenant of the address (or of the listing); empty for none, and for `ListTenants`, which is about every tenant.
+    /// The tenant of the address (or of the listing); empty for none. [`EVERY_TENANT`] for a call that is about every tenant of
+    /// the kind.
     pub tenant: &'a str,
     /// The id of the address; None for a call that names none (`List`, `Watch`, `Describe`, `ListTenants`).
     pub id: Option<&'a str>,
