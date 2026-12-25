@@ -21,7 +21,9 @@
 //     of the request gets it and the next page token of the answer loses it; index entries are left as they are (the driver lists an
 //     index entry "under the key prefix", which is now the tenant's).
 //   - TailLog: the rows of keys outside the scope are dropped, and the others lose the prefix.
-//   - Capabilities: the driver's answer, unchanged.
+//   - Restore: refused, unimplemented, unless the host turns it on for the scope with AllowRestore. Whoever can restore can name the
+//     version of an item, so a tenant that had the call could bring back its old ones. Turned on, the key of every item gets the prefix.
+//   - Capabilities: the driver's answer, but restore is true only when the driver serves it and the host turned it on for the scope.
 //
 // A key a tenant sends cannot name a key outside its scope: the prefix is bytes put in front, a driver takes a key as it is, and a key
 // is flat, so "..", "/" and the name of another tenant's prefix are only bytes of the tenant's own key. The one key that a prefix would
@@ -61,16 +63,24 @@ const ReasonScope = "scope"
 
 // Service is the handler of one scope. It is safe for concurrent use as far as its client is.
 type Service struct {
-	inner  storev1alpha1connect.ItemServiceClient
-	prefix []byte
+	inner   storev1alpha1connect.ItemServiceClient
+	prefix  []byte
+	restore bool
 }
 
 var _ storev1alpha1connect.ItemServiceHandler = (*Service)(nil)
 
+// Option changes what a Service does.
+type Option func(*Service)
+
+// AllowRestore turns Restore on for the scope: whoever calls the handler can then write items at versions of its own choice, where the
+// scope holds nothing. The driver must serve the call too. It is for the host's restore job, not for the handler that a tenant is given.
+func AllowRestore() Option { return func(s *Service) { s.restore = true } }
+
 // New returns the handler of the scope prefix over a client of a driver. The prefix is 1 to 256 bytes of printable ASCII without a
 // space, ends in "/", and is the host's: the name of a tenant and a slash. The client should be made with call.ClientOptions() so that
 // the correlation id of a call reaches the driver; the deadline of a call reaches it through the context.
-func New(inner storev1alpha1connect.ItemServiceClient, prefix string) (*Service, error) {
+func New(inner storev1alpha1connect.ItemServiceClient, prefix string, opts ...Option) (*Service, error) {
 	if inner == nil {
 		return nil, errors.New("scoped: no client of the driver")
 	}
@@ -82,7 +92,11 @@ func New(inner storev1alpha1connect.ItemServiceClient, prefix string) (*Service,
 			return nil, errors.New("scoped: the prefix is printable ASCII without a space")
 		}
 	}
-	return &Service{inner: inner, prefix: []byte(prefix)}, nil
+	s := &Service{inner: inner, prefix: []byte(prefix)}
+	for _, o := range opts {
+		o(s)
+	}
+	return s, nil
 }
 
 // Prefix is the scope of the service.
@@ -118,9 +132,14 @@ func empty(key []byte, path string) error {
 	return nil
 }
 
-// Capabilities is the driver's answer.
+// Capabilities is the driver's answer, with restore false unless the host turned it on for the scope.
 func (s *Service) Capabilities(ctx context.Context, req *connect.Request[storev1alpha1.CapabilitiesRequest]) (*connect.Response[storev1alpha1.CapabilitiesResponse], error) {
-	return s.inner.Capabilities(ctx, connect.NewRequest(req.Msg))
+	res, err := s.inner.Capabilities(ctx, connect.NewRequest(req.Msg))
+	if err != nil {
+		return nil, err
+	}
+	res.Msg.Restore = res.Msg.GetRestore() && s.restore
+	return res, nil
 }
 
 // Get reads the item of the key under the scope.
@@ -218,6 +237,29 @@ func (s *Service) Add(ctx context.Context, req *connect.Request[storev1alpha1.Ad
 	m := proto.CloneOf(req.Msg)
 	m.Key = s.in(m.GetKey())
 	res, err := s.inner.Add(ctx, connect.NewRequest(m))
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(res.Msg), nil
+}
+
+// Restore writes items under the scope at the versions they had, when the host turned it on.
+func (s *Service) Restore(ctx context.Context, req *connect.Request[storev1alpha1.RestoreRequest]) (*connect.Response[storev1alpha1.RestoreResponse], error) {
+	if !s.restore {
+		return nil, refusal.New(connect.CodeUnimplemented, "restore", "")
+	}
+	// Only the keys change, so the items are copied and the values are not.
+	m := &storev1alpha1.RestoreRequest{Items: make([]*storev1alpha1.StoredItem, 0, len(req.Msg.GetItems()))}
+	for i, stored := range req.Msg.GetItems() {
+		it := stored.GetItem()
+		if err := empty(it.GetKey(), fmt.Sprintf("items[%d].item.key", i)); err != nil {
+			return nil, err
+		}
+		m.Items = append(m.Items, &storev1alpha1.StoredItem{Logged: stored.GetLogged(), Item: &storev1alpha1.DriverItem{
+			Key: s.in(it.GetKey()), Version: it.GetVersion(), Value: it.GetValue(), ExpiresAt: it.GetExpiresAt(), Indexes: it.GetIndexes(), Counter: it.GetCounter(),
+		}})
+	}
+	res, err := s.inner.Restore(ctx, connect.NewRequest(m))
 	if err != nil {
 		return nil, err
 	}
