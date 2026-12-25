@@ -82,7 +82,7 @@ The pick is compatible with 0021: the program is a host, and the switch names wh
 
 ### 4. Own servers: one template unit in the package, installed disabled
 
-The package ships `atoom-aws@.service`. One process runs for each enabled instance: `atoom-aws@NAME` reads `/etc/atoom/aws/NAME.json`, and without that file it is skipped, not failed (`ConditionPathExists`). The unit has `DynamicUser`, a runtime directory for each instance, `Restart=on-failure`, `LimitMEMLOCK=infinity` and the hardening of the other units. It has no `ExecStartPre`: `serve` refuses everything that `check` refuses before it makes or binds anything.
+The package ships `atoom-aws@.service`. One process runs for each enabled instance: `atoom-aws@NAME` reads `/etc/atoom/aws/NAME.json`, and without that file it is skipped, not failed (`ConditionPathExists`). The unit has `DynamicUser`, a runtime directory for each instance, `Restart=on-failure` with a start limit (ten tries, then failed), `LimitMEMLOCK=infinity` and the hardening of the other units. It has no `ExecStartPre`: `serve` refuses everything that `check` refuses before it makes or binds anything.
 
 The package enables and starts nothing, ships no preset and puts no settings file in place; `/etc/atoom/aws` is empty. An update restarts the instances that run, a removal stops them, and settings files stay. A host gives an instance its login to AWS with a drop-in (`LoadCredential`), or uses the role of the machine; no secret is in the unit or the settings file.
 

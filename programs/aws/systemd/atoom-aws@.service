@@ -9,13 +9,17 @@ Documentation=https://github.com/opwerm/atoom/tree/master/programs/aws
 ConditionPathExists=/etc/atoom/aws/%i.json
 Wants=network-online.target
 After=network-online.target
+# A start that always fails ends as failed after ten tries, not in a loop for ever. `systemctl reset-failed atoom-aws@NAME` allows
+# it again. The interval is long, so that a start that takes long to fail is counted too.
+StartLimitIntervalSec=1200
+StartLimitBurst=10
 
 [Service]
 Type=simple
 # `serve` refuses everything that `check` refuses before it makes or binds anything, so there is no ExecStartPre.
 ExecStart=/usr/bin/atoom-aws serve --config /etc/atoom/aws/%i.json
 Restart=on-failure
-RestartSec=5
+RestartSec=10
 # Status 2 is a refused configuration: a restart cannot mend it.
 RestartPreventExitStatus=2
 DynamicUser=yes

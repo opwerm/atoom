@@ -109,6 +109,8 @@ atoom-aws ready --config /etc/atoom/aws/data.json
 
 The unit has `DynamicUser=yes`, a runtime directory `/run/atoom/aws-NAME` for the sockets, `Restart=on-failure`, `LimitMEMLOCK=infinity` (a key instance) and the usual sandboxing. Without `/etc/atoom/aws/NAME.json` the instance is skipped.
 
+A start that fails is tried again every 10 seconds, ten times in all, and then the unit stays failed: mend the cause, then `systemctl reset-failed atoom-aws@NAME` and start it. A refused configuration (status 2) is not tried again. The same limit counts restarts by hand: ten in twenty minutes.
+
 **The login to AWS.** On an EC2 instance with a role nothing is needed: the SDK reads it. Every instance then has the same role, so give the role only the right to assume others and set `assumeRole` per instance, or accept that the units do not separate rights. Elsewhere, give each instance its own credentials through systemd, readable by that unit alone:
 
 ```ini
