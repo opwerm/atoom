@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	commonv1alpha1 "atoom.id/common/gen/atoom/common/v1alpha1"
@@ -75,6 +77,23 @@ func read(messages []*storev1alpha1.ExportResponse) (int, error) {
 	n := 0
 	_, err := export.Read(&stream{messages: messages}, nil, func(*storev1alpha1.StoredItem) error { n++; return nil })
 	return n, err
+}
+
+func TestAnItemWithAnUnknownFieldCannotBeChecked(t *testing.T) {
+	// Field 99, a varint: what a later version of the contract may add.
+	field := protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 1)
+	for name, in := range map[string]func(*storev1alpha1.StoredItem) proto.Message{
+		"stored item": func(s *storev1alpha1.StoredItem) proto.Message { return s },
+		"item":        func(s *storev1alpha1.StoredItem) proto.Message { return s.GetItem() },
+		"expiry":      func(s *storev1alpha1.StoredItem) proto.Message { return s.GetItem().GetExpiresAt() },
+		"index entry": func(s *storev1alpha1.StoredItem) proto.Message { return s.GetItem().GetIndexes()[0] },
+	} {
+		items := twoItems()
+		in(items[0]).ProtoReflect().SetUnknown(field)
+		if _, err := read(written(t, items)); !errors.Is(err, export.ErrUnknown) {
+			t.Errorf("a field of the %s: %v", name, err)
+		}
+	}
 }
 
 func TestAStreamWithoutItsEndIsNoExport(t *testing.T) {
