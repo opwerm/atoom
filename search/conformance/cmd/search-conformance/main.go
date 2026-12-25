@@ -16,7 +16,10 @@ import (
 	"os"
 	"os/signal"
 
+	"atoom.id/common/codec"
 	"atoom.id/search/conformance"
+	"atoom.id/search/gen/atoom/search/v1alpha1/searchv1alpha1connect"
+	"atoom.id/socket"
 )
 
 func main() {
@@ -47,6 +50,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if *read == "" {
 		*read = *write
+	}
+	for _, side := range []struct{ path, procedure string }{
+		{*write, searchv1alpha1connect.SearchWriteServiceGetCursorProcedure},
+		{*read, searchv1alpha1connect.SearchReadServiceSearchProcedure},
+	} {
+		if err := codec.CheckNoEcho(ctx, socket.Client(side.path), "http://search", side.procedure); err != nil {
+			_, _ = fmt.Fprintln(stderr, "search-conformance: a_malformed_request_is_not_echoed:", err)
+			return 1
+		}
 	}
 	code := 0
 	for _, r := range conformance.Run(ctx, conformance.Dial(*write, *read), conformance.Options{Seed: *seed, Queries: *queries}) {
