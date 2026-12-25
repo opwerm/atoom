@@ -164,7 +164,7 @@ func (s *Service) unlockPIN(ctx context.Context, pin []byte, hold keyv1alpha1.Pi
 		var pe *piv.PINError
 		if errors.As(err, &pe) {
 			out := answered(partPINTries)
-			out.TriesLeft = cardCalls{s: s}.triesAfter(sess, piv.RefPIN, pe.Retries)
+			out.TriesLeft = cardCalls{s: s}.triesAfter("Unlock", sess, piv.RefPIN, pe.Retries)
 			if pe.Retries == 0 {
 				e := bare(s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonBlocked, "pin"), out)
 				e.uncompared = pe.NotCompared
@@ -173,9 +173,10 @@ func (s *Service) unlockPIN(ctx context.Context, pin []byte, hold keyv1alpha1.Pi
 			s.log().Warn("unlock refused: the card did not accept the PIN", "retries", pe.Retries)
 			return bare(s.refuse(ctx, "Unlock", connect.CodePermissionDenied, reasonPIN, "pin"), out)
 		}
-		// With no status word nobody knows whether the card got the PIN, and so whether a try was spent.
+		// With no status word, or with one that does not say, nobody knows whether the card counted a try.
 		out := answered()
-		if piv.SW(err) == 0 {
+		var ue *piv.UncertainError
+		if errors.As(err, &ue) || piv.SW(err) == 0 {
 			out = unknown(partPINTries)
 		}
 		return bare(s.cardFailed(ctx, "Unlock", err), out)

@@ -13,7 +13,7 @@ The key-port driver over the PIV application of one YubiKey, reached over direct
 
 ## Testing a program that uses it
 
-`yubikeytest` gives a real `Service` over a simulated card in a simulated reader, for tests in this and in other modules. A test chooses where the card is pulled out (before a command, or after the card carried it out and before the answer), answers a command with a status word, has nobody touch, puts the card back, and reads the card afterwards (tries left, factory values, whether a value matches). Every constructor takes `testing.TB`; `Options` of the driver has no way to a simulated bus. The card is a model: what it assumes is listed in the doc of `pivtest`. [A worked example](yubikeytest/example_test.go).
+`yubikeytest` gives a real `Service` over a simulated card in a simulated reader, for tests in this and in other modules. **It is for tests only;** the check of this repository that keeps test support out of programs does not cover other repositories. Options of the driver that a test gives are used as they are (the package doc lists what the simulation sets), and `Sim.Advance` moves the simulated clock past an idle time. A test chooses where the card is pulled out (before a command, or after the card carried it out and before the answer), answers a command with a status word, has nobody touch, puts the card back, and reads the card afterwards (tries left, factory values, whether a value matches). Every constructor takes `testing.TB`; `Options` of the driver has no way to a simulated bus. The card is a model: what it assumes is listed in the doc of `pivtest`. [A worked example](yubikeytest/example_test.go).
 
 ## What it does
 

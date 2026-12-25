@@ -278,7 +278,9 @@ func (c *Card) PINStatus(budget time.Duration) (retries int, verified bool, err 
 	return 0, false, err
 }
 
-// Verify sends the PIN once, padded with FF to 8 bytes. A refused PIN is a *PINError. The padded copy is cleared before it returns.
+// Verify sends the PIN once, padded with FF to 8 bytes. A refused PIN is a *PINError. A word that does not say that the card did not
+// carry the command out (6F00, 6581) is an *UncertainError, as for a change: the card may have counted a try. The padded copy is cleared
+// before it returns.
 func (c *Card) Verify(pin []byte, budget time.Duration) error {
 	if len(pin) < 6 || len(pin) > 8 {
 		return errors.New("piv: a PIN is 6 to 8 bytes")
@@ -300,6 +302,9 @@ func (c *Card) Verify(pin []byte, budget time.Duration) error {
 		return &PINError{Retries: int(sw & 0x0F)}
 	case sw == SWBlocked:
 		return &PINError{Retries: 0, NotCompared: true}
+	}
+	if !refusal(sw) {
+		return &UncertainError{Command: "VERIFY", err: &StatusError{SW: sw, Command: "VERIFY"}}
 	}
 	return &StatusError{SW: sw, Command: "VERIFY"}
 }
