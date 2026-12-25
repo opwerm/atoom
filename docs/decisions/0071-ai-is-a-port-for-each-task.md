@@ -1,6 +1,6 @@
 # 0071. AI is a port for each task
 
-Status: proposed, 2026-12-25. A design; nothing here is built. It partly supersedes [0069](0069-a-language-or-vision-model-is-a-port.md) and adds to [0068](0068-convert-is-a-port.md).
+Status: proposed, 2026-12-25. A design; only the library of section 1 is built. It partly supersedes [0069](0069-a-language-or-vision-model-is-a-port.md) and adds to [0068](0068-convert-is-a-port.md).
 
 ## Context
 
@@ -54,7 +54,7 @@ On acceptance record 0069 keeps its place in the list, marked "partly superseded
 | release row `model-openai` | removed; a row for each new driver |
 | `go.work`, packages, architecture, provenance, changelog | follow |
 
-The draft contract was never in a release, so removing it breaks nobody.
+0.30.0 carried the draft contract as a file of record 0069, with no stubs and no library, so removing it breaks no program. The check against that release (`just proto-breaking`) fails on the removed module until a release without it exists.
 
 Name of the library: `model` (pro: says what it covers, nothing to rename; contra: sounds like a port) or `ai` (contra: a vaguer word). **Pick: `model`.** Shared messages (`Reach`, `Engine`, `Usage`): one common proto package (pro: written once; contra: ties the ports' versions together) or a copy in each contract with the same names and numbers (pro: each port stands alone, as `convert` does). **Pick: copies.**
 

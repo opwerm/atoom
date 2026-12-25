@@ -1,6 +1,7 @@
-// Package openai is the model driver for servers with the shape of the OpenAI chat completions, such as the llama.cpp server and
-// vLLM (record 0069). One call of the port is one POST of /v1/chat/completions: no retry, no fallback, no redirect followed, and no
-// proxy taken from the environment.
+// Package openai is the client for servers with the shape of the OpenAI chat completions, such as the llama.cpp server and vLLM,
+// for the drivers of AI tasks (records 0069 and 0071). It is a library: the driver of a task holds the instructions and the port.
+// One question is one POST of /v1/chat/completions: no retry, no fallback, no redirect followed, and no proxy taken from the
+// environment.
 package openai
 
 import (
@@ -27,12 +28,7 @@ import (
 	"syscall"
 	"time"
 
-	"connectrpc.com/connect"
-	"google.golang.org/protobuf/proto"
-
 	"atoom.id/model"
-	modelv1alpha1 "atoom.id/model/gen/atoom/model/v1alpha1"
-	"atoom.id/model/gen/atoom/model/v1alpha1/modelv1alpha1connect"
 	"atoom.id/model/picture"
 )
 
@@ -50,19 +46,16 @@ const (
 	maxTokenCounted = 1 << 40
 )
 
-// Driver serves the model port over one server.
-type Driver struct {
+// Client asks one model on one server.
+type Client struct {
 	o        Options
 	endpoint endpoint
-	gate     *model.Gate
 	client   *http.Client
 	build    string
 }
 
-var _ modelv1alpha1connect.ModelServiceHandler = (*Driver)(nil)
-
-// New makes a driver from its settings. It opens no connection: the server is first reached by the first call.
-func New(o Options) (*Driver, error) {
+// New makes a client from its settings. It opens no connection: the server is first reached by the first question.
+func New(o Options) (*Client, error) {
 	o, err := o.withDefaults()
 	if err != nil {
 		return nil, err
@@ -71,11 +64,11 @@ func New(o Options) (*Driver, error) {
 	if err != nil {
 		return nil, err
 	}
-	gate, err := model.NewGate(model.GateConfig{Limits: o.Limits, Pictures: !o.TextOnly, Reach: o.Reach, Regions: o.Regions})
-	if err != nil {
+	d := &Client{o: o, endpoint: e, client: client(e)}
+	// The gate is the driver's; limits it would refuse are refused here too.
+	if _, err := model.NewGate(d.GateConfig()); err != nil {
 		return nil, err
 	}
-	d := &Driver{o: o, endpoint: e, gate: gate, client: client(e)}
 	if o.TokenFile != "" {
 		if _, err := readToken(o.TokenFile); err != nil {
 			return nil, err
@@ -84,7 +77,7 @@ func New(o Options) (*Driver, error) {
 	// Everything that can change an answer and is not in the request.
 	made, err := json.Marshal([]any{
 		rules, o.EngineName, o.EngineVersion, o.Model, o.ModelVersion, o.Thinking, o.Temperature, o.TextOnly,
-		o.Limits.GetSendPixelsSide(), o.ServerShrinking,
+		o.Limits.SendPixelsSide, o.ServerShrinking,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("openai: the build: %w", err)
@@ -124,42 +117,48 @@ func client(e endpoint) *http.Client {
 	return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-// Handler returns the path and the handler of the driver's service.
-func (d *Driver) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return model.NewHandler(d, model.Upload{}, opts...)
-}
-
-func (d *Driver) engine(instructions string) *modelv1alpha1.Engine {
+func (d *Client) engine(instructions string) model.Engine {
 	name := d.o.Model
 	if d.o.ModelVersion != "" {
 		name += "@" + d.o.ModelVersion
 	}
-	return &modelv1alpha1.Engine{
+	return model.Engine{
 		Name: d.o.EngineName, Version: d.o.EngineVersion, Model: name, Service: d.o.Service, Instructions: instructions, Generated: true,
 	}
 }
 
-// Capabilities says which model the driver asks, what it takes and where the input goes. It asks the server nothing.
-func (d *Driver) Capabilities(context.Context, *connect.Request[modelv1alpha1.CapabilitiesRequest]) (*connect.Response[modelv1alpha1.CapabilitiesResponse], error) {
-	var types []string
-	if !d.o.TextOnly {
-		types = picture.Types()
-	}
-	return connect.NewResponse(&modelv1alpha1.CapabilitiesResponse{
-		PictureTypes: types, AnswerSchema: true, Engine: d.engine(""), Limits: proto.CloneOf(d.o.Limits), Build: d.build,
-		Data:            &modelv1alpha1.DataFlow{Reach: d.o.Reach, Destination: d.endpoint.destination, Regions: slices.Clone(d.o.Regions)},
-		Price:           proto.CloneOf(d.o.Price),
-		ServerShrinking: d.o.ServerShrinking,
-	}), nil
+// Info is what a driver shows of its model in its Capabilities.
+type Info struct {
+	PictureTypes []string // empty: the model takes text only
+	Engine       model.Engine
+	Limits       model.Limits
+	// Build changes with everything of the client that can change an answer and is not in the question. A driver puts its own
+	// rules and the version of its instructions beside it.
+	Build           string
+	Data            model.DataFlow
+	Price           *model.Price // nil: not known
+	ServerShrinking string
 }
 
-// Generate asks the model one question.
-func (d *Driver) Generate(ctx context.Context, stream *connect.ClientStream[modelv1alpha1.GenerateRequest]) (*connect.Response[modelv1alpha1.GenerateResponse], error) {
-	res, err := d.gate.Do(ctx, stream, d.ask)
-	if err != nil {
-		return nil, err
+// Info says which model the client asks, what it takes and where the input goes. It asks the server nothing.
+func (d *Client) Info() Info {
+	i := Info{
+		Engine: d.engine(""), Limits: *d.o.Limits, Build: d.build, ServerShrinking: d.o.ServerShrinking,
+		Data: model.DataFlow{Reach: d.o.Reach, Destination: d.endpoint.destination, Regions: slices.Clone(d.o.Regions)},
 	}
-	return connect.NewResponse(res), nil
+	if !d.o.TextOnly {
+		i.PictureTypes = picture.Types()
+	}
+	if d.o.Price != nil {
+		price := *d.o.Price
+		i.Price = &price
+	}
+	return i
+}
+
+// GateConfig is what the gate of a driver that uses this client takes.
+func (d *Client) GateConfig() model.GateConfig {
+	return model.GateConfig{Limits: *d.o.Limits, Pictures: !d.o.TextOnly, Reach: d.o.Reach, Regions: slices.Clone(d.o.Regions)}
 }
 
 func readToken(path string) (string, error) {
@@ -184,7 +183,7 @@ func checkToken(s string) (string, error) {
 	return s, nil
 }
 
-func (d *Driver) token(ctx context.Context) (string, error) {
+func (d *Client) token(ctx context.Context) (string, error) {
 	switch {
 	case d.o.TokenFile != "":
 		return readToken(d.o.TokenFile)
@@ -206,11 +205,21 @@ type outcome struct {
 	reason     string // "" is an answer
 	text       string
 	cut        bool
-	usage      *modelv1alpha1.Usage
+	usage      *model.Usage
 	retryAfter time.Duration
 }
 
-func (d *Driver) ask(ctx context.Context, q *model.Question) (*modelv1alpha1.GenerateResponse, error) {
+// count is a count for the log: 0 when it is not known.
+func count(n *uint64) uint64 {
+	if n == nil {
+		return 0
+	}
+	return *n
+}
+
+// Ask asks the model one question that passed a gate: one request, no retry. It returns the answer, or a refusal made with
+// [model.Refuse], so it is what [model.Do] asks.
+func (d *Client) Ask(ctx context.Context, q *model.Question) (*model.Result, error) {
 	body, err := json.Marshal(d.request(q))
 	if err != nil {
 		return nil, model.Refuse(model.ReasonEngine, nil)
@@ -227,27 +236,23 @@ func (d *Driver) ask(ctx context.Context, q *model.Question) (*modelv1alpha1.Gen
 		o.reason, o.usage = model.ReasonSlow, nil
 	}
 	if o.usage == nil {
-		o.usage = &modelv1alpha1.Usage{}
+		o.usage = &model.Usage{}
 	}
 	model.SetCost(o.usage, d.o.Price)
 	d.log(ctx, q, o, len(body), time.Since(start))
 
-	engine := d.engine(q.Task.GetInstructions().GetVersion())
+	engine := d.engine(q.Task.Version)
 	if o.reason != "" {
-		var attempt *modelv1alpha1.Attempt
+		var attempt *model.Attempt
 		if o.sent {
-			attempt = &modelv1alpha1.Attempt{Engine: engine, Build: d.build, Usage: o.usage}
-			if o.retryAfter > 0 {
-				ms := uint64(o.retryAfter / time.Millisecond)
-				attempt.RetryAfterMs = &ms
-			}
+			attempt = &model.Attempt{Engine: engine, Build: d.build, Usage: *o.usage, RetryAfter: o.retryAfter}
 		}
 		return nil, model.Refuse(o.reason, attempt)
 	}
-	return &modelv1alpha1.GenerateResponse{Text: o.text, Cut: o.cut, Engine: engine, Build: d.build, Usage: o.usage, Shrunk: q.Shrunk}, nil
+	return &model.Result{Text: o.text, Cut: o.cut, Engine: engine, Build: d.build, Usage: *o.usage, Shrunk: q.Shrunk}, nil
 }
 
-func (d *Driver) log(ctx context.Context, q *model.Question, o outcome, sent int, took time.Duration) {
+func (d *Client) log(ctx context.Context, q *model.Question, o outcome, sent int, took time.Duration) {
 	pictures := 0
 	for _, p := range q.Parts {
 		if p.Picture != nil {
@@ -264,7 +269,7 @@ func (d *Driver) log(ctx context.Context, q *model.Question, o outcome, sent int
 	d.o.Logger.LogAttrs(ctx, slog.LevelInfo, "model: a call",
 		slog.String("outcome", reason), slog.Bool("cut", o.cut), slog.Bool("sent", o.sent), slog.Int("status", o.status),
 		slog.String("failed_at", o.cause), slog.Int("pictures", pictures), slog.Int("request_bytes", sent),
-		slog.Uint64("input_tokens", o.usage.GetInputTokens()), slog.Uint64("output_tokens", o.usage.GetOutputTokens()),
+		slog.Uint64("input_tokens", count(o.usage.InputTokens)), slog.Uint64("output_tokens", count(o.usage.OutputTokens)),
 		slog.Int64("ms", took.Milliseconds()))
 }
 
@@ -302,9 +307,9 @@ type (
 )
 
 // request puts the instructions in the system message and the material, in order, in the one user message.
-func (d *Driver) request(q *model.Question) *chatRequest {
-	r := &chatRequest{Model: d.o.Model, MaxTokens: q.Task.GetMaxOutputTokens(), Temperature: d.o.Temperature}
-	if text := q.Task.GetInstructions().GetText(); text != "" {
+func (d *Client) request(q *model.Question) *chatRequest {
+	r := &chatRequest{Model: d.o.Model, MaxTokens: q.Task.MaxOutputTokens, Temperature: d.o.Temperature}
+	if text := q.Task.Instructions; text != "" {
 		r.Messages = append(r.Messages, chatMessage{Role: "system", Content: text})
 	}
 	parts := make([]chatPart, 0, len(q.Parts))
@@ -327,7 +332,7 @@ func (d *Driver) request(q *model.Question) *chatRequest {
 }
 
 // post sends the request once and sorts what came back.
-func (d *Driver) post(ctx context.Context, body []byte, token string, q *model.Question) outcome {
+func (d *Client) post(ctx context.Context, body []byte, token string, q *model.Question) outcome {
 	var wrote atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { wrote.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint.url, bytes.NewReader(body))
@@ -350,7 +355,7 @@ func (d *Driver) post(ctx context.Context, body []byte, token string, q *model.Q
 		d.status(&o, res)
 		return o
 	}
-	limit := int64(6*d.o.Limits.GetAnswerBytes()) + responseRoom //nolint:gosec // answer_bytes is at most 3 MiB
+	limit := int64(6*d.o.Limits.AnswerBytes) + responseRoom //nolint:gosec // answer_bytes is at most 3 MiB
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	switch {
 	case err != nil:
@@ -365,7 +370,7 @@ func (d *Driver) post(ctx context.Context, body []byte, token string, q *model.Q
 }
 
 // status sorts an answer that is not 200. When the server refused before a model ran, the tokens are zero.
-func (d *Driver) status(o *outcome, res *http.Response) {
+func (d *Client) status(o *outcome, res *http.Response) {
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBytes))
 	var e struct {
 		Error struct {
@@ -377,7 +382,7 @@ func (d *Driver) status(o *outcome, res *http.Response) {
 	_ = json.Unmarshal(raw, &e) // an error body that cannot be read has no type
 	none := func(reason string) {
 		var zero, zeroOut uint64
-		o.reason, o.usage = reason, &modelv1alpha1.Usage{InputTokens: &zero, OutputTokens: &zeroOut}
+		o.reason, o.usage = reason, &model.Usage{InputTokens: &zero, OutputTokens: &zeroOut}
 	}
 	switch code := res.StatusCode; {
 	case code == http.StatusTooManyRequests:
@@ -415,7 +420,7 @@ func retryAfter(h string, now time.Time) time.Duration {
 }
 
 // answer sorts an answer of status 200.
-func (d *Driver) answer(o *outcome, raw []byte, q *model.Question) {
+func (d *Client) answer(o *outcome, raw []byte, q *model.Question) {
 	o.cause = "body"
 	var res struct {
 		Choices []struct {
@@ -451,12 +456,12 @@ func (d *Driver) answer(o *outcome, raw []byte, q *model.Question) {
 	if c.Message.Content != nil {
 		content = *c.Message.Content
 	}
-	o.text, o.reason = model.Answer(q.Schema, content, o.cut, d.o.Limits.GetAnswerBytes())
+	o.text, o.reason = model.Answer(q.Schema, content, o.cut, d.o.Limits.AnswerBytes)
 	o.cause = ""
 }
 
 // usage reads what the server counted. A count that cannot be read, or that is beyond any model, is not known.
-func usage(raw json.RawMessage) *modelv1alpha1.Usage {
+func usage(raw json.RawMessage) *model.Usage {
 	var u struct {
 		Prompt     *uint64 `json:"prompt_tokens"`
 		Completion *uint64 `json:"completion_tokens"`
@@ -465,7 +470,7 @@ func usage(raw json.RawMessage) *modelv1alpha1.Usage {
 		} `json:"completion_tokens_details"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &u) != nil {
-		return &modelv1alpha1.Usage{}
+		return &model.Usage{}
 	}
 	known := func(n *uint64) *uint64 {
 		if n == nil || *n > maxTokenCounted {
@@ -473,7 +478,7 @@ func usage(raw json.RawMessage) *modelv1alpha1.Usage {
 		}
 		return n
 	}
-	out := &modelv1alpha1.Usage{InputTokens: known(u.Prompt), OutputTokens: known(u.Completion)}
+	out := &model.Usage{InputTokens: known(u.Prompt), OutputTokens: known(u.Completion)}
 	if u.Details != nil {
 		out.ReasoningTokens = known(u.Details.Reasoning)
 	}

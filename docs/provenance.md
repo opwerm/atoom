@@ -435,7 +435,7 @@ New code written for atoom (record [0068](decisions/0068-convert-is-a-port.md)).
 
 <a id="model"></a>
 
-New code written for atoom (record [0069](decisions/0069-a-language-or-vision-model-is-a-port.md)). The bounds of the upload and the cleaning of text are copied from [`convert`](#convert), which a port may not require.
+New code written for atoom (record [0069](decisions/0069-a-language-or-vision-model-is-a-port.md)). The bounds of the upload and the cleaning of text are copied from [`convert`](#convert), which this library does not require.
 
 ## policy
 

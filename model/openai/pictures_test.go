@@ -1,4 +1,4 @@
-package conformance
+package openai_test
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"image/png"
 )
 
-// The kit makes its own pictures and uses no file of a third party.
+// The cases make their own pictures and use no file of a third party.
 
 func canvas(w, h int) *image.RGBA {
 	m := image.NewRGBA(image.Rect(0, 0, w, h))
