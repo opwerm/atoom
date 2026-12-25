@@ -953,9 +953,13 @@ type Piece struct {
 	Confidence *float64 `protobuf:"fixed64,6,opt,name=confidence,proto3,oneof" json:"confidence,omitempty"`
 	// Speech only: how likely it is, from 0 to 1, that there was no speech here and the engine made the text up. Unset: the engine
 	// does not say.
-	NoSpeech      *float64 `protobuf:"fixed64,7,opt,name=no_speech,json=noSpeech,proto3,oneof" json:"no_speech,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	NoSpeech *float64 `protobuf:"fixed64,7,opt,name=no_speech,json=noSpeech,proto3,oneof" json:"no_speech,omitempty"`
+	// Speech only: how sure the engine is that language is the language of the recording, from 0 to 1. It is the engine's own
+	// estimate, for the recording and not for this piece, so the pieces of one answer hold the same value. Unset: the engine does
+	// not say, or was not asked, or the host named the language.
+	LanguageConfidence *float64 `protobuf:"fixed64,8,opt,name=language_confidence,json=languageConfidence,proto3,oneof" json:"language_confidence,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Piece) Reset() {
@@ -1046,6 +1050,13 @@ func (x *Piece) GetConfidence() float64 {
 func (x *Piece) GetNoSpeech() float64 {
 	if x != nil && x.NoSpeech != nil {
 		return *x.NoSpeech
+	}
+	return 0
+}
+
+func (x *Piece) GetLanguageConfidence() float64 {
+	if x != nil && x.LanguageConfidence != nil {
+		return *x.LanguageConfidence
 	}
 	return 0
 }
@@ -1339,7 +1350,7 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\x06extent\x18\x02 \x01(\v2\x1e.atoom.convert.v1alpha1.ExtentR\x06extent\x126\n" +
 	"\x06engine\x18\x03 \x01(\v2\x1e.atoom.convert.v1alpha1.EngineR\x06engine\x12\x14\n" +
 	"\x05build\x18\x04 \x01(\tR\x05build\x123\n" +
-	"\x05usage\x18\x05 \x01(\v2\x1d.atoom.convert.v1alpha1.UsageR\x05usage\"\xaf\x02\n" +
+	"\x05usage\x18\x05 \x01(\v2\x1d.atoom.convert.v1alpha1.UsageR\x05usage\"\xfd\x02\n" +
 	"\x05Piece\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
 	"\x04page\x18\x02 \x01(\rH\x00R\x04page\x126\n" +
@@ -1349,11 +1360,13 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\n" +
 	"confidence\x18\x06 \x01(\x01H\x01R\n" +
 	"confidence\x88\x01\x01\x12 \n" +
-	"\tno_speech\x18\a \x01(\x01H\x02R\bnoSpeech\x88\x01\x01B\a\n" +
+	"\tno_speech\x18\a \x01(\x01H\x02R\bnoSpeech\x88\x01\x01\x124\n" +
+	"\x13language_confidence\x18\b \x01(\x01H\x03R\x12languageConfidence\x88\x01\x01B\a\n" +
 	"\x05placeB\r\n" +
 	"\v_confidenceB\f\n" +
 	"\n" +
-	"_no_speech\"<\n" +
+	"_no_speechB\x16\n" +
+	"\x14_language_confidence\"<\n" +
 	"\bTimeSpan\x12\x19\n" +
 	"\bstart_ms\x18\x01 \x01(\x04R\astartMs\x12\x15\n" +
 	"\x06end_ms\x18\x02 \x01(\x04R\x05endMs\"5\n" +

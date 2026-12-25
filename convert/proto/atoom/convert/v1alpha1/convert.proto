@@ -175,6 +175,10 @@ message Piece {
   // Speech only: how likely it is, from 0 to 1, that there was no speech here and the engine made the text up. Unset: the engine
   // does not say.
   optional double no_speech = 7;
+  // Speech only: how sure the engine is that language is the language of the recording, from 0 to 1. It is the engine's own
+  // estimate, for the recording and not for this piece, so the pieces of one answer hold the same value. Unset: the engine does
+  // not say, or was not asked, or the host named the language.
+  optional double language_confidence = 8;
 }
 
 // TimeSpan is a part of a recording, from its start.

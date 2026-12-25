@@ -50,7 +50,7 @@ func TestTheRequestOfATranscription(t *testing.T) {
 	if _, err := transcribe(t, s); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"model": "m", "response_format": "verbose_json", "temperature": "0", "token_timestamps": "false", "language": "nl"}
+	want := map[string]string{"model": "m", "response_format": "verbose_json", "temperature": "0", "token_timestamps": "false", "no_language_probabilities": "true", "language": "nl"}
 	if !maps.Equal(got, want) {
 		t.Errorf("fields %v, want %v", got, want)
 	}

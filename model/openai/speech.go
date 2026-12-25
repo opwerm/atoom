@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -76,6 +77,9 @@ type Audio struct {
 	Name string
 	// Language is the code of the recording's language, as the server takes it; "" sends none.
 	Language string
+	// LanguageProbability asks the server how sure it is of the language it found. The whisper.cpp server runs its encoder once
+	// more for it.
+	LanguageProbability bool
 }
 
 // Segment is a stretch of a transcript. The times are in seconds from the start of the recording.
@@ -91,6 +95,10 @@ type Transcript struct {
 	Segments []Segment
 	Duration float64 // of the recording, in seconds; 0 when the server does not say
 	Language string  // as the server names it: a code or an English name
+	// DetectedLanguage is the language the server found when asked how sure it is, and LanguageProbability its estimate for that
+	// language; "" and nil when it does not say. It need not be Language.
+	DetectedLanguage    string
+	LanguageProbability *float64
 }
 
 // Heard is what a [Speech.Transcribe] gives, with or without an error.
@@ -125,7 +133,9 @@ func (s *Speech) Transcribe(ctx context.Context, a Audio) (Heard, error) {
 	fields := [][2]string{{"model", s.c.o.Model}, {"response_format", "verbose_json"}, {"temperature", fmt.Sprint(s.c.o.Temperature)}}
 	// The whisper.cpp server answers verbose_json with its segments cut at 60 characters, also inside a word, unless it is told
 	// to give no time for each token. A server that does not know the field leaves it.
-	fields = append(fields, [2]string{"token_timestamps", "false"})
+	fields = append(fields, [2]string{"token_timestamps", "false"},
+		// The whisper.cpp server computes the probabilities of the languages unless it is told not to.
+		[2]string{"no_language_probabilities", strconv.FormatBool(!a.LanguageProbability)})
 	if a.Language != "" {
 		fields = append(fields, [2]string{"language", a.Language})
 	}
@@ -211,6 +221,8 @@ func transcript(raw []byte) (Transcript, bool) {
 		Duration float64   `json:"duration"`
 		Language string    `json:"language"`
 		Segments *segments `json:"segments"`
+		Detected string    `json:"detected_language"`
+		Sure     *float64  `json:"detected_language_probability"`
 	}
 	if json.Unmarshal(raw, &res) != nil || res.Segments == nil {
 		return Transcript{}, false
@@ -222,7 +234,9 @@ func transcript(raw []byte) (Transcript, bool) {
 		}
 		return min(f, math.MaxInt32)
 	}
-	t := Transcript{Duration: seconds(res.Duration), Language: res.Language}
+	t := Transcript{
+		Duration: seconds(res.Duration), Language: res.Language, DetectedLanguage: res.Detected, LanguageProbability: res.Sure,
+	}
 	for _, g := range *res.Segments {
 		start := seconds(g.Start)
 		t.Segments = append(t.Segments, Segment{

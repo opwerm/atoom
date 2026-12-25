@@ -130,10 +130,12 @@ func (files) Encrypted(string) ([]byte, error) { return nil, nil }
 
 // Request is what the stand-in got.
 type Request struct {
-	Path, Name     string
-	Model, Format  string
-	Language       string
-	HasLanguage    bool
+	Path, Name    string
+	Model, Format string
+	Language      string
+	HasLanguage   bool
+	// Probabilities is the field that asks for the probability of the language: "false" to be given it.
+	Probabilities  string
 	Text           string // read back from the file
 	Size           int
 	ContentIsAFile bool
@@ -175,7 +177,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, has := r.MultipartForm.Value["language"]
 	seen := Request{
 		Path: r.URL.Path, Name: header.Filename, Model: r.FormValue("model"), Format: r.FormValue("response_format"),
-		Language: r.FormValue("language"), HasLanguage: has, Size: len(data),
+		Language: r.FormValue("language"), HasLanguage: has, Probabilities: r.FormValue("no_language_probabilities"), Size: len(data),
 	}
 	text, ok := read(data)
 	if s.NoConverter && (bytes.HasPrefix(data, []byte("OggS")) || bytes.HasPrefix(data, []byte("\x1a\x45\xdf\xa3"))) {
@@ -223,9 +225,18 @@ func answer(w http.ResponseWriter, r *http.Request, text string) {
 			n++
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{ //nolint:errchkjson // a test
+	out := map[string]any{
 		"task": "transcribe", "language": "dutch", "duration": float64(max(n, 1)), "text": "the whole text is not read",
 		"segments": segments,
-	})
+	}
+	// As the whisper.cpp server: the probability of the language only when the request does not turn it off.
+	if r.FormValue("no_language_probabilities") == "false" {
+		detected := "dutch"
+		if behaviour == "!otherlanguage" {
+			detected = "english"
+		}
+		out["detected_language"], out["detected_language_probability"] = detected, 0.75
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out) //nolint:errchkjson // a test
 }
