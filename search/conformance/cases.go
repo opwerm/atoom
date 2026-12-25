@@ -12,6 +12,7 @@ import (
 	"atoom.id/common/refusal"
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
+	"atoom.id/search/words"
 )
 
 var cases = []testCase{
@@ -390,12 +391,12 @@ func grantHolds(r *run) {
 	r.apply("s", of("ann", "a1", "ann", 1), of("bob", "b1", "bob", 2), of("ann", "a2", "ann", 3), of("bob", "b2", "bob", 4), of("cy", "c1", "cy", 5))
 	r.apply("s2", of("ann", "a1", "ann", 6), of("bob", "a2", "bob", 7))
 	all := []*searchv1alpha1.FacetField{{Field: "kind"}, {Field: "label"}, {Field: "number"}, {Field: "membership", Member: "folder"}, {Field: "membership", Member: "seen"}}
-	for _, words := range []string{"", "shared", "secret", `"secret of"`, "shar*", "bob OR ann", "shared -bob", "bob", "shared -ann"} {
+	for _, wanted := range []string{"", "shared", "secret", `"secret of"`, "shar*", "bob OR ann", "shared -bob", "bob", "shared -ann"} {
 		for _, filter := range []*searchv1alpha1.Filter{nil, anyOf("label", text("all")), anyOf("kind", text("bob")), none(anyOf("kind", text("bob"))), element("membership", memberIs("folder", text("bob"))),
 			none(element("membership", memberIs("folder", text("bob"))))} {
 			for _, tenants := range [][]string{{"ann"}, {"bob"}, {"ann", "cy"}, {"nobody"}, {"*"}} {
 				for _, scopes := range [][]string{{"s"}, {"s2"}, {"s", "s2"}, {"none"}} {
-					q := r.query(words, tenants, scopes...)
+					q := r.query(wanted, tenants, scopes...)
 					if filter != nil {
 						q.Filters = append(q.Filters, filter)
 					}
@@ -443,7 +444,7 @@ func wordsFolded(r *run) {
 	for q, want := range map[string]string{
 		"strassenfest": "a", "STRASSENFEST": "a", "Straßenfest": "a", "lodz": "a", "Łódź": "a", "οδος": "a", "ΟΔΌΣ": "a", "izmir": "a", "aesir": "a",
 		"елка": "b", "ЁЛКА": "b", "йод": "b", "иод": "", "мой": "b", `"мои"`: "",
-		"no7": "c", "x2": "c", "fin": "c", "été": "c", "ete": "c", `"o neil"`: "c", "o'neil": "c", "a_b@x.org": "c", `"1 5e3"`: "c",
+		"7": "c", "no7": "", "x": "c", "x2": "", "fin": "c", "été": "c", "ete": "c", `"o neil"`: "c", "o'neil": "c", "a_b@x.org": "c", `"1 5e3"`: "c",
 		strings.Repeat("q", 1000): "c", `"nul end"`: "c",
 	} {
 		r.finds(q, want)
@@ -474,23 +475,23 @@ func beginnings(r *run) {
 		put(doc("c", 4, nil, "huurcontract, foo-barbecue")), put(doc("d", 3, nil, "coffee and 20261224")), put(doc("e", 2, nil, "the co foo bar")),
 		put(doc("f", 1, nil, "she ran while running")))
 	for q, want := range map[string]string{
-		"договор*": "a", "ДОГОВ*": "a", "договорен*": "a", "говор*": "", "resum*": "b", "RÉSUM*": "b", "contract*": "b", "(contract*),": "b", "contract**": "b",
-		"huur*": "c", "ract*": "", "2026*": "d", "cof*": "d", "co*": "e", "c*": "", "foo-bar*": "c e", "foo*bar": "e", "foo*barb": "",
+		"договор*": "a", "ДОГОВ*": "a", "договорен*": "a", "говор*": "", "resum*": "b", "RÉSUM*": "b", "contract*": "b", "(contract*),": "", "contract**": "b",
+		"huur*": "c", "ract*": "", "2026*": "d", "cof*": "d", "foo-bar*": "c e", "foo*bar": "e", "foo*barb": "",
 		"runn*": "f", "rann*": "", "the* contract*": "b", "contract* -resum*": "", "and -contract*": "d", "contract* OR cof*": "b d", `"contract*"`: "", "contractor* and": "b",
 	} {
-		if q == "c*" { // a star after one letter means nothing: the word "c"
-			r.finds(q, "")
-			continue
-		}
 		r.finds(q, want)
+	}
+	for _, q := range []string{"co*", "c*", "coffee -co*", "coffee OR co*", "foo-ba*", "до*"} { // fewer than 3 letters
+		_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query(q, []string{"*"}, "s")}))
+		r.refused(fmt.Sprintf("Search for %q", q), err, connect.CodeInvalidArgument, search.ReasonArgument, "query.text")
 	}
 }
 
 func ors(r *run) {
 	r.apply("s", put(doc("a", 4, nil, "red fish")), put(doc("b", 3, nil, "blue fish")), put(doc("c", 2, nil, "green e mail")), put(doc("d", 1, nil, "e or f")))
 	for q, want := range map[string]string{
-		"red OR blue": "a b", "red OR blue fish": "a b", "fish red OR green": "a", "red OR blue OR green": "a b c", "red or blue": "", "or": "d", "OR red": "a", "red OR": "a",
-		"red OR OR blue": "a b", "red OR ! blue": "a b", `"red fish" OR gre*`: "a c", "red OR e-mail": "a c", "red OR -blue": "a", "fish -red OR blue": "b", "red -green OR fish": "a",
+		"red OR blue": "a b", "red OR blue fish": "a b", "fish red OR green": "a", "red OR blue OR green": "a b c", "red or blue": "", "or": "d", "OR": "d", "OR red": "", "OR f": "d", "red OR": "a",
+		"red OR OR blue": "a b", "red OR ! blue": "a b", `"red fish" OR gre*`: "a c", "red OR e-mail": "a c", "red OR mail-e": "a", "mail-e": "c", "red OR -blue": "a", "fish -red OR blue": "b", "red -green OR fish": "a b",
 		`"OR"`: "d", "e -OR": "c",
 	} {
 		r.finds(q, want)
@@ -530,9 +531,11 @@ func minus(r *run) {
 	r.finds("house --sale", "c e")
 	r.finds("-sale house", "c e")
 	r.finds("house -house", "")
-	r.finds("house -for-sale", "b c e") // both in one place
+	r.finds("house -for-sale", "b c e") // the parts of one word, in a row
+	r.finds("house -sale-for", "a b c e")
+	r.finds("house sale-for", "a")
 	// What a minus hides is what the same thing finds.
-	for _, x := range []string{"sale", `"for sale"`, "cont*", "for-sale", "nothing", "co*", "wor-contr*"} {
+	for _, x := range []string{"sale", `"for sale"`, "cont*", "nothing", "contract"} {
 		found, hidden := r.same(r.query(x, []string{"*"}, "s"), 0), r.same(r.query("house -"+x, []string{"*"}, "s"), 0)
 		for _, h := range hidden {
 			if slices.ContainsFunc(found, func(f *searchv1alpha1.Hit) bool { return f.GetId() == h.GetId() }) {
@@ -546,7 +549,7 @@ func nothingToLookFor(r *run) {
 	r.apply("s", put(doc("a", 1, nil, "alpha")))
 	r.finds("", "a")
 	r.finds(" \t\n\u00a0\u2003", "a")
-	for _, q := range []string{"-alpha", "-other", "???", "*", "-", `"`, `" , "`, "OR", "OR OR", "-a -b", "\x00", "😀"} {
+	for _, q := range []string{"-alpha", "-other", "???", "*", "-", `"`, `" , "`, "-a -b", "\x00", "😀"} {
 		_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query(q, []string{"*"}, "s")}))
 		r.refused(fmt.Sprintf("Search for %q", q), err, connect.CodeInvalidArgument, search.ReasonArgument, "query.text")
 		_, err = r.c.Read.Facets(r.ctx, connect.NewRequest(&searchv1alpha1.FacetsRequest{Query: r.query(q, []string{"*"}, "s")}))
@@ -615,10 +618,10 @@ func cuts(r *run) {
 		return b.String()
 	}
 	r.apply("s",
-		put(doc("words", 9, nil, "start "+filler(0, search.PlaceWords-2)+"last over the cut")), // "last" is word 4000
-		put(doc("fits", 8, nil, "begin "+filler(0, search.PlaceWords-2)+"finish")),
-		put(doc("repeats", 7, nil, "head "+strings.Repeat("cell ", search.PlaceRepeats)+"cell tail")),
-		put(doc("equal", 6, nil, "front "+strings.Repeat("Cell cell ", search.PlaceRepeats/2)+"cell back")),
+		put(doc("words", 9, nil, "start "+filler(0, words.MaxWords-2)+"last over the cut")), // "last" is word 4000
+		put(doc("fits", 8, nil, "begin "+filler(0, words.MaxWords-2)+"finish")),
+		put(doc("repeats", 7, nil, "head "+strings.Repeat("cell ", words.MaxRepeat)+"cell tail")),
+		put(doc("equal", 6, nil, "front "+strings.Repeat("Cell cell ", words.MaxRepeat/2)+"cell back")),
 		put(doc("bytes", 5, nil, "wideone "+wide(3000)+"widetwo")),
 		put(doc("one", 4, nil, strings.Repeat("z", 200_000)+" zebra")))
 	r.finds(`"last"`, "words")
@@ -764,8 +767,8 @@ func filtersOnGroups(r *run) {
 		}
 		return &searchv1alpha1.MemberFilter{Member: "folder", Condition: &searchv1alpha1.MemberFilter_AnyOf{AnyOf: m}}
 	}
-	for _, words := range []string{"", "word"} {
-		find := func(want string, f ...*searchv1alpha1.Filter) { r.finds(words, want, f...) }
+	for _, wanted := range []string{"", "word"} {
+		find := func(want string, f ...*searchv1alpha1.Filter) { r.finds(wanted, want, f...) }
 		find("a b c", element("membership", folder("inbox")))
 		find("a", element("membership", folder("inbox"), memberIs("seen", integer(0)))) // its flag, not another folder's
 		find("a b", element("membership", memberIs("seen", integer(1))))
@@ -861,8 +864,8 @@ func facets(r *run) {
 			r.errorf("%s.%s: %s, want %s", field, member, s, want)
 		}
 	}
-	for _, words := range []string{"", "word"} {
-		q := r.query(words, []string{"*"}, "s")
+	for _, wanted := range []string{"", "word"} {
+		q := r.query(wanted, []string{"*"}, "s")
 		ask(q, 0, "0=33 1=33 2=32 3=32", "size", "")
 		ask(q, 0, "all=130 m0=44 m1=43 m2=43", "label", "")
 		ask(q, 2, "all=130 m0=44", "label", "")
@@ -894,11 +897,11 @@ func pagesCase(r *run) {
 		}
 		r.apply(scope, cs...)
 	}
-	for _, words := range []string{"", "word"} {
+	for _, wanted := range []string{"", "word"} {
 		for _, tenants := range [][]string{{"*"}, {"u"}, {"t", "u"}} {
 			for _, scopes := range [][]string{{"s"}, {"s", "s2"}, {"s2", "s", "s"}} {
 				for _, size := range []int32{0, 7, 200, 1000} {
-					r.same(r.query(words, tenants, scopes...), size)
+					r.same(r.query(wanted, tenants, scopes...), size)
 				}
 			}
 		}
@@ -961,15 +964,16 @@ func marks(r *run) {
 	mark("ete", "İİ: e\u0301te\u0301 и été", "e\u0301te\u0301", "été") // the text is longer than its folded form
 	mark("contract", "two contracts, one Contract", "contracts", "Contract")
 	mark(`"contract"`, "two contracts, one Contract", "Contract")
-	mark(`"blue whale"`, "a blue, WHALE; whale blue whale", "blue, WHALE", "blue whale")
+	mark(`"blue whale"`, "a blue, WHALE; whale blue whale", "blue", "WHALE", "blue", "whale")
 	mark("contr* whale", "contractor and whale", "contractor", "whale")
-	mark(`"a b" "b c"`, "x a b c a b", "a b c", "a b") // one over the other is one
+	mark(`"a b" "b c"`, "x a b c a b", "a", "b", "c", "a", "b") // a word of two phrases is marked once
 	mark("blue OR red -whale", "blue red whale", "blue", "red")
 	mark("-whale", "a whale")
 	mark("", "a whale")
 	mark("???", "a whale")
 	mark("whale", "")
-	mark("co*", "co coffee", "co")
+	mark("cof*", "co coffee", "coffee")
+	mark("7", "№7 x² ½", "7")
 	for _, q := range hostile {
 		r.sameMark(&searchv1alpha1.MarkRequest{Query: q, Text: "Alpha, beta; alphabet 'alpha' \x00 exact"})
 	}
@@ -979,6 +983,7 @@ func marks(r *run) {
 	}
 	refuse("Mark of a long query", "query", &searchv1alpha1.MarkRequest{Query: strings.Repeat("a", search.MaxQueryText+1)})
 	refuse("Mark of 65 words", "query", &searchv1alpha1.MarkRequest{Query: strings.Repeat("a ", search.MaxQueryWords+1)})
+	refuse("Mark of a short beginning", "query", &searchv1alpha1.MarkRequest{Query: "co*"})
 	refuse("Mark in a language that is not declared", "languages", &searchv1alpha1.MarkRequest{Languages: []string{"xx"}})
 	refuse("Mark in a long text", "text", &searchv1alpha1.MarkRequest{Text: strings.Repeat("a", search.MaxMarkText+1)})
 	refuse("Mark with a hint that is no tag", "language", &searchv1alpha1.MarkRequest{Language: "Dutch!"})

@@ -6,7 +6,6 @@ import (
 	"atoom.id/search"
 	"atoom.id/search/conformance"
 	"atoom.id/search/conformance/model"
-	"atoom.id/search/words"
 )
 
 func newModel(t *testing.T) *model.Model {
@@ -15,11 +14,7 @@ func newModel(t *testing.T) *model.Model {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := words.New(words.Options{Languages: schema.Languages()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := model.New(schema, w)
+	m, err := model.New(schema, "")
 	if err != nil {
 		t.Fatal(err)
 	}

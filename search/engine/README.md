@@ -4,10 +4,10 @@ What the SQL drivers of the [search port](../docs/search-port.md) share: the two
 
 | | |
 | --- | --- |
-| Go module | `atoom.id/search/engine` (requires the port, the common types, and for the package `host` the words library and `socket`; no database client) |
-| Library | `engine.Open(ctx, Options{Database, Dialect, Schema, Words, ...})` makes the tables or refuses those of another build, and returns a `Service`: `WriteHandler()` and `ReadHandler()` are the two Connect handlers to mount |
+| Go module | `atoom.id/search/engine` (requires the port, the common types, the words library, and for the package `host` the module `socket`; no database client) |
+| Library | `engine.OpenWords(schema, lists)` opens the words library as the declaration says; `engine.Open(ctx, Options{Database, Dialect, Words, ...})` makes the tables or refuses those of another build, and returns a `Service`: `WriteHandler()` and `ReadHandler()` are the two Connect handlers to mount |
 | Dialects | `engine.SQLite()` (FTS5) and `engine.Postgres()` (tsvector) |
-| Package `host` | what the thin mains share: the flags of the declaration and of the two guarded sockets, and the serving of both |
+| Package `host` | what the thin mains share: the flags of the declaration, of its word lists and of the two guarded sockets, and the serving of both |
 | Drivers | [search/sqlite](../sqlite/README.md), [search/postgres](../postgres/README.md) |
 
 It is a library for drivers, not a driver: a host links a driver. The tables, the queries and the reasons are in [docs/engine.md](docs/engine.md).

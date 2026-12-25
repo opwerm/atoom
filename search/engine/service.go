@@ -16,15 +16,15 @@ import (
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
 	"atoom.id/search/gen/atoom/search/v1alpha1/searchv1alpha1connect"
+	"atoom.id/search/words"
 )
 
 // Options are what a driver opens its service with.
 type Options struct {
 	Database Database
 	Dialect  *Dialect
-	// Schema is the host's declaration, and Words the words library, opened with the same languages and word lists.
-	Schema *search.Schema
-	Words  search.Words
+	// Words is the host's declaration with its words library (OpenWords).
+	Words *Words
 	// NoErase says that the database cannot erase: Erase is then unimplemented.
 	NoErase bool
 	// Log gets the code of an error of the database, and nothing of a request. Nil is slog.Default.
@@ -36,7 +36,7 @@ type Service struct {
 	db      Database
 	x       *Dialect
 	schema  *search.Schema
-	words   search.Words
+	words   *Words
 	build   []byte
 	noErase bool
 	log     *slog.Logger
@@ -53,17 +53,14 @@ var ErrBuild = errors.New("search: the data is of another build: another declara
 
 // Open makes the tables if the database has none, and refuses a database of another build.
 func Open(ctx context.Context, o Options) (*Service, error) {
-	if o.Database == nil || o.Dialect == nil || o.Schema == nil {
-		return nil, errors.New("search: a database, a dialect and a declaration are needed")
-	}
-	if err := o.Schema.CheckWords(o.Words); err != nil {
-		return nil, err
+	if o.Database == nil || o.Dialect == nil || o.Words == nil {
+		return nil, errors.New("search: a database, a dialect and a declaration with its words are needed")
 	}
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	s := &Service{db: o.Database, x: o.Dialect, schema: o.Schema, words: o.Words, noErase: o.NoErase, log: o.Log}
-	d := sha256.Sum256([]byte(s.x.name + " " + s.x.version + "\n" + s.words.Version() + "\n" + s.schema.Canonical()))
+	s := &Service{db: o.Database, x: o.Dialect, schema: o.Words.schema, words: o.Words, noErase: o.NoErase, log: o.Log}
+	d := sha256.Sum256([]byte(s.x.name + " " + s.x.version + "\n" + s.words.words.Build() + "\n" + s.schema.Canonical()))
 	s.build = d[:]
 
 	statements := func(sql []string) (out []Statement) {
@@ -156,7 +153,7 @@ func (s *Service) Erase(ctx context.Context, _ *connect.Request[searchv1alpha1.E
 	if s.noErase {
 		return nil, refusal.New(connect.CodeUnimplemented, search.ReasonRule, "")
 	}
-	s.words.Forget()
+	s.words.words.Forget()
 	if err := s.db.Erase(ctx); err != nil {
 		return nil, s.failed(ctx, "Erase", err)
 	}
@@ -168,18 +165,11 @@ func (s *Service) Mark(_ context.Context, r *connect.Request[searchv1alpha1.Mark
 	if err := s.schema.CheckMark(r.Msg); err != nil {
 		return nil, err
 	}
-	q, _, ok := read(s.words, s.languages(r.Msg.GetLanguages()), r.Msg.GetQuery())
-	if !ok {
+	e, err := s.words.parse(r.Msg.GetQuery(), r.Msg.GetLanguages())
+	if err != nil && !errors.Is(err, words.ErrNoWord) {
 		return nil, search.Refuse("query")
 	}
-	return connect.NewResponse(&searchv1alpha1.MarkResponse{Spans: mark(q, s.words.Text(r.Msg.GetText(), r.Msg.GetLanguage()))}), nil
-}
-
-func (s *Service) languages(asked []string) []string {
-	if len(asked) == 0 {
-		return s.schema.Languages()
-	}
-	return asked
+	return connect.NewResponse(&searchv1alpha1.MarkResponse{Spans: mark(e, s.words.words.Tokens(r.Msg.GetText(), r.Msg.GetLanguage()))}), nil
 }
 
 func number(v any) int64 { n, _ := v.(int64); return n }
