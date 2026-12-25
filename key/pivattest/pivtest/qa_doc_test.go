@@ -217,7 +217,18 @@ func TestQaTheZeroOptionsAreTheCardTheDocDescribes(t *testing.T) {
 	}
 }
 
-// "MaxPINTries byte // 1 to 15", and the counter in 63Cx has four bits.
+// "MaxPINTries byte // 1 to 255 ... 63Cx counts to 15": the metadata states the number, the status word at most 15.
+func TestQaMoreThanFifteenTriesAreCountedInTheMetadata(t *testing.T) {
+	c := newSelected(t, Options{MaxPINTries: 20})
+	if data, _ := send(t, c, metadataCmd(refPIN)); data[8] != 20 || data[9] != 20 {
+		t.Errorf("PIN metadata %x for a maximum of 20", data)
+	}
+	for left := 19; left >= 14; left-- {
+		wantSW(t, "a wrong PIN", qaSWOf(t, c, verifyCmd("000000")), swTriesLeft|qaLow(min(left, 15)))
+	}
+}
+
+// The counter in 63Cx has four bits: up to 15 it is the number itself.
 func TestQaEveryMaximumFromOneToFifteenIsHeld(t *testing.T) {
 	for m := 1; m <= 15; m++ {
 		c := newSelected(t, Options{MaxPINTries: byte(m), MaxPUKTries: byte(16 - m)})
