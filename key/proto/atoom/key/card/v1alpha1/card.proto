@@ -30,6 +30,11 @@ service CardService {
 
   // MakeKey makes the key of a declared purpose in its empty slot, with the declared policies. The attestation is KeyStoreService.Attest.
   rpc MakeKey(MakeKeyRequest) returns (MakeKeyResponse);
+  // ReadUnacceptedAttestation reads the attestation of a key that the driver does not serve, in the slot of a declared purpose, and says
+  // which part of the driver's check failed. It is for a host that judges such a key by a rule of its own, for example with a newer list
+  // of the maker's certificates. NOTHING in the answer is accepted by the driver. It changes nothing on the card, needs no secret, and
+  // the key stays not served whatever the host concludes.
+  rpc ReadUnacceptedAttestation(ReadUnacceptedAttestationRequest) returns (ReadUnacceptedAttestationResponse);
   // DeleteKey deletes the key of a slot, when it is the key the caller expects there.
   rpc DeleteKey(DeleteKeyRequest) returns (DeleteKeyResponse);
 
@@ -180,6 +185,35 @@ message MakeKeyResponse {
   string slot = 3;
   string pin_policy = 4;    // as the attestation of the key states it
   string touch_policy = 5;
+}
+
+message ReadUnacceptedAttestationRequest {
+  string slot = 1; // two lower-case hex digits: the slot of a declared purpose
+}
+
+message ReadUnacceptedAttestationResponse {
+  // The certificate that the card makes for the key of the slot (ATTEST), DER as the card gave it: NOT ACCEPTED by the driver. Empty when
+  // the card gave none.
+  bytes unaccepted_attestation = 1;
+  // The card's own attestation certificate (slot f9), which signs it: NOT ACCEPTED either, as a part of this chain.
+  bytes unaccepted_attestation_signer = 2;
+  AttestationFailure failure = 3;
+}
+
+// AttestationFailure is the part of the driver's check of a key that failed. The check stops at the first part that fails.
+enum AttestationFailure {
+  ATTESTATION_FAILURE_UNSPECIFIED = 0;
+  // The certificates do not chain to the maker's certificates that this driver pins: an unknown issuer, a signature or a validity period
+  // that does not hold. What the certificate STATES was not looked at.
+  ATTESTATION_FAILURE_CHAIN = 1;
+  // The key does not match what is declared: it was imported, its algorithm or a policy differs on the card or in the attestation, or the
+  // attestation states another slot, serial or key, a firmware below the floor, or lacks one of these.
+  ATTESTATION_FAILURE_STATEMENT = 2;
+  // The card did not give what is checked, or the attestation certificate does not parse: nothing is said about the key.
+  ATTESTATION_FAILURE_UNREADABLE = 3;
+  // Nothing fails now. The driver still does not serve this key: it reads an unread proof again at the key's next use, and another key
+  // when its next session with the card begins.
+  ATTESTATION_FAILURE_NONE_NOW = 4;
 }
 
 message DeleteKeyRequest {
