@@ -36,7 +36,9 @@ use crate::atoom::state::v1alpha1::{
 };
 use crate::config::{Config, ConfigBinding, ConfigError, Reloader, Snap};
 use crate::export;
-use crate::hooks::{Allow, Call, ConfigSet, Event, Events, Identify, Refusal, Rules, Values, Verb};
+use crate::hooks::{
+    Allow, Call, ConfigSet, EVERY_TENANT, Event, Events, Identify, Refusal, Rules, Values, Verb,
+};
 use crate::lease;
 use crate::registry::{DeclarationError, Kind, Registry, duration_of};
 use crate::secret::{SecretError, Secrets, secret_name};
@@ -1480,7 +1482,7 @@ impl StateBlock {
                 caller,
                 verb: Verb::ListTenants,
                 kind: Some(kind),
-                tenant: "",
+                tenant: EVERY_TENANT,
                 id: None,
                 authorization: &[],
             })
@@ -2013,7 +2015,12 @@ impl StateBlock {
                     caller,
                     verb: Verb::Export,
                     kind: Some(kind),
-                    tenant: "",
+                    // A kind of the scope has one namespace, the one with no tenant; any other is read whole, every tenant of it.
+                    tenant: if kind.scope == Scope::SCOPE_SCOPE {
+                        ""
+                    } else {
+                        EVERY_TENANT
+                    },
                     id: None,
                     authorization: &req.authorization,
                 })
