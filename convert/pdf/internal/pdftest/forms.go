@@ -147,6 +147,33 @@ func SharedValue(size, widgets int) []byte {
 	})
 }
 
+// ChoiceFields is a page of n choice lists that share one list of options choices, "o0" and on, with the last one chosen: the
+// reading of each looks at every option.
+func ChoiceFields(n, options int) []byte {
+	return RawPage(func(d *Doc, page int) ([]int, []int) {
+		var o strings.Builder
+		for i := range options {
+			fmt.Fprintf(&o, "(o%d) ", i)
+		}
+		list := d.Add("[" + o.String() + "]")
+		widgets := make([]int, n)
+		for i := range widgets {
+			widgets[i] = d.Field(page, i%700, fmt.Sprintf("/FT /Ch /T (c%d) /Opt %d 0 R /V (o%d)", i, list, options-1))
+		}
+		return widgets, widgets
+	})
+}
+
+// PackedValue is a text field whose value is a compressed stream of size letters: it takes size bytes of memory to read, from a
+// file of about a thousandth of that.
+func PackedValue(size int) []byte {
+	return RawPage(func(d *Doc, page int) ([]int, []int) {
+		value := d.Stream("/Filter /FlateDecode", DeflateRepeated("", "a", size, ""))
+		widget := d.Field(page, 700, fmt.Sprintf("/FT /Tx /T (packed) /V %d 0 R", value))
+		return []int{widget}, []int{widget}
+	})
+}
+
 // Form is a file of pages with a form. entries are further entries of the form's dictionary, such as "/NeedAppearances true".
 func Form(entries string, pages ...FormPage) []byte {
 	var d Doc

@@ -77,6 +77,24 @@ func TestChildrenThatMisbehave(t *testing.T) {
 	}
 }
 
+// A child that ends after it has sent the text of its pages, in any way, gives that text: the answer says that there may be more.
+func TestAChildThatEndsAfterTheText(t *testing.T) {
+	d := start(t, standInBin, func(o *pdf.Options) { o.Limits.WallMs, o.CPUTime = 4000, time.Second })
+	for _, how := range []string{"trap", "memory", "panic", "segfault", "spin", "busy", "allocate", "half", "garbage", "cut", "exit1"} {
+		t.Run(how, func(t *testing.T) {
+			res := d.answered(t, misbehave("after-"+how))
+			// The note arrived whole before the end.
+			if got := pieces(res); got != "1:the page\na note" {
+				t.Errorf("the answer is %q", got)
+			}
+			if e := res.GetExtent(); !e.GetTextUnread() || e.GetTextCut() || e.GetPagesRead() != 1 || e.GetPagesTotal() != 1 {
+				t.Errorf("extent %v", e)
+			}
+			d.answered(t, goodFile())
+		})
+	}
+}
+
 // goodFile is a file that the stand-in reads as the real child does.
 func goodFile() []byte { return pdftest.Text("a file the stand-in reads as the real child does") }
 

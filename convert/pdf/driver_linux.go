@@ -250,6 +250,7 @@ const header = "%PDF-"
 // Convert reads the file in a child.
 func (j *job) Convert(ctx context.Context) (res *convertv1alpha1.ConvertResponse, err error) {
 	start := time.Now()
+	unfinished := false // the child ended in its reading of the annotations
 	defer func() {
 		// Outcome, size and time, and nothing of the file.
 		outcome := "text"
@@ -266,6 +267,9 @@ func (j *job) Convert(ctx context.Context) (res *convertv1alpha1.ConvertResponse
 		} else {
 			pages = res.GetExtent().GetPagesRead()
 		}
+		if unfinished {
+			outcome = "text, annotations unfinished"
+		}
 		j.d.opts.Logger.Info("convert", "outcome", outcome, "bytes", j.size, "pages", pages, "ms", time.Since(start).Milliseconds())
 	}()
 
@@ -277,6 +281,7 @@ func (j *job) Convert(ctx context.Context) (res *convertv1alpha1.ConvertResponse
 		return nil, convert.Refuse(convert.ReasonEngine)
 	}
 	out, err := j.d.convertFile(ctx, j.file)
+	unfinished = out.unfinished
 	switch {
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
@@ -295,10 +300,28 @@ func (j *job) Convert(ctx context.Context) (res *convertv1alpha1.ConvertResponse
 	return j.d.answer(out), nil
 }
 
+// withNotes puts what the annotations of a page show after the text of the page. Both are in the order of the pages.
+func withNotes(pages, notes []pageText) []pageText {
+	out := make([]pageText, 0, len(pages)+len(notes))
+	for len(pages) > 0 || len(notes) > 0 {
+		switch {
+		case len(notes) == 0 || len(pages) > 0 && pages[0].number < notes[0].number:
+			out, pages = append(out, pages[0]), pages[1:]
+		case len(pages) == 0 || notes[0].number < pages[0].number:
+			out, notes = append(out, notes[0]), notes[1:]
+		default:
+			out = append(out, pageText{number: pages[0].number, text: pages[0].text + "\n" + notes[0].text})
+			pages, notes = pages[1:], notes[1:]
+		}
+	}
+	return out
+}
+
 // answer makes the answer of what a child read.
 func (d *Driver) answer(out outcome) *convertv1alpha1.ConvertResponse {
-	pieces := make([]*convertv1alpha1.Piece, 0, len(out.pages))
-	for _, p := range out.pages {
+	pages := withNotes(out.pages, out.notes)
+	pieces := make([]*convertv1alpha1.Piece, 0, len(pages))
+	for _, p := range pages {
 		pieces = append(pieces, &convertv1alpha1.Piece{Text: convert.Clean(p.text), Place: &convertv1alpha1.Piece_Page{Page: p.number}})
 	}
 	pieces, cut := convert.Cut(pieces, d.opts.Limits.GetTextBytes())

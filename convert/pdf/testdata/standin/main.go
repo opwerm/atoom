@@ -189,9 +189,54 @@ func run(args []string) int {
 	say := func(text string) {
 		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Page, A: 1, B: uint32(len(text)), Text: []byte(text)}) //nolint:gosec // short
 	}
+	textEnd := func() { _ = wire.Write(os.Stdout, wire.Record{Kind: wire.TextEnd, A: 1}) }
 	end := func() int {
+		textEnd()
 		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.End, A: 1})
 		return wire.ExitOK
+	}
+	// "after-", and what the child does once it has sent the text of its page and a note, as one that stops in its reading of the
+	// annotations.
+	if how, ok := strings.CutPrefix(mode, "after-"); ok {
+		header()
+		say("the page")
+		textEnd()
+		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Note, A: 1, B: 6, Text: []byte("a note")})
+		switch how {
+		case "trap":
+			return wire.ExitTrap
+		case "memory":
+			return wire.ExitMemory
+		case "panic":
+			panic("stand-in")
+		case "segfault":
+			_ = syscall.Kill(os.Getpid(), syscall.SIGSEGV)
+			time.Sleep(time.Hour)
+		case "spin":
+			time.Sleep(time.Hour)
+		case "busy":
+			for x := 0; ; x++ {
+				_ = x
+			}
+		case "allocate":
+			for i := 1; i <= 4096; i++ {
+				b := make([]byte, 16<<20)
+				for j := 0; j < len(b); j += 4096 {
+					b[j] = 1
+				}
+				sink = append(sink, b)
+			}
+		case "half":
+			return wire.ExitOK
+		case "garbage":
+			_, _ = io.WriteString(os.Stdout, "this is no record at all")
+			return wire.ExitOK
+		case "cut":
+			// A note that does not arrive whole.
+			_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Note, A: 1, B: 100, Text: []byte("half")})
+			return wire.ExitTrap
+		}
+		return 1
 	}
 	switch mode {
 	case "spin":

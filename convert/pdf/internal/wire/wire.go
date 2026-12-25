@@ -19,6 +19,11 @@ const (
 	Header = 'H'
 	// Page is the text of one page: A is the page, from 1, and B is the bytes of text that follow.
 	Page = 'P'
+	// TextEnd follows the last page: A is the pages that were read, B says [Cut]. The text of the file's pages is then complete,
+	// whatever becomes of the child afterwards.
+	TextEnd = 'T'
+	// Note is what the annotations of one page show, as a Page is its text. They follow TextEnd.
+	Note = 'N'
 	// End comes last: A is the pages that were read, B says what was not read ([Cut], [Unread]).
 	End = 'E'
 )
@@ -49,7 +54,7 @@ const (
 // size is the length of a record's head: the kind and two numbers.
 const size = 9
 
-// Record is one record. Text is set for a Page alone.
+// Record is one record. Text is set for a Page and a Note alone.
 type Record struct {
 	Kind byte
 	A, B uint32
@@ -84,9 +89,9 @@ func Read(r io.Reader, limit int) (Record, error) {
 	}
 	rec := Record{Kind: head[0], A: binary.BigEndian.Uint32(head[1:]), B: binary.BigEndian.Uint32(head[5:])}
 	switch rec.Kind {
-	case Ready, Header, End:
+	case Ready, Header, TextEnd, End:
 		return rec, nil
-	case Page:
+	case Page, Note:
 	default:
 		return Record{}, ErrFormat
 	}

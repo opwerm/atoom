@@ -1198,8 +1198,9 @@ type Extent struct {
 	ReadMs     uint64                 `protobuf:"varint,4,opt,name=read_ms,json=readMs,proto3" json:"read_ms,omitempty"`             // the part that was read
 	InputCut   bool                   `protobuf:"varint,5,opt,name=input_cut,json=inputCut,proto3" json:"input_cut,omitempty"`       // the file has more than was read: "only the first pages or minutes were read"
 	TextCut    bool                   `protobuf:"varint,6,opt,name=text_cut,json=textCut,proto3" json:"text_cut,omitempty"`          // text of what was read was cut at the text limit
-	// The file holds, or may hold, text that the driver does not read on purpose, such as the value of a password field. No
-	// limit changes this. Each driver's page says what it leaves unread; a driver that never says so leaves it false.
+	// The file holds, or may hold, text that is not in the answer and that no cut at a limit of the port explains: a part that the
+	// driver leaves unread on purpose, such as the value of a password field, or one whose reading it gave up, such as a form too
+	// large for its time. Each driver's page says which; a driver that never says so leaves it false.
 	TextUnread    bool `protobuf:"varint,7,opt,name=text_unread,json=textUnread,proto3" json:"text_unread,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

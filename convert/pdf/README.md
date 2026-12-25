@@ -51,7 +51,14 @@ Left unread, and `text_unread` is set when there is something to leave:
 
 Also not read, with no mark: the captions of push buttons, the targets of links, attached files, and the drawings of other annotations. Only the pages that are read are looked at.
 
-Fields that PDFium's form must be asked about (choice lists, and fields with a parent) take longer the more fields the file has; the wall and CPU limits hold them.
+### What the form cannot cost
+
+The child writes the text of all pages first and sends it off, and only then loads the pages with annotations again. So nothing in the annotations or the form can cost that text:
+
+- The reading of annotations has **a share of the time**: half of the wall time and half of the CPU time that the page text left. When it is used up, it stops, keeps the values it has, and sets `text_unread`.
+- If PDFium stops in it, or the child takes too much memory or time there in any other way, the driver answers with the page text and sets `text_unread`. The log says `text, annotations unfinished`.
+
+Fields that PDFium's form must be asked about (choice lists, and fields with a parent) take longer the more fields the file has. On one page under the default limits, 5,000 of them were read in 2 s; of 10,000 with a parent, the share of 7.5 s of CPU time was used up before the last.
 
 ## Outcomes
 
@@ -65,6 +72,8 @@ Fields that PDFium's form must be asked about (choice lists, and fields with a p
 | The child ended for another reason, and the self-test still passes | `killed` |
 | The self-test fails, or a child cannot be made ready | `engine` |
 | All places are taken | `busy` |
+
+A child that ran out of memory or time, or ended in another way, **after** it sent the text of its pages is no refusal: the answer is that text, with `text_unread` ([above](#what-the-form-cannot-cost)).
 
 The driver reads a small PDF of its own at start and after a child was killed for no known reason. While this fails, every file is `engine`. The next file tries the self-test again, and compiles a new PDFium if that fails too. Files that arrive while it is at work get `engine` at once.
 
@@ -196,7 +205,7 @@ The host must run as a user that may open the socket (`--allow-uid`, or `--socke
 
 ## Tests
 
-- `go test ./...` in this directory (Linux): the driver with the built program; stand-in children that spin, allocate, write without end and crash; hostile files that the test makes (a page tree that holds itself, a decompression bomb, amplified text, forms with trees of fields that go round or are very deep, too many fields, huge values); the conformance kit, also with the large answer.
+- `go test ./...` in this directory (Linux): the driver with the built program; stand-in children that spin, allocate, write without end and crash, before and after they have sent the page text; hostile files that the test makes (a page tree that holds itself, a decompression bomb, amplified text, forms with trees of fields that go round or are very deep, too many fields, huge values); the conformance kit, also with the large answer.
 - `convert/pdf/conformance.sh` (part of `just conformance`): the kit through the socket.
 
 The kit judges the driver with its default settings. The case of the large answer needs more: a text limit over 4 MiB, and more CPU and wall time.
