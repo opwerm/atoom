@@ -7,7 +7,6 @@ import (
 
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
-	"atoom.id/search/words"
 )
 
 // Dialect is what differs between the databases: the tables, how the words of a place are kept, and how they are asked for.
@@ -24,8 +23,11 @@ type Dialect struct {
 	put func(ord int64, p place) (now, last []Statement)
 	// drop removes the places of the documents that the condition finds.
 	drop []string
-	// doc and first are the document and the place of a row of the word index, table the index, and match its condition with one ?.
+	// table is the word index, its row named c; doc and first are the document and the place of that row, and match its condition with one ?.
 	doc, first, table, match string
+	// holds says that the row c itself matches one ?, and near that a place that is beside it does, or itself: one of the names of its
+	// document, or one of the same text. Both are conditions beside match, which they do not widen.
+	holds, near string
 	// documents reads the document d of each row of the list m, by its number and in no other way: a planner that knows nothing of the words
 	// may think that reading every document is cheaper.
 	documents string
@@ -49,19 +51,35 @@ const at = `d.scope = ? and d.id = ?`
 func SQLite() *Dialect {
 	return &Dialect{
 		name:    "sqlite",
-		version: "2",
+		version: "3",
 		syntax:  syntax{and: " AND ", or: " OR ", next: " + ", begun: " *", quote: '"'},
 		params:  32766, // SQLITE_MAX_VARIABLE_NUMBER
 		tables: []string{
-			`create table if not exists part(n integer primary key, name text not null, pos integer not null) strict`,
-			`create virtual table if not exists words using fts5(written, forms, content='', contentless_delete=1, tokenize='ascii')`,
+			`create table if not exists part(n integer primary key, name text not null, pos integer not null, txt integer not null) strict`,
+			`create virtual table if not exists words using fts5(written, forms, beside, content='', contentless_delete=1, tokenize='ascii')`,
 		},
 		put: func(ord int64, p place) (now, last []Statement) {
-			var written, forms strings.Builder
+			var written, forms, near strings.Builder
+			for _, w := range p.beside {
+				if w.Exact != "" {
+					besideKey(&near, w.Exact)
+					near.WriteByte(' ')
+				}
+				for _, f := range w.Forms {
+					besideFormKey(&near, f)
+					near.WriteByte(' ')
+				}
+			}
 			seen := map[string]bool{}
+			breaks := p.breaks
 			for i, w := range p.words {
 				if i > 0 {
 					written.WriteByte(' ')
+				}
+				if len(breaks) > 0 && breaks[0] == i {
+					written.WriteRune(brk)
+					written.WriteByte(' ')
+					breaks = breaks[1:]
 				}
 				key(&written, w.Exact)
 				for _, f := range w.Forms {
@@ -74,15 +92,18 @@ func SQLite() *Dialect {
 			}
 			// FTS5 writes what it holds in memory to the file at every statement that may be taken back in part, such as an insert from a
 			// select. So its rows are written together at the end, each by a statement of one row: a load takes half the time.
-			return []Statement{{SQL: `insert into part(name, pos, n) select ?, ?, d.n * 65536 + ? from doc d where ` + at, Args: []any{p.name, p.position, ord}}},
-				[]Statement{{SQL: `insert into words(written, forms, rowid) values (?, ?, ? + (select d.n * 65536 from doc d where ` + at + `))`,
-					Args: []any{written.String(), forms.String(), ord}}}
+			return []Statement{{SQL: `insert into part(name, pos, txt, n) select ?, ?, ?, d.n * 65536 + ? from doc d where ` + at, Args: []any{p.name, p.position, int64(p.text), ord}}},
+				[]Statement{{SQL: `insert into words(written, forms, beside, rowid) values (?, ?, ?, ? + (select d.n * 65536 from doc d where ` + at + `))`,
+					Args: []any{written.String(), forms.String(), near.String(), ord}}}
 		},
 		drop: []string{
 			`delete from words where rowid in (select p.n from doc d cross join part p where p.n >= d.n * 65536 and p.n < (d.n + 1) * 65536 and `,
 			`delete from part where n in (select p.n from doc d cross join part p where p.n >= d.n * 65536 and p.n < (d.n + 1) * 65536 and `,
 		},
-		doc: `rowid / 65536`, first: `rowid`, table: `words`, match: `words match ?`,
+		doc: `c.rowid / 65536`, first: `c.rowid`, table: `words c`, match: `c.words match ?`,
+		holds: `exists (select 1 from words x where x.words match ? and x.rowid = c.rowid)`,
+		near: `exists (select 1 from words x where x.words match ? and x.rowid >= c.rowid / 65536 * 65536 and x.rowid < (c.rowid / 65536 + 1) * 65536
+			and (select txt from part where n = x.rowid) in (-1, (select txt from part where n = c.rowid)))`,
 		documents: `m cross join doc d where d.n = m.doc and `,
 		hidden:    `d.n not in (select doc from h)`,
 		place:     `p.n = r.first`,
@@ -91,25 +112,29 @@ func SQLite() *Dialect {
 }
 
 // Postgres is PostgreSQL with a tsvector for each place. The words as written have their position and the label A; the base forms have one
-// position after the last word and the label D, so that they are never a part of a phrase.
+// position after the last word and the label D, so that they are never a part of a phrase; the words beside the place have no position,
+// and keys of their own.
 func Postgres() *Dialect {
 	return &Dialect{
 		name:    "postgres",
-		version: "2",
+		version: "3",
 		syntax:  syntax{and: " & ", or: " | ", next: " <-> ", begun: ":*", quote: '\''},
 		params:  65535, // the protocol counts them in 16 bits
 		// Two drivers that start at once make the tables one after the other.
 		setup: []string{`select pg_advisory_xact_lock(7092873391026)`},
 		tables: []string{
-			`create table if not exists part(doc bigint not null, ord bigint not null, name text not null, pos bigint not null, words tsvector not null, primary key (doc, ord))`,
+			`create table if not exists part(doc bigint not null, ord bigint not null, name text not null, pos bigint not null, txt bigint not null, words tsvector not null, primary key (doc, ord))`,
 			`create index if not exists part_words on part using gin (words)`,
 		},
 		put: func(ord int64, p place) (now, last []Statement) {
-			return []Statement{{SQL: `insert into part(doc, ord, name, pos, words) select d.n, cast(? as bigint), cast(? as text), cast(? as bigint), cast(cast(? as text) as tsvector) from doc d where ` + at,
-				Args: []any{ord, p.name, p.position, vector(p.words)}}}, nil
+			return []Statement{{SQL: `insert into part(doc, ord, name, pos, txt, words) select d.n, cast(? as bigint), cast(? as text), cast(? as bigint), cast(? as bigint), cast(cast(? as text) as tsvector) from doc d where ` + at,
+				Args: []any{ord, p.name, p.position, int64(p.text), vector(p)}}}, nil
 		},
 		drop: []string{`delete from part where doc in (select d.n from doc d where `},
-		doc:  `doc`, first: `ord`, table: `part`, match: `words @@ cast(cast(? as text) as tsquery)`,
+		doc:  `c.doc`, first: `c.ord`, table: `part c`, match: `c.words @@ cast(cast(? as text) as tsquery)`,
+		holds: `c.words @@ cast(cast(? as text) as tsquery)`,
+		// offset 0: the places of the document are found by its number, and then asked, never the other way round.
+		near:      `exists (select 1 from (select q.words from part q where q.doc = c.doc and q.txt in (-1, c.txt) offset 0) x where x.words @@ cast(cast(? as text) as tsquery))`,
 		documents: `m cross join lateral (select * from doc x where x.n = m.doc offset 0) d where `,
 		hidden:    `not exists (select 1 from h where h.doc = d.n)`,
 		place:     `p.doc = r.n and p.ord = r.first`,
@@ -129,11 +154,15 @@ end $$`}
 	}
 }
 
-// vector writes words as the text of a tsvector.
-func vector(all []words.Token) string {
+// formsAt is the position of every base form: after that of the last word, and of the gaps between names.
+const formsAt = 16000
+
+// vector writes a place as the text of a tsvector.
+func vector(p place) string {
 	var order []string
 	positions := map[string][]byte{}
 	forms := map[string]bool{}
+	all, breaks, gaps := p.words, p.breaks, 0
 	for i, w := range all {
 		k := w.Exact
 		if positions[k] == nil {
@@ -141,7 +170,10 @@ func vector(all []words.Token) string {
 		} else {
 			positions[k] = append(positions[k], ',')
 		}
-		positions[k] = append(strconv.AppendInt(positions[k], int64(i+1), 10), 'A')
+		if len(breaks) > 0 && breaks[0] == i { // one position is left out, so that no phrase runs from one name into the next
+			gaps, breaks = gaps+1, breaks[1:]
+		}
+		positions[k] = append(strconv.AppendInt(positions[k], int64(i+1+gaps), 10), 'A')
 	}
 	var b strings.Builder
 	for _, k := range order {
@@ -157,8 +189,20 @@ func vector(all []words.Token) string {
 				forms[f] = true
 				b.WriteByte('\'')
 				formKey(&b, f)
-				b.WriteString("':" + strconv.Itoa(words.MaxWords+1) + "D ")
+				b.WriteString("':" + strconv.Itoa(formsAt) + "D ")
 			}
+		}
+	}
+	for _, w := range p.beside {
+		if w.Exact != "" {
+			b.WriteByte('\'')
+			besideKey(&b, w.Exact)
+			b.WriteString("' ")
+		}
+		for _, f := range w.Forms {
+			b.WriteByte('\'')
+			besideFormKey(&b, f)
+			b.WriteString("' ")
 		}
 	}
 	return b.String()
@@ -252,7 +296,7 @@ func (x *Dialect) schema(s *search.Schema) (out []string) {
 	i := x.integer
 	out = append(out,
 		fmt.Sprintf(`create table if not exists cursor(scope %s primary key, rev %s not null, state %s)%s`, x.text, i, x.bytes, x.strict),
-		fmt.Sprintf(`create table if not exists doc(n %s, scope %s not null, id %s not null, tenant %s not null, t %s not null%s, unique (scope, id))%s`, x.key, x.text, x.text, x.text, i, columns.String(), x.strict),
+		fmt.Sprintf(`create table if not exists doc(n %s, scope %s not null, id %s not null, tenant %s not null, t %s not null, partly %s not null%s, unique (scope, id))%s`, x.key, x.text, x.text, x.text, i, i, columns.String(), x.strict),
 		`create index if not exists doc_tenant on doc(scope, tenant, t, id)`,
 		`create index if not exists doc_time on doc(scope, t, id)`)
 	out = append(append(out, x.tables...), tables...)

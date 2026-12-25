@@ -60,15 +60,29 @@ func random(r *run) {
 	}
 	randomDoc := func(id string) *searchv1alpha1.Document {
 		d := &searchv1alpha1.Document{Id: id, Tenant: pick(tenants...), TimeMs: int64(g.IntN(150)), Fields: randomFields()}
-		for p := range g.IntN(5) {
+		// Some documents have names, some several texts, and some both.
+		for p := range g.IntN(6) {
+			name := pick("page", "second", "from", "to")
 			t := some(1 + g.IntN(40))
-			switch g.IntN(120) {
+			if name == "from" || name == "to" {
+				t = some(1 + g.IntN(4))
+				if g.IntN(30) == 0 { // more names than the budget of the kit's declaration keeps beside a place
+					t = some(40 + g.IntN(60))
+				}
+			}
+			switch g.IntN(150) {
 			case 0: // over the cut by its words
 				t = some(3990+g.IntN(20)) + " " + some(g.IntN(5000))
 			case 1: // over the cut by the repeats of one word
 				t = some(5) + " " + strings.Repeat(word()+" ", 250+g.IntN(20)) + some(20)
+			case 2, 3, 4: // several pieces, each small: a word that fills them stands every other time
+				var b strings.Builder
+				for range 256 + g.IntN(400) {
+					b.WriteString("filler " + some(1) + " ")
+				}
+				t = b.String()
 			}
-			d.Parts = append(d.Parts, &searchv1alpha1.Part{Name: pick("page", "second", "from"), Position: int64(p), Text: t, Language: pick("", "", "en", "nl", "ru", "xx")})
+			d.Parts = append(d.Parts, &searchv1alpha1.Part{Name: name, Position: int64(p), Text: t, Language: pick("", "", "en", "nl", "ru", "xx")})
 		}
 		return d
 	}

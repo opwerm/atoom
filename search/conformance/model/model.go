@@ -37,12 +37,39 @@ type document struct {
 	time              int64
 	fields            map[string]*searchv1alpha1.FieldValue
 	places            []place
+	partly            bool // a place lost words that would have been beside it
 }
 
+// names is the text of a place of names.
+const names = -1
+
 type place struct {
-	at    *searchv1alpha1.Place
-	words []words.Token
+	at *searchv1alpha1.Place
+	// text is the number of the part that the place is of, or names.
+	text int
+	// runs are the words of the place: of a text, one run; of names, one for each name. A phrase stands inside a run.
+	runs [][]words.Token
+	// beside are the words that are kept beside the place: its own words find them as written, or their base forms.
+	beside keys
 }
+
+// keys are words as a query finds them: as written, and by their base forms.
+type keys struct{ exact, forms map[string]bool }
+
+func newKeys() keys { return keys{map[string]bool{}, map[string]bool{}} }
+
+func (k keys) add(all ...words.Token) {
+	for _, w := range all {
+		if w.Exact != "" {
+			k.exact[w.Exact] = true
+		}
+		for _, f := range w.Forms {
+			k.forms[f] = true
+		}
+	}
+}
+
+func (p place) words() []words.Token { return slices.Concat(p.runs...) }
 
 // Model implements both services of the port.
 type Model struct {
@@ -126,9 +153,8 @@ func (m *Model) Apply(_ context.Context, r *connect.Request[searchv1alpha1.Apply
 		if p := c.GetPut(); p != nil {
 			d := &document{scope: name, id: p.GetId(), tenant: p.GetTenant(), time: p.GetTimeMs(), fields: map[string]*searchv1alpha1.FieldValue{}}
 			setFields(d.fields, p.GetFields())
-			for _, x := range p.GetParts() {
-				d.places = append(d.places, m.places(x)...)
-			}
+			d.places = m.places(p.GetParts())
+			d.partly = m.beside(d.places)
 			if len(d.places) > search.MaxPlaces {
 				return nil, search.Refuse("changes.put.parts")
 			}
@@ -162,6 +188,24 @@ func (m *Model) Apply(_ context.Context, r *connect.Request[searchv1alpha1.Apply
 			next.docs[d.id] = &d
 		}
 	}
+	// The documents that were put and lost words, in the order in which the request names them first.
+	named := map[string]bool{}
+	put := map[string]bool{}
+	for _, c := range r.Msg.GetChanges() {
+		if p := c.GetPut(); p != nil {
+			put[p.GetId()] = true
+		}
+		if id := c.GetRemoveId(); id != "" {
+			put[id] = false
+		}
+	}
+	for _, c := range r.Msg.GetChanges() {
+		id := cmp.Or(c.GetPut().GetId(), c.GetSet().GetId(), c.GetRemoveId())
+		if !named[id] && put[id] && next.docs[id].partly {
+			out.PartlySearchableIds = append(out.PartlySearchableIds, id)
+		}
+		named[id] = true
+	}
 	next.revision, next.state = out.Revision, slices.Clone(r.Msg.GetNextState())
 	m.scopes[name] = next
 	return connect.NewResponse(out), nil
@@ -188,10 +232,36 @@ func (m *Model) text(text, hint, part string) (out []words.Token) {
 	return out
 }
 
-// places cuts one part.
-func (m *Model) places(p *searchv1alpha1.Part) (out []place) {
-	at := &searchv1alpha1.Place{Name: p.GetName(), Position: p.GetPosition()}
-	all := m.text(p.GetText(), p.GetLanguage(), p.GetName())
+// places makes the places of a document: each part that is a text is one, or several where it is cut; the names are one, which each name
+// goes into whole, and another when it is full. They are in the order of the parts that they begin with.
+func (m *Model) places(parts []*searchv1alpha1.Part) (out []place) {
+	open := -1 // the place of names that takes another one
+	for i, p := range parts {
+		at := &searchv1alpha1.Place{Name: p.GetName(), Position: p.GetPosition()}
+		all := m.text(p.GetText(), p.GetLanguage(), p.GetName())
+		if len(all) == 0 {
+			continue
+		}
+		if !m.schema.ExactPart(p.GetName()) {
+			for _, c := range cut(all) {
+				out = append(out, place{at: at, text: i, runs: [][]words.Token{c}})
+			}
+			continue
+		}
+		if open >= 0 && len(cut(append(out[open].words(), all...))) == 1 {
+			out[open].runs = append(out[open].runs, all)
+			continue
+		}
+		for _, c := range cut(all) {
+			out = append(out, place{at: at, text: names, runs: [][]words.Token{c}})
+		}
+		open = len(out) - 1
+	}
+	return out
+}
+
+// cut splits words at the contract's three edges.
+func cut(all []words.Token) (out [][]words.Token) {
 	begin, bytes, seen := 0, 0, map[string]int{}
 	for i, w := range all {
 		size := func() int {
@@ -204,7 +274,7 @@ func (m *Model) places(p *searchv1alpha1.Part) (out []place) {
 			return n
 		}
 		if i-begin == words.MaxWords || seen["word "+w.Exact] == words.MaxRepeat || i > begin && bytes+size() > search.PlaceBytes {
-			out = append(out, place{at: at, words: all[begin:i]})
+			out = append(out, all[begin:i:i])
 			begin, bytes, seen = i, 0, map[string]int{}
 		}
 		bytes += size()
@@ -214,9 +284,57 @@ func (m *Model) places(p *searchv1alpha1.Part) (out []place) {
 		}
 	}
 	if begin < len(all) {
-		out = append(out, place{at: at, words: all[begin:]})
+		out = append(out, slices.Clip(all[begin:]))
 	}
 	return out
+}
+
+// beside keeps words beside each place, and says whether a budget left one out. Beside a place are the words of the other places of
+// names, and then, for a text, of its other places; a word counts when it brings the place something that it does not have.
+func (m *Model) beside(places []place) (left bool) {
+	total := 0
+	for i := range places {
+		p := &places[i]
+		p.beside = newKeys()
+		have := newKeys()
+		have.add(p.words()...)
+		bytes := 0
+		take := func(text, budget int) {
+			n := 0
+			for _, q := range places {
+				if q.text != text {
+					continue
+				}
+				for _, w := range q.words() {
+					var brings words.Token
+					size := 0
+					if !have.exact[w.Exact] {
+						brings.Exact, size = w.Exact, len(w.Exact)+search.WordBytes
+					}
+					for _, f := range w.Forms {
+						if !have.forms[f] && !slices.Contains(brings.Forms, f) {
+							brings.Forms, size = append(brings.Forms, f), size+len(f)+search.WordBytes
+						}
+					}
+					if size == 0 {
+						continue
+					}
+					if n == budget || bytes+size > search.PlaceBytes || total+size > search.BesideBytes {
+						left = true
+						return
+					}
+					n, bytes, total = n+1, bytes+size, total+size
+					have.add(brings)
+					p.beside.add(brings)
+				}
+			}
+		}
+		take(names, m.schema.BesideNames())
+		if p.text != names {
+			take(p.text, m.schema.BesideText())
+		}
+	}
+	return left
 }
 
 // read gives what a query asks for. An error is a query that is refused, or words.ErrNoWord.
@@ -257,24 +375,65 @@ func at(t words.Term, text []words.Token, i int) int {
 	return 1
 }
 
-// in says whether a term holds in one place.
+// in says whether a term holds in the own words of one place.
 func in(t words.Term, p place) bool {
-	for i := range p.words {
-		if at(t, p.words, i) > 0 {
-			return true
+	for _, run := range p.runs {
+		for i := range run {
+			if at(t, run, i) > 0 {
+				return true
+			}
 		}
 	}
 	return false
 }
 
+// there says whether every word of a term is among the own words of a place or those beside it: in any order, and anywhere.
+func there(t words.Term, p place) bool {
+	if len(t.Exact) == 1 && in(t, p) {
+		return true
+	}
+	all := p.words()
+	for i, w := range t.Exact {
+		begun := (t.Kind == words.Prefix || t.Begun) && i == len(t.Exact)-1
+		is := func(x string) bool { return x == w || begun && strings.HasPrefix(x, w) }
+		found := slices.ContainsFunc(all, func(x words.Token) bool { return is(x.Exact) })
+		for x := range p.beside.exact {
+			found = found || is(x)
+		}
+		if !found {
+			// a base form of a single word
+			return len(t.Exact) == 1 && slices.ContainsFunc(t.Forms, func(f string) bool { return p.beside.forms[f] })
+		}
+	}
+	return true
+}
+
+// near says whether a group of a query holds for one place beside its own words. A word may be in it or beside it. Of a phrase of several
+// words that is so too, and it must also stand in one place: the place itself, one of the names, or one of the same text.
+func near(d *document, p place, group []words.Term) bool {
+	single := func(t words.Term) bool { return len(t.Exact) == 1 && there(t, p) }
+	phrase := func(t words.Term) bool { return len(t.Exact) > 1 }
+	if slices.ContainsFunc(group, single) {
+		return true
+	}
+	return slices.ContainsFunc(group, func(t words.Term) bool { return phrase(t) && there(t, p) }) &&
+		slices.ContainsFunc(group, func(t words.Term) bool {
+			return phrase(t) && slices.ContainsFunc(d.places, func(q place) bool { return (q.text == names || q.text == p.text) && in(t, q) })
+		})
+}
+
+// matches gives the places of a document that answer a query: every group holds for the place, with its own words or those beside it, and
+// at least one with its own. A query of one group asks the own words alone.
 func matches(d *document, e words.Expr) (first *searchv1alpha1.Place, n int64, ok bool) {
 	for _, p := range d.places {
 		if slices.ContainsFunc(e.Not, func(t words.Term) bool { return in(t, p) }) {
 			return nil, 0, false
 		}
-		if !slices.ContainsFunc(e.All, func(either []words.Term) bool {
-			return !slices.ContainsFunc(either, func(t words.Term) bool { return in(t, p) })
-		}) {
+		own := func(group []words.Term) bool {
+			return slices.ContainsFunc(group, func(t words.Term) bool { return in(t, p) })
+		}
+		all := !slices.ContainsFunc(e.All, func(group []words.Term) bool { return !own(group) && (len(e.All) == 1 || !near(d, p, group)) })
+		if all && slices.ContainsFunc(e.All, own) {
 			if n++; n == 1 {
 				first = p.at
 			}
@@ -402,7 +561,7 @@ func (m *Model) Search(_ context.Context, r *connect.Request[searchv1alpha1.Sear
 			}
 			break
 		}
-		out.Hits = append(out.Hits, &searchv1alpha1.Hit{Scope: h.d.scope, Id: h.d.id, Tenant: h.d.tenant, TimeMs: h.d.time, First: h.first, Places: h.places})
+		out.Hits = append(out.Hits, &searchv1alpha1.Hit{Scope: h.d.scope, Id: h.d.id, Tenant: h.d.tenant, TimeMs: h.d.time, First: h.first, Places: h.places, PartlySearchable: h.d.partly})
 	}
 	return connect.NewResponse(out), nil
 }

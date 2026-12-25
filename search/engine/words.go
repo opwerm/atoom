@@ -64,21 +64,6 @@ func (w *Words) tokens(text, hint, part string) []words.Token {
 	return all
 }
 
-// place is a part, or one of the pieces it was cut into.
-type place struct {
-	name     string
-	position int64
-	words    []words.Token
-}
-
-// cut makes the places of a part (docs/search-port.md, "Documents, parts and places"): the cut of the words library.
-func (w *Words) cut(p *searchv1alpha1.Part) (out []place) {
-	for _, ts := range words.Cut(w.tokens(p.GetText(), p.GetLanguage(), p.GetName())) {
-		out = append(out, place{p.GetName(), p.GetPosition(), ts})
-	}
-	return out
-}
-
 // mark finds the words of a query in a text, as the words library marks them.
 func mark(e words.Expr, text []words.Token) (out []*searchv1alpha1.Span) {
 	for _, s := range words.MarkTokens(e, text) {
@@ -89,9 +74,13 @@ func mark(e words.Expr, text []words.Token) (out []*searchv1alpha1.Span) {
 
 // A word becomes a key before it reaches a database: the letters a-z, the digits and everything outside ASCII stay, and any other sign
 // becomes a character of the private use area, so that a key has no sign that FTS5, a tsquery or a tsvector reads. Two words have one key
-// only when they are equal. A base form has a mark in front, so that it is never equal to an exact word and never begins like one.
+// only when they are equal. A base form has a mark in front, so that it is never equal to an exact word and never begins like one. A key
+// of a word beside a place has another mark before all that: so the index of the words tells a place's own words from those beside it, and
+// a question about own words reads nothing of the others.
 const (
-	signs   = 0xE000 // plus the sign
+	signs   = 0xE000   // plus the sign
+	brk     = '\uE0FC' // a word that no query asks for, between two names of one place
+	beside  = '\uE0FD'
 	escaped = 0xE0FE // before a private character that the word itself has
 	form    = '\uE0FF'
 )
@@ -123,43 +112,130 @@ type syntax struct {
 	quote                byte
 }
 
-func (s syntax) text(all [][]words.Term) string {
+// question is what the index of the words is asked for the groups of a query. One group is asked of a place's own words. Of several, each
+// must hold among the own words and those beside them, and at least one among the own: a phrase is asked beside as its words, and what
+// stands where is checked for each place that answers (see phrases).
+func (s syntax) question(all [][]words.Term) string {
 	var b strings.Builder
-	for i, either := range all {
-		if i > 0 {
-			b.WriteString(s.and)
-		}
-		b.WriteByte('(')
-		for j, t := range either {
-			if j > 0 {
-				b.WriteString(s.or)
-			}
-			s.term(&b, t)
-		}
-		b.WriteByte(')')
+	if len(all) == 1 {
+		s.group(&b, all[0], false)
+		return b.String()
 	}
+	for _, g := range all {
+		s.group(&b, g, true)
+		b.WriteString(s.and)
+	}
+	b.WriteByte('(')
+	for i, g := range all {
+		if i > 0 {
+			b.WriteString(s.or)
+		}
+		s.group(&b, g, false)
+	}
+	b.WriteByte(')')
 	return b.String()
 }
 
-func (s syntax) term(b *strings.Builder, t words.Term) {
-	quoted := func(write func(*strings.Builder, string), w string) {
-		b.WriteByte(s.quote)
-		write(b, w)
-		b.WriteByte(s.quote)
+// text is the question of the terms of one group, among own words.
+func (s syntax) text(group []words.Term) string {
+	var b strings.Builder
+	s.group(&b, group, false)
+	return b.String()
+}
+
+// anywhere is the question of the terms of one group among own words and those beside them.
+func (s syntax) anywhere(group []words.Term) string {
+	var b strings.Builder
+	s.group(&b, group, true)
+	return b.String()
+}
+
+func (s syntax) group(b *strings.Builder, either []words.Term, near bool) {
+	b.WriteByte('(')
+	for i, t := range either {
+		if i > 0 {
+			b.WriteString(s.or)
+		}
+		if near {
+			s.beside(b, t)
+		} else {
+			s.term(b, t)
+		}
 	}
+	b.WriteByte(')')
+}
+
+func (s syntax) quoted(b *strings.Builder, write func(*strings.Builder, string), w string) {
+	b.WriteByte(s.quote)
+	write(b, w)
+	b.WriteByte(s.quote)
+}
+
+func (s syntax) term(b *strings.Builder, t words.Term) {
 	b.WriteByte('(')
 	for i, w := range t.Exact { // more than one: a phrase
 		if i > 0 {
 			b.WriteString(s.next)
 		}
-		quoted(key, w)
+		s.quoted(b, key, w)
 	}
 	if t.Kind == words.Prefix || t.Begun { // the last word written is a beginning
 		b.WriteString(s.begun)
 	}
 	for _, f := range t.Forms {
 		b.WriteString(s.or)
-		quoted(formKey, f)
+		s.quoted(b, formKey, f)
 	}
 	b.WriteByte(')')
+}
+
+// beside writes a term as it holds among own words or those beside them: of a phrase, every word of it.
+func (s syntax) beside(b *strings.Builder, t words.Term) {
+	b.WriteByte('(')
+	for i, w := range t.Exact {
+		if i > 0 {
+			b.WriteString(s.and)
+		}
+		begun := (t.Kind == words.Prefix || t.Begun) && i == len(t.Exact)-1
+		b.WriteByte('(')
+		for j, write := range []func(*strings.Builder, string){key, besideKey} {
+			if j > 0 {
+				b.WriteString(s.or)
+			}
+			s.quoted(b, write, w)
+			if begun {
+				b.WriteString(s.begun)
+			}
+		}
+		b.WriteByte(')')
+	}
+	for _, f := range t.Forms {
+		b.WriteString(s.or)
+		s.quoted(b, formKey, f)
+		b.WriteString(s.or)
+		s.quoted(b, besideFormKey, f)
+	}
+	b.WriteByte(')')
+}
+
+func besideKey(b *strings.Builder, word string) {
+	b.WriteRune(beside)
+	key(b, word)
+}
+
+func besideFormKey(b *strings.Builder, f string) {
+	b.WriteRune(beside)
+	formKey(b, f)
+}
+
+// phrases splits a group into the terms that are phrases of several words and the others.
+func phrases(group []words.Term) (several, others []words.Term) {
+	for _, t := range group {
+		if len(t.Exact) > 1 {
+			several = append(several, t)
+		} else {
+			others = append(others, t)
+		}
+	}
+	return several, others
 }

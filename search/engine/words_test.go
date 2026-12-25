@@ -18,7 +18,7 @@ func TestTheCutIsTheContracts(t *testing.T) {
 
 // Whatever the words are, a place stays below what a tsvector holds: 1,048,575 bytes of words and positions.
 func TestAPlaceFitsATsvector(t *testing.T) {
-	schema, err := search.NewSchema(&searchv1alpha1.Declaration{Languages: words.Known()})
+	schema, err := search.NewSchema(&searchv1alpha1.Declaration{Languages: words.Known(), ExactParts: []string{"from"}, BesideNames: search.MaxBeside, BesideText: search.MaxBeside})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,18 +35,30 @@ func TestAPlaceFitsATsvector(t *testing.T) {
 		}), " "),
 		"one letter": strings.Repeat("x ", 6000),
 	} {
-		places := w.cut(&searchv1alpha1.Part{Text: text})
-		if len(places) < 2 {
+		// Twice as a text, whose pieces stand beside one another, and as names, which are beside them all.
+		places, _ := w.places([]*searchv1alpha1.Part{{Name: "page", Text: text}, {Name: "from", Text: text}})
+		if len(places) < 4 {
 			t.Errorf("%s: %d places", name, len(places))
 		}
 		for _, p := range places {
-			v := vector(p.words)
-			// Quotes, colons and spaces are in the text and not in the vector, and a position is two bytes and at most four digits and a letter.
-			if len(v) > 1<<20-1 {
-				t.Errorf("%s: a place of %d words is %d bytes", name, len(p.words), len(v))
+			if n := stored(vector(p)); n > 1<<20-1 {
+				t.Errorf("%s: a place of %d words and %d beside them is %d bytes", name, len(p.words), len(p.beside), n)
 			}
 		}
 	}
+}
+
+// stored is what PostgreSQL counts of a tsvector written as this text: the bytes of each word, and where it has positions, their number
+// and each of them in two bytes, at an even byte.
+func stored(text string) (n int) {
+	for _, lexeme := range strings.Fields(text) {
+		end := strings.LastIndexByte(lexeme, '\'')
+		n += end - 1
+		if positions := lexeme[end+1:]; positions != "" {
+			n += n%2 + 2 + 2*(1+strings.Count(positions, ","))
+		}
+	}
+	return n
 }
 
 func each(n int, f func(int) string) (out []string) {
