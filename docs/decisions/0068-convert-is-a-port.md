@@ -181,6 +181,7 @@ What the text above and the contract left open, chosen as small as possible:
 A fault was reported: a PDF whose text was in the fields of a form gave an empty answer, which a host could not tell from a file with no text.
 
 - The PDF driver reads field values and free text from the dictionaries, after the text of each page. Flattening the page first was tried and left: it appends at the end of the page all the same, drew a field that is not to be viewed and the appearance of a password field, and drew nothing for a field with no appearance unless PDFium's view of the page was made first.
+- A widget with no name of its own, below a field with no value, may hold the value itself. PDFium's form does not look there, so the driver does: the field's value is taken where there is one, and the widget's otherwise. A password flag on either one keeps the value out.
 - The extent has a third mark, `text_unread`: the file holds, or may hold, text that the driver leaves unread on purpose or gave up reading. It is an added field. No existing one says it: `text_cut` and `input_cut` are limits that a host raises and then converts again.
 - The child sends the text of all pages before it looks at annotations, and gives their reading half of the time that is left. Whatever ends the child there, the answer is the page text, so the reading of forms cannot make a file worse than it was without it.
 

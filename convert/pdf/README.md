@@ -32,7 +32,7 @@ PDFium's text of a page does not hold what annotations show. The driver reads th
 
 | In the file | In the text |
 | --- | --- |
-| a text field | its value, with an appearance or without one (`/NeedAppearances`) |
+| a text field | its value, with an appearance or without one (`/NeedAppearances`); where the field has none, the value that its widget holds (below) |
 | a checkbox or radio button that is on | the name of its state (`/AS`), such as `male`, where the name says something (below) |
 | a choice list | the labels of the chosen options; a typed value that is no option as it is |
 | free text | its contents |
@@ -41,9 +41,11 @@ A state that only says that the button is on is noise to a search, and is left o
 
 The value is the one the file stores, not the formatted one that a script of the file may draw (a date, an amount).
 
+Some programs make one field with several widgets that have no name of their own, and write a value on each widget and none on the field. By the rules of PDF such a widget is no field, and PDFium does not look at what it holds. The driver takes the value of the widget where the field has none, so each widget gives its own at its place. Where the field has a value too, the field's is taken, which is what a reader that draws the field from its value shows.
+
 Left unread, and `text_unread` is set when there is something to leave:
 
-- the value of a password field;
+- the value of a password field: the flags of the field or of the widget say that it is one;
 - a field or free text that is hidden, not to be viewed, or of no size;
 - comments: sticky notes, highlights and other annotations with contents;
 - what only a drawing holds: a stamp or a signature with an appearance;

@@ -70,7 +70,7 @@ Libraries that changed since v0.30.0:
 
 ### Fixed
 
-- **`convert/pdf`:** the values of filled form fields and free text are read, after the text of their page; before, a PDF whose text was in form fields gave an empty answer. Password fields, hidden fields, comments and what only a drawing holds are not read, and the answer says so ([what is read](convert/pdf/README.md#forms-and-annotations)).
+- **`convert/pdf`:** the values of filled form fields and free text are read, after the text of their page; before, a PDF whose text was in form fields gave an empty answer. A value that is written on a widget with no name of its own, and not on its field, is read too. Password fields, hidden fields, comments and what only a drawing holds are not read, and the answer says so ([what is read](convert/pdf/README.md#forms-and-annotations)).
 - **`convert/pdf`:** soft hyphens are taken out of the text, and one at the end of a line joins the two halves of its word.
   The driver's `build` changes (`rules/2`): a host may convert its PDF files again.
 - **`pivtest`:** the tripwire no longer reports a later piece of a chained `PUT DATA` that happens to begin with `5C` (about 1 certificate write in 256). Such a piece is reported only when it begins as a `PUT DATA` of its own to a forbidden object; the first piece and the joined command are read as before.
