@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -81,6 +82,8 @@ type endpoint struct {
 	socket      string // of a Unix socket, or ""
 	destination string // as Capabilities shows it
 	loopback    bool   // only a loopback address may be dialled
+	// roots are the authorities a certificate is checked against; nil is the system's. A test sets it.
+	roots *x509.CertPool
 }
 
 func loopbackHost(host string) bool {
