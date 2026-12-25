@@ -606,6 +606,11 @@ func limits(r *run) {
 		r.sent("an answer over answer_bytes", r.send(r.marked(standin.RepeatLetter, strconv.FormatUint(n+1, 10))), "bound")
 	}
 
+	// More than any answer of answer_bytes can take, however it is escaped, with room for the rest of the response: the driver
+	// stops reading. What follows the space is a good answer, so a driver that reads it all gives it.
+	size := 6*l.GetAnswerBytes() + 9<<20
+	r.sent("a response far over answer_bytes", r.send(r.marked(standin.Oversized, strconv.FormatUint(size, 10))), "bound")
+
 	if len(r.caps.GetPictureTypes()) == 0 {
 		return
 	}
