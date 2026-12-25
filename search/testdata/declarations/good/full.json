@@ -8,5 +8,6 @@
       {"name": "seen", "type": "FIELD_TYPE_INT"}
     ]}
   ],
+  "exact_parts": ["from", "To: name"],
   "languages": ["en", "nl", "pt-BR"]
 }

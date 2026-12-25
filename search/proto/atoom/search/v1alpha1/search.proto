@@ -36,6 +36,8 @@ message Declaration {
   repeated FieldDeclaration fields = 1;  // at most 32
   repeated string languages = 2;         // BCP 47 tags of the languages the words library knows, such as "nl"; from 1 to 32
   string word_lists = 3;                 // the SHA-384 of the word lists' manifest.json, in hex; empty: the stemming rules alone
+  repeated string exact_parts = 4;       // names of parts whose words are found as written only, never by another form: names of people,
+                                         // addresses; at most 32
 }
 
 // FieldDeclaration is one declared field. Every field is reached by a filter; no field is reached by words.
@@ -250,6 +252,7 @@ message MarkRequest {
   repeated string languages = 2;  // as in Query.languages
   string text = 3;                // the text to mark, at most 1 MiB
   string language = 4;            // a hint, as in Part.language
+  string part = 5;                // the name of the part that the text is; one of Declaration.exact_parts is marked as written only
 }
 
 message MarkResponse {

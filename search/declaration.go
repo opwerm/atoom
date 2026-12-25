@@ -22,6 +22,7 @@ const (
 	MaxLanguages  = 32       // the declared languages
 	MaxName       = 512      // bytes of a scope, a tenant and an id
 	MaxPartName   = 128      // bytes of a part's name
+	MaxExactParts = 32       // the declared names of parts whose words are found as written only
 	MaxText       = 1024     // bytes of a text value
 	MaxValues     = 1000     // values of a field, elements of a group
 	MaxChanges    = 1000     // changes of an Apply
@@ -117,6 +118,16 @@ func NewSchema(d *searchv1alpha1.Declaration) (*Schema, error) {
 	if w := d.GetWordLists(); w != "" && !digestText.MatchString(w) {
 		p = append(p, "word_lists: a SHA-384 in lower-case hex, or empty")
 	}
+	if len(d.GetExactParts()) > MaxExactParts {
+		p = append(p, fmt.Sprintf("exact_parts: at most %d", MaxExactParts))
+	}
+	for i, n := range d.GetExactParts() {
+		if !nameOK(n, MaxPartName) {
+			p = append(p, fmt.Sprintf("exact_parts[%d]: the name of a part, from 1 to %d bytes", i, MaxPartName))
+		} else if slices.Index(d.GetExactParts(), n) != i {
+			p = append(p, fmt.Sprintf("exact_parts[%d]: declared twice", i))
+		}
+	}
 	if len(p) > 0 {
 		return nil, &DeclarationError{Problems: p}
 	}
@@ -175,6 +186,9 @@ func (s *Schema) Languages() []string { return slices.Clone(s.d.GetLanguages()) 
 // WordLists is the digest of the word lists the declaration names, or empty.
 func (s *Schema) WordLists() string { return s.d.GetWordLists() }
 
+// ExactPart says whether the words of the parts of a name are found as written only.
+func (s *Schema) ExactPart(name string) bool { return slices.Contains(s.d.GetExactParts(), name) }
+
 // Field is the declared field of a name, or nil.
 func (s *Schema) Field(name string) *searchv1alpha1.FieldDeclaration { return s.fields[name] }
 
@@ -188,8 +202,8 @@ func Member(group *searchv1alpha1.FieldDeclaration, name string) *searchv1alpha1
 	return nil
 }
 
-// Canonical is a text that two declarations share exactly when they mean the same: the order of the fields, of the members and of the
-// languages does not count. A driver puts it into the digest of its build.
+// Canonical is a text that two declarations share exactly when they mean the same: the order of the fields, of the members, of
+// the languages and of the exact parts does not count. A driver puts it into the digest of its build.
 func (s *Schema) Canonical() string {
 	var lines []string
 	line := func(kind, name string, f *searchv1alpha1.FieldDeclaration) {
@@ -204,6 +218,9 @@ func (s *Schema) Canonical() string {
 	}
 	for _, l := range s.d.GetLanguages() {
 		lines = append(lines, "language "+l)
+	}
+	for _, n := range s.d.GetExactParts() {
+		lines = append(lines, "exact_part "+strconv.Quote(n))
 	}
 	slices.Sort(lines)
 	return strings.Join(append(lines, "word_lists "+s.d.GetWordLists()), "\n")
