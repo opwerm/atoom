@@ -9,7 +9,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Added
 
-- **`search`: a new port, full-text search over documents that change** (record 0067, proposed; `atoom.search.v1alpha1`: `SearchWriteService`, `SearchReadService`), with fields, filters, counts, marks and `Erase`. New libraries `search`, `search/words` (the language work, 23 languages; the word lists are not in this repository), `search/engine` and `search/conformance` with `search-conformance`, and the drivers `search/sqlite` and `search/postgres`. See [the search port](search/docs/search-port.md).
+- **`search`: a new port, full-text search over documents that change** (record 0067, proposed; `atoom.search.v1alpha1`: `SearchWriteService`, `SearchReadService`), with fields, filters, counts, marks and `Erase`. New libraries `search`, `search/words` (the language work, 23 languages; the word lists are not in this repository), `search/engine` and `search/conformance` with `search-conformance`, and the drivers `search/sqlite` and `search/postgres`. See [the search port](search/docs/search-port.md). A query holds for one text together with all the names of its document, also over the pieces of a long text; the words beside a place have a budget, and a document that lost some is marked partly searchable.
 
 ### Changed
 

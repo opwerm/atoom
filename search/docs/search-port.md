@@ -20,9 +20,39 @@ Two services, which a host puts on two sockets, so that a driver serves the read
 
 - **A document** has an id, a tenant, a time, declared fields, and parts. Its id is unique in its **scope**, the host's partition key.
 - **A part** is one text and where it is: a name and a number, such as `page` 12 or `second` 221. Words reach parts only. A subject or a file name that words must reach is a part.
-- **An exact part** has a name that the declaration lists (`exact_parts`), such as `from`. Its words are found as they are written only, without case and accents, and never by another form: `carls` does not find Carl there, and `-carl` does not hide Carla. In every other part the forms count. Give each name a part of its own: no phrase runs from one part into the next.
-- **A place is what words are matched in.** A part is one place. A part that is longer than the cut is several places, all with the name and the number of the part; a part without a word is none.
-- **The cut:** a place ends before the word that would be its 4,001st, or the 256th that is written the same, or that would take the place over 500,000 bytes (each word as written, and each different base form once, each with 10 bytes more for what a database keeps with it). The databases cannot hold more in one row and still give the same answers. **Two words on two sides of a cut are not found together, nor is a phrase across it.** A page of a book is far below the cut; a table with 300 equal cells is above it. A host that has long texts cuts them where it makes sense.
+- **A name part** (the proto calls it an exact part) has a name that the declaration lists (`exact_parts`), such as `from`. It holds a name or an address. Its words are found as they are written only, without case and accents, and never by another form: `carls` does not find Carl there, and `-carl` does not hide Carla. Give each name a part of its own: no phrase runs from one part into the next.
+- **A text** is every other part, such as a subject, a page or a message. In a text the forms count.
+- **A place** is what a driver keeps as one row. A text is one place, or several when it is longer than the cut: its **pieces**, all with the name and the number of the part. The names of a document are together one place, or several when they do not fit one. A name stays whole in its place. A part without a word is in none.
+- **The cut:** a place ends before the word that would be its 4,001st, or the 256th that is written the same, or that would take the place over 500,000 bytes (each word as written, and each different base form once, each with 10 bytes more for what a database keeps with it). The databases cannot hold more in one row and still give the same answers. A page of a book is far below the cut; a table with 300 equal cells is above it.
+
+## Where the words of a query must hold
+
+**A query holds for one text together with all the names of its document.** It also holds for the names alone, so a document with no text is found by its names.
+
+- **Words of two texts do not meet.** `total invoice` does not find a mail that has `invoice` in its subject and `total` only in its attachment.
+- **A long text is one text:** a word on its first page and one on its last are found together.
+- **A phrase holds inside one place:** never from a name into a text or into another name, and never across a cut. A phrase that holds joins with words elsewhere, as a word does.
+- **`OR` groups and `begin*` join as words do.** `-word` hides a document that has the word anywhere.
+
+A document with From `Anna Vogel`, To `Bert Smit`, a subject `invoice of May` and an attachment text `total amount`:
+
+| Query | Found | Why |
+| --- | --- | --- |
+| `anna invoice` | yes | a name and a word of one text |
+| `anna bert` | yes | names alone |
+| `"anna vogel" invoice` | yes | a phrase inside one name, and a word of a text |
+| `"vogel invoice"` | no | a phrase from a name into a text |
+| `"vogel bert"` | no | a phrase from one name into another |
+| `total bert` | yes | the attachment text, with a name |
+| `total invoice` | no | two texts |
+| `total invoice anna` | no | two texts, whatever the names |
+| `invoice -bert` | no | the minus holds for the whole document |
+| `annas invoice` | no | a name has no other forms |
+| `invoices anna` | yes | a text has them |
+
+**The words beside a place.** To answer this with one question to the word index, each place keeps, apart from its own words, the different words *beside* it: those of the names, and for a piece of a text those of the other pieces. This room has a budget for each place, set by the declaration: `beside_names` (default 2,000 different words) and `beside_text` (default 8,000). The names are taken in the order of the parts and their words, so that a long list of recipients loses its last ones; the pieces in their order. A word that the place has already costs nothing. Beside a place there are also at most 500,000 bytes, and in one document at most 64 MiB.
+
+**A document that lost words this way is partly searchable.** `Apply` names it in `partly_searchable_ids`, and each hit of it has `partly_searchable`. Each of its words is still found, alone and with the words of the same place; what may be missed is a combination of two places, and a `-word` misses nothing. The mark goes away when the document is put again with fewer words.
 
 ## The declaration
 
@@ -40,14 +70,17 @@ The host declares its fields and its languages when it starts the driver (`atoom
     ]}
   ],
   "languages": ["en", "ru", "nl"],
-  "exact_parts": ["from", "to"]
+  "exact_parts": ["from", "to"],
+  "beside_names": 2000,
+  "beside_text": 8000
 }
 ```
 
 - **Fields:** at most 32; a name of `[a-z][a-z0-9_]{0,31}`, not `scope`, `id`, `tenant`, `time_ms`, `fields`, `parts` or `text`, none twice. A type: text (at most 1024 bytes, no NUL, compared as it is), int (a signed 64-bit integer; a time is one, in milliseconds), or group. `many`: several values, at most 1,000, each once. `facet`: counted by `Facets`.
 - **A group** is a list of elements whose members belong together, such as a folder and the flags a mail has in it: from 1 to 8 members, text or int, one value each. A filter on a group asks for **one element** that satisfies every condition.
 - **Languages:** from 1 to 32 tags that the words library knows ([23 today](../words/README.md)). `word_lists` is the SHA-384 of the `manifest.json` of a release of word lists, or empty for the rules alone. The driver is given the directory of that release, and refuses another one or a file that was changed.
-- **Exact parts:** at most 32 names of parts, each once.
+- **Name parts** (`exact_parts`): at most 32 names of parts, each once.
+- **Budgets** (`beside_names`, `beside_text`): from 1 to 100,000 different words beside a place; 0 is the default, 2,000 and 8,000.
 - **A declaration is part of the build.** A driver keeps a digest of the declaration, of the words library and of its own tables with its data (`Capabilities.build`), and refuses data of another build at its start. The way is a new build beside the running one (below), not a migration.
 - The checks are `search.ParseDeclaration` and `search.NewSchema`, held to the vectors in `search/testdata/declarations`.
 
@@ -55,6 +88,7 @@ The host declares its fields and its languages when it starts the driver (`atoom
 
 - **There is one cursor for each scope**: a revision, 0 before the first `Apply` and plus 1 at each, and a state that is the feeder's own, at most 64 KiB.
 - **Every `Apply` names the revision its feeder read** before it read the documents. At another revision it is refused (`aborted`, reason `version`) and writes nothing, so that a slow feeder never puts an old text over a new one. The changes, the state and the revision are one transaction.
+- **The answer names** the documents of its puts that are partly searchable, `partly_searchable_ids`, so that the host can report them.
 - **The changes are applied in their order**, at most 1,000. A `put` writes the whole document, in place of one with its id: fields, parts, tenant and time. A `set` replaces the fields it names, whole, and leaves the texts, the tenant and the time; an empty value clears a field. A `set` of a document that is not there at that point writes nothing, and `absent_ids` names it, once. A removal of one that is not there is no error.
 - **One bad change refuses the whole request.** A field that is not declared, or a value of another type, is refused and not dropped, so that a filter never misses in silence.
 
@@ -62,7 +96,15 @@ The host declares its fields and its languages when it starts the driver (`atoom
 
 - **A query names its scopes and its tenants.** Both are mandatory, from 1 to 100: they are the reader's grant, a filter that no query can leave out. `*` as a tenant means every tenant and stands alone. A document of another scope or tenant is never returned, never counted and never told by a page token.
 - **Answers are newest first:** by time, then by scope, then by id, each from the largest down, and names compared byte by byte. There is no order by best match.
-- **The port returns no text.** A hit is a document's scope, id, tenant and time, its first matching place (in the order of its parts) and how many places match. The host reads the document in its own store, where its own rules hold.
+- **The port returns no text.** A hit is a document's scope, id, tenant and time, its first matching place, how many places match, and whether it is partly searchable. The host reads the document in its own store, where its own rules hold.
+- **A matching place** is one that the whole query holds for, with its own words and those beside it, and that has at least one thing of the query in its own words. `first` is the first of them in the order of the parts, and `count` is their number. The names count as one place (more only when they do not fit one), and are told as the first name part of the document.
+
+| Query | `first` | `count` |
+| --- | --- | --- |
+| `invoice`, in two of three pages | the first of the two | 2 |
+| `invoice anna`, `anna` in From | that page: it holds `invoice` itself | 2 |
+| `anna bert` | From: the names | 1 |
+| `invoice OR anna` | From: the names hold `anna` | 3 |
 - **Pages:** at most `page_size` hits (0 is 50, and no page is larger than 200). The token of the next page is empty on the last one. A token is good for the same query on the same build only. A list by pages over data that changes can miss or repeat a document whose time changed between two pages.
 - **Filters**, at most 16, must all hold. `any_of` (from 1 to 100 values), `range` (an int; from `at_least` up to and without `below`), and `element` (a group). A field without a value satisfies none of them. `none` turns a filter round: no value satisfies it, so a document without the field passes. "Unread in `inbox`" and "not in `trash`" are both plain filters.
 - **Facets** count the documents that match, and for each field asked the documents that have each value, a document once per value. The largest counts come first, then the smaller value; at most `limit` values (0 is 20, and never more than 100).
@@ -77,7 +119,7 @@ The host declares its fields and its languages when it starts the driver (`atoom
 | `a OR b` | either; it binds closer than the space: `c a OR b` is "c, and a or b" |
 | `-word`, `-"a phrase"`, `-begin*` | hides every document that has this in one of its places |
 
-- **All that is asked must hold in one place**, so that a hit can say where it is.
+- **All that is asked must hold for one text together with the names** ([above](#where-the-words-of-a-query-must-hold)).
 - **`-word` holds for the whole document:** the word in another part hides it too, and so does another form of it.
 - **"As written" is without case and accents**, and never another form of the word.
 - **The star** ends a word, and takes at least 3 letters or digits before it: a query with `co*` is refused. Inside a word or a phrase it means nothing: `"invoice* paid"` is the phrase `invoice paid`.

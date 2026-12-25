@@ -9,8 +9,8 @@
 | `doc` | a document | its number, scope, id, tenant, time, and `f_<field>` for each field of one value |
 | `v<i>` | a value of a field declared `many` | the document's number, the value |
 | `g<i>` | an element of a group | the document's number, the order, `m_<member>` for each member |
-| `part` | a place | the document's number, the order, the part's name and position; in PostgreSQL also the words |
-| `words` | a place (SQLite) | a contentless FTS5 table under the number of the place: the words as written, and their base forms |
+| `part` | a place | the document's number, the order, the part's name and position, and which text it is of (-1: the names); in PostgreSQL also the words |
+| `words` | a place (SQLite) | a contentless FTS5 table under the number of the place: the words as written, their base forms, and the words beside it |
 
 `<i>` is the number of the field's name among the sorted names of the declaration. A table or an index takes no name from the declaration: joined names can be equal for two legal declarations, and PostgreSQL cuts a name at 63 bytes. A column can, since it is one prefix on one name of at most 32 bytes.
 
@@ -28,12 +28,16 @@ A word is never written into a query as it came. It becomes a **key**: the lette
 
 - **A word in any form** asks for the written word or one of its keys. The keys of a query are not those of a text ([search/words](../../words/README.md)), so a query goes through `Parse` and a text through `Tokens`.
 - **A phrase and a beginning** ask for written words only. A base form begins with its mark, so `nld*` never finds the forms of a language `nld`.
-- **In SQLite** the forms are a column of their own. **In PostgreSQL** they have a position after the last word and the label `D`; the written words have their positions and the label `A`. A form at the position of its word would let a phrase find it.
+- **In SQLite** the forms are a column of their own. **In PostgreSQL** they have a position of their own, past the last written word, and the label `D`; the written words have their positions and the label `A`. A form at the position of its word would let a phrase find it.
+- **The names of a document** are one place, or several when they do not fit (`words.Filling`). A gap stands between two names, so that no phrase passes from one into the next.
+- **The words beside a place** ([the rule](../../docs/search-port.md#where-the-words-of-a-query-must-hold)) are keys with a mark of their own before them, so that no question about own words meets them and the lists of the own words are as they were without them. In SQLite they are a third column, in PostgreSQL lexemes without a position. Only words that the place does not have are kept.
 - **The cut** is made before the database. PostgreSQL keeps at most 255 positions of a word and none above 16,383, and drops the rest in silence; and it refuses a tsvector of 1 MiB. So there is a third edge, by bytes: with 23 languages and no lists, 4,000 words can have more than 1 MiB of keys. The engine cuts with `words.Cut`, the same as `Words.Prepare`, from the words of a text whose forms it has taken away where the part is exact.
 - **Marks** are `words.MarkTokens`, the same as `Words.Mark`: one look at each word of the text. A test holds it to the simple way, every word against every word and key of the query, which takes eight seconds for the largest request.
 - **The largest query** has 64 words. With 23 languages declared and none named it has about 2,500 keys. Both databases take it, also with 100 scopes, 100 tenants and 16 filters of 100 values beside it (`conformance.RunEveryLanguage`).
 
 ## A query
+
+A query of one thing (a word, a phrase, a beginning, or an `OR` of them) asks the own words of the places. A query of several asks the word index one question: each holds in own or beside words, and at least one in own words. A phrase of several words is in that question as its words only, since the words beside have no order; each candidate is then held to it by a lookup of its row (the phrase is in the place itself) or of the rows of its document (the phrase is in the names or in another piece of the same text).
 
 The words give a list of documents, each with its first place and the number of its places. Each document of the list is read by its number and held to the grant, the filters and the page. What a minus hides is a second list. **The grant is in every statement**, in the same condition for hits and counts; the conditions come from one function (`grant`), and a query without words asks for each pair of a scope and a tenant on its own, in the order of an index.
 
