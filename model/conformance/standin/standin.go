@@ -46,6 +46,7 @@ const (
 	Garbage      Behaviour = "garbage"       // 200 with something that is no answer
 	Redirect     Behaviour = "redirect"      // sends the caller to another path
 	RepeatLetter Behaviour = "repeat-letter" // ends normally, with as many letters as the content of the mark says
+	Oversized    Behaviour = "oversized"     // as OK, after as many bytes of space as the content of the mark says
 )
 
 // RetryAfterSeconds is what [BusyRetry] names.
@@ -248,8 +249,30 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case RepeatLetter:
 		n, _ := strconv.Atoi(rep.content)
 		rep.behaviour, rep.content = OK, strings.Repeat("a", min(max(n, 1), 8<<20))
+	case Oversized:
+		n, _ := strconv.Atoi(rep.content)
+		rep.behaviour, rep.content = OK, "a stand-in answer"
+		w = &padded{ResponseWriter: w, left: min(max(n, 0), 64<<20)}
 	}
 	sh.write(w, rep)
+}
+
+// padded puts white space, which JSON allows, before the first bytes of the body: a whole and good answer that is too large.
+type padded struct {
+	http.ResponseWriter
+	left int
+}
+
+func (p *padded) Write(b []byte) (int, error) {
+	space := []byte(strings.Repeat(" ", min(p.left, 64<<10)))
+	for p.left > 0 {
+		n, err := p.ResponseWriter.Write(space[:min(p.left, len(space))])
+		p.left -= n
+		if err != nil {
+			return 0, err
+		}
+	}
+	return p.ResponseWriter.Write(b)
 }
 
 func (s *Server) note(what string) {

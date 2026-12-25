@@ -91,6 +91,7 @@ func TestTheKitCatchesWrongDrivers(t *testing.T) {
 		"waits past its wall":      {faults: plain.Faults{NoWallTime: true}, caught: "a_stalled_service_ends_in_slow"},
 		"passes the text as it is": {faults: plain.Faults{DirtyText: true}, caught: "an_answer_holds_no_control_characters"},
 		"counts no cost":           {faults: plain.Faults{NoCost: true}, caught: "an_answer_names_engine_build_usage_and_cost"},
+		"reads any response":       {faults: plain.Faults{ReadsAnyResponse: true}, caught: "one_over_each_limit_is_refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
