@@ -5,7 +5,9 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.31.0 - 2026-12-26
+
+One version for the whole repository: every library is tagged 0.31.0, changed or not.
 
 Libraries that changed since v0.30.0:
 - `blob/s3`
@@ -17,8 +19,10 @@ Libraries that changed since v0.30.0:
 - `describe` (new)
 - `describe/conformance` (new)
 - `describe/openai` (new)
+- `key`
 - `key/awskms`
 - `key/pivattest`
+- `key/software`
 - `key/yubikey`
 - `model`
 - `programs/aws` (new)
