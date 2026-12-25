@@ -81,8 +81,8 @@ The host declares its fields and its languages when it starts the driver (`atoom
 - **`-word` holds for the whole document:** the word in another part hides it too, and so does another form of it.
 - **"As written" is without case and accents**, and never another form of the word.
 - **The star** ends a word, and takes at least 3 letters or digits before it: a query with `co*` is refused. Inside a word or a phrase it means nothing: `"invoice* paid"` is the phrase `invoice paid`.
-- **Words are runs of letters, digits and marks.** Everything else is a separator. `e-mail` asks for `e` and `mail` in one place, and `e-mai*` for `e` and a word that begins with `mai`. Where one thing is asked for, after a minus and after `OR`, such a word is the phrase of its parts: `-e-mail` hides "e mail" and not a document that has `e` here and `mail` there; a star there means nothing.
-- **`OR`** in capitals joins the thing after it to the last thing before it that is not hidden. At the end or before a minus it means nothing. At the start it is a word. `e-mail OR post` asks for `e`, and for `mail` or `post`.
+- **Words are runs of letters, digits and marks.** Everything else is a separator. `e-mail` asks for `e` and `mail` in one place, and `e-mai*` for `e` and a word that begins with `mai`. Where one thing is asked for, after a minus and on either side of `OR`, such a word is the phrase of its parts: `-e-mail` hides "e mail" and not a document that has `e` here and `mail` there. A star there stays with the last part: `-e-mai*` hides "e mailbox" too.
+- **`OR`** in capitals joins the thing after it to the last thing before it that is not hidden. At the end or before a minus it means nothing. At the start it is a word. `e-mail OR post` asks for the phrase "e mail", or for `post`.
 - A quote opens a phrase, also inside a word; a phrase without its second quote ends with the text.
 - **At most 1,024 bytes and 64 words.** A text that is empty or white space asks for the filters alone; one that has no word to look for (`???`, or only `-word`) is refused.
 - No sign of the text is ever a sign for the database: a driver writes its own query from the words.
