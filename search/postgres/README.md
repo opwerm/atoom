@@ -10,6 +10,7 @@ The PostgreSQL driver of the [search port](../docs/search-port.md): the tables o
 | Connection | `--dsn` (a libpq connection string; without it `PGHOST` and the other libpq variables), and explicit values that replace it: `--host`, `--port`, `--database`, `--user`, `--password-file`, `--tls-ca`, `--tls-cert`, `--tls-key`, `--tls-server-name`, `--max-conns` |
 | Guard flags | as in [search/sqlite](../sqlite/README.md): `--allow-uid`, `--read-allow-uid`, `--allow-any-uid`, `--socket-gid`, `--socket-mode` |
 
+- **The words beside a place** ([the rule](../docs/search-port.md#where-the-words-of-a-query-must-hold)) are part of the `tsvector` of its row. What they cost is in [the measurements](docs/measurements.md#with-and-without-the-words-beside-a-place).
 - **One schema is one build of one search** (`--schema`, default `atoom_search`). The next build is another schema of the same database. To take an old one away: `drop schema ... cascade`.
 - **The role** owns its schema, or may create one in the database. It needs no other right, also for `Erase`.
 - **The database is encoded in UTF8**; another one is refused. Its locale does not matter: names are compared byte by byte.

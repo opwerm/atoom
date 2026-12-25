@@ -23,7 +23,7 @@ lists the package works by the stemming rules alone.
 
 ## The cut
 
-A database holds one row for a place, so `Prepare` makes several places of a long text (`Cut`): a place ends before the word that would be
+A database holds one row for a place, so `Prepare` makes several places of a long text (`Cut`; a caller that puts several short texts into one place uses `Filling`): a place ends before the word that would be
 its 4,001st, or the 256th that is written the same, or that would take it over 500,000 bytes (each word as written and each different key
 once, each with 10 bytes more). A cut is between two words, so never inside a character. A word of more than 400 bytes is known by its
 beginning.
