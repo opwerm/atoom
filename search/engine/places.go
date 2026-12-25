@@ -130,7 +130,7 @@ func (w *Words) besides(places []place) (partly bool) {
 				if size == 0 {
 					continue
 				}
-				if n == budget || bytes+size > search.PlaceBytes || total+size > search.BesideBytes {
+				if n == budget || bytes+size > search.PlaceBytes || total+size > w.besideBytes {
 					partly = true
 					return
 				}
