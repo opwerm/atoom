@@ -190,18 +190,27 @@ func (s *Speech) Transcribe(ctx context.Context, a Audio) (Heard, error) {
 	return h, nil
 }
 
+type segment struct {
+	Start        float64  `json:"start"`
+	End          float64  `json:"end"`
+	Text         string   `json:"text"`
+	AvgLogprob   *float64 `json:"avg_logprob"`
+	NoSpeechProb *float64 `json:"no_speech_prob"`
+}
+
+type segments []segment
+
+// UnmarshalJSON decodes at most maxSegments.
+func (s *segments) UnmarshalJSON(raw []byte) error {
+	return decodeAtMost(raw, (*[]segment)(s), maxSegments)
+}
+
 // transcript reads a verbose_json answer. The field with the whole text is not read: the segments are the text.
 func transcript(raw []byte) (Transcript, bool) {
 	var res struct {
-		Duration float64 `json:"duration"`
-		Language string  `json:"language"`
-		Segments *[]struct {
-			Start        float64  `json:"start"`
-			End          float64  `json:"end"`
-			Text         string   `json:"text"`
-			AvgLogprob   *float64 `json:"avg_logprob"`
-			NoSpeechProb *float64 `json:"no_speech_prob"`
-		} `json:"segments"`
+		Duration float64   `json:"duration"`
+		Language string    `json:"language"`
+		Segments *segments `json:"segments"`
 	}
 	if json.Unmarshal(raw, &res) != nil || res.Segments == nil {
 		return Transcript{}, false

@@ -24,17 +24,22 @@ func (o object) get(name string) (value, bool) {
 	return nil, false
 }
 
-// maxDepth is how deep a schema or an answer may nest.
-const maxDepth = 32
+// maxDepth is how deep a schema or an answer may nest, and maxValues how many values it may hold: a short text can hold millions of
+// empty ones, each of which takes many times its bytes.
+const (
+	maxDepth  = 32
+	maxValues = 1 << 16
+)
 
 var errJSON = errors.New("not one JSON value")
 
-// parseJSON reads exactly one JSON value, refuses a member named twice and more than maxDepth levels. Its error holds nothing of
+// parseJSON reads exactly one JSON value, refuses a member named twice, more than maxDepth levels and more than maxValues values. Its error holds nothing of
 // the input.
 func parseJSON(s string) (value, error) {
 	d := json.NewDecoder(bytes.NewReader([]byte(s)))
 	d.UseNumber()
-	v, err := readValue(d, 0)
+	left := maxValues
+	v, err := readValue(d, 0, &left)
 	if err != nil {
 		return nil, errJSON
 	}
@@ -44,9 +49,10 @@ func parseJSON(s string) (value, error) {
 	return v, nil
 }
 
-func readValue(d *json.Decoder, depth int) (value, error) {
+func readValue(d *json.Decoder, depth int, left *int) (value, error) {
+	*left--
 	t, err := d.Token()
-	if err != nil {
+	if err != nil || *left < 0 {
 		return nil, errJSON
 	}
 	delim, ok := t.(json.Delim)
@@ -60,7 +66,7 @@ func readValue(d *json.Decoder, depth int) (value, error) {
 	case '[':
 		list := []value{}
 		for d.More() {
-			v, err := readValue(d, depth+1)
+			v, err := readValue(d, depth+1, left)
 			if err != nil {
 				return nil, err
 			}
@@ -78,7 +84,7 @@ func readValue(d *json.Decoder, depth int) (value, error) {
 				return nil, errJSON
 			}
 			seen[name] = true
-			v, err := readValue(d, depth+1)
+			v, err := readValue(d, depth+1, left)
 			if err != nil {
 				return nil, err
 			}
