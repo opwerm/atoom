@@ -22,8 +22,25 @@ import (
 // Separator splits a text into segments.
 const Separator = "\x1e"
 
+// magic is what a file of each media type starts with: enough structure to be taken for that kind. The length of the text and
+// the text follow.
 var magic = map[string]string{
-	"audio/ogg": "OggS", "audio/mpeg": "ID3", "audio/flac": "fLaC", "audio/mp4": "\x00\x00\x00\x18ftyp", "audio/webm": "\x1a\x45\xdf\xa3",
+	"audio/ogg":  "OggS\x00\x02" + strings.Repeat("\x00", 21),
+	"audio/mpeg": frame + frame,
+	"audio/flac": "fLaC\x00\x00\x00\x22" + strings.Repeat("\x00", 34),
+	"audio/mp4":  "\x00\x00\x00\x10ftypM4A \x00\x00\x00\x00",
+	"audio/webm": "\x1a\x45\xdf\xa3\x87\x42\x82\x84webm",
+}
+
+// frame is one MPEG-1 layer III frame of silence, 128 kbit/s at 44.1 kHz: 417 bytes.
+var frame = "\xff\xfb\x90\x00" + strings.Repeat("\x00", 413)
+
+// head is the length of the structure and the length of the text.
+func head(mediaType string) int {
+	if mediaType == "audio/wav" {
+		return 44
+	}
+	return len(magic[mediaType]) + 4
 }
 
 // File is a file of the media type that holds text.
@@ -45,25 +62,25 @@ func read(data []byte) (string, bool) {
 	if bytes.HasPrefix(data, []byte("OggS")) && bytes.Contains(data, []byte("OpusHead")) {
 		return "", true
 	}
-	var head int
+	var start int
 	var size uint32
 	switch {
 	case bytes.HasPrefix(data, []byte("RIFF")) && len(data) >= 44:
-		head, size = 44, binary.LittleEndian.Uint32(data[40:])
-		if len(data) == head+int(size) && len(bytes.Trim(data[head:], "\x00")) == 0 {
+		start, size = 44, binary.LittleEndian.Uint32(data[40:])
+		if len(data) == start+int(size) && len(bytes.Trim(data[start:], "\x00")) == 0 {
 			return "", true
 		}
 	default:
 		for _, m := range magic {
 			if bytes.HasPrefix(data, []byte(m)) && len(data) >= len(m)+4 {
-				head, size = len(m)+4, binary.BigEndian.Uint32(data[len(m):])
+				start, size = len(m)+4, binary.BigEndian.Uint32(data[len(m):])
 			}
 		}
 	}
-	if head == 0 || uint64(len(data)) != uint64(head)+uint64(size) {
+	if start == 0 || uint64(len(data)) != uint64(start)+uint64(size) {
 		return "", false
 	}
-	return string(data[head:]), true
+	return string(data[start:]), true
 }
 
 // Files are the kit's test files of one media type.
@@ -92,7 +109,7 @@ func (f files) Truncated(marker string) ([]byte, error) {
 }
 
 func (f files) Garbled(marker string) ([]byte, error) {
-	start := File(string(f), marker)[:12]
+	start := File(string(f), marker)[:head(string(f))]
 	return append(append(start, marker...), bytes.Repeat([]byte{0x9c, 0x01, 0x00, 0xf0}, 64)...), nil
 }
 

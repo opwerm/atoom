@@ -207,3 +207,43 @@ func TestOnlyRecordingsAreSent(t *testing.T) {
 		t.Errorf("%d requests", n)
 	}
 }
+
+// What the server's converter would follow is not sent, whatever stands in front of it: a tag is room for any bytes.
+func TestNoPlaylistBehindAStartThatLooksLikeARecording(t *testing.T) {
+	const list = "ffconcat version 1.0\nfile other.wav\n"
+	const hls = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nother.ts\n"
+	tag := func(body int) string {
+		return "ID3\x04\x00\x00" + string([]byte{0, 0, byte(body >> 7), byte(body & 0x7f)}) + strings.Repeat("\x00", body) //nolint:gosec // a test's small tag
+	}
+	frames := string(speechtest.File("audio/mpeg", ""))
+	stand := &speechtest.Server{}
+	c := serve(t, options(t, stand, &logged{}))
+	for name, call := range map[string][2]string{
+		"a tag, then a list":          {"audio/mpeg", tag(0) + list},
+		"a padded tag, then a list":   {"audio/mpeg", tag(64) + list},
+		"two tags, then a list":       {"audio/mpeg", tag(0) + tag(64) + hls},
+		"a tag longer than the file":  {"audio/mpeg", "ID3\x04\x00\x00\x7f\x7f\x7f\x7f" + list},
+		"a tag, one frame, a list":    {"audio/mpeg", tag(0) + "\xff\xfb\x90\x00" + list + strings.Repeat(" ", 500)},
+		"a sync word, then a list":    {"audio/mpeg", "\xff\xfb" + list},
+		"the Ogg word, then a list":   {"audio/ogg", "OggS\n" + list},
+		"the FLAC word, then a list":  {"audio/flac", "fLaC\n" + list},
+		"a box type, then a list":     {"audio/mp4", "#X\n\nftyp\n" + list},
+		"the WAVE words, then a list": {"audio/wav", "RIFF\nAAAWAVE\n" + list},
+		"the EBML mark, then a list":  {"audio/webm", "\x1a\x45\xdf\xa3\n" + list},
+	} {
+		_, err := send(t, c, call[0], []byte(call[1]))
+		if _, reason := convert.Classify(err); reason != "kind" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if n := len(stand.Seen()); n != 0 {
+		t.Fatalf("%d requests", n)
+	}
+	// The tags of a real file are taken off before it is sent.
+	if _, err := send(t, c, "audio/mpeg", []byte(tag(64)+tag(3)+frames)); err != nil {
+		t.Fatal(err)
+	}
+	if got := stand.Seen()[0]; got.Size != len(frames) {
+		t.Errorf("the server got %d bytes of %d", got.Size, len(frames))
+	}
+}
