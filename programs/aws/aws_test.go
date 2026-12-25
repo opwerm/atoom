@@ -207,6 +207,7 @@ func TestEveryRefusalOfTheConfiguration(t *testing.T) {
 		"a name too long to assume": {of(`"name":"` + strings.Repeat("n", 55) + `","driver":"source-ssm","socket":"/s/a","assumeRole":"arn:aws:iam::111111111111:role/r"`), "at most 54"},
 		"externalId without a role": {one(`,"externalId":"abc"`), "externalId is for assumeRole"},
 		"a bad externalId":          {one(`,"assumeRole":"arn:aws:iam::111111111111:role/r","externalId":"a b"`), "externalId is 2 to"},
+		"stsEndpoint in clear":      {one(`,"stsEndpoint":"http://sts.example"`), "stsEndpoint is http only"},
 		"an empty endpoint":         {one(`,"endpoint":""`), "endpoint"},
 		"http to another machine":   {one(`,"endpoint":"http://ssm.example"`), "loopback"},
 		"http to a private address": {one(`,"endpoint":"http://10.0.0.1:4566"`), "loopback"},
@@ -436,7 +437,7 @@ func TestTheNetworkListenerAdmitsTheListedWorkloadOnly(t *testing.T) {
 	}
 }
 
-// fakeSTS is a stand-in for STS that answers AssumeRole with credentials of its own.
+// fakeSTS is a stand-in for STS that answers AssumeRole and AssumeRoleWithWebIdentity with credentials of its own.
 func fakeSTS(t *testing.T, roles *[]string, mu *sync.Mutex) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -449,9 +450,14 @@ func fakeSTS(t *testing.T, roles *[]string, mu *sync.Mutex) string {
 		*roles = append(*roles, asked)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/xml")
-		_, _ = fmt.Fprintf(w, `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult><Credentials>
-<AccessKeyId>ASSUMEDKEY</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>%s</Expiration>
-</Credentials></AssumeRoleResult></AssumeRoleResponse>`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+		// Not the request's own word: the two answers that this fake knows.
+		action := "AssumeRole"
+		if r.PostForm.Get("Action") == "AssumeRoleWithWebIdentity" {
+			action = "AssumeRoleWithWebIdentity"
+		}
+		_, _ = fmt.Fprintf(w, `<%[1]sResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><%[1]sResult><Credentials>
+<AccessKeyId>ASSUMEDKEY</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>%[2]s</Expiration>
+</Credentials></%[1]sResult></%[1]sResponse>`, action, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -461,13 +467,13 @@ func fakeSTS(t *testing.T, roles *[]string, mu *sync.Mutex) string {
 func TestAssumeRole(t *testing.T) {
 	var roles []string
 	var mu sync.Mutex
-	t.Setenv("AWS_ENDPOINT_URL_STS", fakeSTS(t, &roles, &mu))
+	stsURL := fakeSTS(t, &roles, &mu)
 	own, ownURL := store(t, "own")
 	assumed, assumedURL := store(t, "assumed")
 	dir := shortDir(t)
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
 	path := write(t, "c", fmt.Sprintf(`{"drivers":[{"name":"a","driver":"source-ssm","socket":%q,"endpoint":%q},
-		{"name":"b","driver":"source-ssm","socket":%q,"endpoint":%q,"assumeRole":"arn:aws:iam::111111111111:role/example","externalId":"shared-word"}]}`, a, ownURL, b, assumedURL))
+		{"name":"b","driver":"source-ssm","socket":%q,"endpoint":%q,"assumeRole":"arn:aws:iam::111111111111:role/example","externalId":"shared-word","stsEndpoint":%q}]}`, a, ownURL, b, assumedURL, stsURL))
 	running(t, path)
 	for _, s := range []string{a, b} {
 		if _, err := read(t, socket.Client(s), "http://source"); err != nil {

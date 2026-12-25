@@ -150,20 +150,32 @@ func awsConfig(ctx context.Context, in *instance) (aws.Config, error) {
 	if in.Region != "" {
 		opts = append(opts, config.WithRegion(in.Region))
 	}
+	if in.STSEndpoint != "" {
+		opts = append(opts, pinSTSOfTheChain(in.STSEndpoint)...)
+	}
 	cfg, err := loadAWS(ctx, opts...)
 	if err != nil {
 		return aws.Config{}, err
 	}
 	// Before anything is made from cfg: what it would take from outside the settings file.
 	if in.Endpoint == "" {
-		if err := refuseOverride(cfg, in.aws); err != nil {
+		if err := refuseOverride(cfg, in.aws, "endpoint"); err != nil {
+			return aws.Config{}, err
+		}
+	}
+	if in.STSEndpoint == "" && callsSTS(in, cfg) {
+		if err := refuseOverride(cfg, stsService, "stsEndpoint"); err != nil {
 			return aws.Config{}, err
 		}
 	}
 	if in.AssumeRole != "" {
 		// The role is assumed with the process's own credentials, at the first call, and renewed by the SDK. The endpoint of the
-		// instance is its driver's service and not that of STS, which is the SDK's (AWS_ENDPOINT_URL_STS may name another).
-		provider := stscreds.NewAssumeRoleProvider(sts.NewFromConfig(cfg), in.AssumeRole, func(o *stscreds.AssumeRoleOptions) {
+		// instance is its driver's service; that of STS is stsEndpoint.
+		var at []func(*sts.Options)
+		if in.STSEndpoint != "" {
+			at = append(at, atSTS(in.STSEndpoint))
+		}
+		provider := stscreds.NewAssumeRoleProvider(sts.NewFromConfig(cfg, at...), in.AssumeRole, func(o *stscreds.AssumeRoleOptions) {
 			o.RoleSessionName = sessionPrefix + in.Name
 			if in.ExternalID != "" {
 				o.ExternalID = aws.String(in.ExternalID)
