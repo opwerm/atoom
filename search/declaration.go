@@ -1,6 +1,7 @@
 package search
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -38,6 +39,12 @@ const (
 	PlaceBytes    = 500_000  // bytes of the words of a place, as written, and of their different base forms, with WordBytes more for each
 	WordBytes     = 10       // what a word or a base form counts besides its own bytes: what a database keeps with it
 	AnyTenant     = "*"      // the tenant of a query that means every tenant
+
+	// The words beside a place: those of the names of the document and of the other places of its text.
+	DefaultBesideNames = 2000     // words of the names, when the declaration names no number
+	DefaultBesideText  = 8000     // words of the other places of a text, when the declaration names no number
+	MaxBeside          = 100_000  // the largest number a declaration may name
+	BesideBytes        = 64 << 20 // bytes of the words beside all places of one document, counted as PlaceBytes are
 )
 
 // fixed are the names of what every document has, which no declared field may take.
@@ -128,6 +135,12 @@ func NewSchema(d *searchv1alpha1.Declaration) (*Schema, error) {
 			p = append(p, fmt.Sprintf("exact_parts[%d]: declared twice", i))
 		}
 	}
+	if n := d.GetBesideNames(); n < 0 || n > MaxBeside {
+		p = append(p, fmt.Sprintf("beside_names: from 0 to %d", MaxBeside))
+	}
+	if n := d.GetBesideText(); n < 0 || n > MaxBeside {
+		p = append(p, fmt.Sprintf("beside_text: from 0 to %d", MaxBeside))
+	}
 	if len(p) > 0 {
 		return nil, &DeclarationError{Problems: p}
 	}
@@ -189,6 +202,12 @@ func (s *Schema) WordLists() string { return s.d.GetWordLists() }
 // ExactPart says whether the words of the parts of a name are found as written only.
 func (s *Schema) ExactPart(name string) bool { return slices.Contains(s.d.GetExactParts(), name) }
 
+// BesideNames is the most words of the names kept beside one place.
+func (s *Schema) BesideNames() int { return cmp.Or(int(s.d.GetBesideNames()), DefaultBesideNames) }
+
+// BesideText is the most words of the other places of a text kept beside one place.
+func (s *Schema) BesideText() int { return cmp.Or(int(s.d.GetBesideText()), DefaultBesideText) }
+
 // Field is the declared field of a name, or nil.
 func (s *Schema) Field(name string) *searchv1alpha1.FieldDeclaration { return s.fields[name] }
 
@@ -222,6 +241,7 @@ func (s *Schema) Canonical() string {
 	for _, n := range s.d.GetExactParts() {
 		lines = append(lines, "exact_part "+strconv.Quote(n))
 	}
+	lines = append(lines, "beside_names "+strconv.Itoa(s.BesideNames()), "beside_text "+strconv.Itoa(s.BesideText()))
 	slices.Sort(lines)
 	return strings.Join(append(lines, "word_lists "+s.d.GetWordLists()), "\n")
 }
