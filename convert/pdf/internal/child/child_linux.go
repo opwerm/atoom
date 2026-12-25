@@ -262,7 +262,7 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer, began time.Time, exha
 		return wire.ExitMemory
 	}
 	// The page text is sent off before the annotations are looked at: a child that ends from here on has given it.
-	done := wire.Record{Kind: wire.TextEnd, A: uint32(pages)} //nolint:gosec // below total
+	done := wire.Record{Kind: wire.TextEnd, A: uint32(pages)}
 	if cut {
 		done.B = wire.Cut
 	}

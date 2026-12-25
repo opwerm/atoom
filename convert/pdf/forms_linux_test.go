@@ -245,7 +245,8 @@ func TestTheBoundsOfAnnotationsAndOptions(t *testing.T) {
 func TestThePageTextSurvivesTheForm(t *testing.T) {
 	t.Run("memory", func(t *testing.T) {
 		d := start(t, driverBin, nil)
-		check(t, d, pdftest.PackedValue(600<<20), "page", true)
+		// The value alone is more than the 256 MiB that the module may have.
+		check(t, d, pdftest.PackedValue(300<<20), "page", true)
 		check(t, d, pdftest.PackedValue(5), "page|aaaaa", false)
 	})
 	t.Run("the reading of the form has a share of the time", func(t *testing.T) {
