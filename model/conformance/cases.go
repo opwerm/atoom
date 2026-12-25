@@ -340,8 +340,8 @@ func serviceErrors(r *run) {
 		if c.none && (u.InputTokens == nil || u.OutputTokens == nil || u.GetInputTokens() != 0 || u.GetOutputTokens() != 0) {
 			r.errorf("%s: no model ran, and the Attempt counts %v", c.b, u)
 		}
-		if !c.none && (u.GetInputTokens() != 0 || u.GetOutputTokens() != 0) {
-			r.errorf("%s: nothing was counted, and the Attempt says %v", c.b, u)
+		if !c.none && (u.GetInputTokens() != 0 || u.GetOutputTokens() != 0 || u != nil && (u.InputTokens != nil || u.OutputTokens != nil)) {
+			r.errorf("%s: nothing was counted, not known is not zero, and the Attempt says %v", c.b, u)
 		}
 		switch {
 		case c.b == standin.BusyRetry && a.GetRetryAfterMs() != standin.RetryAfterSeconds*1000:
