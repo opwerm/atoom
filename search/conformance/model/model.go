@@ -1,6 +1,6 @@
 // Package model is the search port in plain memory: what its page says, written as directly as it can be, with no database and no index. The
-// kit holds a driver's answers to the ones it gives. It shares the checks of a request with the drivers (package search) and nothing of how
-// words are looked for: it has a reader of queries of its own.
+// kit holds a driver's answers to the ones it gives. It shares the checks of a request with the drivers (package search) and the words library with
+// the drivers, and nothing of how words are looked for.
 //
 // It reads every document for every query, so it is for tests.
 package model
@@ -10,13 +10,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"math"
+	"errors"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -24,6 +22,7 @@ import (
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
 	"atoom.id/search/gen/atoom/search/v1alpha1/searchv1alpha1connect"
+	"atoom.id/search/words"
 )
 
 type scope struct {
@@ -41,13 +40,13 @@ type document struct {
 
 type place struct {
 	at    *searchv1alpha1.Place
-	words []search.Word
+	words []words.Token
 }
 
 // Model implements both services of the port.
 type Model struct {
 	schema *search.Schema
-	words  search.Words
+	words  *words.Words
 	mu     sync.RWMutex
 	scopes map[string]*scope
 }
@@ -57,12 +56,13 @@ var (
 	_ searchv1alpha1connect.SearchReadServiceHandler  = (*Model)(nil)
 )
 
-// New returns an empty model.
-func New(schema *search.Schema, words search.Words) (*Model, error) {
-	if err := schema.CheckWords(words); err != nil {
+// New returns an empty model. lists is the directory of the word lists that the declaration names, empty when it names none.
+func New(schema *search.Schema, lists string) (*Model, error) {
+	w, err := words.New(words.Options{Languages: schema.Languages(), Lists: lists, Digest: schema.WordLists()})
+	if err != nil {
 		return nil, err
 	}
-	return &Model{schema: schema, words: words, scopes: map[string]*scope{}}, nil
+	return &Model{schema: schema, words: w, scopes: map[string]*scope{}}, nil
 }
 
 // WriteHandler is the write side, to mount.
@@ -76,7 +76,7 @@ func (m *Model) ReadHandler(o ...connect.HandlerOption) (string, http.Handler) {
 }
 
 func (m *Model) build() []byte {
-	d := sha256.Sum256([]byte("model\n" + m.words.Version() + "\n" + m.schema.Canonical()))
+	d := sha256.Sum256([]byte("model\n" + m.words.Build() + "\n" + m.schema.Canonical()))
 	return d[:]
 }
 
@@ -179,24 +179,24 @@ func setFields(to, from map[string]*searchv1alpha1.FieldValue) {
 // places cuts one part.
 func (m *Model) places(p *searchv1alpha1.Part) (out []place) {
 	at := &searchv1alpha1.Place{Name: p.GetName(), Position: p.GetPosition()}
-	all := m.words.Text(p.GetText(), p.GetLanguage())
+	all := m.words.Tokens(p.GetText(), p.GetLanguage())
 	begin, bytes, seen := 0, 0, map[string]int{}
 	for i, w := range all {
 		size := func() int {
-			n := len(w.Written)
+			n := len(w.Exact) + search.WordBytes
 			for _, f := range w.Forms {
 				if seen["form "+f] == 0 {
-					n += len(f)
+					n += len(f) + search.WordBytes
 				}
 			}
 			return n
 		}
-		if i-begin == search.PlaceWords || seen["word "+w.Written] == search.PlaceRepeats || i > begin && bytes+size() > search.PlaceBytes {
+		if i-begin == words.MaxWords || seen["word "+w.Exact] == words.MaxRepeat || i > begin && bytes+size() > search.PlaceBytes {
 			out = append(out, place{at: at, words: all[begin:i]})
 			begin, bytes, seen = i, 0, map[string]int{}
 		}
 		bytes += size()
-		seen["word "+w.Written]++
+		seen["word "+w.Exact]++
 		for _, f := range w.Forms {
 			seen["form "+f]++
 		}
@@ -207,113 +207,59 @@ func (m *Model) places(p *searchv1alpha1.Part) (out []place) {
 	return out
 }
 
-// thing is one thing a query asks for: a phrase, or words that must all be there, the last of them perhaps only begun.
-type thing struct {
-	minus, phrase, begun bool
-	words                []search.Word
-}
-
-// token is, after white space: a minus or none, and a quoted text or a run without white space.
-var token = regexp.MustCompile(`^[\s\v\x{85}\pZ]*(-?)(?:"([^"]*)(?:"|$)|([^\s\v\x{85}\pZ]+))`)
-
-// read gives what a query asks for: of every list one thing must hold, and nothing that is hidden may be in the document.
-func (m *Model) read(text string, languages []string) (all [][]thing, hidden []thing, ok bool) {
-	if len(languages) == 0 {
-		languages = m.schema.Languages()
+// read gives what a query asks for. An error is a query that is refused, or words.ErrNoWord.
+func (m *Model) read(text string, languages []string) (words.Expr, error) {
+	e, err := m.words.Parse(text, languages...)
+	n := 0
+	for _, t := range append(slices.Concat(e.All...), e.Not...) {
+		n += len(t.Exact)
 	}
-	words, or, joinable := 0, false, false
-	for {
-		f := token.FindStringSubmatchIndex(text)
-		if f == nil {
-			return all, hidden, words <= search.MaxQueryWords
-		}
-		t := thing{minus: f[3] > f[2], phrase: f[4] >= 0}
-		var body string
-		if t.phrase {
-			body = text[f[4]:f[5]]
-		} else {
-			body = text[f[6]:f[7]]
-		}
-		text = text[f[1]:]
-		if body == "OR" && !t.minus && !t.phrase {
-			or = or || joinable
-			continue
-		}
-		if t.words = m.words.Query(body, languages); len(t.words) == 0 {
-			continue
-		}
-		words += len(t.words)
-		last := t.words[len(t.words)-1]
-		if !t.phrase && strings.HasPrefix(body[last.End:], "*") {
-			n := 0
-			for _, r := range last.Written {
-				if unicode.IsLetter(r) || unicode.IsDigit(r) {
-					n++
-				}
-			}
-			t.begun = n >= search.MinPrefix
-		}
-		switch {
-		case t.minus:
-			hidden = append(hidden, t)
-		case or:
-			all[len(all)-1] = append(all[len(all)-1], t)
-		default:
-			all = append(all, []thing{t})
-		}
-		or, joinable = false, !t.minus
+	if n > search.MaxQueryWords {
+		return e, errors.New("too many words")
 	}
+	return e, err
 }
 
-// same says whether a word of a query finds a word of a text, in any form.
-func same(q, w search.Word) bool {
-	return q.Written == w.Written || slices.ContainsFunc(q.Forms, func(f string) bool { return slices.Contains(w.Forms, f) })
-}
-
-// spans gives where t is among words: pairs of the first word and the one after the last.
-func (t thing) spans(words []search.Word) (out [][2]int) {
-	if t.phrase {
-		for i := 0; i+len(t.words) <= len(words); i++ {
-			if slices.EqualFunc(t.words, words[i:i+len(t.words)], func(a, b search.Word) bool { return a.Written == b.Written }) {
-				out = append(out, [2]int{i, i + len(t.words)})
+// at gives how many words of a text from the i-th on a term takes, or 0.
+func at(t words.Term, text []words.Token, i int) int {
+	switch t.Kind {
+	case words.Phrase:
+		for j, w := range t.Exact {
+			if i+j >= len(text) || text[i+j].Exact != w {
+				return 0
 			}
 		}
-		return out
-	}
-	for i, w := range words {
-		for j, q := range t.words {
-			if t.begun && j == len(t.words)-1 {
-				if strings.HasPrefix(w.Written, q.Written) {
-					out = append(out, [2]int{i, i + 1})
-				}
-			} else if same(q, w) {
-				out = append(out, [2]int{i, i + 1})
-			}
+		return len(t.Exact)
+	case words.Prefix:
+		if !strings.HasPrefix(text[i].Exact, t.Exact[0]) {
+			return 0
+		}
+	default:
+		if text[i].Exact != t.Exact[0] && !slices.ContainsFunc(t.Forms, func(f string) bool { return slices.Contains(text[i].Forms, f) }) {
+			return 0
 		}
 	}
-	return out
+	return 1
 }
 
-// in says whether t holds in one place.
-func (t thing) in(p place) bool {
-	if t.phrase {
-		return len(t.spans(p.words)) > 0
-	}
-	for j, q := range t.words {
-		one := thing{begun: t.begun && j == len(t.words)-1, words: []search.Word{q}}
-		if len(one.spans(p.words)) == 0 {
-			return false
+// in says whether a term holds in one place.
+func in(t words.Term, p place) bool {
+	for i := range p.words {
+		if at(t, p.words, i) > 0 {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
-func matches(d *document, all [][]thing, hidden []thing) (first *searchv1alpha1.Place, n int64, ok bool) {
+func matches(d *document, e words.Expr) (first *searchv1alpha1.Place, n int64, ok bool) {
 	for _, p := range d.places {
-		if slices.ContainsFunc(hidden, func(t thing) bool { return t.in(p) }) {
+		if slices.ContainsFunc(e.Not, func(t words.Term) bool { return in(t, p) }) {
 			return nil, 0, false
 		}
-		if !slices.ContainsFunc(all, func(either []thing) bool { return !slices.ContainsFunc(either, func(t thing) bool { return t.in(p) }) }) {
+		if !slices.ContainsFunc(e.All, func(either []words.Term) bool {
+			return !slices.ContainsFunc(either, func(t words.Term) bool { return in(t, p) })
+		}) {
 			if n++; n == 1 {
 				first = p.at
 			}
@@ -360,8 +306,8 @@ type hit struct {
 
 // find gives every document that matches, in the order of the answers.
 func (m *Model) find(q *searchv1alpha1.Query) ([]hit, error) {
-	all, hidden, ok := m.read(q.GetText(), q.GetLanguages())
-	if !ok || len(all) == 0 && strings.TrimSpace(q.GetText()) != "" {
+	e, err := m.read(q.GetText(), q.GetLanguages())
+	if err != nil {
 		return nil, search.Refuse("query.text")
 	}
 	m.mu.RLock()
@@ -382,8 +328,9 @@ func (m *Model) find(q *searchv1alpha1.Query) ([]hit, error) {
 				continue
 			}
 			h := hit{d: d}
-			if len(all) > 0 {
-				if h.first, h.places, ok = matches(d, all, hidden); !ok {
+			if len(e.All) > 0 {
+				var ok bool
+				if h.first, h.places, ok = matches(d, e); !ok {
 					continue
 				}
 			}
@@ -507,32 +454,26 @@ func (m *Model) Mark(_ context.Context, r *connect.Request[searchv1alpha1.MarkRe
 	if err := m.schema.CheckMark(r.Msg); err != nil {
 		return nil, err
 	}
-	all, _, ok := m.read(r.Msg.GetQuery(), r.Msg.GetLanguages())
-	if !ok {
+	e, err := m.read(r.Msg.GetQuery(), r.Msg.GetLanguages())
+	if err != nil && !errors.Is(err, words.ErrNoWord) {
 		return nil, search.Refuse("query")
 	}
-	words := m.words.Text(r.Msg.GetText(), r.Msg.GetLanguage())
-	var found []*searchv1alpha1.Span
-	for _, either := range all {
-		for _, t := range either {
-			for _, s := range t.spans(words) {
-				found = append(found, &searchv1alpha1.Span{Start: int64(words[s[0]].Start), End: int64(words[s[1]-1].End)})
+	text := m.words.Tokens(r.Msg.GetText(), r.Msg.GetLanguage())
+	found := make([]bool, len(text))
+	for i := range text {
+		for _, t := range slices.Concat(e.All...) {
+			for j := range at(t, text, i) {
+				found[i+j] = true
 			}
 		}
 	}
-	slices.SortFunc(found, func(a, b *searchv1alpha1.Span) int {
-		return cmp.Or(cmp.Compare(a.Start, b.Start), cmp.Compare(b.End, a.End))
-	})
 	out := &searchv1alpha1.MarkResponse{}
-	end := int64(math.MinInt64)
-	for _, s := range found {
-		if s.Start < end { // over the one before: they are one
-			last := out.Spans[len(out.Spans)-1]
-			last.End = max(last.End, s.End)
-		} else {
-			out.Spans = append(out.Spans, s)
+	end := 0
+	for i, w := range text {
+		if found[i] && w.Start >= end { // two words of one sign, such as the 1 and the 2 of a half, are marked once
+			out.Spans = append(out.Spans, &searchv1alpha1.Span{Start: int64(w.Start), End: int64(w.End)})
+			end = w.End
 		}
-		end = out.Spans[len(out.Spans)-1].End
 	}
 	return connect.NewResponse(out), nil
 }

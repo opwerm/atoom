@@ -24,10 +24,12 @@ An `Apply` becomes a list of statements that runs in one transaction. The first 
 
 A word is never written into a query as it came. It becomes a **key**: the letters `a` to `z`, digits and everything outside ASCII stay, any other sign becomes a character of Unicode's private use area, and a base form gets a mark in front. Two words have one key only when they are equal, and no key has a sign that FTS5 or a tsquery reads. The text of the query is built from keys in quotes and passed as a value.
 
-- **A word in any form** asks for the written word or one of its base forms.
+- **A word in any form** asks for the written word or one of its keys. The keys of a query are not those of a text ([search/words](../../words/README.md)), so a query goes through `Parse` and a text through `Tokens`.
 - **A phrase and a beginning** ask for written words only. A base form begins with its mark, so `nld*` never finds the forms of a language `nld`.
 - **In SQLite** the forms are a column of their own. **In PostgreSQL** they have a position after the last word and the label `D`; the written words have their positions and the label `A`. A form at the position of its word would let a phrase find it.
-- **The cut** (4,000 words, 255 times one word, 500,000 bytes) is made before the database. PostgreSQL keeps at most 255 positions of a word and none above 16,383, and drops the rest in silence.
+- **The cut** is made before the database. PostgreSQL keeps at most 255 positions of a word and none above 16,383, and drops the rest in silence; and it refuses a tsvector of 1 MiB. The words library cuts by words and repeats alone, so the engine cuts from its `Tokens` and not with its `Prepare`: with 23 languages and no lists, 4,000 words can have more than 1 MiB of keys.
+- **Marks** are made from the library's `Tokens` too, one look at each word of the text. `Words.Mark` compares each word with every word and key of the query: that took six seconds for the largest request; a test holds the two to the same answer.
+- **The largest query** has 64 words. With 23 languages declared and none named it has about 2,500 keys. Both databases take it, also with 100 scopes, 100 tenants and 16 filters of 100 values beside it (`conformance.RunEveryLanguage`).
 
 ## A query
 

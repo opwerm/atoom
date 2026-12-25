@@ -39,9 +39,9 @@ type Options struct {
 	Settings Settings
 	// PGSchema is the PostgreSQL schema of the tables; empty is DefaultSchema. One schema is one build of one search.
 	PGSchema string
-	// Schema is the host's declaration, and Words the words library, opened with the same languages and word lists.
-	Schema *search.Schema
-	Words  search.Words
+	// Schema is the host's declaration, and WordLists the directory of the word lists it names; empty when it names none.
+	Schema    *search.Schema
+	WordLists string
 	// Log gets the SQLSTATE codes of PostgreSQL's errors. Nil is slog.Default.
 	Log *slog.Logger
 }
@@ -60,12 +60,16 @@ func Open(ctx context.Context, o Options) (*Driver, error) {
 	if err := CheckSchemaName(o.PGSchema); err != nil {
 		return nil, err
 	}
+	w, err := engine.OpenWords(o.Schema, o.WordLists)
+	if err != nil {
+		return nil, err
+	}
 	db := &database{schema: o.PGSchema}
 	if err := db.connect(ctx, o.Settings); err != nil {
 		db.close()
 		return nil, err
 	}
-	s, err := engine.Open(ctx, engine.Options{Database: db, Dialect: engine.Postgres(), Schema: o.Schema, Words: o.Words, Log: o.Log})
+	s, err := engine.Open(ctx, engine.Options{Database: db, Dialect: engine.Postgres(), Words: w, Log: o.Log})
 	if err != nil {
 		db.close()
 		return nil, err

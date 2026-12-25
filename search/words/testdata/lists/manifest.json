@@ -1,0 +1,125 @@
+{
+ "format": 1,
+ "fold": 1,
+ "detect": {
+  "name": "detect.awl",
+  "sha256": "f249037d988b0e04606e7e80bf0bbf5253849daf4cd5f44163e469a8356febe2",
+  "bytes": 11540,
+  "licence": "CC-BY-4.0",
+  "sources": [
+   "count-en",
+   "count-nl",
+   "count-ru"
+  ],
+  "changes": "counts of words turned into probabilities of words and of three letters in a row, rounded and packed"
+ },
+ "lists": [
+  {
+   "language": "en",
+   "title": "English",
+   "name": "en.awl",
+   "sha256": "72840f735d44970588b12682b2afbf389aca7a6d585a0f257747f1e230f712ab",
+   "bytes": 1092,
+   "licence": "CC-BY-4.0",
+   "sources": [
+    "small-en"
+   ],
+   "changes": "word forms and base words taken out, folded, filtered and packed; our own pairs added",
+   "forms": 81,
+   "pairs": 83,
+   "bases": 39,
+   "own": 0,
+   "common": "100.0%"
+  },
+  {
+   "language": "nl",
+   "title": "Dutch",
+   "name": "nl.awl",
+   "sha256": "ef47c9033fa23d3abf371b2f7bc6c02f16a5e5e10ccbe8e80ca20974fc05117a",
+   "bytes": 1312,
+   "licence": "CC-BY-4.0",
+   "sources": [
+    "small-nl"
+   ],
+   "changes": "word forms and base words taken out, folded, filtered and packed; our own pairs added",
+   "forms": 73,
+   "pairs": 73,
+   "bases": 33,
+   "own": 0,
+   "common": "100.0%"
+  },
+  {
+   "language": "ru",
+   "title": "Russian",
+   "name": "ru.awl",
+   "sha256": "b6ec3f517550d02db1f99fd5b108ca1cf6591bfa5388055ef3f1b6ee335e185b",
+   "bytes": 1704,
+   "licence": "CC-BY-4.0",
+   "sources": [
+    "small-ru"
+   ],
+   "changes": "word forms and base words taken out, folded, filtered and packed; our own pairs added",
+   "forms": 73,
+   "pairs": 73,
+   "bases": 26,
+   "own": 0,
+   "common": "100.0%"
+  }
+ ],
+ "sources": [
+  {
+   "id": "small-en",
+   "version": "1",
+   "url": "",
+   "sha256": "",
+   "licence": "CC-BY-4.0",
+   "licence_url": "",
+   "attribution": "the authors of this repository"
+  },
+  {
+   "id": "count-en",
+   "version": "1",
+   "url": "",
+   "sha256": "",
+   "licence": "CC-BY-4.0",
+   "licence_url": "",
+   "attribution": "the authors of this repository"
+  },
+  {
+   "id": "small-nl",
+   "version": "1",
+   "url": "",
+   "sha256": "",
+   "licence": "CC-BY-4.0",
+   "licence_url": "",
+   "attribution": "the authors of this repository"
+  },
+  {
+   "id": "count-nl",
+   "version": "1",
+   "url": "",
+   "sha256": "",
+   "licence": "CC-BY-4.0",
+   "licence_url": "",
+   "attribution": "the authors of this repository"
+  },
+  {
+   "id": "small-ru",
+   "version": "1",
+   "url": "",
+   "sha256": "",
+   "licence": "CC-BY-4.0",
+   "licence_url": "",
+   "attribution": "the authors of this repository"
+  },
+  {
+   "id": "count-ru",
+   "version": "1",
+   "url": "",
+   "sha256": "",
+   "licence": "CC-BY-4.0",
+   "licence_url": "",
+   "attribution": "the authors of this repository"
+  }
+ ]
+}

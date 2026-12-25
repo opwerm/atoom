@@ -90,7 +90,7 @@ type Declaration struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Fields        []*FieldDeclaration    `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty"`                        // at most 32
 	Languages     []string               `protobuf:"bytes,2,rep,name=languages,proto3" json:"languages,omitempty"`                  // BCP 47 tags of the languages the words library knows, such as "nl"; from 1 to 32
-	WordLists     string                 `protobuf:"bytes,3,opt,name=word_lists,json=wordLists,proto3" json:"word_lists,omitempty"` // the SHA-384 of the word lists' manifest, in hex; empty: the stemming rules alone
+	WordLists     string                 `protobuf:"bytes,3,opt,name=word_lists,json=wordLists,proto3" json:"word_lists,omitempty"` // the SHA-384 of the word lists' manifest.json, in hex; empty: the stemming rules alone
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

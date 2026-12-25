@@ -1,0 +1,41 @@
+# Messages that mix languages, written for this test. The first column is the language of the message; [en:...] is a piece in another.
+nl	Kun je de [en:meeting] van morgen verplaatsen naar vrijdag?
+nl	Ik heb de [en:invoice] nog niet gekregen, stuur je hem even?
+nl	De [en:deadline] is volgende week, dus we moeten opschieten
+nl	Dank je wel, [en:have a nice weekend]!
+nl	Hij zei letterlijk: [en:we are not going to pay for this], en toen liep hij weg
+nl	Morgen om tien uur [en:standup], daarna lunch met de buren
+nl	Ik ben te laat, [en:sorry about that]
+nl	De kinderen zijn ziek dus ik werk thuis, [en:see you on Monday]
+nl	Kijk even naar deze [en:pull request], er zit een fout in de test
+nl	We hebben de sleutels van het huis gekregen, [en:finally]
+nl	Volgens de makelaar is het huis [en:sold subject to contract]
+nl	[en:Good morning], ik heb een vraag over mijn verzekering
+nl	De monteur komt tussen acht en twaalf, [en:please be at home]
+nl	Wil je de foto's in de [en:shared folder] zetten?
+nl	Mijn moeder zegt [ru:спасибо большое] voor de bloemen
+nl	Het pakket is bezorgd bij de buren, [ru:забери его вечером]
+en	The meeting with the [nl:gemeente] is on Tuesday
+en	Please pay the [nl:gemeentelijke belastingen] before the end of the month
+en	She asked for the [nl:huurcontract] and two payslips
+en	We live near the [nl:oude haven] and the market
+en	I will be there at nine, [nl:tot morgen]
+en	He answered [nl:dat is niet mijn probleem] and closed the door
+en	The letter says [nl:u dient binnen veertien dagen te betalen], what does it mean?
+en	Thanks for the help, [nl:fijne avond]
+en	My grandmother always said [ru:тише едешь дальше будешь] and she was right
+en	The word [ru:дача] has no good translation
+en	Can you send me the [nl:jaaropgave] of last year?
+en	The notary sent the [nl:akte van levering] yesterday
+en	Our neighbour sold his boat and bought a [nl:bakfiets]
+en	[nl:Beste mevrouw], I am writing to you about the apartment
+ru	Привет, отправь мне пожалуйста [en:invoice] за ноябрь
+ru	Завтра в десять у нас [en:meeting with the customer], не опаздывай
+ru	Я получил письмо из [nl:gemeente], ничего не понял
+ru	Там написано [nl:betaling niet ontvangen], что это значит?
+ru	Посмотри этот [en:pull request], там ошибка в тестах
+ru	Мы сняли квартиру, подписали [nl:huurovereenkomst] вчера
+ru	Он ответил [en:let me check and come back to you] и пропал
+ru	Дети уже спят, [en:call me tomorrow]
+ru	Нужно оплатить [nl:zorgverzekering] до конца месяца
+ru	[en:By the way], ты купил билеты на поезд?

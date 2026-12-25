@@ -13,6 +13,7 @@ import (
 
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
+	"atoom.id/search/words"
 )
 
 const (
@@ -125,27 +126,27 @@ func grant(q *sql, of *searchv1alpha1.Query) {
 
 // matches begins a statement with the lists of the documents that the words find: m, and h to hide. It returns how to read the documents d
 // with them, up to the conditions that follow.
-func (s *Service) matches(q *sql, r request) (from string) {
+func (s *Service) matches(q *sql, r words.Expr) (from string) {
 	q.add(`with `)
-	if len(r.all) == 0 {
+	if len(r.All) == 0 {
 		return `doc d where `
 	}
-	q.add(`m as materialized (select `+s.x.doc+` as doc, min(`+s.x.first+`) as first, count(*) as places from `+s.x.table+` where `+s.x.match+` group by 1), `, s.x.syntax.text(r.all))
+	q.add(`m as materialized (select `+s.x.doc+` as doc, min(`+s.x.first+`) as first, count(*) as places from `+s.x.table+` where `+s.x.match+` group by 1), `, s.x.syntax.text(r.All))
 	from = s.x.documents
-	if len(r.hidden) > 0 {
-		q.add(`h as materialized (select distinct `+s.x.doc+` as doc from `+s.x.table+` where `+s.x.match+`), `, s.x.syntax.text([][]term{r.hidden}))
+	if len(r.Not) > 0 {
+		q.add(`h as materialized (select distinct `+s.x.doc+` as doc from `+s.x.table+` where `+s.x.match+`), `, s.x.syntax.text([][]words.Term{r.Not}))
 		from += s.x.hidden + ` and `
 	}
 	return from
 }
 
 // ask reads the text of a query.
-func (s *Service) ask(q *searchv1alpha1.Query) (request, error) {
-	r, blank, ok := read(s.words, s.languages(q.GetLanguages()), q.GetText())
-	if !ok || len(r.all) == 0 && !blank {
-		return r, search.Refuse("query.text")
+func (s *Service) ask(q *searchv1alpha1.Query) (words.Expr, error) {
+	e, err := s.words.parse(q.GetText(), q.GetLanguages())
+	if err != nil {
+		return e, search.Refuse("query.text")
 	}
-	return r, nil
+	return e, nil
 }
 
 // position is where a page ended.
@@ -195,7 +196,7 @@ func (s *Service) Search(ctx context.Context, r *connect.Request[searchv1alpha1.
 		return nil, err
 	}
 	of := r.Msg.GetQuery()
-	words, err := s.ask(of)
+	ask, err := s.ask(of)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +213,7 @@ func (s *Service) Search(ctx context.Context, r *connect.Request[searchv1alpha1.
 		size = defaultPage
 	}
 	size = min(size, largestPage)
-	rows, err := s.db.Read(ctx, s.search(of, words, from, size+1))
+	rows, err := s.db.Read(ctx, s.search(of, ask, from, size+1))
 	if err != nil {
 		return nil, s.failed(ctx, "Search", err)
 	}
@@ -226,7 +227,7 @@ func (s *Service) Search(ctx context.Context, r *connect.Request[searchv1alpha1.
 			break
 		}
 		h := &searchv1alpha1.Hit{Scope: str(v[0]), Id: str(v[1]), Tenant: str(v[2]), TimeMs: number(v[3])}
-		if len(words.all) > 0 {
+		if len(ask.All) > 0 {
 			h.First, h.Places = &searchv1alpha1.Place{Name: str(v[4]), Position: number(v[5])}, number(v[6])
 		}
 		out.Hits = append(out.Hits, h)
@@ -234,15 +235,15 @@ func (s *Service) Search(ctx context.Context, r *connect.Request[searchv1alpha1.
 	return connect.NewResponse(out), nil
 }
 
-func (s *Service) search(of *searchv1alpha1.Query, words request, last *position, limit int64) Statement {
+func (s *Service) search(of *searchv1alpha1.Query, ask words.Expr, last *position, limit int64) Statement {
 	q := &sql{}
 	after := func() {
 		if last != nil {
 			q.add(` and d.t <= ? and (d.t, d.scope, d.id) < (?, ?, ?)`, last.t, last.t, last.scope, last.id)
 		}
 	}
-	if len(words.all) > 0 {
-		from := s.matches(q, words)
+	if len(ask.All) > 0 {
+		from := s.matches(q, ask)
 		q.add(`r as (select d.n, d.scope, d.id, d.tenant, d.t, m.first, m.places from ` + from)
 		grant(q, of)
 		s.where(q, of, true)
@@ -283,7 +284,7 @@ func (s *Service) Facets(ctx context.Context, r *connect.Request[searchv1alpha1.
 	if err := s.schema.CheckFacets(r.Msg); err != nil {
 		return nil, err
 	}
-	words, err := s.ask(r.Msg.GetQuery())
+	ask, err := s.ask(r.Msg.GetQuery())
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +292,7 @@ func (s *Service) Facets(ctx context.Context, r *connect.Request[searchv1alpha1.
 	if limit == 0 {
 		limit = defaultValues
 	}
-	rows, err := s.db.Read(ctx, s.facets(r.Msg, words, min(limit, largestValues)))
+	rows, err := s.db.Read(ctx, s.facets(r.Msg, ask, min(limit, largestValues)))
 	if err != nil {
 		return nil, s.failed(ctx, "Facets", err)
 	}
@@ -321,7 +322,7 @@ func (s *Service) Facets(ctx context.Context, r *connect.Request[searchv1alpha1.
 
 // facets counts everything in one statement, so that the counts are of one state: rows of the number of the facet (0 for the documents), a
 // text or an int, and the count.
-func (s *Service) facets(r *searchv1alpha1.FacetsRequest, words request, limit int64) Statement {
+func (s *Service) facets(r *searchv1alpha1.FacetsRequest, ask words.Expr, limit int64) Statement {
 	q := &sql{}
 	columns := `d.n as n`
 	for i, f := range s.schema.Fields() {
@@ -330,10 +331,10 @@ func (s *Service) facets(r *searchv1alpha1.FacetsRequest, words request, limit i
 			columns += `, d.` + column(s.schema.Fields()[i])
 		}
 	}
-	from := s.matches(q, words)
+	from := s.matches(q, ask)
 	q.add(`r as materialized (select ` + columns + ` from ` + from)
 	grant(q, r.GetQuery())
-	s.where(q, r.GetQuery(), len(words.all) > 0)
+	s.where(q, r.GetQuery(), len(ask.All) > 0)
 	i := s.x.integer
 	q.add(`) select cast(0 as ` + i + `) as k, cast(null as text) as s, cast(null as ` + i + `) as i, count(*) as c from r`)
 	for k, f := range r.GetFields() {

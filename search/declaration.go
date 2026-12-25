@@ -34,10 +34,8 @@ const (
 	MaxQueryWords = 64       // words of a query
 	MaxFacets     = 32       // fields of a Facets
 	MaxMarkText   = 1 << 20  // bytes of a text to mark
-	PlaceWords    = 4000     // words of a place
-	PlaceRepeats  = 255      // times that one word, as written, is in a place
-	PlaceBytes    = 500_000  // bytes of the words of a place, as written, and of their different base forms
-	MinPrefix     = 3        // letters and digits before the star of pref*
+	PlaceBytes    = 500_000  // bytes of the words of a place, as written, and of their different base forms, with WordBytes more for each
+	WordBytes     = 10       // what a word or a base form counts besides its own bytes: what a database keeps with it
 	AnyTenant     = "*"      // the tenant of a query that means every tenant
 )
 
@@ -209,21 +207,6 @@ func (s *Schema) Canonical() string {
 	}
 	slices.Sort(lines)
 	return strings.Join(append(lines, "word_lists "+s.d.GetWordLists()), "\n")
-}
-
-// CheckWords says whether a words library was opened for this declaration: with its languages and its word lists.
-func (s *Schema) CheckWords(w Words) error {
-	if w == nil {
-		return errors.New("search: no words library")
-	}
-	have, want := slices.Sorted(slices.Values(w.Languages())), slices.Sorted(slices.Values(s.d.GetLanguages()))
-	if !slices.Equal(have, want) {
-		return fmt.Errorf("search: the words library has the languages %v, the declaration %v", have, want)
-	}
-	if w.Lists() != s.d.GetWordLists() {
-		return errors.New("search: the words library has other word lists than the declaration names")
-	}
-	return nil
 }
 
 func nameOK(n string, most int) bool {

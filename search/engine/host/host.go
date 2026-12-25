@@ -15,7 +15,6 @@ import (
 
 	"atoom.id/search"
 	"atoom.id/search/engine"
-	"atoom.id/search/words"
 	"atoom.id/socket"
 )
 
@@ -25,6 +24,7 @@ const maxWrite = 64 << 20
 // Flags are the flags of a thin main.
 type Flags struct {
 	Declaration string
+	wordLists   string
 	write, read string
 	guard       socket.Flags
 	readUIDs    []string
@@ -33,6 +33,7 @@ type Flags struct {
 // Register adds the flags to fs.
 func (f *Flags) Register(fs *flag.FlagSet) {
 	fs.StringVar(&f.Declaration, "declaration", "", "the JSON file of the declaration: the fields and the languages (required)")
+	fs.StringVar(&f.wordLists, "word-lists", "", "the directory of the word lists that the declaration names (word_lists)")
 	fs.StringVar(&f.write, "socket", "", "the UNIX socket of the write side (required)")
 	fs.StringVar(&f.read, "read-socket", "", "the UNIX socket of the read side (required)")
 	f.guard.Register(fs)
@@ -73,16 +74,16 @@ func (f *Flags) sockets() (write, read socket.Config, err error) {
 	return write, read, err
 }
 
-// Host is a declaration, its words library and the two sockets, ready to serve a driver.
+// Host is a declaration, the directory of its word lists and the two sockets, ready to serve a driver.
 type Host struct {
 	Schema      *search.Schema
-	Words       search.Words
+	WordLists   string
 	write, read socket.Config
 }
 
 // New reads the declaration of the flags. Its error is a usage error.
 func (f *Flags) New() (*Host, error) {
-	h := &Host{}
+	h := &Host{WordLists: f.wordLists}
 	var err error
 	if h.write, h.read, err = f.sockets(); err != nil {
 		return nil, err
@@ -94,8 +95,7 @@ func (f *Flags) New() (*Host, error) {
 	if h.Schema, err = search.ParseDeclaration(b); err != nil {
 		return nil, err
 	}
-	h.Words, err = words.New(words.Options{Languages: h.Schema.Languages(), Digest: h.Schema.WordLists()})
-	return h, err
+	return h, nil
 }
 
 // Serve serves the two sides of a driver, each on its socket, until ctx ends or one of them fails.

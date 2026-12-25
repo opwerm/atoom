@@ -113,7 +113,7 @@ func random(r *run) {
 			return `"` + w + `"`
 		case 3, 4:
 			letters := []rune(w)
-			return string(letters[:min(len(letters), 1+g.IntN(5))]) + "*"
+			return string(letters[:min(len(letters), 2+g.IntN(5))]) + "*"
 		case 5:
 			return w + "-" + word()
 		}
