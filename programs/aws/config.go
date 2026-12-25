@@ -119,7 +119,7 @@ func parseConfig(raw []byte) (*file, error) {
 		return nil, errors.New("drivers is empty: nothing to run")
 	}
 	list, _ := obj.Arr("drivers")
-	names, places := map[string]bool{}, map[string]string{}
+	names, places, audiences := map[string]bool{}, map[string]string{}, map[[2]string]string{}
 	var keys, others []string
 	for i := range c.Drivers {
 		in := &c.Drivers[i]
@@ -142,6 +142,14 @@ func parseConfig(raw []byte) (*file, error) {
 			return nil, fmt.Errorf("%s: %s is that of %s too: each instance has its own", in.Name, place, other)
 		}
 		places[place] = in.Name
+		if l := in.Listen; l != nil && l.TokenIssuer != "" {
+			// A token that one listener takes would be taken by the other: a caller of one could replay it at the other.
+			key := [2]string{strings.TrimSuffix(l.TokenIssuer, "/"), l.TokenAudience}
+			if other, taken := audiences[key]; taken {
+				return nil, fmt.Errorf("%s: tokenIssuer and tokenAudience are those of %s too: give each instance an audience of its own", in.Name, other)
+			}
+			audiences[key] = in.Name
+		}
 		if in.key {
 			keys = append(keys, in.Name)
 		} else {

@@ -67,6 +67,9 @@ An endpoint is `https://`. `http://` is taken only for this machine (`localhost`
 requests, and some carry key material. The call that assumes `assumeRole` goes to STS where the SDK sends it, so
 `AWS_ENDPOINT_URL_STS` still names another one.
 
+Two listeners of one file never have the same `tokenIssuer` and `tokenAudience`: a token made for one would be accepted by the
+other. Give each instance an audience of its own.
+
 The network listener ([record 0027](../../docs/decisions/0027-a-network-listener-with-tls-and-workload-identity.md)) takes TLS 1.3 and
 admits the workloads it names:
 
