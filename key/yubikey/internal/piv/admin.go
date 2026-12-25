@@ -64,9 +64,15 @@ func refusal(sw uint16) bool {
 }
 
 // change sends a command that changes the card, once. A status word that refuses it is a *StatusError: the card is as it was, but for a
-// counter of tries. Everything else that is not 9000 is an *UncertainError.
+// counter of tries. Everything else that is not 9000 is an *UncertainError, and so is every failure after the card began its answer
+// with 61xx.
 func (c *Card) change(ins, p1, p2 byte, data []byte, le bool, budget time.Duration) ([]byte, error) {
 	out, given, err := c.send(ins, p1, p2, data, le, budget)
+	var se *StatusError
+	if errors.As(err, &se) && se.more {
+		// Not wrapped: no caller may read this word as the card's answer to the command (a count of tries, "unknown command", "no room").
+		return nil, &UncertainError{Command: se.Command, err: fmt.Errorf("the answer broke off with %04X", se.SW)}
+	}
 	if err == nil || !given || refusal(SW(err)) {
 		return out, err
 	}
