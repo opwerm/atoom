@@ -343,11 +343,14 @@ func busy(r *run) {
 		release = nil
 	}
 	defer done()
-	for range n {
-		release = append(release, r.hold(data))
-	}
+	// A held call takes its place only when the driver has read its source. A try that comes first takes that place itself, and
+	// the held call is the one refused: so an answered try takes the places anew, and waits longer before the next one.
 	end := time.Now().Add(r.o.BusyWait)
-	for {
+	for wait := 20 * time.Millisecond; ; wait = min(2*wait, time.Second) {
+		for range n {
+			release = append(release, r.hold(data))
+		}
+		time.Sleep(wait)
 		ctx, cancel := context.WithTimeout(r.ctx, r.o.CallTimeout)
 		_, err := describe.Send(ctx, r.client, r.source(pngType, data), bytes.NewReader(data))
 		cancel()
@@ -359,7 +362,7 @@ func busy(r *run) {
 			r.errorf("%d calls hold their places, and one more is answered: %v", n, err)
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		done()
 	}
 	done()
 	r.answer(r.source(pngType, data), data)
