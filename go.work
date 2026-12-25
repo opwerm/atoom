@@ -33,6 +33,7 @@ use (
 	./key/yubikey
 	./key/yubikeypiv
 	./policy
+	./programs/aws
 	./search
 	./search/conformance
 	./search/engine
@@ -109,6 +110,8 @@ replace atoom.id/key/yubikey v0.30.0 => ./key/yubikey
 replace atoom.id/key/yubikeypiv v0.30.0 => ./key/yubikeypiv
 
 replace atoom.id/policy v0.30.0 => ./policy
+
+replace atoom.id/programs/aws v0.30.0 => ./programs/aws
 
 replace atoom.id/search v0.30.0 => ./search
 
