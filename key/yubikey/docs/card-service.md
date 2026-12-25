@@ -2,7 +2,7 @@
 
 `CardService` of `atoom.key.card.v1alpha1` sets up the PIV application of the card that the driver holds: its PIN, its PUK, its management key, its keys and their certificate objects ([record 0066](../../../docs/decisions/0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md)). The contract is [card.proto](../../proto/atoom/key/card/v1alpha1/card.proto).
 
-It is written and tested against a simulated card. No call of it has run against a real card yet: [what is not confirmed](#what-is-not-confirmed) lists what a run must show.
+It is tested against a simulated card, and its [hand test](#the-hand-test) passed on a real one, a YubiKey 5 with firmware 5.8.0, on 2026-12-25. [What no source confirms](#what-is-not-confirmed) lists what that run showed and what is still open.
 
 ## Turning it on
 
@@ -219,30 +219,30 @@ Read on 2026-12-25. "SDK" is Yubico's .NET SDK user's manual, "yubikit" is the l
 
 ## What is not confirmed
 
-No public source settles these. The driver is written so that each stays safe if the guess is wrong, and the hand test measures the ones marked "measured by the test".
+No public source settles these. The driver is written so that each stays safe if the guess is wrong. The last column says what the hand test showed on firmware 5.8.0; another firmware may differ.
 
 | Assumption | Why it matters | |
 | --- | --- | --- |
-| a power cycle over the reader (`IccPowerOn`) ends the authentication of the management key | nothing after a call can use it. For the PIN it was measured | measured by the test |
-| `6982` for a wrong management key with touch, and how long each of the two causes takes | whether `management_key_or_touch` can become two reasons | measured by the test |
-| whether a wrong management key asks for a touch at all | what the person is told | seen in the test |
-| the "factory" answer is about the value, or only about whether it was ever changed | a host that reads "factory" after the values are set back | measured by the test |
-| whether `UnblockPin` also restores the tries of the PUK | the number that `Describe` shows; the standard leaves it open | measured by the test |
+| a power cycle over the reader (`IccPowerOn`) ends the authentication of the management key | nothing after a call can use it. For the PIN it was measured | yes |
+| `6982` for a wrong management key with touch, and how long each of the two causes takes | whether `management_key_or_touch` can become two reasons | `6982` for both. No touch: after 14.5 s. A wrong key: when the person touches, 5.1 s in this run. So only a refusal well before 14 s says that the key is wrong, and a late touch looks like none |
+| whether a wrong management key asks for a touch at all | what the person is told | yes: the card blinks and refuses after the touch |
+| the "factory" answer is about the value, or only about whether it was ever changed | a host that reads "factory" after the values are set back | about the value: it says "factory" again for the PIN, the PUK and the management key |
+| whether `UnblockPin` also restores the tries of the PUK | the number that `Describe` shows; the standard leaves it open | still open: the PUK had all three tries before the call, and has them after it |
 | whether a refused new value (`6985`) spends a try | the driver reads the counter again and reports it | not tested |
 | DELETE KEY works from 5.7.0: the vendor's library says 5.7.0, its technical manual 5.7.4 | the reason `firmware` on 5.7.0 to 5.7.3 | needs such a card |
-| the card takes an object of 3063 octets | the largest certificate | tried by the test |
+| the card takes an object of 3063 octets | the largest certificate | yes, and gives it back unchanged |
 | the certificate object stays when the key is deleted | the host removes it with a call of its own | not tested |
-| the card makes a key in a slot that holds an object, and leaves the object | a placeholder before `MakeKey` | measured by the test |
+| the card makes a key in a slot that holds an object, and leaves the object | a placeholder before `MakeKey` | yes |
 | after `Close`, the card's other applications open at once, with no power cycle or pause between | a host that goes on to OpenPGP | not tested |
 
 ## The hand test
 
-`TestRealCardService` (`realcard_service_test.go`, build tag `atoom_card`) runs the calls against a real card in factory state with slot 95 empty. **It was not run yet.** It needs a person at the card, who follows what it prints:
+`TestRealCardService` (`realcard_service_test.go`, build tag `atoom_card`) runs the calls against a real card in factory state with slot 95 empty. It passed on firmware 5.8.0 on 2026-12-25, in 47 seconds with eight touches. It needs a person at the card, who follows what it prints. The first touch comes after two or three seconds, and the card waits about 14 seconds for each; a missed one ends the test, which then sets the factory values back:
 
 ```sh
 cd key/yubikey
 ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_SETUP=1 go test -tags atoom_card -count=1 -v -run 'TestRealCardService$' .
 ```
 
-- **What it leaves:** the factory PIN, PUK and management key without touch, and slot 95 with no key and no certificate object, also when a step fails. The card may from then on answer "not factory" for values that are the factory ones.
+- **What it leaves:** the factory PIN, PUK and management key without touch, and slot 95 with no key and no certificate object, also when a step fails. A card with firmware 5.8.0 then says "factory" for them again; another firmware may not.
 - **When the test itself is stopped** (the process killed, the card pulled out), the card holds the values that the test declares as constants: PIN `7391-pin`, PUK `8264-puk` and the management key `hostKey`. Use a card that holds nothing of value.
