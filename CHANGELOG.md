@@ -39,6 +39,8 @@ Libraries that changed since v0.30.0:
 
   A key driver beside another driver in one process needs `"keysWithOtherDrivers": true`.
 
+  Two things to know when you move. Keys that the driver makes are still tagged `atoom:managed-by` = `atoom-key-awskms`, so a policy that conditions on the tag needs no change. An empty `emitter` of `transport-sqs` now means `local`, as an absent one does; the old program refused `--emitter ""`.
+
 ### Added
 
 - **`programs/aws`, the program `atoom-aws`**: the drivers of KMS, DynamoDB, AppConfig, Parameter Store, S3 and SQS in one executable, each instance on a UNIX socket or a network listener of its own, with `assumeRole` per instance. Its `.deb` and `.rpm` ship the template unit `atoom-aws@.service`, installed disabled.
