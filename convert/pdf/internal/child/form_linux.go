@@ -7,8 +7,10 @@ package child
 // that show a form, only the two around PDFium's view of a page are made, and those only for a widget that the form does not list.
 
 import (
+	"bufio"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/klippa-app/go-pdfium"
@@ -16,6 +18,10 @@ import (
 	"github.com/klippa-app/go-pdfium/references"
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/structs"
+	"golang.org/x/sys/unix"
+
+	"atoom.id/convert"
+	"atoom.id/convert/pdf/internal/wire"
 )
 
 // The bounds of the annotations of one file. A page that would pass one has none of its annotations (maxAnnots) or none of its
@@ -45,6 +51,88 @@ type annotations struct {
 	looked, fields int
 	// unread says that the file holds, or may hold, text that was left unread on purpose.
 	unread bool
+	// stop says that the time of this reading is used up (share); stopped that it has said so.
+	stop    func() bool
+	stopped bool
+}
+
+// over reports whether the reading has to end here, with what it has: the answer then says that text was left unread.
+func (a *annotations) over() bool {
+	if !a.stopped && a.stop != nil && a.stop() {
+		a.stopped, a.unread = true, true
+	}
+	return a.stopped
+}
+
+// share is the bound of the reading of annotations: half of what the page text has left of the child's wall time and of its CPU
+// time, so that the answer is written well before the driver or the kernel ends the child. A limit of 0 is none.
+func share(wall, cpu time.Duration, began time.Time) func() bool {
+	now, used := time.Now(), cpuTime()
+	wallEnd := now.Add((wall - now.Sub(began)) / 2)
+	cpuEnd := used + (cpu-used)/2
+	return func() bool {
+		return wall > 0 && !time.Now().Before(wallEnd) || cpu > 0 && cpuTime() >= cpuEnd
+	}
+}
+
+// cpuTime is the CPU time that this process has used.
+func cpuTime() time.Duration {
+	var u unix.Rusage
+	if unix.Getrusage(unix.RUSAGE_SELF, &u) != nil {
+		return 0
+	}
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+}
+
+// annotate writes a record with what the annotations show for each of the pages that has any text of them, at most room bytes in
+// all. It runs after the text of every page is written and sent: whatever happens here, that text is in the driver's hands.
+// It returns the exit status, and in cut that text was left out at a limit.
+func annotate(c Config, a *annotations, out *bufio.Writer, pages []int, room uint64, exhausted func() bool) (cut bool, status int) {
+	// A form of XFA alone is drawn by a program of its own, which nothing here runs: its pages say only that.
+	kind, err := a.inst.FPDF_GetFormType(&requests.FPDF_GetFormType{Document: a.doc})
+	if err != nil {
+		return false, failure(err)
+	}
+	a.unread = kind.FormType == enums.FPDF_FORMTYPE_XFA_FULL
+	var kept uint64
+	for _, i := range pages {
+		if cut || a.over() {
+			break
+		}
+		text, more, err := a.shown(i, room)
+		if err != nil {
+			if code := failure(err); code == wire.ExitTrap {
+				return false, code
+			}
+			a.unread = true
+			continue
+		}
+		if exhausted() {
+			return false, wire.ExitMemory
+		}
+		cut = more
+		text = convert.Clean(unhyphen(text))
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		if wire.Write(out, wire.Record{Kind: wire.Note, A: uint32(i + 1), B: uint32(len(text)), Text: []byte(text)}) != nil || out.Flush() != nil { //nolint:gosec // bounded
+			return false, wire.ExitSetup
+		}
+		room -= min(uint64(len(text)), room)
+		kept += uint64(len(text)) + convert.PieceBytes
+		cut = cut || kept > c.TextBytes
+	}
+	return cut, wire.ExitOK
+}
+
+// shown loads the page i again and gives what its annotations show.
+func (a *annotations) shown(i int, room uint64) (text string, more bool, err error) {
+	loaded, err := a.inst.FPDF_LoadPage(&requests.FPDF_LoadPage{Document: a.doc, Index: i})
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _, _ = a.inst.FPDF_ClosePage(&requests.FPDF_ClosePage{Page: loaded.Page}) }()
+	return a.page(loaded.Page, room)
 }
 
 // note is the text of one annotation and where it is on the page.
@@ -125,6 +213,9 @@ func (a *annotations) page(page references.FPDF_PAGE, room uint64) (text string,
 	found := &notes{room: room}
 	var widgets []int
 	for i := range count.Count {
+		if a.over() {
+			break
+		}
 		if err := a.annot(ref, i, func(an references.FPDF_ANNOTATION, subtype enums.FPDF_ANNOTATION_SUBTYPE) error {
 			if subtype == enums.FPDF_ANNOT_SUBTYPE_WIDGET {
 				widgets = append(widgets, i)
@@ -247,7 +338,7 @@ func (a *annotations) widgets(page requests.Page, widgets []int, found *notes) e
 	// list. The view draws every field that has no appearance, which takes many times as long as reading it.
 	shown := false
 	for _, i := range widgets {
-		if found.more {
+		if found.more || a.over() {
 			break
 		}
 		if err := a.annot(page, i, func(an references.FPDF_ANNOTATION, _ enums.FPDF_ANNOTATION_SUBTYPE) error {
@@ -495,6 +586,9 @@ func (a *annotations) chosen(an references.FPDF_ANNOTATION) ([]string, error) {
 	}
 	var out []string
 	for i := range n {
+		if a.over() {
+			break
+		}
 		on, err := a.inst.FPDFAnnot_IsOptionSelected(&requests.FPDFAnnot_IsOptionSelected{FormHandle: a.form, Annotation: an, Index: i})
 		if err != nil {
 			return nil, err

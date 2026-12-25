@@ -62,7 +62,13 @@ func (h *head) Write(p []byte) (int, error) {
 type outcome struct {
 	reason string // "" is an answer; else the reason of the refusal
 
-	pages   []pageText
+	pages []pageText
+	// notes is what the annotations of the pages show.
+	notes []pageText
+	// textDone says that the text of every page that is read has arrived, and unfinished that the child then ended without
+	// finishing its annotations.
+	textDone, unfinished bool
+
 	total   uint32
 	read    uint32
 	textCut bool
@@ -96,6 +102,7 @@ func (d *Driver) command(ctx context.Context, verb, cache string) *exec.Cmd {
 		OutputByte: d.opts.OutputBytes - outputRoom,
 		// Nothing until the self-test at start has said what this host gives; from then on no child reads with less.
 		Walls: uint64(d.confined),
+		Wall:  time.Duration(l.GetWallMs()) * time.Millisecond, //nolint:gosec // at most a day
 	}
 	args := append(append(append([]string{}, argv[1:]...), verb), cfg.Args()...)
 	cmd := exec.CommandContext(ctx, argv[0], args...) //nolint:gosec // the host's own setting
@@ -203,6 +210,7 @@ func (d *Driver) convertFile(ctx context.Context, file *os.File) (outcome, error
 	if out.over {
 		// The output limit: what arrived is kept, and marked.
 		res.textCut = true
+		res.textUnread = res.textUnread || res.textDone && !res.ended
 		return res.outcome, nil
 	}
 	status, ok := state.Sys().(syscall.WaitStatus)
@@ -211,6 +219,11 @@ func (d *Driver) convertFile(ctx context.Context, file *os.File) (outcome, error
 	}
 	switch {
 	case status.Exited() && status.ExitStatus() == wire.ExitOK && waitErr == nil && protocol == nil && res.ended:
+		return res.outcome, nil
+	case res.textDone:
+		// The page text is complete. However the child ended in the reading of the annotations (a trap, the memory, the CPU or
+		// the wall time), the text is the answer, and it says that there may be more.
+		res.textUnread, res.unfinished = true, true
 		return res.outcome, nil
 	case errors.Is(cctx.Err(), context.DeadlineExceeded):
 		return outcome{reason: convert.ReasonSlow}, nil
@@ -244,17 +257,18 @@ type records struct {
 	ended bool
 }
 
-// records reads what a child writes, and trusts none of it: the pages come in order, within the file and the limit.
+// records reads what a child writes, and trusts none of it: the pages and then the notes come in order, within the file and the
+// limit.
 func (d *Driver) records(r io.Reader) (res records, err error) {
 	limit := d.opts.Limits.GetPages()
 	header := false
-	var last uint32
+	var last, noted uint32
 	for {
 		rec, err := wire.Read(r, int(d.opts.OutputBytes)) //nolint:gosec // at most 1 GiB
 		switch {
 		case errors.Is(err, io.EOF):
 			return res, nil
-		case errors.Is(err, io.ErrUnexpectedEOF) && rec.Kind != wire.Page:
+		case errors.Is(err, io.ErrUnexpectedEOF) && rec.Kind != wire.Page && rec.Kind != wire.Note:
 			return res, nil
 		case err != nil && !errors.Is(err, io.ErrUnexpectedEOF):
 			return res, err
@@ -265,13 +279,22 @@ func (d *Driver) records(r io.Reader) (res records, err error) {
 		case rec.Kind == wire.Header && res.ready && !header:
 			header = true
 			res.total = rec.A
-		case rec.Kind == wire.Page && header && rec.A > last && rec.A <= res.total && (limit == 0 || rec.A <= limit):
+		case rec.Kind == wire.Page && header && !res.textDone && rec.A > last && rec.A <= res.total && (limit == 0 || rec.A <= limit):
 			last = rec.A
 			res.read = rec.A
 			res.pages = append(res.pages, pageText{number: rec.A, text: string(rec.Text)})
-		case rec.Kind == wire.End && header && rec.A >= last && rec.A <= res.total && (limit == 0 || rec.A <= limit):
+		case rec.Kind == wire.TextEnd && header && !res.textDone && rec.A >= last && rec.A <= res.total && (limit == 0 || rec.A <= limit):
+			res.textDone = true
+			res.read, res.textCut = rec.A, rec.B&wire.Cut != 0
+		case rec.Kind == wire.Note && res.textDone && rec.A > noted && rec.A <= res.read:
+			if err != nil {
+				return res, nil // a part of a note is left out
+			}
+			noted = rec.A
+			res.notes = append(res.notes, pageText{number: rec.A, text: string(rec.Text)})
+		case rec.Kind == wire.End && res.textDone && rec.A == res.read:
 			res.ended = true
-			res.read, res.textCut, res.textUnread = rec.A, rec.B&wire.Cut != 0, rec.B&wire.Unread != 0
+			res.textCut, res.textUnread = rec.B&wire.Cut != 0, rec.B&wire.Unread != 0
 			// The end is the end: nothing that still holds the pipe is waited for.
 			return res, nil
 		default:

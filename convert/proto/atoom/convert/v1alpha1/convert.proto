@@ -201,7 +201,8 @@ message Extent {
   uint64 read_ms = 4;      // the part that was read
   bool input_cut = 5;      // the file has more than was read: "only the first pages or minutes were read"
   bool text_cut = 6;       // text of what was read was cut at the text limit
-  // The file holds, or may hold, text that the driver does not read on purpose, such as the value of a password field. No
-  // limit changes this. Each driver's page says what it leaves unread; a driver that never says so leaves it false.
+  // The file holds, or may hold, text that is not in the answer and that no cut at a limit of the port explains: a part that the
+  // driver leaves unread on purpose, such as the value of a password field, or one whose reading it gave up, such as a form too
+  // large for its time. Each driver's page says which; a driver that never says so leaves it false.
   bool text_unread = 7;
 }

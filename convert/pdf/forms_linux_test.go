@@ -227,6 +227,27 @@ func TestTheBoundsOfAnnotationsAndOptions(t *testing.T) {
 	check(t, d, options(4097), "page|o1", true)
 }
 
+// A form that takes more memory or time than there is costs its values, not the text of the pages, and the answer says so.
+func TestThePageTextSurvivesTheForm(t *testing.T) {
+	t.Run("memory", func(t *testing.T) {
+		d := start(t, driverBin, nil)
+		check(t, d, pdftest.PackedValue(600<<20), "page", true)
+		check(t, d, pdftest.PackedValue(5), "page|aaaaa", false)
+	})
+	t.Run("the reading of the form has a share of the time", func(t *testing.T) {
+		d := start(t, driverBin, func(o *pdf.Options) { o.CPUTime = 3 * time.Second })
+		// Thousands of choice lists, each with thousands of options: far more than 3 s of work.
+		got, unread, _ := lines(t, d, pdftest.ChoiceFields(5000, 4096))
+		if !strings.HasPrefix(got, "page|o4095|o4095") || !unread || strings.Count(got, "o4095") >= 5000 {
+			t.Errorf("%d bytes of text, %d values, unread %v", len(got), strings.Count(got, "o4095"), unread)
+		}
+		// It stopped by itself: the child was not ended.
+		if strings.Contains(d.logs.String(), "unfinished") {
+			t.Errorf("the log: %s", d.logs.String())
+		}
+	})
+}
+
 // Forms that are made to hurt: each ends, within its limits, and the next good file works.
 func TestHostileForms(t *testing.T) {
 	d := start(t, driverBin, nil)

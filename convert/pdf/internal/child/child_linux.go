@@ -22,7 +22,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/klippa-app/go-pdfium"
-	"github.com/klippa-app/go-pdfium/enums"
 	pdfiumerrors "github.com/klippa-app/go-pdfium/errors"
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/webassembly"
@@ -47,6 +46,8 @@ type Config struct {
 	TextBytes  uint64 // the text that is kept: reading stops once it is passed
 	OutputByte uint64 // the most bytes of text the child writes
 	Walls      uint64 // the walls (wire.Landlock, wire.Seccomp) without which the child does not read the file
+	// Wall is the wall time that the driver gives the child: the reading of annotations takes a share of it. 0 is none.
+	Wall time.Duration
 }
 
 // Args are the arguments that say c.
@@ -55,7 +56,7 @@ func (c Config) Args() []string {
 		"--cache", c.Cache, "--module-memory", strconv.FormatUint(c.ModuleMax, 10), "--data-memory", strconv.FormatUint(c.Bounds.Data, 10),
 		"--cpu", strconv.FormatUint(c.Bounds.CPU, 10), "--pages", strconv.FormatUint(c.Pages, 10),
 		"--text-bytes", strconv.FormatUint(c.TextBytes, 10), "--output-bytes", strconv.FormatUint(c.OutputByte, 10),
-		"--walls", strconv.FormatUint(c.Walls, 10),
+		"--walls", strconv.FormatUint(c.Walls, 10), "--wall", c.Wall.String(),
 	}
 }
 
@@ -72,6 +73,7 @@ func Parse(args []string) (Config, error) {
 	fs.Uint64Var(&c.TextBytes, "text-bytes", 0, "")
 	fs.Uint64Var(&c.OutputByte, "output-bytes", 0, "")
 	fs.Uint64Var(&c.Walls, "walls", 0, "")
+	fs.DurationVar(&c.Wall, "wall", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -103,6 +105,7 @@ func Prepare(args []string) int {
 
 // Run reads the file on [FileFD] and returns the exit status.
 func Run(args []string) int {
+	began := time.Now()
 	c, err := Parse(args)
 	if err != nil {
 		return setup("arguments", err)
@@ -127,7 +130,7 @@ func Run(args []string) int {
 		return wire.ExitSetup
 	}
 	out := bufio.NewWriterSize(os.Stdout, 64<<10)
-	code := read(c, instance, out)
+	code := read(c, instance, out, began, exhausted.Load)
 	// A memory that could not grow may have left PDFium with less than the file holds, whatever it said afterwards.
 	if exhausted.Load() {
 		return wire.ExitMemory
@@ -187,7 +190,9 @@ func file() ([]byte, error) {
 // maxFailedPages is after how many pages that failed, with none that worked, the file is given up.
 const maxFailedPages = 100
 
-func read(c Config, inst pdfium.Pdfium, out *bufio.Writer) int {
+// read writes the records of the file: the text of the pages first, then what their annotations show. began is when the child
+// started, and exhausted says that a growth of the memory was refused.
+func read(c Config, inst pdfium.Pdfium, out *bufio.Writer, began time.Time, exhausted func() bool) int {
 	data, err := file()
 	if err != nil {
 		return wire.ExitSetup
@@ -213,17 +218,11 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer) int {
 		kept, written uint64
 		pages, failed int
 		cut           bool
+		annotated     []int // the pages that have annotations
 	)
-	annots := &annotations{inst: inst, doc: doc.Document}
-	// A form of XFA alone is drawn by a program of its own, which nothing here runs: its pages say only that.
-	kind, err := inst.FPDF_GetFormType(&requests.FPDF_GetFormType{Document: doc.Document})
-	if err != nil {
-		return failure(err)
-	}
-	annots.unread = kind.FormType == enums.FPDF_FORMTYPE_XFA_FULL
 	for i := 0; i < limit && !cut; i++ {
 		// A page with no text of its own still costs a record head; the rest of the output is text.
-		text, more, err := page(inst, annots, requests.FPDF_LoadPage{Document: doc.Document, Index: i}, c.OutputByte-written)
+		text, more, annots, err := page(inst, requests.FPDF_LoadPage{Document: doc.Document, Index: i}, c.OutputByte-written)
 		if err != nil {
 			if code := failure(err); code == wire.ExitTrap {
 				return code
@@ -238,6 +237,9 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer) int {
 		}
 		pages++
 		cut = more
+		if annots {
+			annotated = append(annotated, i)
+		}
 		text = convert.Clean(unhyphen(text))
 		if strings.TrimSpace(text) == "" {
 			continue
@@ -255,8 +257,25 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer) int {
 	if pages > 0 && failed == pages {
 		return wire.ExitBroken
 	}
-	end := wire.Record{Kind: wire.End, A: uint32(pages)}
+	// A refused growth of the memory can have cost text of a page.
+	if exhausted() {
+		return wire.ExitMemory
+	}
+	// The page text is sent off before the annotations are looked at: a child that ends from here on has given it.
+	done := wire.Record{Kind: wire.TextEnd, A: uint32(pages)} //nolint:gosec // below total
 	if cut {
+		done.B = wire.Cut
+	}
+	if wire.Write(out, done) != nil || out.Flush() != nil {
+		return wire.ExitSetup
+	}
+	annots := &annotations{inst: inst, doc: doc.Document, stop: share(c.Wall, time.Duration(c.Bounds.CPU)*time.Second, began)} //nolint:gosec // seconds of the driver's setting
+	more, status := annotate(c, annots, out, annotated, c.OutputByte-written, exhausted)
+	if status != wire.ExitOK {
+		return status
+	}
+	end := wire.Record{Kind: wire.End, A: done.A, B: done.B}
+	if more {
 		end.B |= wire.Cut
 	}
 	if annots.unread {
@@ -268,22 +287,22 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer) int {
 	return wire.ExitOK
 }
 
-// page is the text of one page: PDFium's text in its own order, every character it has but those with no code, then what the
-// annotations of the page show (annotations.page). It is at most room bytes; more says that the page holds more.
-func page(inst pdfium.Pdfium, annots *annotations, ref requests.FPDF_LoadPage, room uint64) (text string, more bool, err error) {
+// page is the text of one page: PDFium's text in its own order, every character it has but those with no code. It is at most room
+// bytes; more says that the page holds more. annotated says that the page has annotations, which are read later (annotate).
+func page(inst pdfium.Pdfium, ref requests.FPDF_LoadPage, room uint64) (text string, more, annotated bool, err error) {
 	loaded, err := inst.FPDF_LoadPage(&ref)
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	defer func() { _, _ = inst.FPDF_ClosePage(&requests.FPDF_ClosePage{Page: loaded.Page}) }()
 	tp, err := inst.FPDFText_LoadPage(&requests.FPDFText_LoadPage{Page: requests.Page{ByReference: &loaded.Page}})
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	defer func() { _, _ = inst.FPDFText_ClosePage(&requests.FPDFText_ClosePage{TextPage: tp.TextPage}) }()
 	n, err := inst.FPDFText_CountChars(&requests.FPDFText_CountChars{TextPage: tp.TextPage})
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	text, more, err = join(n.Count, room, func(i int) (rune, error) {
 		u, err := inst.FPDFText_GetUnicode(&requests.FPDFText_GetUnicode{TextPage: tp.TextPage, Index: i})
@@ -293,21 +312,16 @@ func page(inst pdfium.Pdfium, annots *annotations, ref requests.FPDF_LoadPage, r
 		return rune(u.Unicode), nil //nolint:gosec // a value that is no rune is written as U+FFFD
 	})
 	if err != nil || more {
-		return text, more, err
+		return text, more, false, err
 	}
-	// The line feed between the page's own text and the rest takes a byte of the room.
-	used := uint64(len(text))
-	if used > 0 {
-		used++
+	count, err := inst.FPDFPage_GetAnnotCount(&requests.FPDFPage_GetAnnotCount{Page: requests.Page{ByReference: &loaded.Page}})
+	if err != nil {
+		if benign(err) {
+			return text, false, false, nil
+		}
+		return "", false, false, err
 	}
-	shown, more, err := annots.page(loaded.Page, room-min(used, room))
-	if err != nil || shown == "" {
-		return text, more, err
-	}
-	if text != "" {
-		text += "\n"
-	}
-	return text + shown, more, nil
+	return text, false, count.Count > 0, nil
 }
 
 // join makes a text of the n values that unit gives, at most room bytes of it. PDFium gives a character beyond the first plane as
