@@ -202,3 +202,38 @@ func TestWhatIsNotSentAtAll(t *testing.T) {
 		t.Errorf("%d APDUs were sent", len(s.got))
 	}
 }
+
+// The buffers of the commands that carry a secret are cleared once they are given to the reader, also when the reader fails.
+func TestACommandBufferWithASecretIsCleared(t *testing.T) {
+	secret := []byte("12345678")
+	key := []byte("a management key of 24..")
+	for name, call := range map[string]func(c *Card) error{
+		"VERIFY":                func(c *Card) error { return c.Verify(secret, time.Second) },
+		"CHANGE REFERENCE DATA": func(c *Card) error { return c.ChangeReference(RefPUK, secret, secret, time.Second) },
+		"RESET RETRY COUNTER":   func(c *Card) error { return c.ResetRetry(secret, secret, time.Second) },
+		"SET MANAGEMENT KEY":    func(c *Card) error { return c.SetManagementKey(key, time.Second) },
+	} {
+		for _, fails := range []error{nil, errors.New("the reader failed")} {
+			h := &holding{err: fails}
+			_ = call(New(h))
+			if len(h.held) == 0 || !bytes.Equal(h.held, make([]byte, len(h.held))) || h.spare != 0 {
+				t.Errorf("%s, %v: the buffer is %d octets, not cleared or grown", name, fails, len(h.held))
+			}
+			if !bytes.Equal(secret, []byte("12345678")) || !bytes.Equal(key, []byte("a management key of 24..")) {
+				t.Errorf("%s: the caller's slice was written", name)
+			}
+		}
+	}
+}
+
+// holding keeps the slice it was given, not a copy.
+type holding struct {
+	held  []byte
+	spare int
+	err   error
+}
+
+func (h *holding) Transmit(apdu []byte, _ time.Duration) ([]byte, error) {
+	h.held, h.spare = apdu, max(0, cap(apdu)-len(apdu)-1) // the one spare octet is that of Le
+	return []byte{0x90, 0x00}, h.err
+}

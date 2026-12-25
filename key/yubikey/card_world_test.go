@@ -254,3 +254,8 @@ func countINS(c *pivtest.Card, ins byte) int {
 	}
 	return n
 }
+
+func (r running) checkPuk(puk string, last bool) error {
+	_, err := r.card.CheckPuk(context.Background(), connect.NewRequest(&cardv1alpha1.CheckPukRequest{Puk: []byte(puk), AllowLastTry: last}))
+	return err
+}
