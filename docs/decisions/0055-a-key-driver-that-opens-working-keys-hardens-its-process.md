@@ -24,13 +24,14 @@ When the driver runs behind a socket, as the KMS driver's thin main does, each o
 ## Consequences
 
 - The KMS driver's thin main hardens for a declaration that decrypts, encrypts or agrees, in its Lambda extension mode too: the hardening runs inside `serve`, after the declaration is read, and before the socket answers and the extension registers.
-- **The start line on Lambda.** `RLIMIT_MEMLOCK` is small there and the extension has no `CAP_IPC_LOCK`, so `mlockall` is refused, and the memory step takes the no-swap path: it reads `/proc/swaps` and `/proc/meminfo` and finds no swap. The expected start line, which a check on a devel function compares, is exactly:
+- **On AWS Lambda such a declaration does not start.** This record expected Lambda to pass on the no-swap path, and it was wrong. Measured on 2026-12-25 on Lambda (arm64, `provided.al2023`):
+  - `prctl` answers `EPERM` to `PR_SET_DUMPABLE` and to `PR_GET_DUMPABLE`, so the first step, `dumpable`, fails;
+  - the extension and the function run as one user, and the function's process can open and read the extension's `/proc/<pid>/mem`;
+  - `RLIMIT_CORE` can be set to 0;
+  - `mlockall` answers `ENOMEM` (`RLIMIT_MEMLOCK` is 65536);
+  - there is no swap.
 
-  ```
-  awskms: process hardened: dumpable: PR_SET_DUMPABLE 0, core-limit: RLIMIT_CORE 0/0, no-debug: MemProfileRate 0, no debug endpoint on the default mux, memory-lock: no swap on this host, so no lock (mlockall(MCL_CURRENT|MCL_FUTURE|MCL_ONFAULT): <errno>); re-checked every 1m0s, memory path: no-swap
-  ```
-
-  `<errno>` is `cannot allocate memory` (`ENOMEM`, a limit below the address space) or `operation not permitted` (`EPERM`, a limit of 0); a check accepts either and nothing else. `dumpable` covers both the core file of the process and a `ptrace` or a `/proc/<pid>/mem` read by another process of its user; `core-limit` makes sure no core file is written. A line that ends in `memory path: mlocked` (the limit is unlimited) is also a pass; a line that ends in `cgroup-no-swap`, or no line and an exit with status 1, means Lambda is not what this record expects. This is expected and **not yet verified on a live Lambda function**; if either file is hidden or shows swap there, the extension does not start, and the function fails its init.
+  So a declaration that decrypts, encrypts under a root or agrees ends with status 1 there, and the function fails its init: it fails closed. A declaration of signing keys only is not hardened and runs, because KMS keeps the key. The same holds for any process on Lambda that calls `harden.Process`, a function that links a driver among them. Whether and how to allow it is an open decision of the owner.
 - A host that runs the KMS driver for a root or an agreement key on a host with swap gives it `RLIMIT_MEMLOCK` unlimited (`LimitMEMLOCK=infinity`) or `CAP_IPC_LOCK`, or runs it where the no-swap or the cgroup-no-swap path holds, as for any hardened main.
 - **A host that agrees through KMS loses the macOS path**, as a decrypting root does. The seal block always declares its wrapping key with `agree` ([`KeyPurposesRoot`](../../blocks/seal/options.go)), so every KMS driver behind a seal block hardens, whatever else it serves; only a host that signs through KMS with no seal block between keeps the macOS tarball.
 - The software driver's macOS tarball is no longer released: its main refused every command but `version` there.

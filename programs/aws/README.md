@@ -146,7 +146,13 @@ ATOOM_AWS_ARGS=["--config","/var/task/atoom-aws.json"]
 ]}
 ```
 
-The sockets are below `/tmp`, and the extension registers once all of them are bound. One layer serves every function: each has its own settings and **its own role**. The extension runs as the function does, so `assumeRole` inside one function is no boundary against the function's code; several functions with several roles are. Not tried on real Lambda.
+The sockets are below `/tmp`, and the extension registers once all of them are bound. One layer serves every function: each has its own settings and **its own role**. The extension runs as the function does, so `assumeRole` inside one function is no boundary against the function's code; several functions with several roles are. The function's process can also open and read the extension's memory.
+
+**A key that decrypts does not start on Lambda.** A declaration that decrypts, encrypts under a root or agrees makes the program harden itself, and Lambda answers `EPERM` to `prctl(PR_SET_DUMPABLE, 0)`: the extension exits with status 1 and the function fails its init. A declaration that only signs runs, because KMS keeps the key. Whether and how to allow the rest is an open decision of the owner ([record 0055](../../docs/decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md#consequences)).
+
+## Tried on real AWS
+
+On 2026-12-25, and passed: `assumeRole` for each instance with its own session name in CloudTrail; one instance refused by IAM while the others went on; calls still answered after 16 minutes, past a renewal of credentials; KMS sign, encrypt, decrypt and data keys on a machine; the conformance kits for S3, SQS, Parameter Store, AppConfig and DynamoDB; on Lambda (arm64, `provided.al2023`), the extension in front of a table and a bucket. Not tried: EKS, installing on arm64, and Lambda with decrypting keys beyond the refusal above. The measurements are in [record 0072](../../docs/decisions/0072-the-aws-drivers-are-one-program.md#5-lambda-one-layer-one-role-per-function).
 
 ## Add a driver
 

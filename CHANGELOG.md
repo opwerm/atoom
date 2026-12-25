@@ -76,6 +76,7 @@ Libraries that changed since v0.30.0:
 - **`pivtest`:** the tripwire no longer reports a later piece of a chained `PUT DATA` that happens to begin with `5C` (about 1 certificate write in 256). Such a piece is reported only when it begins as a `PUT DATA` of its own to a forbidden object; the first piece and the joined command are read as before.
 - **`store/conformance`:** `export_of_many_batches` sends a write of its load again when it is answered `unavailable`, so that an engine that throttles the load, as DynamoDB does on a new on-demand table, is not failed for it.
 - **`source/appconfig`, documentation:** a role that names its profiles one by one has a name outside them answered `unavailable` (`engine`), not `not_found` ([IAM](source/appconfig/docs/appconfig.md#iam)).
+- **AWS Lambda, documentation:** a key that decrypts, encrypts under a root or agrees does not start there, because `prctl(PR_SET_DUMPABLE, 0)` answers `EPERM` and the hardening fails closed; a key that only signs runs. The pages and records that expected otherwise are corrected, and record 0072 has what was measured and tried on real AWS ([record 0055](docs/decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md#consequences)). No code changed.
 
 ### Changed
 

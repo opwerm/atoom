@@ -97,7 +97,25 @@ The package enables and starts nothing, ships no preset and puts no settings fil
 - **The rule is several functions, each with its own role.** An extension runs with the same role and security context as its function (AWS Lambda documentation, extensions API), and shares its `/tmp` and user: whoever controls the function can call every socket.
 - **`assumeRole` is for another account, and for limits against mistakes.** One function that assumes a role per instance is possible, but the function's role must be allowed to assume all of them, so it is no boundary against an attacker. A role assumed from a role lasts at most one hour (IAM documentation); the SDK renews it.
 - A Go function still links the libraries it needs and uses no extension ([0023](0023-session-to-done-first.md)).
-- Start time and memory with several drivers barely differ from one on a developer machine (table above). **Not measured on Lambda**, where little memory means little CPU. Measure a cold start there before release.
+- Start time and memory with several drivers barely differ from one, on a developer machine (table above) and on Lambda. Measured on 2026-12-25:
+
+  | Where | Measured |
+  | --- | --- |
+  | Lambda (arm64, `provided.al2023`), at 128 and 512 MB, one instance or three | init 159 to 196 ms; 42 to 48 MB of memory after one call; 53 to 54 MB after S3 or table calls |
+  | a machine, six instances | start 75 ms; 25 MB; 56 MB after the conformance kits |
+
+- **A key that decrypts does not start on Lambda.** The hardening of section 3 fails at its first step: `prctl` answers `EPERM` to `PR_SET_DUMPABLE` ([0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md#consequences) has what was measured). A declaration that only signs runs. Whether and how to allow the rest is an open decision of the owner. The function's process can also open and read the extension's memory, so what the extension holds, its AWS credentials among it, is the function's too.
+
+**Tried on real AWS and passed** (2026-12-25):
+
+- `assumeRole` for each instance, each with its own session name in CloudTrail;
+- one instance refused by IAM while the others went on;
+- credentials renewed: calls still answered after 16 minutes;
+- KMS: sign, encrypt, decrypt and data keys, on a machine;
+- the conformance kits for S3, SQS, Parameter Store, AppConfig and DynamoDB (AppConfig with a role that also covers the names the kit makes up; DynamoDB with the kit sending throttled writes again);
+- on Lambda, the extension in front of a table and a bucket, with `assumeRole` in one instance.
+
+**Not tried:** EKS; installing on arm64 (the Lambda zip apart); Lambda with a key that decrypts, past the refusal above.
 
 ### 6. Kubernetes: a sidecar, and keys in a pod of their own
 
