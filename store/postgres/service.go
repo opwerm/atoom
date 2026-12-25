@@ -60,6 +60,7 @@ func (s *Service) Capabilities(context.Context, *connect.Request[storev1alpha1.C
 		Store: "postgres", TailLog: true, Durability: storev1alpha1.Durability_DURABILITY_STRICT, Counter: true, CounterIdempotent: true,
 		CounterIdempotentKeys: uint32(s.idemKeys), //nolint:gosec // 1 to MaxIdempotencyKeys
 		Restore:               s.restore,
+		Export:                storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_SNAPSHOT,
 	}), nil
 }
 
