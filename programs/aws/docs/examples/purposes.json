@@ -1,0 +1,1 @@
+{"purposes": [{"name": "example-sign", "algorithm": "ES256", "operations": ["sign"]}]}

@@ -1,0 +1,7 @@
+{
+  "drivers": [
+    {"name": "keys", "driver": "key-awskms", "region": "eu-west-1",
+     "socket": "/run/atoom/aws-keys/keys.sock",
+     "settings": {"purposes": "/usr/share/doc/atoom-aws/examples/purposes.json", "aliasPrefix": "example"}}
+  ]
+}

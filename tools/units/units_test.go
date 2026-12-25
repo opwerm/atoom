@@ -17,11 +17,13 @@ const root = "../.."
 // hardenImport is the import path of the hardening package: a Go main that imports it hardens its process.
 const hardenImport = `"atoom.id/common/harden"`
 
-// unitPatterns find the example units, at the depths where a driver, a block or a port keeps its docs.
-var unitPatterns = []string{"*/docs/examples/*.service", "*/*/docs/examples/*.service", "*/*/*/docs/examples/*.service"}
+// unitPatterns find the example units, at the depths where a driver, a block or a port keeps its docs, and the units that a program's
+// package ships (programs/<name>/systemd).
+var unitPatterns = []string{"*/docs/examples/*.service", "*/*/docs/examples/*.service", "*/*/*/docs/examples/*.service", "programs/*/systemd/*.service"}
 
 // mains maps the executable of each row of tools/release/drivers.tsv (atoom-<id>) to the directory of its Go main package; a Rust row
-// maps to "" (no Rust main hardens today: the hardening package is Go).
+// maps to "" (no Rust main hardens today: the hardening package is Go). A program's main (programs/<name>) only calls the package of its
+// directory, which is the one that hardens, so its row maps to that directory.
 func mains(root string) (map[string]string, error) {
 	f, err := os.Open(filepath.Join(root, "tools/release/drivers.tsv")) //nolint:gosec // a file of the repository
 	if err != nil {
@@ -42,6 +44,9 @@ func mains(root string) (map[string]string, error) {
 		dir := ""
 		if cols[1] == "go" {
 			dir = filepath.Join(cols[2], cols[3])
+			if strings.HasPrefix(cols[2], "programs/") {
+				dir = cols[2]
+			}
 		}
 		out["atoom-"+cols[0]] = dir
 	}
@@ -151,6 +156,9 @@ func check(root string) (units, hardenedUnits, problems []string, err error) {
 	return units, hardenedUnits, problems, nil
 }
 
+// programUnit is the unit that the package of atoom-aws ships; its program hardens.
+const programUnit = "programs/aws/systemd/atoom-aws@.service"
+
 // cardUnit is the example unit of the card driver, whose main hardens: the real-tree test fails unless the check classed it as hardened.
 const cardUnit = "key/yubikeypiv/docs/examples/atoom-key-yubikeypiv.service"
 
@@ -165,6 +173,9 @@ func TestTheExampleUnitsOfHardenedMainsSetLimitMEMLOCK(t *testing.T) {
 	}
 	if !slices.Contains(hardenedUnits, cardUnit) {
 		t.Fatalf("the check did not class %s as a unit of a hardened main (it found %v): it would pass without looking", cardUnit, hardenedUnits)
+	}
+	if !slices.Contains(hardenedUnits, programUnit) {
+		t.Fatalf("the check did not class %s as a unit of a hardened main (it found %v)", programUnit, hardenedUnits)
 	}
 	for _, p := range problems {
 		t.Error(p)
