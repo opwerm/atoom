@@ -77,6 +77,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0066](0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md) | The card service of `key/yubikey` sets up one card, under the host's rule and with the host's management key | 2026-12-25 |
 | [0067](0067-search-is-a-port-of-its-own-beside-index.md) | Search is a port of its own beside `index`: full-text search over documents that change, one Go engine for SQLite, PostgreSQL and later rqlite, with `Erase` | 2026-12-24 |
 | [0068](0068-convert-is-a-port.md) | Converting a file to text is a port, `convert`: bytes in as a stream, pieces with their place out, outcomes kept apart; the host owns the queue and the text; atoom ships no image with Poppler | 2026-12-25 |
+| [0069](0069-a-language-or-vision-model-is-a-port.md) | Asking a language or vision model is a port, `model`: one question a call, pictures as a stream, outcomes kept apart; the call says how far its input may travel; the host owns the queue and the money | 2026-12-25 |
 | [0070](0070-the-card-service-proves-a-puk-and-is-a-go-interface.md) | The card service proves a PUK, and is also a Go interface (adds to 0066) | 2026-12-25 |
 
 0039 is not used.

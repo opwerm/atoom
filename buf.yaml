@@ -15,6 +15,7 @@ modules:
   - path: source/proto
   - path: store/proto
   - path: key/proto
+  - path: model/proto
   - path: transport/proto
 lint:
   use:
