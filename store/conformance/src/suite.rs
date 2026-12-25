@@ -25,6 +25,11 @@ use connectrpc::error::ErrorCode;
 use crate::rules::{self, MAX_PAGE, ms_to_ts, now_ms};
 use crate::{Case, run_case, skip_case};
 
+mod moving;
+mod restore;
+
+pub use moving::move_suite;
+
 type Rpc = ItemServiceClient<Transport>;
 
 /// How long the suite waits for a message that must arrive, and for one that must not.
@@ -203,6 +208,7 @@ pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
         // What a driver without the counter owes instead: it says no, and never adds by a read and a compare-and-set.
         cases.push(run_case("no_counter_is_refused", s.no_counter_is_refused()).await);
     }
+    cases.extend(restore::cases(&s, caps.as_ref(), expect.restore).await);
     // What the cases wrote is removed; a failure to do so is a failed case of its own, so a driver
     // that cannot delete does not pass.
     cases.push(run_case("cleanup", s.cleanup()).await);
@@ -218,6 +224,9 @@ pub struct Claims {
     /// True: the driver must declare `counter_idempotent` (record 0044), so that its idempotent-add cases run and are not skipped.
     /// False holds it to nothing: a driver that does not declare it runs `no_idempotency_is_refused` instead.
     pub counter_idempotent: bool,
+    /// True: the driver must declare `restore`, so that its cases run and are not skipped: its host started it with the call turned on.
+    /// False holds it to nothing: a driver that does not declare it runs `no_restore_is_refused` instead.
+    pub restore: bool,
 }
 
 /// The most keys of an item that a driver may declare it keeps (`counter_idempotent_keys`): the kit adds more than twice as many to see

@@ -265,7 +265,9 @@ async fn the_driver_passes_the_item_suite_on_both_ports() {
     let Some(bin) = rqlited() else { return };
     let node = start_node(&bin, None).await;
     for ns in ["durable", "temp"] {
-        let d = driver(&node, ns);
+        // One port with Restore and one without, so that the suite holds the driver to both.
+        let restore = ns == "durable";
+        let d = driver(&node, ns).with_allow_restore(restore);
         d.ensure_schema().await.unwrap();
         d.ensure_schema().await.expect("the schema is idempotent");
         let served = serve(&d).await;
@@ -274,6 +276,7 @@ async fn the_driver_passes_the_item_suite_on_both_ports() {
         let expect = atoom_store_conformance::Claims {
             durability: Some(Durability::DURABILITY_STRICT),
             counter_idempotent: true,
+            restore,
         };
         let cases =
             atoom_store_conformance::item_suite_expecting(dial(&served.socket), expect).await;

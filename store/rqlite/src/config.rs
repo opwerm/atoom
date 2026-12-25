@@ -47,6 +47,12 @@ pub fn flags(cmd: Command) -> Command {
             .help("How long change-log rows are kept, e.g. 1h; at most 7d. A watcher that was away longer lists again"),
     ))
     .arg(global(
+        Arg::new("allow-restore")
+            .long("allow-restore")
+            .action(clap::ArgAction::SetTrue)
+            .help("Serve Restore, which writes items at the versions they had. Whoever reaches the socket can then name a version: turn it on for a restore or a move"),
+    ))
+    .arg(global(
         Arg::new("basic-auth-file")
             .long("basic-auth-file")
             .value_name("FILE")
@@ -107,13 +113,17 @@ impl Settings {
         let duration = |name: &str| -> anyhow::Result<Duration> {
             parse_duration(&get(name).unwrap_or_default()).with_context(|| format!("--{name}"))
         };
-        Self::new(
+        let mut settings = Self::new(
             &url,
             &ns,
             auth.as_deref(),
             duration("sweep-interval")?,
             duration("changelog-retention")?,
-        )
+        )?;
+        settings.driver = settings
+            .driver
+            .with_allow_restore(m.get_flag("allow-restore"));
+        Ok(settings)
     }
 }
 
@@ -203,6 +213,25 @@ mod tests {
                 .map(String::as_str),
             Some("1h")
         );
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn restore_is_off_until_its_flag_is_given() {
+        for (more, want) in [(&[][..], false), (&["--allow-restore"][..], true)] {
+            let args = [
+                "t",
+                "--rqlite-url",
+                "http://127.0.0.1:1",
+                "--namespace",
+                "temp",
+            ];
+            let m = flags(clap::Command::new("t"))
+                .try_get_matches_from(args.iter().chain(more))
+                .unwrap();
+            let s = Settings::from_matches(&m).unwrap();
+            assert_eq!(s.driver.allows_restore(), want);
+        }
     }
 
     #[test]

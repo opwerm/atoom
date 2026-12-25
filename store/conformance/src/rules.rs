@@ -10,7 +10,9 @@ use connectrpc::ConnectError;
 use connectrpc::error::ErrorCode;
 // The generated oneof of `Condition.expect` lives in the package's `__buffa::oneof` module.
 use atoom_store::atoom::store::v1alpha1::__buffa::oneof::condition::Expect;
-use atoom_store::atoom::store::v1alpha1::{AddRequest, TransactRequest};
+use atoom_store::atoom::store::v1alpha1::{
+    AddRequest, DriverItem, RestoreOutcome, RestoreRequest, RestoreResponse, TransactRequest,
+};
 
 /// The most items one page of `Query` holds (docs/store-port.md).
 pub const MAX_PAGE: usize = 500;
@@ -23,6 +25,11 @@ pub const MAX_OPS: usize = 256;
 pub const MAX_KEY: usize = 512;
 /// The longest idempotency key of an `Add` (record 0044).
 pub const MAX_IDEMPOTENCY_KEY: usize = 64;
+/// The most items one `Restore` carries (docs/store-port.md "Restore").
+pub const MAX_RESTORE: usize = 100;
+/// The highest version a `Restore` takes: 2^62. Every engine keeps a version in a signed 64-bit integer and adds one to it at each
+/// change, so an item restored at the end of that range could never be changed again.
+pub const MAX_RESTORE_VERSION: u64 = 1 << 62;
 
 /// A new epoch for a change log: a random nonzero value below 2^63, so it fits a signed 64-bit column and never equals
 /// the 0 that means "no epoch" (docs/store-port.md "The contract"). Two logs share one with probability 2^-63. It is read
@@ -246,8 +253,109 @@ pub fn ceiling_refusal() -> ConnectError {
     refusal::new(ErrorCode::ResourceExhausted, "ceiling", "ceiling")
 }
 
+/// An item of a `Restore`, checked: the fields as an engine keeps them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoreItem {
+    /// The key.
+    pub key: Vec<u8>,
+    /// The version the item is written at: 1 to [`MAX_RESTORE_VERSION`].
+    pub version: u64,
+    /// The value.
+    pub value: Vec<u8>,
+    /// The expiry in milliseconds since the epoch, or none.
+    pub expires_ms: Option<i64>,
+    /// Written with a change-log row.
+    pub logged: bool,
+    /// The index entries, sorted by name and value, without repeats: two items hold the same entries when these are equal.
+    pub indexes: Vec<(String, Vec<u8>)>,
+    /// The counter: 0 or more.
+    pub counter: i64,
+}
+
+impl RestoreItem {
+    /// Whether the item's expiry has passed, so that a `Restore` writes nothing.
+    #[must_use]
+    pub fn expired(&self, now: i64) -> bool {
+        self.expires_ms.is_some_and(|e| e <= now)
+    }
+}
+
+/// Checks a `Restore` request whole, as an engine does before it touches the data, and returns its items in order. An engine with a
+/// limit of its own (the size of a value, say) checks that too before it writes anything.
+///
+/// # Errors
+///
+/// `invalid_argument` with `batch` for more than [`MAX_RESTORE`] items or a key given twice, `address` for a bad key, `version` for a
+/// version of 0 or above [`MAX_RESTORE_VERSION`], `counter` for a counter below 0, and `index` for an index entry without a name.
+pub fn check_restore(req: RestoreRequest) -> Result<Vec<RestoreItem>, ConnectError> {
+    let invalid = |reason: &str, path: &str| refusal::new(ErrorCode::InvalidArgument, reason, path);
+    if req.items.len() > MAX_RESTORE {
+        return Err(invalid("batch", "items"));
+    }
+    let mut keys = std::collections::BTreeSet::new();
+    let mut items = Vec::with_capacity(req.items.len());
+    for (i, stored) in req.items.into_iter().enumerate() {
+        let logged = stored.logged;
+        // An item that is not there is one with an empty key, which is refused.
+        let item: DriverItem = stored.item.into_option().unwrap_or_default();
+        check_key(&item.key, &format!("items[{i}].item.key"))?;
+        if !keys.insert(item.key.clone()) {
+            return Err(invalid("batch", &format!("items[{i}].item.key")));
+        }
+        if item.version == 0 || item.version > MAX_RESTORE_VERSION {
+            return Err(invalid("version", &format!("items[{i}].item.version")));
+        }
+        if item.counter < 0 {
+            return Err(invalid("counter", &format!("items[{i}].item.counter")));
+        }
+        if let Some(j) = item.indexes.iter().position(|e| e.name.is_empty()) {
+            return Err(invalid(
+                "index",
+                &format!("items[{i}].item.indexes[{j}].name"),
+            ));
+        }
+        let expires_ms = item.expires_at.as_option().map(ts_to_ms);
+        let mut indexes: Vec<(String, Vec<u8>)> = item
+            .indexes
+            .into_iter()
+            .map(|e| (e.name, e.value))
+            .collect();
+        indexes.sort();
+        indexes.dedup();
+        items.push(RestoreItem {
+            key: item.key,
+            version: item.version,
+            value: item.value,
+            expires_ms,
+            logged,
+            indexes,
+            counter: item.counter,
+        });
+    }
+    Ok(items)
+}
+
+/// The refusal of a `Restore` of a driver whose host did not turn it on (`Capabilities.restore` false): `unimplemented` with the reason
+/// `restore`. It is judged before the request is.
+#[must_use]
+pub fn restore_unimplemented() -> ConnectError {
+    refusal::new(ErrorCode::Unimplemented, "restore", "")
+}
+
+/// The answer of a `Restore`: one outcome for each item, in order.
+#[must_use]
+pub fn restored(outcomes: Vec<RestoreOutcome>) -> RestoreResponse {
+    RestoreResponse {
+        outcomes: outcomes.into_iter().map(Into::into).collect(),
+        ..RestoreResponse::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use atoom_store::atoom::common::v1alpha1::IndexEntry;
+    use atoom_store::atoom::store::v1alpha1::StoredItem;
+
     use super::*;
 
     #[test]
@@ -311,6 +419,99 @@ mod tests {
                 ("idempotency_key", "idempotency_key")
             );
         }
+    }
+
+    fn stored(key: &[u8], version: u64) -> StoredItem {
+        StoredItem {
+            item: DriverItem {
+                key: key.to_vec(),
+                version,
+                ..DriverItem::default()
+            }
+            .into(),
+            ..StoredItem::default()
+        }
+    }
+
+    fn restore(items: Vec<StoredItem>) -> Result<Vec<RestoreItem>, ConnectError> {
+        check_restore(RestoreRequest {
+            items,
+            ..RestoreRequest::default()
+        })
+    }
+
+    #[test]
+    fn a_restore_is_checked_whole_before_the_data_is_touched() {
+        let entry = |name: &str, value: &[u8]| IndexEntry {
+            name: name.into(),
+            value: value.to_vec(),
+            ..IndexEntry::default()
+        };
+        let mut unnamed = stored(b"b", 1);
+        unnamed.item.get_or_insert_default().indexes = vec![entry("x", b"1"), entry("", b"1")];
+        let mut negative = stored(b"b", 1);
+        negative.item.get_or_insert_default().counter = -1;
+        for (second, reason, path) in [
+            (stored(b"a b", 1), "address", "items[1].item.key"),
+            (StoredItem::default(), "address", "items[1].item.key"),
+            (stored(b"a", 1), "batch", "items[1].item.key"),
+            (stored(b"b", 0), "version", "items[1].item.version"),
+            (
+                stored(b"b", MAX_RESTORE_VERSION + 1),
+                "version",
+                "items[1].item.version",
+            ),
+            (negative, "counter", "items[1].item.counter"),
+            (unnamed, "index", "items[1].item.indexes[1].name"),
+        ] {
+            let e = restore(vec![stored(b"a", 1), second]).unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidArgument);
+            let r = refusal::detail(&e).unwrap();
+            assert_eq!((r.reason.as_str(), r.field_path.as_str()), (reason, path));
+        }
+        let many = |n: usize| {
+            restore(
+                (0..n)
+                    .map(|i| stored(format!("k{i}").as_bytes(), 1))
+                    .collect(),
+            )
+        };
+        assert_eq!(many(MAX_RESTORE).unwrap().len(), MAX_RESTORE);
+        let r = refusal::detail(&many(MAX_RESTORE + 1).unwrap_err()).unwrap();
+        assert_eq!(
+            (r.reason.as_str(), r.field_path.as_str()),
+            ("batch", "items")
+        );
+        assert_eq!(many(0).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn a_restored_item_is_compared_as_the_engines_keep_it() {
+        let entry = |name: &str, value: &[u8]| IndexEntry {
+            name: name.into(),
+            value: value.to_vec(),
+            ..IndexEntry::default()
+        };
+        let one = |nanos, indexes| {
+            let mut s = stored(b"a", MAX_RESTORE_VERSION);
+            let item = s.item.get_or_insert_default();
+            item.expires_at = Timestamp {
+                seconds: 5,
+                nanos,
+                ..Timestamp::default()
+            }
+            .into();
+            item.indexes = indexes;
+            restore(vec![s]).unwrap().remove(0)
+        };
+        let a = one(7_000_001, vec![entry("x", b"2"), entry("x", b"1")]);
+        let b = one(
+            7_999_999,
+            vec![entry("x", b"1"), entry("x", b"2"), entry("x", b"1")],
+        );
+        assert_eq!(a, b);
+        assert_eq!(a.expires_ms, Some(5007));
+        assert!(a.expired(5007) && !a.expired(5006));
     }
 
     #[test]
