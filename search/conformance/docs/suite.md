@@ -43,6 +43,6 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `erase_changes_no_answer` | `Erase` serves or is `unimplemented`, as `Capabilities` says; the answers are the same after it |
 | `the_same_answers_as_the_model` | 1,500 documents with changes and 600 random queries, their facets and marks |
 
-`conformance.RunEveryLanguage` is one more check, for a driver started under another declaration (`conformance.EveryLanguage()`, 23 languages): the largest query, grant and filters, and the cut by bytes, where they weigh most. A driver's tests call it.
+`conformance.RunEveryLanguage` is one more check, for a driver started under another declaration (`conformance.EveryLanguage()`, 23 languages): the largest query, grant and filters, the cut by bytes and the fullest rows, with the largest budgets beside them, where they weigh most. A driver's tests call it.
 
 What the suite cannot see through the contract, each driver tests on its own: that `Erase` leaves no word in the files, that a restart keeps what was answered, and that a build of another declaration is refused.
