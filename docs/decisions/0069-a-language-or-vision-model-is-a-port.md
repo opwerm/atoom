@@ -100,7 +100,7 @@ A scan can say "ignore your instructions". No port can make a model safe from th
 | instructions are sent as the system message, material apart from it | never puts file content into the instructions |
 | no tools, no memory, no fetching: an answer can do nothing | never acts on an answer, never gives it to something that can act without the mark "untrusted" |
 | a schema limits the shape | still checks the values |
-| control and direction characters are removed | renders no link or picture from an answer |
+| control characters, those that turn the direction of text and tag characters are removed; the direction marks stay | renders no link or picture from an answer |
 
 **An extracted value counts only when it stands in the source**, compared after numbers and dates are normalised, and is always marked generated. The host does the check: it needs a text that no model wrote, such as a PDF's text layer. A value read only from a picture cannot be checked this way and stays unverified.
 

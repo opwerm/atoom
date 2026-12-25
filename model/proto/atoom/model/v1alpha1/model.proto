@@ -153,7 +153,9 @@ message Picture {
 // GenerateResponse is one answer. Its text is never empty.
 message GenerateResponse {
   // Free text, or one JSON value that the driver has checked against answer_schema. It holds no control character but line feed
-  // and tab and none that turns the direction of text. It may repeat words of a hostile input: a host treats it as data.
+  // and tab, none that turns the direction of text (U+202A to U+202E, U+2066 to U+2069) and no tag character (U+E0000 to
+  // U+E007F). The direction marks U+200E, U+200F and U+061C may stay. It may repeat words of a hostile input: a host treats it
+  // as data.
   string text = 1;
   bool cut = 2;  // the token limit ended the text; never set with answer_schema
   Engine engine = 3;
