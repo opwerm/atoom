@@ -1,6 +1,6 @@
 # 0072. The AWS drivers are one program, `atoom-aws`
 
-Status: proposed, 2026-12-25; sections 3, 4 and 7 accepted the same day. The owner decided the shape: one program for all AWS drivers, with configuration that switches drivers on, and one small Go library for each driver, as today. The owner then accepted the key rule (section 3), the template unit in the package (section 4) and the removal of the six programs in the release that brings this one (section 7). The other points are proposals. This record partly supersedes [0010](0010-distribution-per-driver-and-lambda.md) ("One binary is one driver of one port") for the AWS drivers.
+Status: proposed, 2026-12-25; sections 3, 4 and 7 accepted the same day. The owner decided the shape: one program for all AWS drivers, with configuration that switches drivers on, and one small Go library for each driver, as today. The owner then accepted the key rule (section 3), the template unit in the package (section 4) and the removal of the six programs in the release that brings this one (section 7). The other points are proposals. This record partly supersedes [0010](0010-distribution-per-driver-and-lambda.md) ("One binary is one driver of one port") for the AWS drivers, and [0007](0007-release-management.md) ("no unit, no user, no state, no script" in a package) for the package of `atoom-aws`.
 
 ## Context
 

@@ -2,7 +2,7 @@
 # Tests of the candidate scripts on fixtures, with no build and no network (`just release-candidate-test`, part of `just check`):
 # candidate-scope.sh on a throw-away repository (the heading of CHANGELOG.md decides), and the evidence gate with candidate-mutants.sh on
 # a directory of made-up files, publish.sh against a stand-in for gh, and the Lambda extension zips (record 0038): their names, the rows
-# that have one, their layout and that two builds are the same bytes. The real candidate runs the same mutants on its own bytes.
+# that have one, their layout and that two builds are the same bytes, and check-package.sh on packages that nfpm builds here. The real candidate runs the same mutants on its own bytes.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 tmp=$(mktemp -d)
@@ -212,6 +212,60 @@ if "$here/check-lambda-zip.sh" "$tmp/good.zip" source-file "$tmp/atoom-store-mem
 "$lz" -name atoom-store-memory -mtime 1764720001 -o "$tmp/later.zip" "$tmp/atoom-store-memory"
 if cmp -s "$tmp/good.zip" "$tmp/later.zip"; then no "a zip does not carry the time it is given"; else ok "a zip carries the time of the commit it is given"; fi
 if "$here/check-lambda-zip.sh" "$tmp/atoom-store-memory" store-memory "$tmp/atoom-store-memory" >/dev/null 2>&1; then no "check-lambda-zip: a file that is not a zip passed"; else ok "check-lambda-zip: a file that is not a zip is refused"; fi
+
+# What a package may do to a host (check-package.sh, record 0072): packages built by nfpm, as package.sh builds them.
+pk=$tmp/packages
+mkdir "$pk"
+root=$(cd "$here/../.." && pwd)
+printf '#!/bin/sh\nexit 0\n' >"$pk/other.sh"
+printf 'x\n' >"$pk/file"
+# entry SOURCE DESTINATION [TYPE]
+entry() {
+    printf '  - {src: "%s", dst: "%s", type: "%s", file_info: {mode: 0644}}\n' "$1" "$2" "${3:-}"
+}
+emptydir() { printf '  - {dst: "%s", type: dir, file_info: {mode: 0755}}\n' "$1"; }
+link() { printf '  - {src: "%s", dst: "%s", type: symlink}\n' "$1" "$2"; }
+unit=/usr/lib/systemd/system/atoom-aws@.service
+the_unit() { entry "$root/programs/aws/systemd/atoom-aws@.service" "$unit"; emptydir /etc/atoom/aws; }
+the_scripts="postinstall: $root/programs/aws/packaging/postinstall.sh
+  preremove: $root/programs/aws/packaging/preremove.sh
+  postremove: $root/programs/aws/packaging/postremove.sh"
+# held WANT ID WHAT SCRIPTS CONTENTS...: a package of the contents and the scripts, as .deb and as .rpm, passes (yes) or is refused (no).
+held() {
+    local want=$1 id=$2 what=$3 scripts=$4 kind file got
+    shift 4
+    {
+        printf 'name: atoom-fixture\narch: amd64\nplatform: linux\nversion: 1.0.0\nmaintainer: t\ndescription: t\ncontents:\n'
+        entry "$pk/file" /usr/share/doc/atoom-fixture/README.md
+        printf '%s\n' "$@"
+        [ -z "$scripts" ] || printf 'scripts:\n  %s\n' "$scripts"
+    } >"$pk/nfpm.yaml"
+    for kind in deb rpm; do
+        file=$pk/fixture.$kind
+        rm -f "$file"
+        nfpm package --config "$pk/nfpm.yaml" --packager "$kind" --target "$file" >/dev/null
+        if "$here/check-package.sh" "$file" "$id" >"$pk/out" 2>&1; then got=yes; else got=no; fi
+        if [ "$got" = "$want" ]; then ok "check-package: $what (.$kind)"; else no "check-package: $what (.$kind): passed=$got"; cat "$pk/out" >&2; fi
+    done
+}
+held yes aws "the package of atoom-aws as record 0072 has it" "$the_scripts" "$(the_unit)"
+held yes store-memory "a driver's package with its documents alone" ""
+held no store-memory "another package with the unit of atoom-aws" "" "$(the_unit)"
+held no store-memory "another package with a script" "postinstall: $pk/other.sh"
+held no store-memory "another package with a file below /etc" "" "$(entry "$pk/file" /etc/atoom/x.json)"
+held no aws "a second unit" "$the_scripts" "$(the_unit)" "$(entry "$pk/file" /usr/lib/systemd/system/atoom-aws-other.service)"
+held no aws "a unit below /lib" "$the_scripts" "$(the_unit)" "$(entry "$pk/file" /lib/systemd/system/x.service)"
+held no aws "an enabled instance" "$the_scripts" "$(the_unit)" "$(link "$unit" /etc/systemd/system/multi-user.target.wants/atoom-aws@keys.service)"
+held no aws "a wants link beside the unit" "$the_scripts" "$(the_unit)" "$(link "$unit" /usr/lib/systemd/system/multi-user.target.wants/atoom-aws@keys.service)"
+held no aws "a settings file" "$the_scripts" "$(the_unit)" "$(entry "$pk/file" /etc/atoom/aws/keys.json)"
+held no aws "a state directory" "$the_scripts" "$(the_unit)" "$(emptydir /var/lib/atoom)"
+held no aws "a link in the unit's place" "$the_scripts" "$(link /opt/x.service "$unit")" "$(emptydir /etc/atoom/aws)"
+held no aws "a package without its unit" "$the_scripts" "$(emptydir /etc/atoom/aws)"
+held no aws "another script in the place of one" "postinstall: $pk/other.sh
+  preremove: $root/programs/aws/packaging/preremove.sh
+  postremove: $root/programs/aws/packaging/postremove.sh" "$(the_unit)"
+held no aws "a fourth script" "preinstall: $pk/other.sh
+  $the_scripts" "$(the_unit)"
 
 # the evidence gate, on a directory of made-up files
 files=$tmp/files
