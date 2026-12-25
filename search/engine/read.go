@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"slices"
+	"strconv"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -131,21 +132,33 @@ func (s *Service) matches(q *sql, r words.Expr) (from string) {
 	if len(r.All) == 0 {
 		return `doc d where `
 	}
-	q.add(`m as materialized (select `+s.x.doc+` as doc, min(`+s.x.first+`) as first, count(*) as places from `+s.x.table+` where `+s.x.match, s.x.syntax.question(r.All))
+	// The index takes a phrase of a query of several groups as its words, own or beside: each place that answers is then asked where the
+	// phrase stands, in itself or in a place that is beside it. Where it stands is listed first, once for each such group.
+	type phrase struct {
+		list   string
+		others []words.Term
+	}
+	var asked []phrase
+	joins := ``
 	if len(r.All) > 1 {
-		// The index takes a phrase of such a query as its words, own or beside: here each place that answered is asked where the phrase
-		// stands, in itself or in a place that is beside it.
 		for _, g := range r.All {
 			several, others := phrases(g)
 			if len(several) == 0 {
 				continue
 			}
-			q.add(` and (`)
-			if len(others) > 0 {
-				q.add(s.x.holds+` or `, s.x.syntax.anywhere(others))
-			}
-			q.add(s.x.near+`)`, s.x.syntax.text(several))
+			list := `p` + strconv.Itoa(len(asked))
+			q.add(list+`(k) as materialized (`+s.x.stands+`), `, s.x.syntax.text(several))
+			joins += strings.ReplaceAll(s.x.joins, `{p}`, list)
+			asked = append(asked, phrase{list, others})
 		}
+	}
+	q.add(`m as materialized (select `+s.x.doc+` as doc, min(`+s.x.first+`) as first, count(*) as places from `+s.x.table+joins+` where `+s.x.match, s.x.syntax.question(r.All))
+	for _, p := range asked {
+		q.add(` and (`)
+		if len(p.others) > 0 {
+			q.add(s.x.holds+` or `, s.x.syntax.anywhere(p.others))
+		}
+		q.add(strings.ReplaceAll(s.x.near, `{p}`, p.list) + `)`)
 	}
 	q.add(` group by 1), `)
 	from = s.x.documents

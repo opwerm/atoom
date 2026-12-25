@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"iter"
 	"math"
 	"slices"
 	"strings"
@@ -19,8 +20,9 @@ type change struct {
 	id string
 	// put is the document to write, with the sets after it already in its fields. gone is true when the document before is removed: by the
 	// put, or by a removal. Without either, fields are set on the document that is there.
-	put    *searchv1alpha1.Document
-	places []place
+	put *searchv1alpha1.Document
+	// parts are the texts of put. Their places are made when the document is written, and not kept.
+	parts []*searchv1alpha1.Part
 	// partly says that a budget left words out beside a place of the put document.
 	partly bool
 	gone   bool
@@ -37,50 +39,24 @@ func (s *Service) Apply(ctx context.Context, r *connect.Request[searchv1alpha1.A
 	if err := s.schema.CheckApply(r.Msg); err != nil {
 		return nil, err
 	}
-	changes, err := s.changes(r.Msg.GetChanges())
-	if err != nil {
-		return nil, err
-	}
+	changes := s.changes(r.Msg.GetChanges())
 	if r.Msg.GetExpectRevision() >= math.MaxInt64 {
 		return nil, search.Moved()
 	}
 	expect, scope := int64(r.Msg.GetExpectRevision()), r.Msg.GetScope() //nolint:gosec // checked above
 	state := slices.Clip(append([]byte{}, r.Msg.GetNextState()...))     // never nil
-	var w []Statement
+	cursor := Statement{SQL: `update cursor set rev = rev + 1, state = ? where scope = ? and rev = ?`, Args: []any{state, scope, expect}, Must: true}
 	if expect == 0 {
-		w = append(w, Statement{SQL: `insert into cursor(scope, rev, state) values (?, 1, ?) on conflict do nothing`, Args: []any{scope, state}, Must: true})
-	} else {
-		w = append(w, Statement{SQL: `update cursor set rev = rev + 1, state = ? where scope = ? and rev = ?`, Args: []any{state, scope, expect}, Must: true})
+		cursor = Statement{SQL: `insert into cursor(scope, rev, state) values (?, 1, ?) on conflict do nothing`, Args: []any{scope, state}, Must: true}
 	}
-	w = append(w, s.dropAll(scope, changes)...)
-	var last []Statement
-	for _, c := range changes {
-		c.probe = len(w)
-		if c.gone {
-			w = append(w, Statement{SQL: `delete from doc where scope = ? and id = ?`, Args: []any{scope, c.id}})
-		} else {
-			w = append(w, s.update(scope, c))
-		}
-		if c.put != nil {
-			w = append(w, s.insert(scope, c.put, c.partly))
-			for i, p := range c.places {
-				now, end := s.x.put(int64(i), p)
-				for _, list := range [][]Statement{now, end} {
-					for j := range list {
-						list[j].Args = append(list[j].Args, scope, c.id)
-					}
-				}
-				w, last = append(w, now...), append(last, end...)
-			}
-			w = append(w, s.values(scope, c.id, c.put.GetFields())...)
-		}
-		if c.fields != nil {
-			w = append(w, s.values(scope, c.id, c.fields)...)
-		}
-	}
-	counts, err := s.db.Write(ctx, append(w, last...))
+	counts, err := s.db.Write(ctx, s.statements(ctx, scope, cursor, changes))
 	if errors.Is(err, ErrNoRow) {
 		return nil, search.Moved()
+	}
+	// A refusal that only the making of the statements could find.
+	var refused *connect.Error
+	if errors.As(err, &refused) {
+		return nil, refused
 	}
 	if err != nil {
 		return nil, s.failed(ctx, "Apply", err)
@@ -94,8 +70,91 @@ func (s *Service) Apply(ctx context.Context, r *connect.Request[searchv1alpha1.A
 	return connect.NewResponse(out), nil
 }
 
+// heldBytes is how much of the statements that run last is collected before it is written: enough for FTS5 to write its rows together, and
+// no more, whatever the size of the request.
+const heldBytes = 8 << 20
+
+// statements makes the statements of a write as they are taken: the places of one document at a time. It notes in each change what the
+// answer needs.
+func (s *Service) statements(ctx context.Context, scope string, cursor Statement, changes []*change) iter.Seq2[Statement, error] {
+	return func(yield func(Statement, error) bool) {
+		n, stopped := 0, false // the statements taken so far
+		emit := func(list ...Statement) bool {
+			for _, x := range list {
+				if stopped || !yield(x, nil) {
+					stopped = true
+					return false
+				}
+				n++
+			}
+			return true
+		}
+		var last []Statement
+		held := 0
+		flush := func() bool {
+			ok := emit(last...)
+			clear(last)
+			last, held = last[:0], 0
+			return ok
+		}
+		emit(cursor)
+		emit(s.dropAll(scope, changes)...)
+		for _, c := range changes {
+			c.probe = n
+			if c.gone {
+				emit(Statement{SQL: `delete from doc where scope = ? and id = ?`, Args: []any{scope, c.id}})
+			} else {
+				emit(s.update(scope, c))
+			}
+			if stopped {
+				return
+			}
+			if c.put != nil {
+				places, partly, err := s.words.places(ctx, c.parts)
+				if err != nil {
+					yield(Statement{}, err)
+					return
+				}
+				c.partly = partly
+				emit(s.insert(scope, c.put, partly))
+				for i := range places {
+					now, end := s.x.put(int64(i), places[i])
+					places[i] = place{}
+					for _, list := range [][]Statement{now, end} {
+						for j := range list {
+							list[j].Args = append(list[j].Args, scope, c.id)
+						}
+					}
+					for _, x := range end {
+						held += size(x)
+					}
+					last = append(last, end...)
+					if !emit(now...) || held >= heldBytes && !flush() {
+						return
+					}
+				}
+				emit(s.values(scope, c.id, c.put.GetFields())...)
+			}
+			if c.fields != nil {
+				emit(s.values(scope, c.id, c.fields)...)
+			}
+		}
+		flush()
+	}
+}
+
+// size is the bytes of the texts of a statement's values.
+func size(x Statement) (n int) {
+	for _, a := range x.Args {
+		if t, ok := a.(string); ok {
+			n += len(t)
+		}
+	}
+	return n
+}
+
 // changes brings the changes of a request to one for each document, in the order in which the documents are named first.
-func (s *Service) changes(all []*searchv1alpha1.Change) (out []*change, err error) {
+func (s *Service) changes(all []*searchv1alpha1.Change) (out []*change) {
 	byID := map[string]*change{}
 	of := func(id string) *change {
 		c := byID[id]
@@ -110,15 +169,12 @@ func (s *Service) changes(all []*searchv1alpha1.Change) (out []*change, err erro
 		switch k := x.GetKind().(type) {
 		case *searchv1alpha1.Change_Put:
 			c := of(k.Put.GetId())
-			c.gone, c.fields, c.places = true, nil, nil
+			c.gone, c.fields, c.parts = true, nil, k.Put.GetParts()
 			c.put = &searchv1alpha1.Document{Id: k.Put.GetId(), Tenant: k.Put.GetTenant(), TimeMs: k.Put.GetTimeMs(), Fields: map[string]*searchv1alpha1.FieldValue{}}
 			merge(c.put.Fields, k.Put.GetFields())
-			if c.places, c.partly = s.words.places(k.Put.GetParts()); len(c.places) > search.MaxPlaces {
-				return nil, search.Refuse("changes.put.parts")
-			}
 		case *searchv1alpha1.Change_RemoveId:
 			c := of(k.RemoveId)
-			c.gone, c.put, c.fields, c.places = true, nil, nil, nil
+			c.gone, c.put, c.fields, c.parts = true, nil, nil, nil
 		case *searchv1alpha1.Change_Set:
 			c := of(k.Set.GetId())
 			switch {
@@ -136,7 +192,7 @@ func (s *Service) changes(all []*searchv1alpha1.Change) (out []*change, err erro
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 func merge(to, from map[string]*searchv1alpha1.FieldValue) {

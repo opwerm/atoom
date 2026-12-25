@@ -8,6 +8,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"net/url"
 	"os"
@@ -126,7 +127,7 @@ func open(path string, readers int) (*database, error) {
 func (d *database) close() error { return errors.Join(d.reader.Close(), d.writer.Close()) }
 
 // Write implements engine.Database.
-func (d *database) Write(ctx context.Context, statements []engine.Statement) ([]int64, error) {
+func (d *database) Write(ctx context.Context, statements iter.Seq2[engine.Statement, error]) ([]int64, error) {
 	if err := d.take(ctx); err != nil {
 		return nil, err
 	}
@@ -136,18 +137,23 @@ func (d *database) Write(ctx context.Context, statements []engine.Statement) ([]
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	counts := make([]int64, len(statements))
-	for i, s := range statements {
+	var counts []int64
+	for s, err := range statements {
+		if err != nil {
+			return nil, err
+		}
 		r, err := tx.ExecContext(ctx, s.SQL, s.Args...)
 		if err != nil {
 			return nil, err
 		}
-		if counts[i], err = r.RowsAffected(); err != nil {
+		n, err := r.RowsAffected()
+		if err != nil {
 			return nil, err
 		}
-		if s.Must && counts[i] == 0 {
+		if s.Must && n == 0 {
 			return nil, engine.ErrNoRow
 		}
+		counts = append(counts, n)
 	}
 	return counts, tx.Commit()
 }

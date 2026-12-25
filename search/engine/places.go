@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -22,16 +23,32 @@ type place struct {
 	part, text int
 	// breaks are the words before which another name begins: no phrase runs over them.
 	breaks []int
-	// beside are the words that the place is found by together with its own, as far as its own do not hold them already.
-	beside []words.Token
+	// beside are what the place is found by together with its own words, as far as those do not hold it already.
+	beside besideKeys
 }
 
+// besideKeys are keys of words of other places, as written and base forms, and the number of the words that brought one. The strings are
+// those of the words themselves: a document of many places holds each of them once, whatever the number of places it is beside.
+type besideKeys struct {
+	written, forms []string
+	words          int
+}
+
+// look is after how many parts or places the context is asked whether to go on.
+const look = 256
+
 // places makes the places of a document (docs/search-port.md, "Documents, parts and places"), in the order of the parts they begin with,
-// each with the words beside it, and says whether a budget left words out.
-func (w *Words) places(parts []*searchv1alpha1.Part) (out []place, partly bool) {
+// each with the words beside it, and says whether a budget left words out. It refuses a document of too many places as soon as it sees one.
+func (w *Words) places(ctx context.Context, parts []*searchv1alpha1.Part) (out []place, partly bool, err error) {
 	var filling words.Filling
 	names := -1 // the place in out that takes another name
 	for i, p := range parts {
+		if len(out) > search.MaxPlaces {
+			break
+		}
+		if i%look == 0 && ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
 		ts := w.tokens(p.GetText(), p.GetLanguage(), p.GetName())
 		if len(ts) == 0 {
 			continue
@@ -60,7 +77,11 @@ func (w *Words) places(parts []*searchv1alpha1.Part) (out []place, partly bool) 
 			}
 		}
 	}
-	return out, w.besides(out)
+	if len(out) > search.MaxPlaces {
+		return nil, false, search.Refuse("changes.put.parts")
+	}
+	partly, err = w.besides(ctx, out)
+	return out, partly, err
 }
 
 // different gives the words of the places of one text, or of the names, each different one once, in the order in which they first stand.
@@ -83,30 +104,48 @@ func different(places []place, text int) (out []words.Token) {
 // besides gives each place the words beside it: those of the other places of names, and then, for a piece of a text, those of its other
 // pieces. A word counts when it brings the place a key that it does not have: as written, or a base form. It says whether words were left
 // out.
-func (w *Words) besides(places []place) (partly bool) {
+func (w *Words) besides(ctx context.Context, places []place) (partly bool, err error) {
 	if len(places) < 2 {
-		return false
+		return false, nil
 	}
-	pieces := map[int]int{}
+	ofNamesPlaces := 0
 	for _, p := range places {
-		pieces[p.text]++
+		if p.text == ofNames {
+			ofNamesPlaces++
+		}
 	}
 	names := different(places, ofNames)
-	texts := map[int][]words.Token{}
-	total := 0 // bytes beside all places of the document
+	// The places of one text stand one after another: its words are gathered when the first of them is reached, from them alone.
+	var text []words.Token
+	end := 0             // the place after those of the text
+	total := 0           // bytes beside all places of the document
+	var found besideKeys // of the place at hand, taken over and over
+	exact, forms := map[string]bool{}, map[string]bool{}
 	for i := range places {
-		p := &places[i]
-		var others []words.Token
-		if p.text != ofNames && pieces[p.text] > 1 {
-			if texts[p.text] == nil {
-				texts[p.text] = different(places, p.text)
-			}
-			others = texts[p.text]
+		if i%look == 0 && ctx.Err() != nil {
+			return false, ctx.Err()
 		}
-		if len(others) == 0 && (len(names) == 0 || p.text == ofNames && pieces[ofNames] == 1) {
+		p := &places[i]
+		if p.text != ofNames && i >= end {
+			text = nil
+			end = i + 1
+			for end < len(places) && places[end].text == p.text {
+				end++
+			}
+			if end > i+1 {
+				text = different(places[i:end], p.text)
+			}
+		}
+		others := text
+		if p.text == ofNames {
+			others = nil
+		}
+		if len(others) == 0 && (len(names) == 0 || p.text == ofNames && ofNamesPlaces == 1) {
 			continue
 		}
-		exact, forms := map[string]bool{}, map[string]bool{}
+		clear(exact)
+		clear(forms)
+		found.written, found.forms, found.words = found.written[:0], found.forms[:0], 0
 		for _, t := range p.words {
 			exact[t.Exact] = true
 			for _, f := range t.Forms {
@@ -117,33 +156,37 @@ func (w *Words) besides(places []place) (partly bool) {
 		add := func(from []words.Token, budget int) {
 			n := 0
 			for _, t := range from {
-				var x words.Token
-				size := 0
-				if !exact[t.Exact] {
-					x.Exact, size = t.Exact, len(t.Exact)+search.WordBytes
+				written, size, before := !exact[t.Exact], 0, len(found.forms)
+				if written {
+					size = len(t.Exact) + search.WordBytes
 				}
 				for _, f := range t.Forms {
-					if !forms[f] && !slices.Contains(x.Forms, f) {
-						x.Forms, size = append(x.Forms, f), size+len(f)+search.WordBytes
+					if !forms[f] && !slices.Contains(found.forms[before:], f) {
+						found.forms, size = append(found.forms, f), size+len(f)+search.WordBytes
 					}
 				}
 				if size == 0 {
 					continue
 				}
 				if n == budget || bytes+size > search.PlaceBytes || total+size > w.besideBytes {
+					found.forms = found.forms[:before]
 					partly = true
 					return
 				}
 				n, bytes, total = n+1, bytes+size, total+size
-				exact[t.Exact] = true
-				for _, f := range x.Forms {
+				found.words++
+				if written {
+					found.written = append(found.written, t.Exact)
+					exact[t.Exact] = true
+				}
+				for _, f := range found.forms[before:] {
 					forms[f] = true
 				}
-				p.beside = append(p.beside, x)
 			}
 		}
 		add(names, w.schema.BesideNames())
 		add(others, w.schema.BesideText())
+		p.beside = besideKeys{slices.Clone(found.written), slices.Clone(found.forms), found.words}
 	}
-	return partly
+	return partly, nil
 }

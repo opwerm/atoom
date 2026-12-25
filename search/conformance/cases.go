@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -37,6 +38,7 @@ var cases = []testCase{
 	{"words_of_a_long_text_meet_across_its_cuts", longTexts},
 	{"a_budget_marks_a_document_partly_searchable", budgets},
 	{"many_names_stay_whole", manyNames},
+	{"a_phrase_beside_a_document_of_many_places", manyPlaces},
 	{"a_minus_hides_the_whole_document", minus},
 	{"a_query_with_nothing_to_look_for", nothingToLookFor},
 	{"signs_in_a_query_mean_nothing_to_the_database", signs},
@@ -872,6 +874,39 @@ func budgets(r *run) {
 	for _, h := range r.same(r.query("", []string{"*"}, "s"), 0) {
 		if h.GetPartlySearchable() != (h.GetId() == "text") {
 			r.errorf("%s after a change: partly searchable is %v", h.GetId(), h.GetPartlySearchable())
+		}
+	}
+}
+
+// manyPlaces asks for a phrase of names beside a word that 16,000 places of one document hold. Each of those places is asked where the
+// phrase stands: the time of that may not grow with the number of places of the document, or the whole would take minutes.
+func manyPlaces(r *run) {
+	const n = 16_000
+	pages := make([]string, n)
+	for i := range pages {
+		pages[i] = "gamma"
+	}
+	// The model is not asked: it walks the places of a document for each of them.
+	_, err := r.c.Write.Apply(r.ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: r.scope("s"), NextState: []byte("state"),
+		Changes: []*searchv1alpha1.Change{post("many", 1, names{"alpha beta", "delta", "epsilon"}, nil, pages...)}}))
+	r.must("Apply", err)
+	r.revision["s"], r.ids["s"] = 1, map[string]bool{"many": true}
+	for q, places := range map[string]int64{
+		`"alpha beta" gamma`:    n, // the places of the text, which have the names beside them
+		`"delta epsilon" gamma`: 0, // the words of two names: the phrase stands nowhere
+	} {
+		start := time.Now()
+		res, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query(q, []string{"*"}, "s")}))
+		r.must("Search "+q, err)
+		var got int64
+		if hits := res.Msg.GetHits(); len(hits) == 1 {
+			got = hits[0].GetPlaces()
+		}
+		if got != places {
+			r.errorf("%s: %d places, want %d", q, got, places)
+		}
+		if took := time.Since(start); took > 20*time.Second {
+			r.errorf("%s took %s", q, took)
 		}
 	}
 }
