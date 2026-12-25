@@ -18,11 +18,19 @@ path, handler, err := s.CardHandler()
 ```
 
 - **Off by default.** Without `Options.Card`, `CardHandler` is `ErrCardOff`. A start with `Options.Card` and no `Allow` is `ErrCardRule`.
-- **The host's rule decides every call.** `Allow` is asked first, before the request is read and before the card. It is given the verb, the slot and the purpose as they were sent, and whether the caller asks to use the last try. An error refuses the call (`caller`); its text is not logged.
+- **The host's rule decides every call.** `Allow` is asked first, before the fields of the request are looked at and before the card. A request that is refused before it is read, [below](#what-the-handler-reads), never reaches the rule. It is given the verb, the slot and the purpose as they were sent, and whether the caller asks to use the last try. An error refuses the call (`caller`); its text is not logged.
 - **The handler is apart** from `Handler` and `UnlockHandler`. A host mounts it where only the people who set up cards reach it. The requests carry a PIN, a PUK and a management key.
 - **`StartWithRefusedKeys`** starts the driver although a declared slot holds a key that it does not adopt. That purpose is then absent on the key port. It is for the host that wants to look at such a card and delete the key. By default the start fails.
 
 The start needs what the key port needs: the card with the given serial, firmware 5.7 or later, and the attestation certificate of the maker in slot f9.
+
+## What the handler reads
+
+- **Binary Protobuf only:** Connect, gRPC and gRPC-Web with `proto`. A request in JSON is refused (`invalid_argument`) with a fixed text, and its body is not decoded: a decoder of JSON repeats in its error what it could not read, which here is a secret.
+- **16 KiB at most** for one request (`resource_exhausted` above it). A host may set a lower limit with `connect.WithReadMaxBytes`; a higher one has no effect.
+- **No compression.** A compressed request is refused (`unimplemented`), so that the limit on the body is the limit on the message.
+
+A request refused here was not read: the rule was not asked and nothing was sent to the card, and the refusal is a plain Connect error with no detail.
 
 ## The calls
 
@@ -45,13 +53,17 @@ The start needs what the key port needs: the card with the given serial, firmwar
 
 **The last try.** The driver reads the counter first. With one try left, or when the card does not say how many are left, the call is refused (`pin_retries`, `puk_retries`), unless the request sets `allow_last_try` and the rule, which is told so, allows it. Each value is sent once.
 
+**A refused `ChangePin`,** once the command was sent, wipes the PIN that the driver holds and ends the card's verification: the driver is locked until the next `Unlock`. Were the PIN kept, the next use of a key would send it and reset the card's counter, and a caller could guess the PIN without end. `ChangePuk` and `UnblockPin` send the PUK, which the driver never holds, so nothing of the driver resets its counter.
+
+**Tries left.** The status word `63Cx` counts to 15. When it says 15, the card may have more: the number is read from the metadata, and `tries_left` is left out when the card does not give it there.
+
 **`UnblockPin`** is refused (`pin_not_blocked`) while the PIN has a try left: with the PIN known, `ChangePin` does it, and the PUK is not used without need.
 
 **`SetManagementKey`** takes and sets only AES-192 keys, always with touch. The host makes the value from 24 random octets and keeps it. The driver refuses the factory key, the current key and a key of one repeated octet; it cannot tell whether a value is random. A card whose management key is of another type is refused (`management_key_type`).
 
 **`CheckManagementKey`** tells which of two keys is on the card after a stop. The card has no counter of tries for this key. When the key of the card needs a touch, a refusal is `WRONG_OR_NOT_TOUCHED`, because the card gives one status word for both ([below](#touch-and-a-caller-that-goes)).
 
-**`MakeKey`** makes the key that the host declared for the purpose: the slot, the algorithm and both policies come from the declaration and not from the request. A root key is a purpose declared `ES384` with PIN `always` and touch `always`. A slot is empty only when the card says so; any key in it is `occupied`. The driver then checks the attestation as at every start and serves the key on the key port. `Ensure` is unchanged: it makes a key only with `AllowFactoryDefaults` and the factory management key.
+**`MakeKey`** makes the key that the host declared for the purpose: the slot, the algorithm and both policies come from the declaration and not from the request. A root key is a purpose declared `ES384` with PIN `always` and touch `always`. A slot is empty only when the card says so; any key in it is `occupied`. The driver then checks the attestation as at every start and serves the key on the key port. When the proof was read and is wrong, the refusal is `attestation`: the key is not served, and the host can delete it. When the card did not give the proof (a card that failed, was mute or garbled the exchange), the refusal is `attestation_unread`: the key is made and nothing says that it is bad. The driver reads the proof again at the next use of the key in the same session, and serves the key when it is right. A key without a checked proof is never served. The answers that count as the card's verdict are `6A80`, `6A82`, `6A88`, `6D00` and an answer of another shape than expected. `Ensure` is unchanged: it makes a key only with `AllowFactoryDefaults` and the factory management key.
 
 **The attestation of a key** is a second call, `KeyStoreService.Attest`. It works as well for a key made in an earlier session or by an earlier process, since the driver adopts its declared keys again in every session. The answer has both certificates that the host needs for the chain to the maker's root: `attestation`, the certificate of the slot's key, and `attestation_signer`, the card's own attestation certificate, read from slot f9.
 
@@ -72,7 +84,7 @@ PUT DATA   5C 03 <object id>   53 <length> {  70 <length> <the host's octets>   
 
 ## Refusals
 
-Each refusal is a Connect error with two details: `atoom.common.v1alpha1.Refusal` (a reason and the path of a field, as on [the key port](../../docs/key-port.md#refusals)) and `CardOutcome` ([below](#what-became-of-the-card)).
+Each refusal of a request that was read is a Connect error with two details: `atoom.common.v1alpha1.Refusal` (a reason and the path of a field, as on [the key port](../../docs/key-port.md#refusals)) and `CardOutcome` ([below](#what-became-of-the-card)).
 
 | Reason | Code | When |
 | --- | --- | --- |
@@ -93,9 +105,10 @@ Each refusal is a Connect error with two details: `atoom.common.v1alpha1.Refusal
 | `certificate` | `invalid_argument`, `failed_precondition` | the octets do not fit, or the object of the card is not of the plain form |
 | `firmware` | `failed_precondition` | the card does not know the command |
 | `attestation` | `failed_precondition` | `MakeKey` made a key whose attestation the driver does not accept: the slot holds it, and it is not served |
+| `attestation_unread` | `unavailable` | `MakeKey` made a key whose attestation the card did not give: the slot holds it, and it is served once the attestation is read |
 | `memory` | `failed_precondition` | a secret cannot be held in locked memory |
 | `busy`, `canceled` | `resource_exhausted`, `canceled` | the queue is full; the caller went before the command was sent |
-| `card`, `interface_busy` | `unavailable` | the card is gone or the transport failed; another process holds the reader |
+| `card`, `interface_busy` | `unavailable` | the card is gone, the transport failed, or the card began an answer to a command and broke it off; another process holds the reader |
 | `store` | `internal` | the card gave a status word that the call has no reason for; the journal names it |
 
 ## What became of the card
@@ -110,8 +123,8 @@ Each refusal is a Connect error with two details: `atoom.common.v1alpha1.Refusal
 
 - **Nothing is repeated.** One call sends the command that changes the card at most once.
 - **A card pulled out or a lost transport ends the session.** The PIN and the management key are wiped, and the driver is locked. The next call finds the card again by its serial. A card with another serial gets the commands of the search and nothing else.
-- **`UNKNOWN` is wide on purpose.** A card pulled out just before it took the command and one pulled out just after look the same to the driver.
-- **`ANSWERED` with the part `KEY`** is a refusal of `MakeKey` after the card made the key: the attestation failed (`attestation`), or the card went before it could be read (`card`). In the second case the next session adopts the key.
+- **`UNKNOWN` is wide on purpose.** A card pulled out just before it took the command and one pulled out just after look the same to the driver. So do all failures after the card began its answer with `61xx`, a status word that would refuse the command included.
+- **`ANSWERED` with the part `KEY`** is a refusal of `MakeKey` after the card made the key: the attestation is wrong (`attestation`), it could not be read (`attestation_unread`), or the card went before it could be read (`card`). In the last two cases the key is adopted later, when its attestation is read.
 - **No answer at all.** A remote caller whose own connection broke has no detail. It treats the call as `UNKNOWN`, with all the parts of that call.
 - **What `Describe` cannot tell:** after an `UNKNOWN` change from one PIN or PUK to another, both not factory values, it does not say which one is on the card. Trying the new value with `Unlock` or `ChangePin` tells, and a wrong guess costs a try.
 
@@ -121,7 +134,7 @@ The key port and the card service of one `Service` share one claimed USB interfa
 
 After a call that sent a secret, the driver powers the card on anew and selects PIV. This ends the PIN verification and the authentication of the management key, so no later call can use them. Selecting PIV again without it would not do: SP 800-73-4 part 2 (section 3.1.1) leaves the security status as it is when the selected application is selected again.
 
-A PIN that `Unlock` gave stays held through the calls of the card service, and the driver sends it to the card again when a key needs it. `ChangePin` and `UnblockPin` wipe it: the driver is locked until the next `Unlock`. `DeleteKey` takes the key off the key port at once.
+A PIN that `Unlock` gave stays held through the calls of the card service, and the driver sends it to the card again when a key needs it. `ChangePin` and `UnblockPin` wipe it, and so does a `ChangePin` that the card refused: the driver is locked until the next `Unlock`. Before the driver sends a held PIN it reads the counter, and wipes the PIN instead (`pin_retries`, `pin_blocked`) when one try or none is left. `DeleteKey` takes the key off the key port at once.
 
 ## Touch and a caller that goes
 
