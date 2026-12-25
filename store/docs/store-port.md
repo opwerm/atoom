@@ -90,7 +90,7 @@ The exact shape was chosen in the pull request of the port call, to be settled a
 
 ## Restore
 
-`Restore(items)` writes items at the versions they had: into a store that was lost, from a backup, or into another engine, for a move. It is the design of the record on reading and restoring a store. A `StoredItem` is a `DriverItem`, as `Get` and `Query` show it, and the mark `logged`.
+`Restore(items)` writes items at the versions they had: into a store that was lost, from a backup, or into another engine, for a move. It is the design of [record 0065](../../docs/decisions/0065-reading-a-whole-store-and-restoring-it.md). A `StoredItem` is a `DriverItem`, as `Get` and `Query` show it, and the mark `logged`.
 
 - **Only where nothing is.** A key that the engine still holds, live or expired, is never written. So a restore changes no item that is there and lowers no version. No other call names a version: `Put` has no field for it.
 - **Off until the host turns it on**: `Options.AllowRestore` (Go), `with_allow_restore(true)` (Rust), `--allow-restore` on a thin main, `allowRestore` in the entry of a Go driver. Whoever can call it chooses versions, so a host turns it on for the restore and off again. `Capabilities.restore` says which it is.
