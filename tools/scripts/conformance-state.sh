@@ -22,7 +22,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"${CARGO_TARGET_DIR:-$PWD/target}/debug/store-memory" --socket "$tmp/s" &
+# --allow-restore: a driver serves Restore only when its host turned it on, and without it the kit leaves the cases of it out.
+"${CARGO_TARGET_DIR:-$PWD/target}/debug/store-memory" --socket "$tmp/s" --allow-restore &
 store_pid=$!
 pids+=("$store_pid")
 for _ in $(seq 1 200); do
