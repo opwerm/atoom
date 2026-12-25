@@ -3,6 +3,7 @@ package speechopenai
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 )
 
 // kind is one kind of recording the driver sends on.
@@ -22,22 +23,14 @@ func whole(is func([]byte) bool) func([]byte) ([]byte, bool) {
 // playlistWindow is how far into a file the words of a list are looked for: converters judge a file by its start.
 const playlistWindow = 4 << 10
 
-// noPlaylist refuses a file of which the bytes to send hold, near their start, a word by which a converter knows a list of other
-// files or addresses: DASH, HLS and ffconcat.
-func noPlaylist(take func([]byte) ([]byte, bool)) func([]byte) ([]byte, bool) {
-	return func(b []byte) ([]byte, bool) {
-		sent, ok := take(b)
-		if !ok {
-			return nil, false
-		}
-		start := sent[:min(len(sent), playlistWindow)]
-		for _, word := range []string{"<MPD", "#EXTM3U", "ffconcat"} {
-			if bytes.Contains(start, []byte(word)) {
-				return nil, false
-			}
-		}
-		return sent, true
-	}
+// playlistWords are the words by which a converter knows a list of other files or addresses: DASH, HLS, ffconcat, IMF and SDP.
+// None of them is in a recording, save by intent.
+var playlistWords = [][]byte{[]byte("<MPD"), []byte("#EXTM3U"), []byte("ffconcat"), []byte("<CompositionPlaylist"), []byte("c=IN IP")}
+
+// hasPlaylistWord says that the bytes hold one of playlistWords near their start.
+func hasPlaylistWord(sent []byte) bool {
+	start := sent[:min(len(sent), playlistWindow)]
+	return slices.ContainsFunc(playlistWords, func(word []byte) bool { return bytes.Contains(start, word) })
 }
 
 // kinds are told apart by their structure at the start, not by a word there alone, so that a playlist or a list of files with
@@ -46,8 +39,8 @@ func noPlaylist(take func([]byte) ([]byte, bool)) func([]byte) ([]byte, bool) {
 // needs its own restriction of the formats and protocols its converter opens.
 var kinds = []kind{
 	{"audio/ogg", "ogg", false, whole(isOgg)}, // voice messages: Opus in Ogg
-	{"audio/wav", "wav", true, noPlaylist(whole(isWAV))},
-	{"audio/mpeg", "mp3", true, noPlaylist(mpegFrames)},
+	{"audio/wav", "wav", true, whole(isWAV)},
+	{"audio/mpeg", "mp3", true, mpegFrames},
 	{"audio/flac", "flac", true, whole(isFLAC)},
 	{"audio/mp4", "m4a", false, whole(isMP4)},
 	{"audio/webm", "webm", false, whole(isWebM)},
@@ -62,11 +55,12 @@ func MediaTypes() []string {
 	return out
 }
 
-// kindOf is the kind of the file and the bytes of it that are sent.
+// kindOf is the kind of the file and the bytes of it that are sent; false when the file is of no kind, or when the bytes to send
+// hold the word of a playlist, whatever their kind.
 func kindOf(data []byte) (kind, []byte, bool) {
 	for _, k := range kinds {
 		if sent, ok := k.take(data); ok {
-			return k, sent, true
+			return k, sent, !hasPlaylistWord(sent)
 		}
 	}
 	return kind{}, nil, false
