@@ -52,7 +52,16 @@ func reader(b []byte) io.Reader { return bytes.NewReader(b) }
 // words are the words of known files; a driver with a page limit below their number gets the first of them.
 var words = []string{"amsterdam", "rotterdam", "utrecht"}
 
+// onePart says that a file of this kind holds one part only.
+func (r *run) onePart() bool {
+	_, ok := r.files.(OnePart)
+	return ok
+}
+
 func (r *run) words() []string {
+	if r.onePart() {
+		return words[:1]
+	}
 	if n := int(r.caps.GetLimits().GetPages()); n > 0 && n < len(words) {
 		return words[:n]
 	}
@@ -77,6 +86,9 @@ func (r *run) spread(n int) []string {
 		parts = most
 	}
 	parts = max(parts, 1)
+	if r.onePart() {
+		parts = 1
+	}
 	texts := make([]string, parts)
 	for i := range texts {
 		texts[i] = repeated(n / parts)
@@ -248,6 +260,9 @@ func inputCut(r *run) {
 	limit := int(r.caps.GetLimits().GetPages())
 	if limit == 0 {
 		r.skip("the driver has no page limit")
+	}
+	if r.onePart() {
+		r.skip("a file of this kind has one part")
 	}
 	texts := make([]string, limit+1)
 	for i := range texts {
@@ -452,6 +467,9 @@ func largeAnswer(r *run) {
 	parts := 64
 	if n := int(l.GetPages()); n > 0 && n < parts {
 		parts = n
+	}
+	if r.onePart() {
+		parts = 1
 	}
 	texts := make([]string, parts)
 	for i := range texts {
