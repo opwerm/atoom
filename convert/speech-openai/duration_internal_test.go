@@ -26,11 +26,17 @@ func TestTheLengthThatAContainerSays(t *testing.T) {
 		return out
 	}
 	head := []byte("OpusHead\x01\x01\x38\x01\x80\xbb\x00\x00\x00\x00\x00")
-	opus := page(page(nil, 0x02, 0, 1, head), 0x04, 312+48000*7200, 1, []byte{0})
-	chained := page(page(append([]byte(nil), opus...), 0x02, 0, 2, head), 0x04, 312+48000*10, 2, []byte{0})
-	vorbis := page(page(nil, 0x02, 0, 1, []byte("\x01vorbis\x00\x00\x00\x00\x01\x44\xac\x00\x00")), 0x04, 44100*9, 1, []byte{0})
-	junked := append(page(page(nil, 0x02, 0, 1, head), 0, 48312, 1, []byte{0}), "junk in between"...)
-	junked = page(junked, 0x04, 312+48000*20, 1, []byte{0})
+	ten := []byte{0} // a packet of 10 ms: 480 samples
+	// sound is a stream of Opus with a first page of sound that starts at the position from and a last one seconds later.
+	sound := func(out []byte, serial byte, from, seconds uint64) []byte {
+		out = page(out, 0x02, 0, serial, head)
+		out = page(out, 0, from+312+480, serial, ten)
+		return page(out, 0x04, from+312+48000*seconds, serial, ten)
+	}
+	vorbisHead := []byte("\x01vorbis\x00\x00\x00\x00\x01\x44\xac\x00\x00")
+	vorbis := page(page(page(nil, 0x02, 0, 1, vorbisHead), 0, 1024, 1, ten), 0x04, 1024+44100*9, 1, ten)
+	junked := append(page(page(nil, 0x02, 0, 1, head), 0, 312+480, 1, ten), "junk in between"...)
+	junked = page(junked, 0x04, 312+48000*20, 1, ten)
 
 	for name, c := range map[string]struct {
 		mediaType string
@@ -44,8 +50,9 @@ func TestTheLengthThatAContainerSays(t *testing.T) {
 		"WAV of two data chunks":     {"audio/wav", two, 1000, true},
 		"FLAC":                       {"audio/flac", flac, 5 * 3600 * 1000, true},
 		"FLAC with no count":         {"audio/flac", noFlac, 0, false},
-		"Opus":                       {"audio/ogg", opus, 7200_000, true},
-		"two chained streams":        {"audio/ogg", chained, 7210_000, true},
+		"Opus":                       {"audio/ogg", sound(nil, 1, 0, 7200), 7200_000, true},
+		"two streams":                {"audio/ogg", sound(sound(nil, 1, 0, 10), 2, 0, 7), 10_000, true},
+		"a later start":              {"audio/ogg", sound(nil, 1, 48000*3600, 5), 5000, true},
 		"Vorbis":                     {"audio/ogg", vorbis, 9000, true},
 		"bytes between pages":        {"audio/ogg", junked, 20_000, true},
 		"the sample":                 {"audio/ogg", silentOpus(), 500, true},
@@ -54,6 +61,29 @@ func TestTheLengthThatAContainerSays(t *testing.T) {
 	} {
 		if ms, known := duration(c.mediaType, c.data); ms != c.ms || known != c.known {
 			t.Errorf("%s: %d %v, want %d %v", name, ms, known, c.ms, c.known)
+		}
+	}
+}
+
+// What a page holds is read from its packets, those that start and end on it.
+func TestTheSamplesOfOpusPackets(t *testing.T) {
+	for name, c := range map[string]struct {
+		lacing    []byte
+		body      []byte
+		continued bool
+		want      int
+	}{
+		"10 ms of SILK":          {[]byte{1}, []byte{0}, false, 480},
+		"two frames of 60 ms":    {[]byte{1}, []byte{3<<3 | 1}, false, 5760},
+		"20 ms of hybrid":        {[]byte{1}, []byte{13 << 3}, false, 960},
+		"50 frames of 20 ms":     {[]byte{2}, []byte{31<<3 | 3, 50}, false, 48000},
+		"a count that is cut":    {[]byte{1}, []byte{31<<3 | 3}, false, 0},
+		"a continued packet":     {[]byte{1, 1}, []byte{0, 0}, true, 480},
+		"a packet that goes on":  {[]byte{1, 255}, make([]byte, 256), false, 480},
+		"a page that is cut off": {[]byte{1, 9}, []byte{0}, false, 480},
+	} {
+		if got := opusSamples(c.lacing, c.body, c.continued); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
 		}
 	}
 }
