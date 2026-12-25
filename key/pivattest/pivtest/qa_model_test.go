@@ -168,7 +168,13 @@ func (m *qaModel) ref(p2 byte) *qaRefState {
 	return nil
 }
 
-func qaUnpad(b []byte) string { return string(bytes.TrimRight(b, "\xff")) }
+func qaUnpad(b []byte) string {
+	n := len(b)
+	for n > 0 && b[n-1] == 0xFF {
+		n--
+	}
+	return string(b[:n])
+}
 
 // shape cuts a successful answer to the command's Le and keeps the rest for GET RESPONSE.
 func (m *qaModel) shape(c qaCmd, data []byte) qaReply {
