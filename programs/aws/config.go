@@ -42,6 +42,7 @@ type instance struct {
 	Region      string          `json:"region"`
 	Endpoint    string          `json:"endpoint"`
 	AssumeRole  string          `json:"assumeRole"`
+	ExternalID  string          `json:"externalId"`
 	Settings    json.RawMessage `json:"settings"`
 
 	unix socket.Config // for a socket
@@ -73,6 +74,14 @@ var (
 	// A caller of the network listener is named whole (socket.Workload.String): no pattern.
 	callerName = regexp.MustCompile(`^sa:[a-z0-9.-]+/[a-z0-9.-]+$`)
 	roleARN    = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$`)
+	// STS's own pattern and limits of an ExternalId.
+	externalID = regexp.MustCompile(`^[A-Za-z0-9_+=,.@:/-]+$`) // and 2 to 1224 long, which the engine cannot repeat
+)
+
+const (
+	// sessionPrefix begins the session name of an assumed role; STS takes 64 characters in all.
+	sessionPrefix  = "atoom-aws-"
+	sessionNameMax = 64
 )
 
 // loadConfig reads and checks a configuration file, every driver's settings included. It makes no AWS client and opens no
@@ -177,6 +186,18 @@ func (in *instance) check(entry *strictjson.Object) error {
 	}
 	if in.AssumeRole != "" && !roleARN.MatchString(in.AssumeRole) {
 		return errors.New("assumeRole is the ARN of an IAM role")
+	}
+	if in.AssumeRole != "" && len(sessionPrefix+in.Name) > sessionNameMax {
+		return fmt.Errorf("name is at most %d characters with assumeRole: the session is named %s<name>, and STS takes %d",
+			sessionNameMax-len(sessionPrefix), sessionPrefix, sessionNameMax)
+	}
+	if _, set := entry.Get("externalId"); set {
+		if in.AssumeRole == "" {
+			return errors.New("externalId is for assumeRole")
+		}
+		if n := len(in.ExternalID); n < 2 || n > 1224 || !externalID.MatchString(in.ExternalID) {
+			return errors.New("externalId is 2 to 1224 letters, digits and _+=,.@:/-")
+		}
 	}
 	settings := &strictjson.Object{}
 	if v, set := entry.Get("settings"); set {

@@ -51,7 +51,8 @@ start.
 | `listen` | the network listener, in place of `socket` (below) |
 | `region` | of the driver's AWS service; without it the SDK's default chain |
 | `endpoint` | where the driver's AWS service is, when it is not the region's own (below) |
-| `assumeRole` | a role the instance assumes with the process's own credentials |
+| `assumeRole` | a role the instance assumes with the process's own credentials. The session is `atoom-aws-<name>`, so the name is at most 54 characters |
+| `externalId` | the external id that the role's trust policy asks for; only with `assumeRole` |
 | `settings` | the driver's, as in the table |
 
 No credential goes into the file. The other variables of the SDK work as for any program, but **the endpoint of a driver's service

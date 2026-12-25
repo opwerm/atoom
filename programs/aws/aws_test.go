@@ -166,6 +166,7 @@ func TestEveryRefusalOfTheConfiguration(t *testing.T) {
 	}
 	for _, good := range []string{one(""), one(`,"settings":{}`), listener(""),
 		one(`,"endpoint":"https://vpce.example"`), one(`,"endpoint":"http://127.0.0.2:4566"`), one(`,"endpoint":"http://[::1]:4566"`), one(`,"endpoint":"http://LocalHost:4566"`),
+		of(`"name":"` + strings.Repeat("n", 54) + `","driver":"source-ssm","socket":"/s/a","assumeRole":"arn:aws:iam::111111111111:role/r","externalId":"a-b:c/d"`),
 		of(`"name":"` + strings.Repeat("n", 63) + `","driver":"source-ssm","socket":"/s/a"`),
 	} {
 		if _, err := parseConfig([]byte(good)); err != nil {
@@ -201,6 +202,9 @@ func TestEveryRefusalOfTheConfiguration(t *testing.T) {
 		"a bad endpoint":            {one(`,"endpoint":"ftp://x"`), "endpoint"},
 		"a user in the endpoint":    {one(`,"endpoint":"https://u@x"`), "endpoint"},
 		"a bad role":                {one(`,"assumeRole":"admin"`), "assumeRole"},
+		"a name too long to assume": {of(`"name":"` + strings.Repeat("n", 55) + `","driver":"source-ssm","socket":"/s/a","assumeRole":"arn:aws:iam::111111111111:role/r"`), "at most 54"},
+		"externalId without a role": {one(`,"externalId":"abc"`), "externalId is for assumeRole"},
+		"a bad externalId":          {one(`,"assumeRole":"arn:aws:iam::111111111111:role/r","externalId":"a b"`), "externalId is 2 to"},
 		"an empty endpoint":         {one(`,"endpoint":""`), "endpoint"},
 		"http to another machine":   {one(`,"endpoint":"http://ssm.example"`), "loopback"},
 		"http to a private address": {one(`,"endpoint":"http://10.0.0.1:4566"`), "loopback"},
@@ -434,7 +438,11 @@ func fakeSTS(t *testing.T, roles *[]string, mu *sync.Mutex) string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		mu.Lock()
-		*roles = append(*roles, r.PostForm.Get("RoleArn")+" "+r.PostForm.Get("RoleSessionName"))
+		asked := r.PostForm.Get("RoleArn") + " " + r.PostForm.Get("RoleSessionName")
+		if id := r.PostForm.Get("ExternalId"); id != "" {
+			asked += " " + id
+		}
+		*roles = append(*roles, asked)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/xml")
 		_, _ = fmt.Fprintf(w, `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult><Credentials>
@@ -455,7 +463,7 @@ func TestAssumeRole(t *testing.T) {
 	dir := shortDir(t)
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
 	path := write(t, "c", fmt.Sprintf(`{"drivers":[{"name":"a","driver":"source-ssm","socket":%q,"endpoint":%q},
-		{"name":"b","driver":"source-ssm","socket":%q,"endpoint":%q,"assumeRole":"arn:aws:iam::111111111111:role/example"}]}`, a, ownURL, b, assumedURL))
+		{"name":"b","driver":"source-ssm","socket":%q,"endpoint":%q,"assumeRole":"arn:aws:iam::111111111111:role/example","externalId":"shared-word"}]}`, a, ownURL, b, assumedURL))
 	running(t, path)
 	for _, s := range []string{a, b} {
 		if _, err := read(t, socket.Client(s), "http://source"); err != nil {
@@ -470,7 +478,7 @@ func TestAssumeRole(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(roles, []string{"arn:aws:iam::111111111111:role/example atoom-aws-b"}) {
+	if !slices.Equal(roles, []string{"arn:aws:iam::111111111111:role/example atoom-aws-b shared-word"}) {
 		t.Errorf("STS was asked %q", roles)
 	}
 }
