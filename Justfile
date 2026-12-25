@@ -157,18 +157,13 @@ rust-lint: rust-toolchain
 proto-lint:
     buf lint
 
-# Compare the contracts with the last release (`buf breaking`). Before the first release there is nothing to compare with, and it says
-# so. While the contracts are v1alpha1 a break is allowed; the pull request then carries the `breaking:<library>` label and the
+# Compare the contracts with the last release (`buf breaking`, tools/scripts/proto-breaking.sh, held first to its own test). Before the
+# first release there is nothing to compare with, and it says so. A contract removed on purpose is a line of tools/scripts/proto-removed.txt.
+# While the contracts are v1alpha1 a break is allowed; the pull request then carries the `breaking:<library>` label and the
 # release raises the minor version (docs/archive/extraction-plan.md, section 8).
 proto-breaking:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    prev=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)
-    if [ -z "$prev" ]; then
-        echo "proto-breaking: SKIP: there is no release yet, nothing to compare with"
-        exit 0
-    fi
-    buf breaking --against ".git#tag=$prev"
+    bash tools/scripts/proto-breaking-test.sh
+    bash tools/scripts/proto-breaking.sh
 
 # Generate the code of every port: each <port>/buf.gen.yaml makes <port>/gen from <port>/proto.
 gen:
