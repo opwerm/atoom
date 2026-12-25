@@ -18,6 +18,8 @@ var ErrWords = errors.New("search: the words library does not open")
 type Words struct {
 	schema *search.Schema
 	words  *words.Words
+	// besideBytes is search.BesideBytes; a test makes it small.
+	besideBytes int
 }
 
 // OpenWords opens the words library for a declaration. lists is the directory of the word lists whose digest the declaration names, and
@@ -30,7 +32,7 @@ func OpenWords(schema *search.Schema, lists string) (*Words, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrWords, err)
 	}
-	return &Words{schema: schema, words: w}, nil
+	return &Words{schema: schema, words: w, besideBytes: search.BesideBytes}, nil
 }
 
 // parse reads the words of a query. An error is a query that is refused, or words.ErrNoWord.
@@ -112,54 +114,93 @@ type syntax struct {
 	quote                byte
 }
 
+// splitGroups is the most groups that are asked case by case: the question grows with their square.
+const splitGroups = 4
+
 // question is what the index of the words is asked for the groups of a query. One group is asked of a place's own words. Of several, each
 // must hold among the own words and those beside them, and at least one among the own: a phrase is asked beside as its words, and what
 // stands where is checked for each place that answers (see phrases).
+//
+// A few groups are asked case by case, by the first group that is among the own words: it, and the groups before it beside the place,
+// and those after it anywhere. So "a b" is a(b|b') | b a', where the prime marks a word beside: the lists of the words beside are short
+// where the words are words of texts, and the rest is what a place without them would be asked. A question of many groups names each
+// twice instead: all of them anywhere, and one of them among the own.
 func (s syntax) question(all [][]words.Term) string {
 	var b strings.Builder
-	if len(all) == 1 {
-		s.group(&b, all[0], false)
-		return b.String()
-	}
-	for _, g := range all {
-		s.group(&b, g, true)
-		b.WriteString(s.and)
-	}
-	b.WriteByte('(')
-	for i, g := range all {
-		if i > 0 {
-			b.WriteString(s.or)
+	switch {
+	case len(all) == 1:
+		s.group(&b, all[0], own)
+	case len(all) <= splitGroups:
+		for i := range all {
+			if i > 0 {
+				b.WriteString(s.or)
+			}
+			b.WriteByte('(')
+			s.group(&b, all[i], own)
+			for j, g := range all {
+				if j == i {
+					continue
+				}
+				b.WriteString(s.and)
+				// A group before this one is not among the own words. A phrase can still have some of its words there.
+				if several, _ := phrases(g); j < i && len(several) == 0 {
+					s.group(&b, g, besideOnly)
+				} else {
+					s.group(&b, g, ownOrBeside)
+				}
+			}
+			b.WriteByte(')')
 		}
-		s.group(&b, g, false)
+	default:
+		for _, g := range all {
+			s.group(&b, g, ownOrBeside)
+			b.WriteString(s.and)
+		}
+		b.WriteByte('(')
+		for i, g := range all {
+			if i > 0 {
+				b.WriteString(s.or)
+			}
+			s.group(&b, g, own)
+		}
+		b.WriteByte(')')
 	}
-	b.WriteByte(')')
 	return b.String()
 }
+
+// among says which words of a place a group is asked of.
+type among int
+
+const (
+	own among = iota
+	besideOnly
+	ownOrBeside
+)
 
 // text is the question of the terms of one group, among own words.
 func (s syntax) text(group []words.Term) string {
 	var b strings.Builder
-	s.group(&b, group, false)
+	s.group(&b, group, own)
 	return b.String()
 }
 
 // anywhere is the question of the terms of one group among own words and those beside them.
 func (s syntax) anywhere(group []words.Term) string {
 	var b strings.Builder
-	s.group(&b, group, true)
+	s.group(&b, group, ownOrBeside)
 	return b.String()
 }
 
-func (s syntax) group(b *strings.Builder, either []words.Term, near bool) {
+func (s syntax) group(b *strings.Builder, either []words.Term, where among) {
 	b.WriteByte('(')
 	for i, t := range either {
 		if i > 0 {
 			b.WriteString(s.or)
 		}
-		if near {
-			s.beside(b, t)
-		} else {
+		if where == own {
 			s.term(b, t)
+		} else {
+			s.beside(b, t, where)
 		}
 	}
 	b.WriteByte(')')
@@ -189,8 +230,14 @@ func (s syntax) term(b *strings.Builder, t words.Term) {
 	b.WriteByte(')')
 }
 
-// beside writes a term as it holds among own words or those beside them: of a phrase, every word of it.
-func (s syntax) beside(b *strings.Builder, t words.Term) {
+// beside writes a term as it holds among the words beside a place, or among those and its own: of a phrase, every word of it.
+func (s syntax) beside(b *strings.Builder, t words.Term, where among) {
+	exact := []func(*strings.Builder, string){besideKey}
+	forms := []func(*strings.Builder, string){besideFormKey}
+	if where == ownOrBeside {
+		exact = []func(*strings.Builder, string){key, besideKey}
+		forms = []func(*strings.Builder, string){formKey, besideFormKey}
+	}
 	b.WriteByte('(')
 	for i, w := range t.Exact {
 		if i > 0 {
@@ -198,7 +245,7 @@ func (s syntax) beside(b *strings.Builder, t words.Term) {
 		}
 		begun := (t.Kind == words.Prefix || t.Begun) && i == len(t.Exact)-1
 		b.WriteByte('(')
-		for j, write := range []func(*strings.Builder, string){key, besideKey} {
+		for j, write := range exact {
 			if j > 0 {
 				b.WriteString(s.or)
 			}
@@ -210,10 +257,10 @@ func (s syntax) beside(b *strings.Builder, t words.Term) {
 		b.WriteByte(')')
 	}
 	for _, f := range t.Forms {
-		b.WriteString(s.or)
-		s.quoted(b, formKey, f)
-		b.WriteString(s.or)
-		s.quoted(b, besideFormKey, f)
+		for _, write := range forms {
+			b.WriteString(s.or)
+			s.quoted(b, write, f)
+		}
 	}
 	b.WriteByte(')')
 }

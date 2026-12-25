@@ -16,6 +16,35 @@ func TestTheCutIsTheContracts(t *testing.T) {
 	}
 }
 
+// The words beside all places of one document have a bound of their own, which the test makes small: what is over it is left out, of
+// the later places first, and the document is partly searchable.
+func TestTheBoundOfADocumentBesideItsPlaces(t *testing.T) {
+	schema, err := search.NewSchema(&searchv1alpha1.Declaration{Languages: []string{"en"}, ExactParts: []string{"from"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := OpenWords(schema, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.besideBytes != search.BesideBytes {
+		t.Fatal("the bound is", w.besideBytes)
+	}
+	// A name of one word of one letter, which each of three texts gets beside it: 11 bytes each.
+	parts := []*searchv1alpha1.Part{{Name: "from", Text: "x"}, {Name: "page", Text: "one"}, {Name: "page", Text: "two"}, {Name: "page", Text: "three"}}
+	for bound, want := range map[int]int{33: 3, 32: 2, 11: 1, 10: 0} {
+		w.besideBytes = bound
+		places, partly := w.places(parts)
+		n := 0
+		for _, p := range places {
+			n += len(p.beside)
+		}
+		if n != want || partly != (want < 3) {
+			t.Errorf("a bound of %d bytes: %d words beside, partly %v", bound, n, partly)
+		}
+	}
+}
+
 // Whatever the words are, a place stays below what a tsvector holds: 1,048,575 bytes of words and positions.
 func TestAPlaceFitsATsvector(t *testing.T) {
 	schema, err := search.NewSchema(&searchv1alpha1.Declaration{Languages: words.Known(), ExactParts: []string{"from"}, BesideNames: search.MaxBeside, BesideText: search.MaxBeside})
