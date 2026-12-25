@@ -205,6 +205,7 @@ func (d *Driver) Capabilities(context.Context, *connect.Request[convertv1alpha1.
 		Engine:     d.engine(),
 		Limits:     proto.CloneOf(d.opts.Limits),
 		Build:      build,
+		Data:       &convertv1alpha1.DataFlow{Reach: convertv1alpha1.Reach_REACH_MACHINE},
 	}), nil
 }
 

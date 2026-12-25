@@ -39,6 +39,7 @@ func DefaultLimits() *convertv1alpha1.Limits {
 type Driver struct {
 	convertv1alpha1connect.UnimplementedConvertServiceHandler
 	limits *convertv1alpha1.Limits
+	data   *convertv1alpha1.DataFlow
 	gate   *convert.Gate
 }
 
@@ -46,11 +47,18 @@ var _ convertv1alpha1connect.ConvertServiceHandler = (*Driver)(nil)
 
 // New makes a driver under limits.
 func New(limits *convertv1alpha1.Limits) (*Driver, error) {
-	gate, err := convert.NewGate([]string{mediaType}, limits)
+	return NewClaiming(limits, convertv1alpha1.Reach_REACH_MACHINE)
+}
+
+// NewClaiming makes a driver that says it sends the file as far as reach. It sends it nowhere: it is for the kit's and a host's
+// tests of the reach.
+func NewClaiming(limits *convertv1alpha1.Limits, reach convertv1alpha1.Reach) (*Driver, error) {
+	data := &convertv1alpha1.DataFlow{Reach: reach}
+	gate, err := convert.NewGate([]string{mediaType}, limits, convert.WithData(data))
 	if err != nil {
 		return nil, err
 	}
-	return &Driver{limits: proto.CloneOf(limits), gate: gate}, nil
+	return &Driver{limits: proto.CloneOf(limits), data: data, gate: gate}, nil
 }
 
 // Handler returns the path and the handler of the service, for a server or socket.InProcess.
@@ -65,6 +73,7 @@ func (d *Driver) Capabilities(context.Context, *connect.Request[convertv1alpha1.
 		Engine:     engine(),
 		Limits:     proto.CloneOf(d.limits),
 		Build:      build,
+		Data:       proto.CloneOf(d.data),
 	}), nil
 }
 

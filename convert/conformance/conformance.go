@@ -198,7 +198,10 @@ func (r *run) callContext() (context.Context, context.CancelFunc) {
 }
 
 func (r *run) source(size int) *convertv1alpha1.Source {
-	return &convertv1alpha1.Source{Size: uint64(size), MediaType: r.files.MediaType()} //nolint:gosec // a length
+	return &convertv1alpha1.Source{
+		Size: uint64(size), MediaType: r.files.MediaType(), //nolint:gosec // a length
+		AllowedReach: r.caps.GetData().GetReach(),
+	}
 }
 
 func isBusy(err error) bool {
@@ -281,7 +284,9 @@ var codes = map[string]connect.Code{
 	convert.ReasonEncrypted: connect.CodeFailedPrecondition, convert.ReasonBroken: connect.CodeFailedPrecondition,
 	convert.ReasonSlow: connect.CodeDeadlineExceeded, convert.ReasonKilled: connect.CodeAborted,
 	convert.ReasonBusy: connect.CodeResourceExhausted, convert.ReasonEngine: connect.CodeUnavailable,
-	convert.ReasonSchema: connect.CodeInvalidArgument,
+	convert.ReasonSchema: connect.CodeInvalidArgument, convert.ReasonReach: connect.CodeFailedPrecondition,
+	convert.ReasonDeclined: connect.CodeFailedPrecondition, convert.ReasonQuota: connect.CodeResourceExhausted,
+	convert.ReasonDenied: connect.CodePermissionDenied,
 }
 
 // refused holds a call to a refusal of one of the reasons, with the code the contract gives it.

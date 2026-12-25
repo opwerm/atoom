@@ -44,6 +44,7 @@ var cases = []testCase{
 	{"many_calls_at_once_answer_or_say_busy", manyCalls},
 	{"a_good_file_works_after_every_bad_file", goodAfterBad},
 	{"a_large_answer_arrives_whole", largeAnswer},
+	{"a_file_is_not_sent_further_than_allowed", furtherThanAllowed},
 }
 
 func reader(b []byte) io.Reader { return bytes.NewReader(b) }
@@ -228,7 +229,9 @@ func (r *run) tooLarge(head []byte) error {
 		ctx, cancel := r.callContext()
 		defer cancel()
 		head := head[:min(uint64(len(head)), size)]
-		return convert.Send(ctx, r.c, &convertv1alpha1.Source{Size: size, MediaType: r.files.MediaType()},
+		src := r.source(0)
+		src.Size = size
+		return convert.Send(ctx, r.c, src,
 			io.MultiReader(reader(head), &filled{size - uint64(len(head))}))
 	})
 	return err
@@ -465,5 +468,30 @@ func largeAnswer(r *run) {
 	}
 	if total := r.checkPieces(res); total <= 4<<20 {
 		r.errorf("%d bytes of text arrived of more than 4 MiB", total)
+	}
+}
+
+// furtherThanAllowed holds a driver that leaves its machine to refuse a file whose source allows less, before its bytes, and a
+// driver that names where the file goes to name a reach.
+func furtherThanAllowed(r *run) {
+	data := r.caps.GetData()
+	if data == nil {
+		r.skip("the driver does not say where the file goes")
+		return
+	}
+	reach := data.GetReach()
+	if reach < convertv1alpha1.Reach_REACH_MACHINE || reach > convertv1alpha1.Reach_REACH_HOSTED {
+		r.errorf("data.reach is %s", reach)
+		return
+	}
+	if reach == convertv1alpha1.Reach_REACH_MACHINE {
+		r.skip("the file stays on the machine")
+		return
+	}
+	for what, allowed := range map[string]convertv1alpha1.Reach{"no reach": 0, "a narrower reach": reach - 1} {
+		src := r.source(len(r.file("further").Data))
+		src.AllowedReach = allowed
+		_, err := r.raw(sourceMessage(src))
+		r.refused("a source that names "+what, err, convert.ReasonReach)
 	}
 }
