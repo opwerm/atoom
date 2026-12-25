@@ -123,6 +123,9 @@ func (s *Speech) Transcribe(ctx context.Context, a Audio) (Heard, error) {
 		return fail(model.ReasonEngine, "request", start)
 	}
 	fields := [][2]string{{"model", s.c.o.Model}, {"response_format", "verbose_json"}, {"temperature", fmt.Sprint(s.c.o.Temperature)}}
+	// The whisper.cpp server answers verbose_json with its segments cut at 60 characters, also inside a word, unless it is told
+	// to give no time for each token. A server that does not know the field leaves it.
+	fields = append(fields, [2]string{"token_timestamps", "false"})
 	if a.Language != "" {
 		fields = append(fields, [2]string{"language", a.Language})
 	}
