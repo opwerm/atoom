@@ -610,7 +610,8 @@ impl Suite {
     /// A logged item comes with a put row at its version, written with it, and its removal after its expiry leaves a delete row, though the
     /// removal does not ask for one. A restore that writes nothing leaves none, and neither does an item that is not logged.
     async fn restore_logs_a_logged_item(&self) -> anyhow::Result<()> {
-        let end = soon();
+        // Both restores must come before the expiry: `soon` alone can be milliseconds away.
+        let end = soon() + 2_000;
         let expires = ms_to_ts(end);
         let (a, b) = (
             DriverItem {
