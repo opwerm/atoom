@@ -16,6 +16,7 @@ use (
 	./convert/pdf
 	./describe
 	./describe/conformance
+	./describe/openai
 	./destination
 	./directory
 	./directory/conformance
@@ -79,6 +80,8 @@ replace atoom.id/convert/pdf v0.30.0 => ./convert/pdf
 replace atoom.id/describe v0.30.0 => ./describe
 
 replace atoom.id/describe/conformance v0.30.0 => ./describe/conformance
+
+replace atoom.id/describe/openai v0.30.0 => ./describe/openai
 
 replace atoom.id/destination v0.30.0 => ./destination
 
