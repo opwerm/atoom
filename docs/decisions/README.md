@@ -75,6 +75,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0064](0064-the-tenants-of-a-kind.md) | The tenants that hold a kind are listed by `ListTenants` of the state block, under a verb of their own | 2026-12-24 |
 | [0065](0065-reading-a-whole-store-and-restoring-it.md) | A whole store is read and restored: `ListTenants`, `Restore` at the versions items had, off until a host turns it on, and `Export`, one consistent copy | 2026-12-24 |
 | [0066](0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md) | The card service of `key/yubikey` sets up one card, under the host's rule and with the host's management key | 2026-12-25 |
+| [0068](0068-convert-is-a-port.md) | Converting a file to text is a port, `convert`: bytes in as a stream, pieces with their place out, outcomes kept apart; the host owns the queue and the text; atoom ships no image with Poppler (proposed) | 2026-12-25 |
 
 0039 is not used.
 
