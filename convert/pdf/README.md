@@ -60,7 +60,7 @@ The child writes the text of all pages first and sends it off, and only then loa
 - The reading of annotations has **a share of the time**: half of the wall time and half of the CPU time that the page text left. When it is used up, it stops, keeps the values it has, and sets `text_unread`.
 - If PDFium stops in it, or the child takes too much memory or time there in any other way, the driver answers with the page text and sets `text_unread`. The log says `text, annotations unfinished`.
 
-Fields that PDFium's form must be asked about (choice lists, and fields with a parent) take longer the more fields the file has. On one page under the default limits, 5,000 of them were read in under 3 s; of 10,000 with a parent, the share of 7.5 s of CPU time was used up before the last.
+Fields that PDFium's form must be asked about (choice lists, and fields with a parent) take longer the more fields the file has. On one page under the default limits, 5,000 of them were read in under 3 s; 10,000 with a parent took about the whole share of 7.5 s of CPU time, so that on a loaded machine it was used up before the last.
 
 ## Outcomes
 
