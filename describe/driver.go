@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/codec"
 	describev1alpha1 "atoom.id/describe/gen/atoom/describe/v1alpha1"
 	"atoom.id/describe/gen/atoom/describe/v1alpha1/describev1alpha1connect"
 	"atoom.id/model"
@@ -22,7 +23,8 @@ const hintsLead = "Facts from the host about this picture: "
 // NewHandler returns the path and the handler of a driver's service: the Connect handler with the codecs that echo nothing, behind
 // the bounds of the upload, reading at most model.ReadMaxBytes of a message. Every driver serves itself through it.
 func NewHandler(svc describev1alpha1connect.DescribeServiceHandler, upload model.Upload, opts ...connect.HandlerOption) (string, http.Handler) {
-	path, h := describev1alpha1connect.NewDescribeServiceHandler(svc, model.HandlerOptions(opts...)...)
+	options := append([]connect.HandlerOption{connect.WithReadMaxBytes(model.ReadMaxBytes)}, opts...)
+	path, h := describev1alpha1connect.NewDescribeServiceHandler(svc, codec.HandlerOptions(options...)...)
 	return path, model.LimitUpload(upload, describev1alpha1connect.DescribeServiceDescribeProcedure, h)
 }
 

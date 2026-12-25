@@ -4,7 +4,7 @@ What the drivers of AI tasks share when they ask a language or vision model ([re
 
 | Package | What it has |
 | --- | --- |
-| `atoom.id/model` | `Task` and `Result`; `Gate` and `Do`, which hold the reach of the data, the limits and the places for calls at once; `ParseSchema`, `Answer`, `Clean`; `Refuse` and `Classify`; `SetCost`; the walls of an upload (`HandlerOptions`, `LimitUpload`, `SendChunks`) |
+| `atoom.id/model` | `Task` and `Result`; `Gate` and `Do`, which hold the reach of the data, the limits and the places for calls at once; `ParseSchema`, `Answer`, `Clean`; `Refuse` and `Classify`; `SetCost`; the walls of an upload (`ReadMaxBytes`, `LimitUpload`, `SendChunks`) |
 | `atoom.id/model/picture` | a picture is judged by its own bytes, and made smaller |
 | `atoom.id/model/openai` | the client of a server with the OpenAI shape (llama.cpp, vLLM), and `Speech` for its transcripts (a Whisper server) |
 | `atoom.id/model/modeltest` | a stand-in for such a server, for tests |
