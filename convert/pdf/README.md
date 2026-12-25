@@ -81,7 +81,7 @@ It is a **deny list**, a few dozen calls in a small BPF program of our own (`int
 - no mounts, namespaces, keys, BPF or `ioctl`;
 - every call newer than `mseal`, and every call of the x32 ABI, answers "not there". A call of another architecture ends the process.
 
-It is a deny list and not an allow list: an allow list must be measured for every Go version and every architecture, and one missed call ends good files. It was tested on amd64. **On arm64 it is compiled and checked by the compiler alone**; CI runs the tests there.
+It is a deny list and not an allow list: an allow list must be measured for every Go version and every architecture, and one missed call ends good files. CI runs the tests of the filter on amd64 and on arm64.
 
 What the filter leaves: the child can still **read**. With no Landlock, a child that is taken over could read a file that the driver's user can read, and return it as the text of the file.
 
