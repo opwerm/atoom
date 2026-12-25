@@ -59,7 +59,7 @@ atoom/
   policy/                the Cedar loader: Go module and Rust crate side by side, and the decision test set in testdata/ (record 0019)
   directory/             port: a company directory, read only: conformance/, the drivers google/, entra/ and memory/ (record 0062)
   search/                port: full-text search over documents that change: words/ (the language work), engine/ (the SQL of the drivers), conformance/, the drivers sqlite/ and postgres/ (record 0067)
-  convert/               port: a file in, its text out: conformance/ with a driver for tests only, the drivers pdf/ (record 0068) and scan-openai/ (record 0071)
+  convert/               port: a file in, its text out: conformance/ with a driver for tests only, the drivers pdf/ (record 0068), scan-openai/ and speech-openai/ (record 0071)
   describe/              port: a picture in, a description out: conformance/ with a driver for tests only, the driver openai/ (record 0071)
   model/                 what the drivers of AI tasks share: the gate of a model call, picture/, the client openai/ and the stand-in modeltest/; no port (record 0071)
   driver/                the registry: a host binds drivers by name, in process or over a socket, checked at start (record 0037)
@@ -121,7 +121,7 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 | `index` | [index port](../index/docs/index-port.md) | a search index of the records of an append-only log | `sqlite` |
 | `destination` | [destination port](../destination/docs/destination-port.md) | where a published document goes | `dir` |
 | `search` | [search port](../search/docs/search-port.md) | full-text search over documents that change, with fields, filters and counts | `sqlite`, `postgres` |
-| `convert` | [convert port](../convert/docs/convert-port.md) | a file in, its text out, with where each piece is | `pdf`, `scan-openai` |
+| `convert` | [convert port](../convert/docs/convert-port.md) | a file in, its text out, with where each piece is | `pdf`, `scan-openai`, `speech-openai` |
 | `describe` | [describe port](../describe/docs/describe-port.md) | a picture in, a description of it for search out | `openai` |
 | `directory` | [directory port](../directory/docs/directory-port.md) | a company directory: tenant, accounts, groups, direct members; read only | `google`, `entra`, `memory` |
 

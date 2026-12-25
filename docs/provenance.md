@@ -435,6 +435,10 @@ New code written for atoom (record [0068](decisions/0068-convert-is-a-port.md)).
 
 New code written for atoom (record [0071](decisions/0071-ai-is-a-port-for-each-task.md), section 4). The gate of the files is [`convert`](#convert)'s; the gate of the call, the pictures and the client are [`model`](#model). The built-in instruction text comes from the record.
 
+## convert/speech-openai
+
+New code written for atoom (records [0068](decisions/0068-convert-is-a-port.md) and [0071](decisions/0071-ai-is-a-port-for-each-task.md)). The gate of the files is [`convert`](#convert)'s; the request to the server is [`model`](#model)'s client. The names of the fields of a transcript and the behaviour of the whisper.cpp server were read in its source; none of its code is copied.
+
 ## describe
 
 <a id="describe"></a>

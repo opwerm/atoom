@@ -1,0 +1,262 @@
+// Package speechopenai is a driver of the convert port that writes down speech, such as a voice message, with a Whisper model on a
+// server with the OpenAI shape (POST /v1/audio/transcriptions) at home (record 0071; the rules of speech are in record 0068). A
+// recording gives one piece for each segment the server heard, with its time. The text is a model's, so it can hold words that
+// were not said (engine.generated, Piece.no_speech).
+//
+// The driver parses nothing of the audio: it looks at the first bytes for the kind and sends the file. atoom.id/model holds the
+// client (atoom.id/model/openai): the file goes to the server of the settings and nowhere else, no redirect is followed and no
+// proxy is taken from the environment. No text of a transcript and no byte of a recording is logged or put into an error.
+package speechopenai
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+
+	"atoom.id/convert"
+	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
+	"atoom.id/convert/gen/atoom/convert/v1alpha1/convertv1alpha1connect"
+	"atoom.id/model"
+	client "atoom.id/model/openai"
+)
+
+// rules is the version of what the driver itself does to a request and to an answer. A change that can change an answer changes
+// it, and with it the build.
+const rules = "1"
+
+// LanguageAuto is what the whisper.cpp server takes as "find the language yourself"; its own default is English.
+const LanguageAuto = "auto"
+
+// The limits of a driver whose host sets none.
+const (
+	DefaultInputBytes = 25 << 20
+	DefaultDurationMs = uint64(time.Hour / time.Millisecond)
+	DefaultTextBytes  = 256 << 10
+	DefaultWall       = 15 * time.Minute
+)
+
+// Options are the settings of the driver.
+type Options struct {
+	// Client is the speech server. Its Limits, Thinking, ServerShrinking, TextOnly and Price are not used.
+	Client client.Options
+	// Language is sent when the host names no one language the driver knows: [LanguageAuto] for the whisper.cpp server, "" to
+	// send none, or a code for recordings of one language.
+	Language string
+	// InputBytes is the largest file, DurationMs the part of a recording that is kept, TextBytes the text that is kept.
+	InputBytes, DurationMs, TextBytes uint64
+	// Wall is the longest one recording may take.
+	Wall time.Duration
+	// Concurrency is the recordings at once. The whisper.cpp server does one after another: more than 1 only waits there.
+	Concurrency uint32
+}
+
+// Driver serves the convert port.
+type Driver struct {
+	convertv1alpha1connect.UnimplementedConvertServiceHandler
+	speech   *client.Speech
+	gate     *convert.Gate
+	language string
+	wall     time.Duration
+	build    string
+	limits   *convertv1alpha1.Limits
+}
+
+var _ convertv1alpha1connect.ConvertServiceHandler = (*Driver)(nil)
+
+// New makes the driver. It opens no connection: the server is first reached by the first recording.
+func New(o Options) (*Driver, error) {
+	if o.InputBytes == 0 {
+		o.InputBytes = DefaultInputBytes
+	}
+	if o.DurationMs == 0 {
+		o.DurationMs = DefaultDurationMs
+	}
+	if o.TextBytes == 0 {
+		o.TextBytes = DefaultTextBytes
+	}
+	if o.Wall == 0 {
+		o.Wall = DefaultWall
+	}
+	if o.Concurrency == 0 {
+		o.Concurrency = 1
+	}
+	switch {
+	case o.InputBytes > 1<<30 || o.DurationMs > uint64(24*time.Hour/time.Millisecond) || o.Concurrency > 1024:
+		return nil, errors.New("speech-openai: a limit is out of bounds")
+	case o.Wall < time.Millisecond || o.Wall > 24*time.Hour:
+		return nil, errors.New("speech-openai: the wall time is above 0 and at most a day")
+	case o.Language != "" && o.Language != LanguageAuto && !known(o.Language):
+		return nil, errors.New("speech-openai: the language is auto, empty or a code the driver knows")
+	}
+	speech, err := client.NewSpeech(o.Client)
+	if err != nil {
+		return nil, err
+	}
+	info := speech.Info()
+	d := &Driver{speech: speech, language: o.Language, wall: o.Wall, limits: &convertv1alpha1.Limits{
+		InputBytes: o.InputBytes, DurationMs: o.DurationMs, TextBytes: o.TextBytes,
+		WallMs: uint64(o.Wall / time.Millisecond), Concurrency: o.Concurrency,
+	}}
+	if d.gate, err = convert.NewGate(MediaTypes(), d.limits, convert.WithData(dataFlow(info.Data))); err != nil {
+		return nil, err
+	}
+	made, err := json.Marshal([]any{rules, info.Build, o.Language})
+	if err != nil {
+		return nil, fmt.Errorf("speech-openai: the build: %w", err)
+	}
+	sum := sha256.Sum256(made)
+	d.build = "convert-speech-openai-" + rules + "-" + hex.EncodeToString(sum[:8])
+	return d, nil
+}
+
+// Handler returns the path and the handler of the service, for a server or socket.InProcess.
+func (d *Driver) Handler() (string, http.Handler) { return convert.NewHandler(d, convert.Upload{}) }
+
+// Capabilities says what the driver takes and where a recording goes. It asks the server nothing.
+func (d *Driver) Capabilities(context.Context, *connect.Request[convertv1alpha1.CapabilitiesRequest]) (*connect.Response[convertv1alpha1.CapabilitiesResponse], error) {
+	info := d.speech.Info()
+	return connect.NewResponse(&convertv1alpha1.CapabilitiesResponse{
+		MediaTypes: MediaTypes(), Engine: engine(info.Engine), Limits: proto.CloneOf(d.limits), Build: d.build,
+		Data: dataFlow(info.Data),
+	}), nil
+}
+
+// Convert takes one recording.
+func (d *Driver) Convert(ctx context.Context, stream *connect.ClientStream[convertv1alpha1.ConvertRequest]) (*connect.Response[convertv1alpha1.ConvertResponse], error) {
+	res, err := d.gate.Do(ctx, stream, func(src *convertv1alpha1.Source) (convert.Job, error) {
+		return &job{d: d, src: src}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(res), nil
+}
+
+// job is one recording, held in memory until the call ends.
+type job struct {
+	bytes.Buffer
+	d   *Driver
+	src *convertv1alpha1.Source
+}
+
+// Close drops the recording.
+func (j *job) Close() error {
+	j.Buffer = bytes.Buffer{}
+	return nil
+}
+
+// Convert sends the recording to the server.
+func (j *job) Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, error) {
+	d, data := j.d, j.Bytes()
+	k, ok := kindOf(data)
+	if !ok || k.mediaType != j.src.GetMediaType() {
+		return nil, convert.Refuse(convert.ReasonKind)
+	}
+	language := d.language
+	if hints := j.src.GetLanguages(); len(hints) == 1 {
+		if code, _, _ := strings.Cut(strings.ToLower(hints[0]), "-"); known(code) {
+			language = code
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, d.wall)
+	defer cancel()
+	heard, err := d.speech.Transcribe(ctx, client.Audio{Data: data, Name: "audio." + k.extension, Language: language})
+	if err != nil {
+		_, reason := model.Classify(err)
+		if refusedFile(heard.Status) && d.reads(ctx, k) {
+			// The server took a known sample just now: it is this file.
+			reason = convert.ReasonBroken
+		}
+		if !heard.Sent {
+			return nil, convert.Refuse(reason)
+		}
+		return nil, convert.RefuseSent(reason, &convertv1alpha1.Attempt{
+			Engine: engine(d.speech.Info().Engine), Build: d.build, Usage: &convertv1alpha1.Usage{},
+		})
+	}
+	return d.response(heard.Transcript), nil
+}
+
+// refusedFile says that a status may be the server's word that it cannot read the file.
+func refusedFile(status int) bool {
+	return status == http.StatusBadRequest || status == http.StatusUnsupportedMediaType || status == http.StatusInternalServerError
+}
+
+// reads sends a known sample of silence and says whether the server took it.
+func (d *Driver) reads(ctx context.Context, k kind) bool {
+	sample := client.Audio{Data: silentWAV(), Name: "audio.wav", Language: d.language}
+	if !k.plain {
+		sample.Data, sample.Name = silentOpus(), "audio.ogg"
+	}
+	_, err := d.speech.Transcribe(ctx, sample)
+	return err == nil
+}
+
+// millis is a time of the server, in seconds, as milliseconds. The client holds it to 0 and above and below any recording.
+func millis(seconds float64) uint64 { return uint64(math.Round(seconds * 1000)) }
+
+// probability holds an estimate of the server to 0 to 1; nil when it gave none.
+func probability(p *float64, of func(float64) float64) *float64 {
+	if p == nil {
+		return nil
+	}
+	v := of(*p)
+	if math.IsNaN(v) {
+		return nil
+	}
+	v = min(max(v, 0), 1)
+	return &v
+}
+
+func (d *Driver) response(t client.Transcript) *convertv1alpha1.ConvertResponse {
+	limit, total := d.limits.GetDurationMs(), millis(t.Duration)
+	language := code(t.Language)
+	var pieces []*convertv1alpha1.Piece
+	cut := false
+	for _, s := range t.Segments {
+		span := &convertv1alpha1.TimeSpan{StartMs: millis(s.Start), EndMs: millis(s.End)}
+		total = max(total, span.EndMs)
+		// The server heard more than is kept: a segment that starts in the part that is kept is whole.
+		if span.StartMs >= limit {
+			cut = true
+			continue
+		}
+		text := strings.TrimSpace(convert.Clean(s.Text))
+		if text == "" {
+			continue
+		}
+		pieces = append(pieces, &convertv1alpha1.Piece{
+			Text: text, Place: &convertv1alpha1.Piece_Time{Time: span}, Language: language,
+			Confidence: probability(s.AvgLogprob, math.Exp),
+			NoSpeech:   probability(s.NoSpeech, func(p float64) float64 { return p }),
+		})
+	}
+	pieces, textCut := convert.Cut(pieces, d.limits.GetTextBytes())
+	return &convertv1alpha1.ConvertResponse{
+		Pieces: pieces,
+		Extent: &convertv1alpha1.Extent{TotalMs: total, ReadMs: min(total, limit), InputCut: cut || total > limit, TextCut: textCut},
+		Engine: engine(d.speech.Info().Engine), Build: d.build, Usage: &convertv1alpha1.Usage{},
+	}
+}
+
+func engine(e model.Engine) *convertv1alpha1.Engine {
+	return &convertv1alpha1.Engine{Name: e.Name, Version: e.Version, Model: e.Model, Service: e.Service, Generated: true}
+}
+
+func dataFlow(f model.DataFlow) *convertv1alpha1.DataFlow {
+	return &convertv1alpha1.DataFlow{
+		Reach: convertv1alpha1.Reach(f.Reach), Destination: f.Destination, Regions: slices.Clone(f.Regions), //nolint:gosec // 1 to 3, the same values
+	}
+}
