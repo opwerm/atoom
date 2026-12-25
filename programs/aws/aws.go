@@ -160,7 +160,10 @@ func awsConfig(ctx context.Context, in *instance) (aws.Config, error) {
 		// The role is assumed with the process's own credentials, at the first call, and renewed by the SDK. The endpoint of the
 		// instance is its driver's service and not that of STS, which is the SDK's (AWS_ENDPOINT_URL_STS may name another).
 		provider := stscreds.NewAssumeRoleProvider(sts.NewFromConfig(cfg), in.AssumeRole, func(o *stscreds.AssumeRoleOptions) {
-			o.RoleSessionName = "atoom-aws-" + in.Name
+			o.RoleSessionName = sessionPrefix + in.Name
+			if in.ExternalID != "" {
+				o.ExternalID = aws.String(in.ExternalID)
+			}
 		})
 		cfg.Credentials = aws.NewCredentialsCache(provider)
 	}
