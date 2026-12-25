@@ -256,34 +256,63 @@ type Piece struct {
 // written the same, or that would take it over MaxPlaceBytes. A cut is between two words, so never inside a character. No words, no place;
 // a word is in a place also when it alone is larger than the cut, which MaxWordBytes leaves to a word of thousands of keys.
 func Cut(ts []Token) (places [][]Token) {
-	begin, size := 0, 0
-	count, seen := map[string]int{}, map[string]bool{}
-	add := func(t Token) int {
-		n := len(t.Exact) + WordBytes
-		for _, f := range t.Forms {
-			if !seen[f] {
-				n += len(f) + WordBytes
-			}
-		}
-		return n
-	}
+	begin := 0
+	var f Filling
 	for i, t := range ts {
-		if i > begin && (i-begin == MaxWords || count[t.Exact] == MaxRepeat || size+add(t) > MaxPlaceBytes) {
+		if !f.take(t) {
 			places = append(places, ts[begin:i])
-			begin, size = i, 0
-			clear(count)
-			clear(seen)
-		}
-		size += add(t)
-		count[t.Exact]++
-		for _, f := range t.Forms {
-			seen[f] = true
+			begin = i
+			f.Reset()
+			f.take(t)
 		}
 	}
 	if begin < len(ts) {
 		places = append(places, ts[begin:])
 	}
 	return places
+}
+
+// Filling is one place that is being filled, for a caller that puts several texts into one. The zero value is empty.
+type Filling struct {
+	words, size int
+	count       map[string]int
+	seen        map[string]bool
+}
+
+// Reset empties the place.
+func (f *Filling) Reset() { *f = Filling{} }
+
+// take adds a word, unless the place is full. An empty place takes any word.
+func (f *Filling) take(t Token) bool {
+	n := len(t.Exact) + WordBytes
+	for _, k := range t.Forms {
+		if !f.seen[k] {
+			n += len(k) + WordBytes
+		}
+	}
+	if f.words > 0 && (f.words == MaxWords || f.count[t.Exact] == MaxRepeat || f.size+n > MaxPlaceBytes) {
+		return false
+	}
+	if f.count == nil {
+		f.count, f.seen = map[string]int{}, map[string]bool{}
+	}
+	f.words++
+	f.size += n
+	f.count[t.Exact]++
+	for _, k := range t.Forms {
+		f.seen[k] = true
+	}
+	return true
+}
+
+// Add puts a whole text into the place, or says that it does not fit; the place is then full and only Reset makes it usable again.
+func (f *Filling) Add(ts []Token) bool {
+	for _, t := range ts {
+		if !f.take(t) {
+			return false
+		}
+	}
+	return true
 }
 
 // Prepare turns a text into places: one, or more where it is longer than the cut (Cut). A text without a word is one empty place.
