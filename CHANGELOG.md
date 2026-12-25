@@ -7,10 +7,6 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
-### Changed
-
-- **`blocks/state`: the rules hook gets the tenant `*` for a call about every tenant** (`hooks::EVERY_TENANT`): `Export` of a kind that has tenants, and `ListTenants`. **This changes `ListTenants` of v0.27.0**, which gave the hook the empty tenant, the same as for the items with no tenant. A rule that allowed `ListTenants` by the empty tenant now refuses it: name `EVERY_TENANT` there. A rule that allows by the verb, or the thin main's rules file, is as before. The calls and the answers on the wire are unchanged.
-
 ### Added
 
 - **`key/yubikey`: the card service** (record 0066; `atoom.key.card.v1alpha1.CardService`), the calls that set up the PIV part of a YubiKey: describe the card, change the PIN and the PUK, unblock the PIN, set and check the management key, make the key of a declared purpose, delete one key, write and read the certificate object of a slot (also of a slot with no key yet), and read the attestation of a key that the driver does not accept, with the part of the check that failed. `Close` releases the USB interface before it returns. Off unless the host sets `Options.Card` with a rule that decides each call. Tested on the simulated card, and by hand on a real one with firmware 5.8.0. See [the card service](key/yubikey/docs/card-service.md).
@@ -29,6 +25,7 @@ The `Restore` and `Export` calls are additive in `atoom.store.v1alpha1` and `ato
 
 ### Changed
 
+- **`blocks/state`: the rules hook gets the tenant `*` for a call about every tenant** (`hooks::EVERY_TENANT`): `Export` of a kind that has tenants, and `ListTenants`. **This changes `ListTenants` of v0.27.0**, which gave the hook the empty tenant, the same as for the items with no tenant. A rule that allowed `ListTenants` by the empty tenant now refuses it: name `EVERY_TENANT` there. A rule that allows by the verb, or the thin main's rules file, is as before. The calls and the answers on the wire are unchanged.
 - **`key/yubikey`:** the card checks every `Unlock`, also while the PIN is verified, so a wrong PIN is refused. Before a held PIN is sent the counter is read, and with one try left or none the PIN is wiped and not sent (`pin_retries`, `pin_blocked`). A key whose attestation the card did not give is refused with `attestation_unread` and read again at its next use.
 
 ## v0.27.1 - 2026-12-25
