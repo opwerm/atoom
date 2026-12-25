@@ -96,9 +96,19 @@ type Options struct {
 }
 
 // Problems is a declaration, a card or a key that the driver refuses. Each problem is a path and a word, never a value.
-type Problems struct{ List []string }
+type Problems struct {
+	List  []string
+	cause error // a sentinel that errors.Is finds; nil for most
+}
 
 func (p *Problems) Error() string { return "yubikey: refused: " + fmt.Sprint(p.List) }
+
+// Unwrap gives the sentinel of the problem, when it has one (ErrFirmwareFloor).
+func (p *Problems) Unwrap() error { return p.cause }
+
+// ErrFirmwareFloor is a card with a firmware below FirmwareFloor. New gives it as a *Problems; a card call or an Unlock that finds
+// such a card gives it with ErrCardGone.
+var ErrFirmwareFloor = errors.New("yubikey: the card's firmware is below the floor")
 
 // ErrSerial is a start without the serial of the card.
 var ErrSerial = errors.New("yubikey: the serial of the card is required: the driver is bound to one card")
@@ -151,6 +161,8 @@ type Service struct {
 	hold   keyv1alpha1.PinHold // how the held PIN serves a key with the PIN policy always
 	used   time.Time           // the last use of a PIN held for the session
 	closed bool
+	// searchErr is why the last search for the card failed: a card call gives it as the cause of its refusal.
+	searchErr error
 
 	idleMu    sync.Mutex
 	idleTimer *time.Timer
@@ -239,7 +251,7 @@ func (s *Service) connect(strict bool) error {
 	fw := pivattest.Version{Major: int(sess.firmware[0]), Minor: int(sess.firmware[1]), Patch: int(sess.firmware[2])}
 	if !atLeast(fw, FirmwareFloor) {
 		sess.close()
-		return &Problems{List: []string{"card.firmware: below the floor of 5.7.0"}}
+		return &Problems{List: []string{"card.firmware: below the floor of 5.7.0"}, cause: ErrFirmwareFloor}
 	}
 	// A card that a process left PIN-verified is never trusted: the verification is ended before anything else.
 	if _, verified, err := sess.card.PINStatus(s.budget); err == nil && verified {
@@ -531,7 +543,9 @@ func (s *Service) session(ctx context.Context, method string) (*session, *connec
 	if s.sess != nil {
 		return s.sess, nil
 	}
+	s.searchErr = nil
 	if err := s.connect(false); err != nil {
+		s.searchErr = err
 		if errors.Is(err, errInterfaceBusy) {
 			s.log().Error("the card's interface is held by another process", "method", method)
 			return nil, s.refuse(ctx, method, connect.CodeUnavailable, reasonInterfaceBusy, "")

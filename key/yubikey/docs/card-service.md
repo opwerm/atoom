@@ -19,11 +19,11 @@ path, handler, err := s.CardHandler()
 ```
 
 - **Off by default.** Without `Options.Card`, `CardHandler` and `CardSetup` are `ErrCardOff`. A start with `Options.Card` and no `Allow` is `ErrCardRule`.
-- **The host's rule decides every call.** `Allow` is asked first, before the fields of the request are looked at and before the card. A request that is refused before it is read, [below](#what-the-handler-reads), never reaches the rule. It is given the verb, the slot and the purpose as they were sent, and whether the caller asks to use the last try. An error refuses the call (`caller`); its text is not logged.
+- **The host's rule decides every call.** `Allow` is asked first, before the fields of the request are looked at and before the card. A request that is refused before it is read, [below](#what-the-handler-reads), never reaches the rule. It is given the verb, the slot and the purpose as they were sent, whether the caller asks to use the last try, and for `WriteCertificate` the fields `Replace` and `Remove`: a rule may let a certificate be written into an empty slot (both false) and refuse the rest. `Replace` is what the caller asks, also when the slot turns out to be empty. An error refuses the call (`caller`); its text is not logged.
 - **The handler is apart** from `Handler` and `UnlockHandler`. A host mounts it where only the people who set up cards reach it. The requests carry a PIN, a PUK and a management key.
 - **`StartWithRefusedKeys`** starts the driver although a declared slot holds a key that it does not adopt. That purpose is then absent on the key port. It is for the host that wants to look at such a card, [judge the key](#a-key-that-the-driver-does-not-accept) or delete it. By default the start fails.
 
-The start needs what the key port needs: the card with the given serial, firmware 5.7 or later, and the attestation certificate of the maker in slot f9.
+The start needs what the key port needs: the card with the given serial, firmware 5.7 or later, and the attestation certificate of the maker in slot f9. When no card with the serial is found, the error of `New` is `ErrNoCard`; a firmware below the floor is `ErrFirmwareFloor` (and still a `*Problems`).
 
 ## Proving a PUK
 
@@ -67,7 +67,7 @@ err = setup.ChangePuk(ctx, current, next, false) // current, next: []byte of the
 | `UnblockPin(ctx, puk, next, allowLastTry)` | the same |
 | `SetManagementKey(ctx, current, next)` | the same |
 | `CheckManagementKey(ctx, key)` | the same; a wrong key is a result, not an error |
-| `MakeKey(ctx, purpose, managementKey)` | the same |
+| `MakeKey(ctx, purpose, managementKey)` | the same; `CardNewKey` has the attestation and its signer |
 | `DeleteKey(ctx, slot, expectedSPKI, managementKey)` | the same |
 | `WriteCertificate(ctx, CardCertificateWrite, managementKey)` | the same |
 | `ReadCertificate`, `ReadUnacceptedAttestation(ctx, slot)` | the same |
@@ -84,6 +84,9 @@ err = setup.ChangePuk(ctx, current, next, false) // current, next: []byte of the
 | `ErrCardNoTouch` | a card that wants a touch refused the management key: nobody touched in time, or the key is wrong; `Waited()` |
 | `ErrCardValue` | a new value that the driver or the card does not take (reason `value`) |
 | `ErrCardGone` | reason `card` or `interface_busy` |
+| `ErrNoCard` | with `ErrCardGone`: the card was looked for again and no card with the serial was found |
+| `ErrFirmwareFloor` | with `ErrCardGone`: the card that was found again has a firmware below the floor |
+| `ErrCardAbsent` | reason `absent`: no certificate or key in the slot that the call names |
 | `ErrCardOutcomeUnknown` | the command was sent and no usable answer came |
 | `context.Canceled` | the caller cancelled its context before the command was sent |
 | `context.DeadlineExceeded` | the caller's deadline ran out before the command was sent; the reason is `canceled`, as for a cancel |
@@ -159,9 +162,11 @@ A request refused here was not read: the rule was not asked and nothing was sent
 
 **`CheckManagementKey`** tells which of two keys is on the card after a stop. The card has no counter of tries for this key. When the key of the card needs a touch, a refusal is `WRONG_OR_NOT_TOUCHED`, because the card gives one status word for both ([below](#touch-and-a-caller-that-goes)).
 
+**`MakeKey`** answers with the public key and with the attestation of the new key: `attestation` and `attestation_signer`, both DER, the two certificates that the driver itself read and checked before it adopted the key. The card is not asked a second time. A refused `MakeKey` answers with neither; see [below](#a-key-that-the-driver-does-not-accept).
+
 **`MakeKey`** makes the key that the host declared for the purpose: the slot, the algorithm and both policies come from the declaration and not from the request. A root key is a purpose declared `ES384` with PIN `always` and touch `always`. A slot is empty only when the card says so; any key in it is `occupied`. The driver then checks the attestation as at every start and serves the key on the key port. When the proof was read and is wrong, the refusal is `attestation`: the key is not served, and the host can delete it. When the card did not give the proof (a card that failed, was mute or garbled the exchange), the refusal is `attestation_unread`: the key is made and nothing says that it is bad. The driver reads the proof again at the next use of the key in the same session, and serves the key when it is right. A key without a checked proof is never served. The answers that count as the card's verdict are `6A80`, `6A82`, `6A88`, `6D00` and an answer of another shape than expected. `Ensure` is unchanged: it makes a key only with `AllowFactoryDefaults` and the factory management key.
 
-**The attestation of a key** is a second call, `KeyStoreService.Attest`. It works as well for a key made in an earlier session or by an earlier process, since the driver adopts its declared keys again in every session. The answer has both certificates that the host needs for the chain to the maker's root: `attestation`, the certificate of the slot's key, and `attestation_signer`, the card's own attestation certificate, read from slot f9.
+**The attestation of a key that is already there** is `KeyStoreService.Attest`. It works for a key made in an earlier session or by an earlier process, since the driver adopts its declared keys again in every session. The answer has both certificates that the host needs for the chain to the maker's root: `attestation`, the certificate of the slot's key, and `attestation_signer`, the card's own attestation certificate, read from slot f9.
 
 **`DeleteKey`** takes the slot and the public key that the caller expects there, as SubjectPublicKeyInfo. Another key is refused (`expected_key`), and so is a key whose public part the driver cannot read from the card, such as an RSA key. The command needs firmware 5.7. The driver refuses an older card at the start (`card.firmware: below the floor of 5.7.0`), and a card that does not know the command is refused with the reason `firmware`.
 

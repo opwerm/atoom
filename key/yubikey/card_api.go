@@ -119,6 +119,9 @@ type CardNewKey struct {
 	KeyID                  string
 	Slot                   string
 	PINPolicy, TouchPolicy string
+	// Attestation is the certificate that the card made for the key, and AttestationSigner the card's attestation certificate (slot f9)
+	// that signed it, both DER. They are what the driver read and checked before it adopted the key.
+	Attestation, AttestationSigner []byte
 }
 
 // CardCertificateWrite says what WriteCertificate does to the certificate object of a slot.
@@ -190,8 +193,11 @@ var (
 	// ErrCardValue: a new PIN, PUK or management key that the driver or the card does not take. For CheckPuk the card's own rule refused
 	// the value as a new one, and nothing says whether it is the PUK.
 	ErrCardValue = errors.New("yubikey: the value is not taken")
-	// ErrCardGone: the card could not be reached: it is gone, the transport failed, or another process holds the reader.
+	// ErrCardGone: the card could not be reached: it is gone, the transport failed, or another process holds the reader. When the
+	// card was looked for and not found, the error is also ErrNoCard.
 	ErrCardGone = errors.New("yubikey: the card cannot be reached")
+	// ErrCardAbsent: there is no certificate or key there, in the slot that the call names (reason absent).
+	ErrCardAbsent = errors.New("yubikey: nothing there")
 	// ErrCardOutcomeUnknown: the command was sent and no usable answer came: nobody knows whether the card changed. Read the card back:
 	// for a new PIN or PUK try the new value (CheckPuk, Unlock), then the old one. With one try left, do not spend it on a guess:
 	// either value may be the wrong one, and the PUK is then blocked for good.
@@ -204,7 +210,7 @@ var (
 type CardError struct {
 	wire    *connect.Error
 	outcome *cardv1alpha1.CardOutcome
-	// cause is why the caller's context ended, on a refusal that says it did.
+	// cause is why the caller's context ended, on a refusal that says it did, or why the search for the card failed.
 	cause error
 	// uncompared: the card answered "blocked" to the value that was sent, so it did not compare it.
 	uncompared bool
@@ -297,7 +303,9 @@ func (e *CardError) Is(target error) bool {
 		return reason == reasonCard || reason == reasonInterfaceBusy
 	case ErrCardOutcomeUnknown:
 		return e.Change() == CardUnknown
-	case context.Canceled, context.DeadlineExceeded:
+	case ErrCardAbsent:
+		return reason == reasonAbsent
+	case context.Canceled, context.DeadlineExceeded, ErrNoCard, ErrFirmwareFloor:
 		return errors.Is(e.cause, target)
 	}
 	return false
@@ -374,7 +382,8 @@ func (s cardSetup) MakeKey(ctx context.Context, purpose string, managementKey []
 	}
 	// The bytes are the driver's own: the caller gets a copy.
 	return CardNewKey{SPKI: bytes.Clone(res.GetSpkiDer()), KeyID: res.GetKeyId(), Slot: res.GetSlot(),
-		PINPolicy: res.GetPinPolicy(), TouchPolicy: res.GetTouchPolicy()}, nil
+		PINPolicy: res.GetPinPolicy(), TouchPolicy: res.GetTouchPolicy(),
+		Attestation: bytes.Clone(res.GetAttestation()), AttestationSigner: bytes.Clone(res.GetAttestationSigner())}, nil
 }
 
 func (s cardSetup) DeleteKey(ctx context.Context, slot string, expectedSPKI, managementKey []byte) error {

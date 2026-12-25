@@ -32,6 +32,10 @@ type CardCall struct {
 	Slot    string // the slot the request names, as it was sent; empty when it names none
 	Purpose string // the purpose of MakeKey, as it was sent
 	LastTry bool   // the caller asks to send a PIN or a PUK also on its last try: a wrong one blocks it
+	// Replace and Remove are those of a WriteCertificate, as they were sent; false for every other verb. With both false the call
+	// writes only into a slot with no certificate object. Replace says that the caller allows an overwrite, also of a slot that turns
+	// out to be empty.
+	Replace, Remove bool
 }
 
 // ErrCardRule is a start with the card service on and no rule.

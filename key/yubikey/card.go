@@ -46,8 +46,6 @@ var (
 	// errInterfaceBusy is a search that did not find the card among the candidates nobody holds, while another process (or another
 	// instance) held at least one: the card may be that one. The driver does not retry.
 	errInterfaceBusy = errors.New("yubikey: the card's interface is busy: another process holds a CCID interface, and the card was not among the free ones")
-	// errNoCard is a search that found no card with the serial among the candidates.
-	errNoCard = errors.New("yubikey: no card with the serial was found")
 )
 
 // session is one session with the card: from the claim of its interface and the power-on to the first error that loses it. Everything it
@@ -66,6 +64,11 @@ func (s *session) close() {
 		_ = s.reader.Close()
 	}
 }
+
+// ErrNoCard is a search that found no card with the serial: from New, and from a card call or an Unlock that looks for the card again
+// after it was lost (with ErrCardGone there). A candidate may have failed to answer; the text then says so. A card that another process
+// holds is not this error.
+var ErrNoCard = errors.New("yubikey: no card with the serial was found")
 
 // find looks for the card with the serial (record 0033, rule 7). It tries each candidate that nobody holds: it claims the CCID interface,
 // powers the card on, selects PIV and reads the serial, and keeps the card only when the serial is the one it was given. A card that is
@@ -96,9 +99,9 @@ func find(b bus, serial uint32, portPath string, budget time.Duration, o ccid.Op
 		return nil, errInterfaceBusy
 	}
 	if last != nil {
-		return nil, fmt.Errorf("%w (a candidate failed: %w)", errNoCard, last)
+		return nil, fmt.Errorf("%w (a candidate failed: %w)", ErrNoCard, last)
 	}
-	return nil, errNoCard
+	return nil, ErrNoCard
 }
 
 var errNotThisCard = errors.New("yubikey: another card")

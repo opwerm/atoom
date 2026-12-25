@@ -1357,14 +1357,18 @@ func (x *MakeKeyRequest) GetManagementKey() []byte {
 }
 
 type MakeKeyResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SpkiDer       []byte                 `protobuf:"bytes,1,opt,name=spki_der,json=spkiDer,proto3" json:"spki_der,omitempty"`
-	KeyId         string                 `protobuf:"bytes,2,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"` // as KeyStoreService.PublicKey answers it
-	Slot          string                 `protobuf:"bytes,3,opt,name=slot,proto3" json:"slot,omitempty"`
-	PinPolicy     string                 `protobuf:"bytes,4,opt,name=pin_policy,json=pinPolicy,proto3" json:"pin_policy,omitempty"` // as the attestation of the key states it
-	TouchPolicy   string                 `protobuf:"bytes,5,opt,name=touch_policy,json=touchPolicy,proto3" json:"touch_policy,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	SpkiDer     []byte                 `protobuf:"bytes,1,opt,name=spki_der,json=spkiDer,proto3" json:"spki_der,omitempty"`
+	KeyId       string                 `protobuf:"bytes,2,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"` // as KeyStoreService.PublicKey answers it
+	Slot        string                 `protobuf:"bytes,3,opt,name=slot,proto3" json:"slot,omitempty"`
+	PinPolicy   string                 `protobuf:"bytes,4,opt,name=pin_policy,json=pinPolicy,proto3" json:"pin_policy,omitempty"` // as the attestation of the key states it
+	TouchPolicy string                 `protobuf:"bytes,5,opt,name=touch_policy,json=touchPolicy,proto3" json:"touch_policy,omitempty"`
+	// The certificate that the card made for the key, and the card's attestation certificate (slot f9) that signed it, both DER: what
+	// the driver read and checked before it adopted the key.
+	Attestation       []byte `protobuf:"bytes,6,opt,name=attestation,proto3" json:"attestation,omitempty"`
+	AttestationSigner []byte `protobuf:"bytes,7,opt,name=attestation_signer,json=attestationSigner,proto3" json:"attestation_signer,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *MakeKeyResponse) Reset() {
@@ -1430,6 +1434,20 @@ func (x *MakeKeyResponse) GetTouchPolicy() string {
 		return x.TouchPolicy
 	}
 	return ""
+}
+
+func (x *MakeKeyResponse) GetAttestation() []byte {
+	if x != nil {
+		return x.Attestation
+	}
+	return nil
+}
+
+func (x *MakeKeyResponse) GetAttestationSigner() []byte {
+	if x != nil {
+		return x.AttestationSigner
+	}
+	return nil
 }
 
 type ReadUnacceptedAttestationRequest struct {
@@ -1915,14 +1933,16 @@ const file_atoom_key_card_v1alpha1_card_proto_rawDesc = "" +
 	"\twaited_ms\x18\x02 \x01(\x05R\bwaitedMs\"V\n" +
 	"\x0eMakeKeyRequest\x12\x18\n" +
 	"\apurpose\x18\x01 \x01(\tR\apurpose\x12*\n" +
-	"\x0emanagement_key\x18\x02 \x01(\fB\x03\x80\x01\x01R\rmanagementKey\"\x99\x01\n" +
+	"\x0emanagement_key\x18\x02 \x01(\fB\x03\x80\x01\x01R\rmanagementKey\"\xea\x01\n" +
 	"\x0fMakeKeyResponse\x12\x19\n" +
 	"\bspki_der\x18\x01 \x01(\fR\aspkiDer\x12\x15\n" +
 	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12\x12\n" +
 	"\x04slot\x18\x03 \x01(\tR\x04slot\x12\x1d\n" +
 	"\n" +
 	"pin_policy\x18\x04 \x01(\tR\tpinPolicy\x12!\n" +
-	"\ftouch_policy\x18\x05 \x01(\tR\vtouchPolicy\"6\n" +
+	"\ftouch_policy\x18\x05 \x01(\tR\vtouchPolicy\x12 \n" +
+	"\vattestation\x18\x06 \x01(\fR\vattestation\x12-\n" +
+	"\x12attestation_signer\x18\a \x01(\fR\x11attestationSigner\"6\n" +
 	" ReadUnacceptedAttestationRequest\x12\x12\n" +
 	"\x04slot\x18\x01 \x01(\tR\x04slot\"\xe5\x01\n" +
 	"!ReadUnacceptedAttestationResponse\x125\n" +

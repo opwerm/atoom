@@ -133,7 +133,9 @@ func (s *Service) unlockPIN(ctx context.Context, pin []byte, hold keyv1alpha1.Pi
 	defer release()
 	sess, refused := s.session(ctx, "Unlock")
 	if refused != nil {
-		return bare(refused, notSent())
+		cerr := bare(refused, notSent())
+		cerr.cause = s.searchErr
+		return cerr
 	}
 	retries, verified, err := s.pinCounter(sess)
 	switch {
