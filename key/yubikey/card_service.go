@@ -627,13 +627,19 @@ func (c cardService) MakeKey(ctx context.Context, req *connect.Request[cardv1alp
 	var na *notAdoptedError
 	switch {
 	case errors.As(err, &na):
-		// The slot holds a new key and the driver does not serve it. The host reads it with Describe and deletes it.
+		// The slot holds a new key and the driver does not serve it.
 		s.log().Error("a key was made and is not adopted", "method", verb, "purpose", name, "slot", e.slotName(), "error", err.Error())
 		if lost(err) {
 			// The card went after it made the key. A later session adopts the key, or refuses it.
 			s.drop(verb, err)
 			return nil, with(s.refuse(ctx, verb, connect.CodeUnavailable, reasonCard, ""), answered(partKey))
 		}
+		var ue *unreadError
+		if errors.As(err, &ue) {
+			// Nothing says that the key is bad: the next use in this session reads its proof again.
+			return nil, with(s.refuse(ctx, verb, connect.CodeUnavailable, reasonUnread, "purpose"), answered(partKey))
+		}
+		// The proof was read and is bad. The host reads the key with Describe and deletes it.
 		return nil, with(s.refuse(ctx, verb, connect.CodeFailedPrecondition, reasonAttestation, "purpose"), answered(partKey))
 	case err != nil:
 		return nil, c.failed(ctx, verb, err, answered(), partKey)
@@ -706,9 +712,10 @@ func (c cardService) DeleteKey(ctx context.Context, req *connect.Request[cardv1a
 		}
 		return nil, c.failed(ctx, verb, err, answered(), partKey)
 	}
-	for name, k := range s.keys {
-		if k.slot == slot {
-			delete(s.keys, name)
+	for _, e := range s.plan {
+		if e.slot == slot {
+			delete(s.keys, e.purpose)
+			delete(s.unread, e.purpose)
 		}
 	}
 	c.done(verb, "slot", word)
