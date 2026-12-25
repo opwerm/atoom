@@ -57,7 +57,7 @@ func (plainFiles) Text(texts []string) (File, error) {
 			t = t[n:]
 		}
 		b.WriteString("stop\n")
-		start := uint64(i) * 1000 //nolint:gosec // an index
+		start := uint64(i) * 1000
 		f.Times = append(f.Times, &transcribev1alpha1.TimeSpan{StartMs: start, EndMs: start + 1000})
 	}
 	b.WriteString("end\n")
