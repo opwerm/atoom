@@ -30,3 +30,10 @@ strictjson
 # The digest and the check of an Export of the store port: it needs a hash library, which a port may not require. A Rust crate; the Go twin is a
 # package of the port's module.
 store/export
+
+# The language work of the search port (record 0063): it splits a text into words and gives their base forms. The search drivers' thin mains and
+# the kit's model need the same one. It requires the port alone.
+search/words
+
+# The engine of the search drivers (record 0063): the one place that writes their SQL. Each driver gives it a database.
+search/engine
