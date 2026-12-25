@@ -59,7 +59,7 @@ echo "rehearsal: an SPDX SBOM for every image"
 # tarball's, whose entrypoint is another file, or whose config adds an environment variable (LD_PRELOAD). images.sh holds a kept image's
 # platforms, config and executable to the release's; its other layers are not proven. These run last: a refused push leaves
 # dist/release-images.txt short.
-fid=$(driver_ids | head -n 1)
+fid=$(driver_ids | sed -n 1p) # not head, which closes the pipe early: with pipefail that can fail the run (status 141)
 fbin=$(binary_name "$fid")
 platforms=$(for a in $(release_arches); do printf 'linux/%s,' "$a"; done)
 platforms=${platforms%,}
