@@ -13,9 +13,9 @@ use atoom_common::refusal;
 use atoom_store::atoom::common::v1alpha1::IndexEntry;
 use atoom_store::atoom::store::v1alpha1::{
     AddRequest, AddResponse, CapabilitiesRequest, CapabilitiesResponse, DriverItem, Durability,
-    ItemGetRequest, ItemGetResponse, ItemService, ItemServiceExt, Put, QueryRequest, QueryResponse,
-    RestoreOutcome, RestoreRequest, RestoreResponse, TailLogRequest, TailLogResponse,
-    TransactRequest, TransactResponse,
+    ExportGuarantee, ExportRequest, ExportResponse, ItemGetRequest, ItemGetResponse, ItemService,
+    ItemServiceExt, Put, QueryRequest, QueryResponse, RestoreOutcome, RestoreRequest,
+    RestoreResponse, TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
 };
 use atoom_store_conformance::rules::{self, RestoreItem, now_ms};
 use connectrpc::error::ErrorCode;
@@ -25,6 +25,7 @@ use connectrpc::{
 use serde_json::Value;
 
 use crate::client::{Level, NOT_NULL_FAILED, Outcome, Rq, first_failure, rows, unhex};
+use crate::export;
 use crate::sql::{IDEMPOTENT_KEYS, Ns, SCHEMA_VERSION};
 
 /// How often a tail looks for new log rows (polled every 200 ms).
@@ -36,6 +37,7 @@ pub struct Driver {
     rq: Rq,
     ns: Ns,
     restore: bool,
+    export_max: Duration,
 }
 
 impl Driver {
@@ -46,7 +48,16 @@ impl Driver {
             rq,
             ns,
             restore: false,
+            export_max: export::DEFAULT_MAX_DURATION,
         }
+    }
+
+    /// The longest one `Export` may take ([`export::DEFAULT_MAX_DURATION`] unless set): a longer one ends with `duration`, and its
+    /// copy is dropped. It bounds how long a slow caller keeps the one export of the namespace.
+    #[must_use]
+    pub fn with_export_max_duration(mut self, most: Duration) -> Self {
+        self.export_max = most;
+        self
     }
 
     /// Whether the driver serves `Restore` (store/docs/store-port.md "Restore"): off unless the host turns it on, because whoever can
@@ -99,7 +110,8 @@ impl Driver {
         {
             bail!("adding the column counter failed: {message}");
         }
-        self.verify_schema(Level::Linearizable).await
+        self.verify_schema(Level::Linearizable).await?;
+        export::drop_abandoned(self).await
     }
 
     /// [`Self::ensure_schema`], tried again every second until it succeeds or `within` has passed: a service that starts with rqlite
@@ -195,7 +207,7 @@ impl Driver {
 
 /// An engine failure: the consumer should fail closed on `unavailable`. The reason is logged, never sent: it
 /// is rqlite's text.
-fn engine_down(e: anyhow::Error) -> ConnectError {
+pub(crate) fn engine_down(e: anyhow::Error) -> ConnectError {
     tracing::warn!(error = %format!("{e:#}"), "the engine failed");
     refusal::new(ErrorCode::Unavailable, "engine", "")
 }
@@ -207,7 +219,7 @@ fn text(key: &[u8]) -> String {
 
 /// Items from rows of [`Ns::get`] and [`Ns::query`]: one row per index entry of an item, grouped by
 /// key (the rows come in key order).
-fn items(rows: &[Vec<Value>]) -> anyhow::Result<Vec<DriverItem>> {
+pub(crate) fn items(rows: &[Vec<Value>]) -> anyhow::Result<Vec<DriverItem>> {
     let mut out: Vec<DriverItem> = Vec::new();
     for r in rows {
         let [key, version, value, expires, counter, name, index_value] = r.as_slice() else {
@@ -255,8 +267,22 @@ impl ItemService for Driver {
             counter_idempotent: true,
             counter_idempotent_keys: u32::try_from(IDEMPOTENT_KEYS).unwrap_or(u32::MAX),
             restore: self.restore,
+            // The pages come from a copy that one write made (the module `export`).
+            export: ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT.into(),
             ..CapabilitiesResponse::default()
         })
+    }
+
+    async fn export(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, ExportRequest>,
+    ) -> ServiceResult<ServiceStream<ExportResponse>> {
+        let prefixes = rules::check_export(
+            &request.to_owned_message(),
+            ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT,
+        )?;
+        Response::ok(export::start(self.clone(), prefixes, self.export_max).await?)
     }
 
     async fn get(

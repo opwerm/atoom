@@ -53,6 +53,13 @@ pub fn flags(cmd: Command) -> Command {
             .help("Serve Restore, which writes items at the versions they had. Whoever reaches the socket can then name a version: turn it on for a restore or a move"),
     ))
     .arg(global(
+        Arg::new("export-max-duration")
+            .long("export-max-duration")
+            .value_name("DURATION")
+            .default_value("1h")
+            .help("The longest one Export may take, e.g. 1h: a longer one is ended and its copy dropped"),
+    ))
+    .arg(global(
         Arg::new("basic-auth-file")
             .long("basic-auth-file")
             .value_name("FILE")
@@ -122,7 +129,8 @@ impl Settings {
         )?;
         settings.driver = settings
             .driver
-            .with_allow_restore(m.get_flag("allow-restore"));
+            .with_allow_restore(m.get_flag("allow-restore"))
+            .with_export_max_duration(duration("export-max-duration")?);
         Ok(settings)
     }
 }

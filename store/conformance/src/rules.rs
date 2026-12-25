@@ -10,9 +10,14 @@ use connectrpc::ConnectError;
 use connectrpc::error::ErrorCode;
 // The generated oneof of `Condition.expect` lives in the package's `__buffa::oneof` module.
 use atoom_store::atoom::store::v1alpha1::__buffa::oneof::condition::Expect;
+use atoom_store::atoom::store::v1alpha1::__buffa::oneof::export_response::Part;
 use atoom_store::atoom::store::v1alpha1::{
-    AddRequest, DriverItem, RestoreOutcome, RestoreRequest, RestoreResponse, TransactRequest,
+    AddRequest, DriverItem, ExportBatch, ExportEnd, ExportGuarantee, ExportRequest, ExportResponse,
+    ExportStart, RestoreOutcome, RestoreRequest, RestoreResponse, StoredItem, TransactRequest,
 };
+use atoom_store::export::Digest;
+use connectrpc::ServiceStream;
+use futures::{Stream, StreamExt};
 
 /// The most items one page of `Query` holds (docs/store-port.md).
 pub const MAX_PAGE: usize = 500;
@@ -351,12 +356,285 @@ pub fn restored(outcomes: Vec<RestoreOutcome>) -> RestoreResponse {
     }
 }
 
+// ---- Export ------------------------------------------------------------------------------------
+
+/// The most prefixes one `Export` names.
+pub const MAX_EXPORT_PREFIXES: usize = 64;
+/// The most bytes of items one batch of an export holds, but for a single item that is larger: a batch goes into one `Restore`, and a
+/// socket reads a message of 4 MiB at most.
+pub const EXPORT_BATCH_BYTES: usize = 1 << 20;
+
+/// Checks an `Export` request against what the engine gives, before anything is read, and returns the prefixes to read: in order, none
+/// within another, so that their keys follow each other in the order of the keys. None: the whole store.
+///
+/// # Errors
+///
+/// `invalid_argument` with `batch` for too many prefixes, `address` for a prefix that is not a good key, and `guarantee` for a value of
+/// `at_least` that this build does not know; `failed_precondition` with `guarantee` when the engine gives less than the caller accepts.
+pub fn check_export(
+    req: &ExportRequest,
+    gives: ExportGuarantee,
+) -> Result<Vec<Vec<u8>>, ConnectError> {
+    if req.prefixes.len() > MAX_EXPORT_PREFIXES {
+        return Err(refusal::new(
+            ErrorCode::InvalidArgument,
+            "batch",
+            "prefixes",
+        ));
+    }
+    for (i, p) in req.prefixes.iter().enumerate() {
+        check_key(p, &format!("prefixes[{i}]"))?;
+    }
+    let at_least = req
+        .at_least
+        .as_known()
+        .ok_or_else(|| refusal::new(ErrorCode::InvalidArgument, "guarantee", "at_least"))?;
+    if at_least != ExportGuarantee::EXPORT_GUARANTEE_INTERVAL
+        && gives != ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT
+    {
+        return Err(refusal::new(
+            ErrorCode::FailedPrecondition,
+            "guarantee",
+            "at_least",
+        ));
+    }
+    let mut sorted = req.prefixes.clone();
+    sorted.sort();
+    let mut out: Vec<Vec<u8>> = Vec::with_capacity(sorted.len());
+    for p in sorted {
+        if out.last().is_none_or(|held| !p.starts_with(held)) {
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
+
+/// The refusal of an `Export` of an engine that runs as many exports as it takes.
+#[must_use]
+pub fn export_busy() -> ConnectError {
+    refusal::new(ErrorCode::ResourceExhausted, "busy", "")
+}
+
+/// The end of an `Export` that took longer than the engine lets one take.
+#[must_use]
+pub fn export_too_long() -> ConnectError {
+    refusal::new(ErrorCode::DeadlineExceeded, "duration", "")
+}
+
+/// About how many bytes an item takes in a message.
+#[must_use]
+pub fn stored_size(stored: &StoredItem) -> usize {
+    stored.item.as_option().map_or(0, |i| {
+        i.key.len()
+            + i.value.len()
+            + i.indexes
+                .iter()
+                .map(|e| e.name.len() + e.value.len() + 8)
+                .sum::<usize>()
+            + 48
+    })
+}
+
+/// Where the stream of an export is.
+enum ExportAt {
+    Start,
+    Items,
+    End,
+    Over,
+}
+
+struct Exporting<S> {
+    items: std::pin::Pin<Box<S>>,
+    at: ExportAt,
+    held: Option<StoredItem>,
+    digest: Digest,
+}
+
+fn export_message(part: Part) -> ExportResponse {
+    ExportResponse {
+        part: Some(part),
+        ..ExportResponse::default()
+    }
+}
+
+/// The messages of an export over an engine's items, which come in the order of their keys: `start`, the batches, and `end` with the count
+/// and the digest. An error of the items ends the stream with no `end`. The items are asked for one batch at a time, so a slow caller
+/// holds the engine back and nothing piles up here.
+pub fn export_stream<S>(
+    guarantee: ExportGuarantee,
+    started_ms: i64,
+    items: S,
+) -> ServiceStream<ExportResponse>
+where
+    S: Stream<Item = Result<StoredItem, ConnectError>> + Send + 'static,
+{
+    let state = Exporting {
+        items: Box::pin(items),
+        at: ExportAt::Start,
+        held: None,
+        digest: Digest::new(),
+    };
+    Box::pin(futures::stream::unfold(state, move |mut st| async move {
+        match st.at {
+            ExportAt::Over => None,
+            ExportAt::Start => {
+                st.at = ExportAt::Items;
+                let start = ExportStart {
+                    guarantee: guarantee.into(),
+                    started_at: ms_to_ts(started_ms).into(),
+                    ..ExportStart::default()
+                };
+                Some((Ok(export_message(Part::Start(Box::new(start)))), st))
+            }
+            ExportAt::Items => {
+                let mut batch = Vec::new();
+                let mut size = 0;
+                loop {
+                    let next = match st.held.take() {
+                        Some(item) => Some(Ok(item)),
+                        None => st.items.next().await,
+                    };
+                    match next {
+                        Some(Ok(item)) => {
+                            let n = stored_size(&item);
+                            if !batch.is_empty()
+                                && (batch.len() == MAX_RESTORE || size + n > EXPORT_BATCH_BYTES)
+                            {
+                                st.held = Some(item);
+                                break;
+                            }
+                            size += n;
+                            st.digest.item(&item);
+                            batch.push(item);
+                        }
+                        Some(Err(e)) => {
+                            st.at = ExportAt::Over;
+                            return Some((Err(e), st));
+                        }
+                        None => {
+                            st.at = ExportAt::End;
+                            break;
+                        }
+                    }
+                }
+                if batch.is_empty() {
+                    let end = export_end(&st.digest);
+                    st.at = ExportAt::Over;
+                    return Some((Ok(end), st));
+                }
+                let batch = ExportBatch {
+                    items: batch,
+                    ..ExportBatch::default()
+                };
+                Some((Ok(export_message(Part::Batch(Box::new(batch)))), st))
+            }
+            ExportAt::End => {
+                let end = export_end(&st.digest);
+                st.at = ExportAt::Over;
+                Some((Ok(end), st))
+            }
+        }
+    }))
+}
+
+fn export_end(digest: &Digest) -> ExportResponse {
+    let (items, sha256) = digest.finish();
+    export_message(Part::End(Box::new(ExportEnd {
+        ended_at: ms_to_ts(now_ms()).into(),
+        items,
+        sha256,
+        ..ExportEnd::default()
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use atoom_store::atoom::common::v1alpha1::IndexEntry;
-    use atoom_store::atoom::store::v1alpha1::StoredItem;
+    use atoom_store::export::Check;
 
     use super::*;
+
+    fn export_request(prefixes: &[&str], at_least: ExportGuarantee) -> ExportRequest {
+        ExportRequest {
+            prefixes: prefixes.iter().map(|p| p.as_bytes().to_vec()).collect(),
+            at_least: at_least.into(),
+            ..ExportRequest::default()
+        }
+    }
+
+    #[test]
+    fn an_export_is_checked_before_the_data_is_read() {
+        use ExportGuarantee::{
+            EXPORT_GUARANTEE_INTERVAL as INTERVAL, EXPORT_GUARANTEE_SNAPSHOT as SNAPSHOT,
+            EXPORT_GUARANTEE_UNSPECIFIED as UNSET,
+        };
+        for gives in [SNAPSHOT, INTERVAL] {
+            assert!(check_export(&export_request(&[], INTERVAL), gives).is_ok());
+        }
+        for asked in [UNSET, SNAPSHOT] {
+            assert!(check_export(&export_request(&[], asked), SNAPSHOT).is_ok());
+            let e = check_export(&export_request(&[], asked), INTERVAL).unwrap_err();
+            assert_eq!(e.code, ErrorCode::FailedPrecondition);
+            assert_eq!(refusal::reason(&e).as_deref(), Some("guarantee"));
+        }
+        let got = check_export(
+            &export_request(&["c/", "a/b/", "a/", "a/", "b"], UNSET),
+            SNAPSHOT,
+        );
+        assert_eq!(
+            got.unwrap(),
+            [b"a/".to_vec(), b"b".to_vec(), b"c/".to_vec()]
+        );
+        for bad in [&[""][..], &["a b"]] {
+            assert!(check_export(&export_request(bad, UNSET), SNAPSHOT).is_err());
+        }
+        let many = ["a"; MAX_EXPORT_PREFIXES + 1];
+        assert!(check_export(&export_request(&many, UNSET), SNAPSHOT).is_err());
+    }
+
+    async fn exported(
+        items: Vec<Result<StoredItem, ConnectError>>,
+    ) -> Vec<Result<ExportResponse, ConnectError>> {
+        export_stream(
+            ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT,
+            1,
+            futures::stream::iter(items),
+        )
+        .collect()
+        .await
+    }
+
+    #[tokio::test]
+    async fn an_export_is_batched_to_go_into_a_restore() {
+        let small: Vec<_> = (0..MAX_RESTORE * 2 + 1)
+            .map(|i| Ok(stored(format!("k{i:04}").as_bytes(), 1)))
+            .collect();
+        let mut large = stored(b"z", 1);
+        large.item.get_or_insert_default().value = vec![0; EXPORT_BATCH_BYTES * 2];
+        for (items, sizes) in [
+            (small, vec![MAX_RESTORE, MAX_RESTORE, 1]),
+            (
+                vec![Ok(stored(b"a", 1)), Ok(large.clone()), Ok(stored(b"zz", 1))],
+                vec![1, 1, 1],
+            ),
+            (vec![], vec![]),
+        ] {
+            let mut check = Check::new();
+            let mut got = Vec::new();
+            for m in exported(items).await {
+                let batch = check.take(m.unwrap()).unwrap();
+                if !batch.is_empty() {
+                    got.push(batch.len());
+                }
+            }
+            assert_eq!(got, sizes);
+            assert!(check.finish().is_ok());
+        }
+        // An error of the engine ends the stream with no end.
+        let broken = exported(vec![Ok(stored(b"a", 1)), Err(export_too_long())]).await;
+        assert_eq!(broken.len(), 2);
+        assert!(broken[1].is_err());
+    }
 
     #[test]
     fn successor_of_a_prefix() {

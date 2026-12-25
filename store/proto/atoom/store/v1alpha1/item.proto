@@ -16,6 +16,7 @@ service ItemService {
   rpc TailLog(TailLogRequest) returns (stream TailLogResponse);     // the change log from a sequence
   rpc Add(AddRequest) returns (AddResponse);                        // optional: adds to the counter of a key in one conditional write (Capabilities.counter)
   rpc Restore(RestoreRequest) returns (RestoreResponse);            // optional: writes items at the versions they had, only where nothing is (Capabilities.restore)
+  rpc Export(ExportRequest) returns (stream ExportResponse);        // optional: reads the store, or the keys under some prefixes, as one stream (Capabilities.export)
 }
 
 // CapabilitiesRequest asks what the driver offers.
@@ -38,7 +39,8 @@ message CapabilitiesResponse {
   // true. The driver never keeps more than 2N keys of an item and never refuses an add because it holds many: it forgets the oldest, and a
   // repeat of a key it forgot adds again.
   uint32 counter_idempotent_keys = 6;
-  // Field 7 is kept free for the call that reads a whole store.
+  // The guarantee of the driver's Export. Unset (EXPORT_GUARANTEE_UNSPECIFIED): the driver does not serve Export.
+  ExportGuarantee export = 7;
   // true when the driver serves Restore: its host turned the call on. false, the default of every driver: Restore answers unimplemented.
   bool restore = 8;
 }
@@ -199,4 +201,57 @@ enum RestoreOutcome {
   RESTORE_OUTCOME_SAME = 2;         // the driver holds exactly this item: an earlier call wrote it
   RESTORE_OUTCOME_TAKEN = 3;        // the driver holds something else at the key, which is left as it is
   RESTORE_OUTCOME_EXPIRED = 4;      // the item's expiry has passed: nothing is written
+}
+
+// ExportGuarantee is what an Export says of the moment its items were read at (docs/store-port.md "Export").
+enum ExportGuarantee {
+  EXPORT_GUARANTEE_UNSPECIFIED = 0;  // in Capabilities: no Export. In a request: the same as SNAPSHOT
+  EXPORT_GUARANTEE_SNAPSHOT = 1;     // every item as it was at one moment
+  EXPORT_GUARANTEE_INTERVAL = 2;     // every item right by itself, read between started_at and ended_at; items written in one transaction can be torn
+}
+
+// ExportRequest asks for every live item of the store, or of the keys under some prefixes, as one stream (docs/store-port.md "Export").
+message ExportRequest {
+  // Key prefixes, at most 64, each a good key. None: the whole store. A key that two of them hold is sent once.
+  repeated bytes prefixes = 1;
+  // The least guarantee the caller accepts. SNAPSHOT (and unset): a driver that cannot give a snapshot refuses the call
+  // (failed_precondition, reason guarantee) and sends nothing. INTERVAL: either guarantee will do.
+  ExportGuarantee at_least = 2;
+}
+
+// ExportResponse is one message of the stream: first `start`, then any number of `batch`, then `end`. A stream that stops before `end` is
+// not an export, however it stopped: what it carried is thrown away.
+message ExportResponse {
+  oneof part {
+    ExportStart start = 1;
+    ExportBatch batch = 2;
+    ExportEnd end = 3;
+  }
+}
+
+// ExportStart is the first message.
+message ExportStart {
+  ExportGuarantee guarantee = 1;                 // what the driver gives, SNAPSHOT or INTERVAL; never less than the request asked
+  google.protobuf.Timestamp started_at = 2;      // the driver's clock when it began to read
+}
+
+// ExportBatch is some items, in the order of their keys, over the batches as within one. Each is a StoredItem as Restore takes it: the key,
+// the version, the value, the expiry, the index entries, the counter and the logged mark. A batch holds 1 to 100 items and about 1 MiB of
+// them at most, or one item that is larger alone, so it goes into one Restore.
+message ExportBatch {
+  repeated StoredItem items = 1;
+}
+
+// ExportEnd is the last message. The caller counts and hashes what it received, and takes the export only when both agree.
+message ExportEnd {
+  google.protobuf.Timestamp ended_at = 1;        // the driver's clock when it had read the last item
+  uint64 items = 2;                              // the number of items sent, over all batches
+  // SHA-256 of the items in the order sent. Each item is the bytes below, one after another, with every number big endian, and L(x) being
+  // the length of x as 4 bytes and then x:
+  //   L(key), version (8 bytes), L(value),
+  //   the expiry: the byte 0 when there is none; else the byte 1, seconds (8 bytes, signed), nanos (4 bytes),
+  //   the number of index entries (4 bytes), then for each in the order sent: L(name, UTF-8), L(value),
+  //   counter (8 bytes, signed), and the byte 1 when logged, else 0.
+  // The hash of no item is the SHA-256 of nothing.
+  bytes sha256 = 3;
 }

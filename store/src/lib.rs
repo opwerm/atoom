@@ -6,3 +6,5 @@
 //! a wire-identical copy of its own ([`atoom::common::v1alpha1`]). The Go twin is the module `atoom.id/store`.
 #![allow(clippy::all, missing_docs, unreachable_pub, unused_qualifications)]
 connectrpc::include_generated!();
+
+pub mod export;

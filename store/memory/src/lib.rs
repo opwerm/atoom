@@ -19,9 +19,9 @@ use atoom_socket::ServerConfig;
 use atoom_store::atoom::common::v1alpha1::IndexEntry;
 use atoom_store::atoom::store::v1alpha1::{
     AddRequest, AddResponse, CapabilitiesRequest, CapabilitiesResponse, DriverItem, Durability,
-    ItemGetRequest, ItemGetResponse, ItemService, ItemServiceExt, QueryRequest, QueryResponse,
-    RestoreOutcome, RestoreRequest, RestoreResponse, TailLogRequest, TailLogResponse,
-    TransactRequest, TransactResponse,
+    ExportGuarantee, ExportRequest, ExportResponse, ItemGetRequest, ItemGetResponse, ItemService,
+    ItemServiceExt, QueryRequest, QueryResponse, RestoreOutcome, RestoreRequest, RestoreResponse,
+    StoredItem, TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
 };
 use atoom_store_conformance::rules::{self, Expected, RestoreItem, now_ms};
 use connectrpc::error::ErrorCode;
@@ -394,8 +394,47 @@ impl ItemService for MemoryEngine {
             counter_idempotent: true,
             counter_idempotent_keys: u32::try_from(IDEMPOTENT_KEYS).unwrap_or(u32::MAX),
             restore: self.restore,
+            // The items are copied under the one lock: the copy is one point in time.
+            export: ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT.into(),
             ..CapabilitiesResponse::default()
         })
+    }
+
+    /// Copies the items asked for under the lock, then sends the copy: a slow caller holds no lock. The copy takes as much memory as
+    /// the items exported, and nothing bounds how many exports run at once.
+    async fn export(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, ExportRequest>,
+    ) -> ServiceResult<ServiceStream<ExportResponse>> {
+        let snapshot = ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT;
+        let mut prefixes = rules::check_export(&request.to_owned_message(), snapshot)?;
+        if prefixes.is_empty() {
+            prefixes.push(Vec::new());
+        }
+        let now = now_ms();
+        let copy: Vec<StoredItem> = {
+            let st = self.lock();
+            prefixes
+                .iter()
+                .flat_map(|prefix| {
+                    st.items
+                        .range((Bound::Included(prefix.clone()), Bound::Unbounded))
+                        .take_while(move |(k, _)| k.starts_with(prefix))
+                })
+                .filter(|(_, r)| r.live(now))
+                .map(|(k, r)| StoredItem {
+                    item: r.item(k).into(),
+                    logged: r.logged,
+                    ..StoredItem::default()
+                })
+                .collect()
+        };
+        Response::ok(rules::export_stream(
+            snapshot,
+            now,
+            futures::stream::iter(copy.into_iter().map(Ok)),
+        ))
     }
 
     async fn get(

@@ -1,5 +1,5 @@
-//! The sweeper (store/docs/store-port.md "Time to live"): on rqlite's leader only, it frees the space of expired items
-//! and trims the change log. Correctness never depends on it: a read checks the expiry itself.
+//! The sweeper (store/docs/store-port.md "Time to live"): on rqlite's leader only, it frees the space of expired items,
+//! trims the change log and drops the copies of abandoned exports. Correctness never depends on it: a read checks the expiry itself.
 //!
 //! An item with no `expires_at` is never swept, which is what a lease or a session record relies on (store/docs/store-port.md "Time to live").
 //! An item that was written with a log row leaves a delete row when it is swept, so a watcher sees
@@ -11,6 +11,7 @@ use anyhow::bail;
 use atoom_store_conformance::rules::now_ms;
 
 use crate::client::{Outcome, first_failure};
+use crate::export;
 use crate::service::Driver;
 
 /// Items freed in one transaction.
@@ -54,6 +55,7 @@ pub async fn sweep_once(driver: &Driver, retention: Duration) -> anyhow::Result<
     if let Some((i, _, message)) = first_failure(&out) {
         bail!("log trim statement {i} failed: {message}");
     }
+    export::drop_abandoned(driver).await?;
     Ok(freed)
 }
 
