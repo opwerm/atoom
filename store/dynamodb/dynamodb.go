@@ -105,6 +105,9 @@ type Options struct {
 	// least N and at most 2N, and forgets the oldest. 0 is DefaultIdempotencyKeys; the most is MaxIdempotencyKeys, which the one write that
 	// forgets a generation of keys (two attributes for each key, in one expression of at most 300 operands) bounds.
 	IdempotencyKeys int
+	// AllowRestore turns the call Restore on (store/docs/store-port.md "Restore"). It is off by default: Restore chooses versions, which no
+	// other call can, so a host turns it on for the time of a recovery or a move and off again.
+	AllowRestore bool
 }
 
 // DefaultIdempotencyKeys is the number of the newest idempotency keys of an item that the driver keeps for sure when the host names none
@@ -134,6 +137,8 @@ type Service struct {
 	now    func() time.Time
 	// idemKeys is the size of a generation of idempotency keys (Options.IdempotencyKeys).
 	idemKeys int
+	// restore says that the call Restore is on (Options.AllowRestore).
+	restore bool
 }
 
 // New returns the service. It calls nothing: the table is the host's (EnsureTable makes one for a test or a first start).
@@ -155,7 +160,8 @@ func New(opts Options) (*Service, error) {
 	if idem < 1 || idem > MaxIdempotencyKeys {
 		return nil, fmt.Errorf("dynamodb: Options.IdempotencyKeys is %d, want 1 to %d", idem, MaxIdempotencyKeys)
 	}
-	return &Service{api: opts.DynamoDB, table: table, caller: opts.Caller, logger: opts.Logger, now: time.Now, idemKeys: idem}, nil
+	return &Service{api: opts.DynamoDB, table: table, caller: opts.Caller, logger: opts.Logger, now: time.Now, idemKeys: idem,
+		restore: opts.AllowRestore}, nil
 }
 
 // log is the logger of the driver: the host's Options.Logger, or slog.Default() read now when the host gave none.

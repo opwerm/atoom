@@ -2,7 +2,7 @@
 // does nothing else. The library (atoom.id/store/dynamodb) is the driver; a program that needs the driver inside its own
 // process (a Lambda function) links the library instead and needs no socket.
 //
-//	dynamodb serve --socket PATH [--table NAME] [--create-table]
+//	dynamodb serve --socket PATH [--table NAME] [--create-table] [--allow-restore]
 //	               [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
 //	dynamodb create-table [--table NAME]
 //	dynamodb check [--table NAME]
@@ -129,6 +129,7 @@ func serve(args []string, stderr io.Writer) int {
 	socket := fs.String("socket", "", "the UNIX socket to serve on (required)")
 	tbl := fs.String("table", dynamodb.DefaultTable, "the name of the table")
 	create := fs.Bool("create-table", false, "make the table first if it is absent, and enable its time to live (for a test or a first start)")
+	restore := fs.Bool("allow-restore", false, "serve the call Restore, which writes an item at the version it had where the table holds none; on for a recovery or a move, then off")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -157,7 +158,7 @@ func serve(args []string, stderr io.Writer) int {
 	host := dynamodb.Host{Serve: func(ctx context.Context, path string, h http.Handler) error {
 		return atoomsocket.Serve(ctx, cfg, path, h)
 	}}
-	if err := dynamodb.Run(ctx, dynamodb.Options{DynamoDB: api, Table: *tbl}, host); err != nil {
+	if err := dynamodb.Run(ctx, dynamodb.Options{DynamoDB: api, Table: *tbl, AllowRestore: *restore}, host); err != nil {
 		_, _ = fmt.Fprintln(stderr, "dynamodb:", err)
 		return 1
 	}
