@@ -1,0 +1,292 @@
+// Package standin is a stand-in for the service a model driver asks: an HTTP server that speaks the shapes of the real services,
+// remembers what it got and does what a marker in the material tells it to (record 0069). It calls no model and needs no network
+// beyond the loopback. It is for tests only.
+package standin
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Behaviour is what the stand-in does with one request.
+type Behaviour string
+
+// The behaviours. A request with no marker gets [OK].
+const (
+	OK           Behaviour = "ok"            // ends normally, with the content of the mark
+	Reasoned     Behaviour = "reasoned"      // as OK, and 7 of the output tokens were thinking
+	NoUsage      Behaviour = "no-usage"      // as OK, and counts no tokens
+	Cut          Behaviour = "cut"           // the token limit ends the content
+	CutThinking  Behaviour = "cut-thinking"  // the token limit ends it with thinking and no content
+	Filtered     Behaviour = "filtered"      // a filter of the service stops it
+	Refused      Behaviour = "refused"       // the model refuses
+	UnknownStop  Behaviour = "unknown-stop"  // ends for a reason no driver knows
+	Busy         Behaviour = "429"           // too many requests
+	BusyRetry    Behaviour = "429-retry"     // too many requests, with Retry-After: 7
+	NoKey        Behaviour = "401"           // the credential is refused
+	Forbidden    Behaviour = "403"           // the account may not
+	NoModel      Behaviour = "404"           // no such model for this account
+	TooLong      Behaviour = "400-context"   // the input does not fit the context
+	TooLarge     Behaviour = "413"           // the request is too large
+	Broken       Behaviour = "500"           // the server fails
+	Loading      Behaviour = "503"           // the model is still loading
+	Stall        Behaviour = "stall"         // never answers
+	Garbage      Behaviour = "garbage"       // 200 with something that is no answer
+	Redirect     Behaviour = "redirect"      // sends the caller to another path
+	RepeatLetter Behaviour = "repeat-letter" // ends normally, with as many letters as the content of the mark says
+)
+
+// RetryAfterSeconds is what [BusyRetry] names.
+const RetryAfterSeconds = 7
+
+// The token counts of an answer.
+const (
+	InputTokens     = 100
+	OutputTokens    = 20
+	ReasoningTokens = 7
+)
+
+var marks atomic.Uint64
+
+// Mark is a word to put into a text of the material: the request then gets this behaviour, with content as the text of the answer
+// ("" is a default). Each mark is different, so that the requests of one mark can be counted.
+func Mark(b Behaviour, content string) string {
+	return fmt.Sprintf("[[standin %s %d %s]]", b, marks.Add(1), base64.StdEncoding.EncodeToString([]byte(content)))
+}
+
+var markPattern = regexp.MustCompile(`\[\[standin ([a-z0-9-]+) [0-9]+ ([A-Za-z0-9+/=]*)\]\]`)
+
+// Part is one piece of material as the service got it: a text, or a picture.
+type Part struct {
+	Text      string
+	MediaType string
+	Data      []byte
+}
+
+// Seen is one request as the service got it, in terms that hold for every shape.
+type Seen struct {
+	Shape         string
+	Authorization string
+	Model         string
+	System        []string // the system messages
+	Parts         []Part   // the material, in order
+	Schema        string   // the schema asked for, or ""
+	MaxTokens     uint64
+	Tools         bool // the request offers tools
+	Body          []byte
+
+	closed chan struct{}
+}
+
+// Closed is closed when the caller of a stalled request went away.
+func (s *Seen) Closed() <-chan struct{} { return s.closed }
+
+// reply is what a shape writes.
+type reply struct {
+	behaviour Behaviour
+	content   string
+	echo      string // text of the request, which a hostile or careless server puts into its error messages
+}
+
+// shape is the way one kind of service speaks. A second kind (Bedrock) is another one.
+type shape interface {
+	decode(r *http.Request, body []byte) (*Seen, error)
+	write(w http.ResponseWriter, r reply)
+}
+
+// Server is the stand-in.
+type Server struct {
+	shapes map[string]shape // by path
+
+	mu         sync.Mutex
+	seen       []*Seen
+	redirected int
+	malformed  []string
+	done       chan struct{}
+}
+
+// New makes a stand-in.
+func New() *Server {
+	return &Server{
+		shapes: map[string]shape{"/v1/chat/completions": openAI{}, PlainPath: plain{}},
+		done:   make(chan struct{}),
+	}
+}
+
+// Listen serves the stand-in on addr, which must be a loopback address ("127.0.0.1:0" picks a port), and returns the base address
+// of a driver and the function that stops it.
+func (s *Server) Listen(addr string) (string, func(), error) {
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", nil, err
+	}
+	if a, ok := l.Addr().(*net.TCPAddr); !ok || !a.IP.IsLoopback() {
+		_ = l.Close()
+		return "", nil, fmt.Errorf("standin: %s is not a loopback address", addr)
+	}
+	return "http://" + l.Addr().String(), s.Serve(l), nil
+}
+
+// Serve serves the stand-in on l and returns the function that stops it. Stop it once.
+func (s *Server) Serve(l net.Listener) func() {
+	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(l) }()
+	return func() {
+		close(s.done)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if srv.Shutdown(ctx) != nil {
+			_ = srv.Close()
+		}
+	}
+}
+
+// Count is how many requests for an answer arrived.
+func (s *Server) Count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.seen)
+}
+
+// Since are the requests after the first n.
+func (s *Server) Since(n int) []*Seen {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]*Seen(nil), s.seen[n:]...)
+}
+
+// Redirected is how many times a redirect was followed.
+func (s *Server) Redirected() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.redirected
+}
+
+// Malformed says what was wrong with requests the stand-in could not read, each once.
+func (s *Server) Malformed() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.malformed...)
+}
+
+const redirectedPath = "/redirected"
+
+// ServeHTTP answers one request.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == redirectedPath {
+		s.mu.Lock()
+		s.redirected++
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	sh, ok := s.shapes[r.URL.Path]
+	if !ok {
+		s.note("another path")
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 128<<20))
+	if err != nil || r.Method != http.MethodPost {
+		s.note("not a whole POST")
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	seen, err := sh.decode(r, body)
+	if err != nil {
+		s.note(err.Error())
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	seen.Authorization, seen.Body, seen.closed = r.Header.Get("Authorization"), body, make(chan struct{})
+
+	rep := reply{behaviour: OK, content: "a stand-in answer"}
+	var texts []string
+	for _, p := range seen.Parts {
+		texts = append(texts, p.Text)
+		if m := markPattern.FindStringSubmatch(p.Text); m != nil {
+			rep.behaviour = Behaviour(m[1])
+			if c, err := base64.StdEncoding.DecodeString(m[2]); err == nil && len(c) > 0 {
+				rep.content = string(c)
+			}
+		}
+	}
+	rep.echo = strings.Join(append(texts, seen.System...), " ") + " " + seen.Schema
+
+	s.mu.Lock()
+	s.seen = append(s.seen, seen)
+	s.mu.Unlock()
+
+	switch rep.behaviour {
+	case Stall:
+		select {
+		case <-r.Context().Done():
+			close(seen.closed)
+		case <-s.done:
+		case <-time.After(time.Minute):
+		}
+		return
+	case Redirect:
+		http.Redirect(w, r, redirectedPath, http.StatusTemporaryRedirect)
+		return
+	case Garbage:
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html>"+rep.echo+"</html>") //nolint:gosec // a careless server on purpose, for tests
+		return
+	case RepeatLetter:
+		n, _ := strconv.Atoi(rep.content)
+		rep.behaviour, rep.content = OK, strings.Repeat("a", min(max(n, 1), 8<<20))
+	}
+	sh.write(w, rep)
+}
+
+func (s *Server) note(what string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.malformed = append(s.malformed, what)
+}
+
+// statuses are the behaviours that are an HTTP error, with the type the error names.
+var statuses = map[Behaviour]struct {
+	code int
+	kind string
+}{
+	Busy:      {http.StatusTooManyRequests, "rate_limit_error"},
+	BusyRetry: {http.StatusTooManyRequests, "rate_limit_error"},
+	NoKey:     {http.StatusUnauthorized, "authentication_error"},
+	Forbidden: {http.StatusForbidden, "permission_error"},
+	NoModel:   {http.StatusNotFound, "not_found_error"},
+	TooLong:   {http.StatusBadRequest, "exceed_context_size_error"},
+	TooLarge:  {http.StatusRequestEntityTooLarge, "invalid_request_error"},
+	Broken:    {http.StatusInternalServerError, "server_error"},
+	Loading:   {http.StatusServiceUnavailable, "unavailable_error"},
+}
+
+func writeStatus(w http.ResponseWriter, r reply) bool {
+	st, ok := statuses[r.behaviour]
+	if !ok {
+		return false
+	}
+	if r.behaviour == BusyRetry {
+		w.Header().Set("Retry-After", strconv.Itoa(RetryAfterSeconds))
+	}
+	writeJSON(w, st.code, map[string]any{"error": map[string]any{"code": st.code, "type": st.kind, "message": "refused: " + r.echo}})
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
