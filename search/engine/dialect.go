@@ -49,7 +49,7 @@ const at = `d.scope = ? and d.id = ?`
 func SQLite() *Dialect {
 	return &Dialect{
 		name:    "sqlite",
-		version: "1",
+		version: "2",
 		syntax:  syntax{and: " AND ", or: " OR ", next: " + ", begun: " *", quote: '"'},
 		params:  32766, // SQLITE_MAX_VARIABLE_NUMBER
 		tables: []string{
@@ -95,7 +95,7 @@ func SQLite() *Dialect {
 func Postgres() *Dialect {
 	return &Dialect{
 		name:    "postgres",
-		version: "1",
+		version: "2",
 		syntax:  syntax{and: " & ", or: " | ", next: " <-> ", begun: ":*", quote: '\''},
 		params:  65535, // the protocol counts them in 16 bits
 		// Two drivers that start at once make the tables one after the other.
@@ -160,11 +160,46 @@ func vector(all []words.Token) string {
 	return b.String()
 }
 
-// The columns of a declared field. A name of the declaration is [a-z][a-z0-9_]*, and gets a prefix here, so it is never a word of SQL.
+// The columns of a declared field. A name of the declaration is [a-z][a-z0-9_]{0,31}, and gets a prefix here, so it is never a word of SQL.
 func column(f *searchv1alpha1.FieldDeclaration) string { return "f_" + f.GetName() }
-func many(f *searchv1alpha1.FieldDeclaration) string   { return "v_" + f.GetName() }
-func group(f *searchv1alpha1.FieldDeclaration) string  { return "g_" + f.GetName() }
 func member(name string) string                        { return "m_" + name }
+
+// The tables and indexes of a declaration have no name of it, only numbers: names that are joined can be the same for two legal
+// declarations (the values of x_v and the index of x), and PostgreSQL cuts a name at 63 bytes, so that the second of two long ones would
+// silently not be made. The number is that of the name among the sorted names, so it does not change with the order of a declaration, which
+// the digest of the build does not know either.
+func many(s *search.Schema, f *searchv1alpha1.FieldDeclaration) string {
+	return "v" + rank(s.Fields(), f.GetName())
+}
+
+func group(s *search.Schema, f *searchv1alpha1.FieldDeclaration) string {
+	return "g" + rank(s.Fields(), f.GetName())
+}
+
+func rank(all []*searchv1alpha1.FieldDeclaration, name string) string {
+	n := 0
+	for _, f := range all {
+		if f.GetName() < name {
+			n++
+		}
+	}
+	return strconv.Itoa(n)
+}
+
+// Tables are the tables that hold the data of a declaration, the one of the build first. A driver that works on tables works on these only.
+// The word index of SQLite is not among them.
+func (*Dialect) Tables(s *search.Schema) []string {
+	out := []string{"build", "cursor", "doc", "part"}
+	for _, f := range s.Fields() {
+		switch _, several, grouped := kind(f); {
+		case several:
+			out = append(out, many(s, f))
+		case grouped:
+			out = append(out, group(s, f))
+		}
+	}
+	return out
+}
 
 func (x *Dialect) typeOf(f *searchv1alpha1.FieldDeclaration) string {
 	if f.GetType() == searchv1alpha1.FieldType_FIELD_TYPE_TEXT {
@@ -193,19 +228,21 @@ func (x *Dialect) schema(s *search.Schema) (out []string) {
 		case single:
 			fmt.Fprintf(&columns, ", %s %s", column(f), x.typeOf(f))
 		case several:
+			t := many(s, f)
 			tables = append(tables,
-				fmt.Sprintf(`create table if not exists %s(doc %s not null, v %s not null, primary key (doc, v))%s`, many(f), x.integer, x.typeOf(f), x.strictKey),
-				fmt.Sprintf(`create index if not exists %s_v on %s(v, doc)`, many(f), many(f)))
+				fmt.Sprintf(`create table if not exists %s(doc %s not null, v %s not null, primary key (doc, v))%s`, t, x.integer, x.typeOf(f), x.strictKey),
+				fmt.Sprintf(`create index if not exists %s_v on %s(v, doc)`, t, t))
 		default:
+			t := group(s, f)
 			var members strings.Builder
 			for _, m := range f.GetMembers() {
 				fmt.Fprintf(&members, ", %s %s", member(m.GetName()), x.typeOf(m))
 				if m.GetType() == searchv1alpha1.FieldType_FIELD_TYPE_TEXT {
-					tables = append(tables, fmt.Sprintf(`create index if not exists %s_%s on %s(%s, doc)`, group(f), member(m.GetName()), group(f), member(m.GetName())))
+					tables = append(tables, fmt.Sprintf(`create index if not exists %s_m%s on %s(%s, doc)`, t, rank(f.GetMembers(), m.GetName()), t, member(m.GetName())))
 				}
 			}
 			tables = append([]string{fmt.Sprintf(`create table if not exists %s(doc %s not null, ord %s not null%s, primary key (doc, ord))%s`,
-				group(f), x.integer, x.integer, members.String(), x.strictKey)}, tables...)
+				t, x.integer, x.integer, members.String(), x.strictKey)}, tables...)
 		}
 	}
 	i := x.integer

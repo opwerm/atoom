@@ -7,10 +7,12 @@
 | `build` | the database | the digest of the dialect, the words library and the declaration |
 | `cursor` | a scope | the revision, the feeder's state |
 | `doc` | a document | its number, scope, id, tenant, time, and `f_<field>` for each field of one value |
-| `v_<field>` | a value of a field declared `many` | the document's number, the value |
-| `g_<field>` | an element of a group | the document's number, the order, `m_<member>` for each member |
+| `v<i>` | a value of a field declared `many` | the document's number, the value |
+| `g<i>` | an element of a group | the document's number, the order, `m_<member>` for each member |
 | `part` | a place | the document's number, the order, the part's name and position; in PostgreSQL also the words |
 | `words` | a place (SQLite) | a contentless FTS5 table under the number of the place: the words as written, and their base forms |
+
+`<i>` is the number of the field's name among the sorted names of the declaration. A table or an index takes no name from the declaration: joined names can be equal for two legal declarations, and PostgreSQL cuts a name at 63 bytes. A column can, since it is one prefix on one name of at most 32 bytes.
 
 Every filter of a text value and of a group's text member has an index. A field of one value has none, so a filter on it alone reads the documents of the grant from the newest on until the page is full.
 
