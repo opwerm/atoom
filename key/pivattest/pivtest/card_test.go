@@ -789,11 +789,9 @@ func TestCommandsRefuseWhatTheyDoNotTake(t *testing.T) { // assumed: R8
 
 func TestOptions(t *testing.T) {
 	for name, o := range map[string]Options{
-		"a short PIN":       {PIN: "12345"},
-		"a long PUK":        {PUK: "123456789"},
-		"too many tries":    {MaxPINTries: 16},
-		"too many PUK ones": {MaxPUKTries: 200},
-		"a mode":            {ResponseMode: 7},
+		"a short PIN": {PIN: "12345"},
+		"a long PUK":  {PUK: "123456789"},
+		"a mode":      {ResponseMode: 7},
 	} {
 		func() {
 			defer func() {

@@ -295,6 +295,23 @@ func (c cardService) tries(sess *session, ref byte) (int, error) {
 	return n, nil
 }
 
+// statusTries is the most tries that the status word 63Cx can count: a card that says it has that many may have more.
+const statusTries = 15
+
+// triesAfter is the number of tries left that an outcome states, from n as the card's answer counted it. At statusTries the number is
+// read from the metadata, which counts to 255; nil, so that the outcome states none, when the card does not give it there.
+func (c cardService) triesAfter(sess *session, ref byte, n int) *int32 {
+	if n == statusTries {
+		f, err := sess.card.Facts(ref, c.s.budget)
+		if err != nil || f.Left == nil {
+			return nil
+		}
+		n = *f.Left
+	}
+	left := int32(min(max(n, 0), 255))
+	return &left
+}
+
 // secretChange is one of the three calls that send a PIN or a PUK and set a new value.
 type secretChange struct {
 	verb               string
@@ -375,8 +392,7 @@ func (c cardService) run(ctx context.Context, r secretChange) *connect.Error {
 		return nil
 	case errors.As(err, &pe):
 		out := answered(r.tries)
-		left := int32(min(pe.Retries, 15)) //nolint:gosec // 63Cx counts to 15
-		out.TriesLeft = &left
+		out.TriesLeft = c.triesAfter(sess, r.ref, pe.Retries)
 		if pe.Retries == 0 {
 			return with(c.s.refuse(ctx, r.verb, connect.CodeFailedPrecondition, r.blocked, r.currentF), out)
 		}
@@ -390,8 +406,7 @@ func (c cardService) run(ctx context.Context, r secretChange) *connect.Error {
 			if after != before {
 				out.Parts = append(out.Parts, r.tries)
 			}
-			left := int32(min(after, 255))
-			out.TriesLeft = &left
+			out.TriesLeft = c.triesAfter(sess, r.ref, after)
 		}
 		return with(c.s.refuse(ctx, r.verb, connect.CodeFailedPrecondition, reasonValue, r.nextF), out)
 	}
