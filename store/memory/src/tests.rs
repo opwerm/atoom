@@ -1,4 +1,4 @@
-use atoom_store::atoom::store::v1alpha1::Durability;
+use atoom_store::atoom::store::v1alpha1::{Durability, ExportGuarantee};
 use atoom_store_conformance::{Claims, item_suite, item_suite_expecting, move_suite, report};
 
 use super::*;
@@ -28,6 +28,7 @@ async fn the_memory_engine_passes_the_item_suite() {
         durability: Some(Durability::DURABILITY_LOSSY),
         counter_idempotent: true,
         restore: true,
+        export: Some(ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT),
     };
     let cases = item_suite_expecting(atoom_socket::dial(&socket), expect).await;
     let mut out = Vec::new();
