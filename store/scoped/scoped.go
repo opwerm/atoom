@@ -20,6 +20,9 @@
 //   - Query: the prefix of the request, whatever it is (empty too), gets the scope in front, so a listing never leaves it; the page token
 //     of the request gets it and the next page token of the answer loses it; index entries are left as they are (the driver lists an
 //     index entry "under the key prefix", which is now the tenant's).
+//   - Export: every prefix of the request gets the scope in front, and a request with none exports the scope; every key loses the scope,
+//     and the end message counts and hashes the items as the tenant gets them. It holds what the driver holds for an export while it
+//     runs, so one tenant's export can keep another's waiting (a driver that runs one at a time refuses with busy).
 //   - TailLog: the rows of keys outside the scope are dropped, and the others lose the prefix.
 //   - Restore: refused, unimplemented, unless the host turns it on for the scope with AllowRestore. Whoever can restore can name the
 //     version of an item, so a tenant that had the call could bring back its old ones. Turned on, the key of every item gets the prefix.
@@ -50,6 +53,7 @@ import (
 
 	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
+	"atoom.id/store/export"
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 )
@@ -264,6 +268,55 @@ func (s *Service) Restore(ctx context.Context, req *connect.Request[storev1alpha
 		return nil, err
 	}
 	return connect.NewResponse(res.Msg), nil
+}
+
+// Export streams the items under the scope, as the driver gives them, with the keys as the tenant knows them. The prefixes of the
+// request are put under the scope, and none is the scope itself, so it never leaves it. The driver's stream is read as an export
+// (export.Read: a stream that is not complete ends this one with an error and no end message), and the count and the digest of the end
+// are those of what the tenant gets. The guarantee and the two times are the driver's.
+func (s *Service) Export(ctx context.Context, req *connect.Request[storev1alpha1.ExportRequest], stream *connect.ServerStream[storev1alpha1.ExportResponse]) error {
+	prefixes := req.Msg.GetPrefixes()
+	if len(prefixes) > export.MaxPrefixes {
+		return refusal.New(connect.CodeInvalidArgument, "batch", "prefixes")
+	}
+	m := &storev1alpha1.ExportRequest{AtLeast: req.Msg.GetAtLeast()}
+	for i, p := range prefixes {
+		if err := empty(p, fmt.Sprintf("prefixes[%d]", i)); err != nil {
+			return err
+		}
+		m.Prefixes = append(m.Prefixes, s.in(p))
+	}
+	if len(m.Prefixes) == 0 {
+		m.Prefixes = [][]byte{s.in(nil)}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	up, err := s.inner.Export(ctx, connect.NewRequest(m))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = up.Close() }()
+	writer := export.NewWriter(stream.Send)
+	end, err := export.Read(up, func(start *storev1alpha1.ExportStart) error {
+		return writer.Start(start.GetGuarantee(), start.GetStartedAt())
+	}, func(stored *storev1alpha1.StoredItem) error {
+		// A key that is the scope alone is no tenant's: nothing writes one through this package.
+		if bytes.Equal(stored.GetItem().GetKey(), s.prefix) {
+			return nil
+		}
+		if err := s.item(stored.GetItem()); err != nil {
+			return err
+		}
+		return writer.Add(stored)
+	})
+	if err != nil {
+		var refused *connect.Error
+		if errors.As(err, &refused) {
+			return err
+		}
+		return refusal.New(connect.CodeUnavailable, "engine", "")
+	}
+	return writer.EndAt(end.GetEndedAt())
 }
 
 // TailLog streams the change log of the store, kept to the keys under the scope. The sequence of a row is the driver's.

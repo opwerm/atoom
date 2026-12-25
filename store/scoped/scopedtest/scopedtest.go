@@ -26,6 +26,7 @@ import (
 
 	commonv1alpha1 "atoom.id/common/gen/atoom/common/v1alpha1"
 	"atoom.id/common/refusal"
+	"atoom.id/store/export"
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 	"atoom.id/store/scoped"
@@ -65,6 +66,9 @@ func Run(t *testing.T, newStore func(t *testing.T) storev1alpha1connect.ItemServ
 		{"the_change_log_is_filtered_to_the_scope", changeLog, func(c *storev1alpha1.CapabilitiesResponse) bool { return c.GetTailLog() }},
 		{"a_restore_is_refused_until_the_host_turns_it_on_for_the_scope", restoreOff, nil},
 		{"a_restore_stays_in_its_scope", restore, func(c *storev1alpha1.CapabilitiesResponse) bool { return c.GetRestore() }},
+		{"an_export_holds_the_scope_and_names_no_other_key", exportScope, func(c *storev1alpha1.CapabilitiesResponse) bool {
+			return c.GetExport() != storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_UNSPECIFIED
+		}},
 		{"a_prefix_that_is_not_a_scope_is_refused", badPrefix, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -702,6 +706,59 @@ func restore(t *testing.T, e *env) {
 		t.Fatalf("a restore of an item with no key: %s at %q", reason(err), p)
 	}
 	absent(t, e.a, "new", "after a refused restore")
+}
+
+// exported reads a whole export through a client, which holds it to its count and digest, and returns the keys.
+func exported(c storev1alpha1connect.ItemServiceClient, prefixes ...string) ([]string, error) {
+	req := &storev1alpha1.ExportRequest{AtLeast: storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_INTERVAL}
+	for _, p := range prefixes {
+		req.Prefixes = append(req.Prefixes, []byte(p))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// A driver that runs one export at a time may still be ending the one of the case before.
+	for {
+		stream, err := c.Export(ctx, connect.NewRequest(req))
+		if err != nil {
+			return nil, err
+		}
+		keys := []string{}
+		_, err = export.Read(stream, nil, func(it *storev1alpha1.StoredItem) error {
+			keys = append(keys, string(it.GetItem().GetKey()))
+			return nil
+		})
+		_ = stream.Close()
+		if connect.CodeOf(err) == connect.CodeResourceExhausted && ctx.Err() == nil {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		return keys, err
+	}
+}
+
+// exportScope: an export holds the scope's items and no other, under the keys the tenant knows.
+func exportScope(t *testing.T, e *env) {
+	mustPut(t, e.a, put("k1", "a", [2]string{"owner", "x"}), put("k2", "a"), put("p/3", "a"))
+	mustPut(t, e.b, put("k1", "b"), put("other", "b"))
+	for _, c := range []struct {
+		prefixes []string
+		want     []string
+	}{
+		{nil, []string{"k1", "k2", "p/3"}},
+		{[]string{"p/", "k", "k1"}, []string{"k1", "k2", "p/3"}},
+		{[]string{"k2"}, []string{"k2"}},
+		// A key is flat: these are only bytes of the tenant's own keys.
+		{[]string{"../", e.pb, e.nameB}, []string{}},
+	} {
+		got, err := exported(e.a, c.prefixes...)
+		if err != nil {
+			t.Fatalf("export %q: %v", c.prefixes, err)
+		}
+		equal(t, fmt.Sprintf("export %q", c.prefixes), got, c.want)
+	}
+	if _, err := exported(e.a, "k", ""); reason(err) != "invalid_argument/address" {
+		t.Fatalf("an empty prefix: %s", reason(err))
+	}
 }
 
 // badPrefix: a scope is a name and a slash.
