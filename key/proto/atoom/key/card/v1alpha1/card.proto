@@ -1,13 +1,17 @@
 // The card contract: what a host does to a card beyond the key port (records 0026, 0033 and 0066). One driver serves it (key/yubikey), and
 // only when its host turns it on and gives a rule that decides each call. The page is key/yubikey/docs/card-service.md.
 //
+// The requests carry secrets, so the driver takes binary Protobuf only (Connect, gRPC and gRPC-Web with proto), uncompressed and at most
+// 16 KiB. A request in JSON, a compressed or a larger one is refused before it is read, with a plain Connect error and no detail.
+//
 // No call resets the application, writes the attestation slot f9, sets a configuration lock, or stores a management key on the card.
 syntax = "proto3";
 
 package atoom.key.card.v1alpha1;
 
-// CardService sets up the PIV application of one card. Every refusal carries a CardOutcome besides the atoom.common.v1alpha1.Refusal: what
-// the call did to the card. The driver sends the command that changes the card at most once in a call and never repeats it.
+// CardService sets up the PIV application of one card. Every refusal of a request that was read carries a CardOutcome besides the
+// atoom.common.v1alpha1.Refusal: what the call did to the card. A request refused before it is read has neither, and nothing was sent to
+// the card. The driver sends the command that changes the card at most once in a call and never repeats it.
 service CardService {
   // Describe reads the state of the card. It changes nothing, spends no try and needs no secret.
   rpc Describe(DescribeRequest) returns (DescribeResponse);
@@ -35,12 +39,12 @@ service CardService {
   rpc ReadCertificate(ReadCertificateRequest) returns (ReadCertificateResponse);
 }
 
-// CardOutcome is the detail of every refusal of this service: what the call did to the card.
+// CardOutcome is the detail of every refusal of a request that this service read: what the call did to the card.
 message CardOutcome {
   CardChange change = 1;
   // What changed (CARD_CHANGE_ANSWERED) or may have changed (CARD_CHANGE_UNKNOWN). Empty: nothing.
   repeated CardPart parts = 2;
-  // The tries left of the PIN or the PUK the call sent, when the card said so.
+  // The tries left of the PIN or the PUK the call sent, when the card said so. Absent also when the card only said "15 or more".
   optional int32 tries_left = 3;
   // How long the card took to refuse the management key, when it did: near 15 seconds, nobody touched it; much less, somebody did.
   optional int32 waited_ms = 4;
