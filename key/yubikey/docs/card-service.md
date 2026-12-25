@@ -20,7 +20,7 @@ path, handler, err := s.CardHandler()
 - **Off by default.** Without `Options.Card`, `CardHandler` is `ErrCardOff`. A start with `Options.Card` and no `Allow` is `ErrCardRule`.
 - **The host's rule decides every call.** `Allow` is asked first, before the fields of the request are looked at and before the card. A request that is refused before it is read, [below](#what-the-handler-reads), never reaches the rule. It is given the verb, the slot and the purpose as they were sent, and whether the caller asks to use the last try. An error refuses the call (`caller`); its text is not logged.
 - **The handler is apart** from `Handler` and `UnlockHandler`. A host mounts it where only the people who set up cards reach it. The requests carry a PIN, a PUK and a management key.
-- **`StartWithRefusedKeys`** starts the driver although a declared slot holds a key that it does not adopt. That purpose is then absent on the key port. It is for the host that wants to look at such a card and delete the key. By default the start fails.
+- **`StartWithRefusedKeys`** starts the driver although a declared slot holds a key that it does not adopt. That purpose is then absent on the key port. It is for the host that wants to look at such a card, [judge the key](#a-key-that-the-driver-does-not-accept) or delete it. By default the start fails.
 
 The start needs what the key port needs: the card with the given serial, firmware 5.7 or later, and the attestation certificate of the maker in slot f9.
 
@@ -46,6 +46,7 @@ A request refused here was not read: the rule was not asked and nothing was sent
 | `DeleteKey` | the slot holds the expected key | the slot is empty; its certificate object stays | `Describe`: the slot |
 | `WriteCertificate` | no object, or `replace`; with `remove`, an object | the object holds the given octets, or is gone | `ReadCertificate` |
 | `ReadCertificate` | any | the same | |
+| `ReadUnacceptedAttestation` | the slot of a declared purpose holds a key that the driver does not serve | the same | |
 
 **`Describe`** gives the serial, the firmware, the state of the PIN, the PUK and the management key, and the 24 key slots 9a, 9c, 9d, 9e and 82 to 95. For a slot with a key it gives the algorithm, the PIN policy, the touch policy, the origin (made on the card or imported), the public key of a P-256 or P-384 key, the declared purpose, and whether the driver serves it. What the card does not tell is `ANSWER_NOT_REPORTED`, an absent number or the word `not_reported`, and never a guess.
 
@@ -69,6 +70,27 @@ A request refused here was not read: the rule was not asked and nothing was sent
 
 **`DeleteKey`** takes the slot and the public key that the caller expects there, as SubjectPublicKeyInfo. Another key is refused (`expected_key`), and so is a key whose public part the driver cannot read from the card, such as an RSA key. The command needs firmware 5.7. The driver refuses an older card at the start (`card.firmware: below the floor of 5.7.0`), and a card that does not know the command is refused with the reason `firmware`.
 
+### A key that the driver does not accept
+
+A host may know more than the driver: the maker may have a new intermediate certificate that the driver's [pinned list](../../pivattest/README.md) lacks and the host's list has. After `MakeKey` was refused (`attestation`, `attestation_unread`), or after a start with `StartWithRefusedKeys`, **`ReadUnacceptedAttestation`** takes the slot of a declared purpose and gives:
+
+- `unaccepted_attestation`: the certificate that the card makes for the key of the slot, as the card gave it; empty when it gave none;
+- `unaccepted_attestation_signer`: the card's own attestation certificate (slot f9), which signs it;
+- `failure`: the part of the driver's check that failed. The check stops at the first one.
+
+| `failure` | What it means |
+| --- | --- |
+| `CHAIN` | the certificates do not chain to the pinned certificates: an unknown issuer, a signature or a validity period that does not hold. **What the certificate states was not looked at**, so the host checks it all itself |
+| `STATEMENT` | the key does not match the declaration: imported, another algorithm or policy, or the attestation states another slot, serial or key, a firmware below the floor, or lacks one of these |
+| `UNREADABLE` | the card did not give what is checked, or the certificate does not parse: nothing is said about the key |
+| `NONE_NOW` | nothing fails now, and the driver still does not serve the key: an unread proof is read again at the key's next use, another key when the next session with the card begins |
+
+**Nothing in the answer is accepted.** The call only reads: no secret, no command that changes the card. Whatever the host concludes, the driver does not serve the key, and there is no way to tell it to. A key that the driver serves is refused (`served`): `KeyStoreService.Attest` gives its attestation. The host's rule decides this call by its own verb.
+
+A host checks with [pivattest](../../pivattest/README.md) and its own list (`NewVerifierFromPEM`), and compares the serial, the slot, the policies and the public key itself.
+
+It is a call of its own, not more fields of `Describe`: `Describe` reads 24 slots and makes no attestation, and a rule that allows it does not thereby hand out certificates that nothing has accepted.
+
 ### Which layer of the certificate object the host sees
 
 A certificate object is wrapped twice on the card:
@@ -79,6 +101,7 @@ PUT DATA   5C 03 <object id>   53 <length> {  70 <length> <the host's octets>   
 
 - **The host sees the value of the tag 70, and nothing else.** `WriteCertificate` takes those octets and `ReadCertificate` returns the same octets. The driver adds and removes `53`, `70`, `71` and `FE`.
 - **The driver checks the size only:** 1 to 3054 octets. It does not read them as a certificate, so a placeholder can be anything. Other tools do read them: they show an error for a slot whose octets are not an X.509 certificate.
+- **A slot needs no key** to hold an object. A host may write a placeholder before `MakeKey`, so that another tool does not take the slot for empty. For the driver the slot stays empty: only a key occupies it. `MakeKey` and `Ensure` make the key there and leave the object as it is; the host replaces it with `replace` when it has the certificate. Whether a given tool heeds the object is that tool's matter.
 - An object that another tool wrote compressed, or in another shape, is refused by `ReadCertificate` (`certificate`). It still counts as an object, so `WriteCertificate` needs `replace` or `remove`.
 - Removing writes an empty `53 00`, as the vendor's library does. The objects of the card other than the 24 of the key slots cannot be named.
 
@@ -89,7 +112,8 @@ Each refusal of a request that was read is a Connect error with two details: `at
 | Reason | Code | When |
 | --- | --- | --- |
 | `caller` | `permission_denied` | the host's rule refused the call |
-| `slot` | `invalid_argument` | not one of the 24 key slots, in two lower-case hex digits; f9 is none |
+| `slot` | `invalid_argument` | not one of the 24 key slots, in two lower-case hex digits (f9 is none); for `ReadUnacceptedAttestation`, also a slot of no declared purpose |
+| `served` | `failed_precondition` | `ReadUnacceptedAttestation` of a key that the driver serves |
 | `purpose` | `invalid_argument` | `MakeKey` of a purpose that the host did not declare |
 | `value` | `invalid_argument`, `failed_precondition` | a new PIN, PUK or management key that the driver does not take, or a new PIN or PUK that the card does not take |
 | `pin`, `puk` | `invalid_argument`, `permission_denied` | the current value has a wrong length, or the card refused it; `tries_left` says what is left |
@@ -100,7 +124,7 @@ Each refusal of a request that was read is a Connect error with two details: `at
 | `management_key_or_touch` | `failed_precondition` | it is wrong, or nobody touched the card; `waited_ms` says how long the card took |
 | `management_key_type` | `failed_precondition` | the management key of the card is not AES-192 |
 | `occupied` | `already_exists` | the slot holds a key (`MakeKey`) or a certificate object (`WriteCertificate`) |
-| `absent` | `not_found` | the slot holds no key (`DeleteKey`) or no certificate object |
+| `absent` | `not_found` | the slot holds no key (`DeleteKey`, `ReadUnacceptedAttestation`) or no certificate object |
 | `expected_key` | `invalid_argument`, `failed_precondition` | no expected key was given, or the slot holds another |
 | `certificate` | `invalid_argument`, `failed_precondition` | the octets do not fit, or the object of the card is not of the plain form |
 | `firmware` | `failed_precondition` | the card does not know the command |
@@ -135,6 +159,16 @@ The key port and the card service of one `Service` share one claimed USB interfa
 After a call that sent a secret, the driver powers the card on anew and selects PIV. This ends the PIN verification and the authentication of the management key, so no later call can use them. Selecting PIV again without it would not do: SP 800-73-4 part 2 (section 3.1.1) leaves the security status as it is when the selected application is selected again.
 
 A PIN that `Unlock` gave stays held through the calls of the card service, and the driver sends it to the card again when a key needs it. `ChangePin` and `UnblockPin` wipe it, and so does a `ChangePin` that the card refused: the driver is locked until the next `Unlock`. Before the driver sends a held PIN it reads the counter, and wipes the PIN instead (`pin_retries`, `pin_blocked`) when one try or none is left. `DeleteKey` takes the key off the key port at once.
+
+### Closing, and the card's other applications
+
+`Service.Close` releases the USB interface before it returns: the same process may claim it at once, for example to open the card's OpenPGP application.
+
+- **It waits** for the call that is on the card, a wait for a touch included (up to `Options.TouchTimeout`), and may let the calls already queued run first. A call that comes after is refused (`card`) and claims nothing.
+- **It does not power the card off** and selects nothing. It ends a PIN verification; the management key is not left authenticated by any call. The next user powers the card on and selects its own application.
+- **Nothing keeps the interface for the host** between `Close` and the next claim: another process, such as a smart-card service, may take it.
+
+The simulated transport shows the order: claim refused while the driver runs, free when `Close` has returned. What it cannot show is in [what is not confirmed](#what-is-not-confirmed).
 
 ## Touch and a caller that goes
 
@@ -198,6 +232,8 @@ No public source settles these. The driver is written so that each stays safe if
 | DELETE KEY works from 5.7.0: the vendor's library says 5.7.0, its technical manual 5.7.4 | the reason `firmware` on 5.7.0 to 5.7.3 | needs such a card |
 | the card takes an object of 3063 octets | the largest certificate | tried by the test |
 | the certificate object stays when the key is deleted | the host removes it with a call of its own | not tested |
+| the card makes a key in a slot that holds an object, and leaves the object | a placeholder before `MakeKey` | measured by the test |
+| after `Close`, the card's other applications open at once, with no power cycle or pause between | a host that goes on to OpenPGP | not tested |
 
 ## The hand test
 

@@ -14,7 +14,7 @@ The vendor's documentation says what the commands look like. It is silent on sev
 
 [The page of the card service](../../key/yubikey/docs/card-service.md) states each call, its refusals and the sources. In short:
 
-1. **Ten calls** in `atoom.key.card.v1alpha1.CardService`: `Describe`, `ChangePin`, `ChangePuk`, `UnblockPin`, `SetManagementKey`, `CheckManagementKey`, `MakeKey`, `DeleteKey`, `WriteCertificate`, `ReadCertificate`. Only `key/yubikey` serves them.
+1. **Eleven calls** in `atoom.key.card.v1alpha1.CardService`: `Describe`, `ChangePin`, `ChangePuk`, `UnblockPin`, `SetManagementKey`, `CheckManagementKey`, `MakeKey`, `DeleteKey`, `WriteCertificate`, `ReadCertificate`, `ReadUnacceptedAttestation`. Only `key/yubikey` serves them.
 2. **Off unless the host turns it on, with a rule that decides each call.** There is no default rule, and a start without one fails.
 3. **The host keeps the management key.** It is AES-192, made by the host, handed in for each call, and always set with touch. The driver never stores it, on the card or elsewhere, and has no call that sets one without touch.
 4. **`MakeKey` is a call of its own.** It carries the management key, which `Ensure` of the key port cannot. `Ensure` refuses what it refused before. The attestation stays on the key port.
@@ -22,11 +22,12 @@ The vendor's documentation says what the commands look like. It is silent on sev
 6. **Every refusal says what became of the card,** as a typed detail: not sent, answered, or unknown, with the parts of the card concerned. Each part can be read back with `Describe`, `CheckManagementKey` or `ReadCertificate`.
 7. **The last try needs two yeses:** a field of the request and the host's rule.
 8. **One session for both services.** They share the card, the queue and the token. After each call that sent a secret the driver powers the card on anew, so that nothing stays authenticated.
-9. **The certificate object is the host's octets.** The driver checks the size and adds the wrapping of the standard.
+9. **The certificate object is the host's octets.** The driver checks the size and adds the wrapping of the standard. A slot needs no key to hold one.
 10. **What cannot be asked for:** a reset, a write to slot f9, a configuration lock, a management key on the card. The PIV layer of the driver has no function for them, and a test watches every command that is sent.
 11. **The handler reads binary Protobuf only,** uncompressed and at most 16 KiB. A decoder of JSON repeats in its error what it could not read, which here is a secret.
 12. **A held PIN never becomes a way to guess or to block.** The card checks every `Unlock`; a refused `ChangePin` wipes the held PIN; the counter is read before a held PIN is sent.
 13. **A proof that cannot be read is not a bad proof.** The key is not served, is not named for deletion, and its attestation is read again at the next use.
+14. **A refused proof can be read, never accepted.** `ReadUnacceptedAttestation` hands the host the certificates of a declared slot whose key is not served, and names the part that failed. It is a call of its own, so that the host's rule decides it apart from `Describe`, and the key port's `Attest` keeps meaning "accepted". No call lets the host tell the driver to serve the key: a newer issuer reaches the driver through its pinned list.
 
 ## Choices for the owner
 
@@ -50,7 +51,7 @@ The code follows the proposed answer. Each can change without touching the other
 - A person touches the card once for each call that needs the management key.
 - The simulated card of `key/pivattest/pivtest` learns four commands. What it guesses is marked there (R47 to R49) and listed on the page.
 - PIN, PUK and management key pass through buffers of Connect and Protobuf that the driver cannot wipe. The host hardens its process ([0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md)) and prefers to call the service in process.
-- Not built: closing a card, RSA, the PIN release, a thin main.
+- Not built: closing a card, RSA, the PIN release, a thin main. Nor reading which applications of the card are enabled or whether a configuration lock is set: that is the card's management application, which this driver never selects, so a host reads it itself, and releases the interface before it starts the driver.
 
 ## Roads not taken
 
