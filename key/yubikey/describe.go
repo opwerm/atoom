@@ -121,7 +121,8 @@ func (c cardService) Describe(ctx context.Context, _ *connect.Request[cardv1alph
 	}
 	res.ManagementKey = &cardv1alpha1.ManagementKeyState{Factory: answer(f.Default), Algorithm: word(f.Algorithm, algorithmWords)}
 	var touch *bool
-	if f.Touch != nil {
+	if f.Touch != nil && *f.Touch <= piv.TouchCached {
+		// 0 is the default, which the vendor's page gives as "never" for the management key. A value that no page names is not reported.
 		t := *f.Touch == piv.TouchAlways || *f.Touch == piv.TouchCached
 		touch = &t
 	}

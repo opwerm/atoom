@@ -73,6 +73,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0062](0062-the-directory-is-a-connectrpc-port.md) | The company directory is a read-only ConnectRPC port with drivers (proposed) | 2026-12-24 |
 | [0063](0063-the-repository-moves-to-opwerm.md) | The repository continues at `opwerm/atoom` with the same commits and tags; module paths do not change (partly supersedes 0061) | 2026-12-24 |
 | [0064](0064-the-tenants-of-a-kind.md) | The tenants that hold a kind are listed by `ListTenants` of the state block, under a verb of their own | 2026-12-24 |
+| [0066](0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md) | The card service of `key/yubikey` sets up one card, under the host's rule and with the host's management key (proposed) | 2026-12-25 |
 
 0039 is not used.
 
