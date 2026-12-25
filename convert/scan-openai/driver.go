@@ -139,8 +139,8 @@ func New(o Options) (*Driver, error) {
 	}
 	l.Pictures, l.OutputTokens = 1, o.OutputTokens
 	l.TextBytes = maxInstructionsBytes
-	// Room well above text_bytes, so that a long answer is cut and marked, not refused.
-	l.AnswerBytes = min(2*o.TextBytes+64<<10, model.MaxAnswerBytes)
+	// The most an answer can be, so that one above text_bytes is cut and marked, not refused.
+	l.AnswerBytes = model.MaxAnswerBytes
 	o.Client.Limits = l
 	var err error
 	if d.client, err = client.New(o.Client); err != nil {
