@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
@@ -106,12 +107,12 @@ func (s *Service) readBuild(ctx context.Context) ([]byte, error) {
 
 // WriteHandler is the write side and the path to mount it at.
 func (s *Service) WriteHandler(o ...connect.HandlerOption) (string, http.Handler) {
-	return searchv1alpha1connect.NewSearchWriteServiceHandler(s, o...)
+	return searchv1alpha1connect.NewSearchWriteServiceHandler(s, codec.HandlerOptions(o...)...)
 }
 
 // ReadHandler is the read side and the path to mount it at.
 func (s *Service) ReadHandler(o ...connect.HandlerOption) (string, http.Handler) {
-	return searchv1alpha1connect.NewSearchReadServiceHandler(s, o...)
+	return searchv1alpha1connect.NewSearchReadServiceHandler(s, codec.HandlerOptions(o...)...)
 }
 
 // failed turns an error of the database into the port's. What the database said is not told: it may quote a value.
