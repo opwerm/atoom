@@ -47,7 +47,7 @@ func TestARefusedGrowthIsNotTriedSmaller(t *testing.T) {
 		data := pdftest.Text(strings.Repeat("abcd ", characters/5))
 		doc, err := inst.OpenDocument(&requests.OpenDocument{File: &data})
 		if err == nil {
-			_, _, err = page(inst, requests.FPDF_LoadPage{Document: doc.Document}, 16<<20)
+			_, _, err = page(inst, &annotations{inst: inst, doc: doc.Document}, requests.FPDF_LoadPage{Document: doc.Document}, 16<<20)
 		}
 		if after != 0 {
 			t.Errorf("%d characters: %d growths worked after %d were refused", characters, after, refused)

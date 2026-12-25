@@ -19,8 +19,14 @@ const (
 	Header = 'H'
 	// Page is the text of one page: A is the page, from 1, and B is the bytes of text that follow.
 	Page = 'P'
-	// End comes last: A is the pages that were read, B is 1 when text was left out.
+	// End comes last: A is the pages that were read, B says what was not read ([Cut], [Unread]).
 	End = 'E'
+)
+
+// The bits of B of an End record.
+const (
+	Cut    = 1 << iota // text was left out at a limit
+	Unread             // the file holds, or may hold, text that is not read on purpose
 )
 
 // The bits of a Ready record.

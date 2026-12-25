@@ -62,9 +62,12 @@ Libraries that changed since v0.30.0:
 - **`convert/scan-openai`: the text of a picture, such as a scan, from a vision model** on a server with the OpenAI shape, as a new executable, package and image, `atoom-convert-scan-openai`. No quality is measured. See [its page](convert/scan-openai/README.md).
 - **One cleaner for the text of engines and models** (`common/cleantext`): `convert.Clean` now also takes out the tag characters, the supplementary variation selectors, U+2060 to U+2064, U+206A to U+206F, the Hangul fillers and the musical format characters, so `convert/pdf` has a new `build`. **`convert.NewHandler` reads at most 4 MiB of one message.**
 - **`convert/speech-openai`: speech, such as a voice message, written down with a Whisper server** with the OpenAI shape, as a new executable, package and image, `atoom-convert-speech-openai`. Tried with the whisper.cpp server 1.9.6 on a processor. It can say how sure the server is of a language it guessed (`Piece.language_confidence`, `--language-confidence`). It checks the start of a file before it sends it, which narrows what reaches the converter of the server: **the server needs its own restriction of the formats and protocols it opens.** See [its page](convert/speech-openai/README.md).
+- **`convert`: `Extent.text_unread`**: the file holds, or may hold, text that the driver does not read on purpose. An added field of `atoom.convert.v1alpha1`.
 
 ### Fixed
 
+- **`convert/pdf`:** the values of filled form fields and free text are read, after the text of their page; before, a PDF whose text was in form fields gave an empty answer. Password fields, hidden fields, comments and what only a drawing holds are not read, and the answer says so ([what is read](convert/pdf/README.md#forms-and-annotations)).
+  The driver's `build` changes (`rules/2`): a host may convert its PDF files again.
 - **`pivtest`:** the tripwire no longer reports a later piece of a chained `PUT DATA` that happens to begin with `5C` (about 1 certificate write in 256). Such a piece is reported only when it begins as a `PUT DATA` of its own to a forbidden object; the first piece and the joined command are read as before.
 
 ### Changed
