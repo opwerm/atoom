@@ -5,16 +5,16 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/blob/s3 v0.30.0
-	atoom.id/common v0.30.0
-	atoom.id/key/awskms v0.30.0
-	atoom.id/socket v0.30.0
-	atoom.id/source v0.30.0
-	atoom.id/source/appconfig v0.30.0
-	atoom.id/source/ssm v0.30.0
-	atoom.id/store/dynamodb v0.30.0
-	atoom.id/strictjson v0.30.0
-	atoom.id/transport/sqs v0.30.0
+	atoom.id/blob/s3 v0.31.0
+	atoom.id/common v0.31.0
+	atoom.id/key/awskms v0.31.0
+	atoom.id/socket v0.31.0
+	atoom.id/source v0.31.0
+	atoom.id/source/appconfig v0.31.0
+	atoom.id/source/ssm v0.31.0
+	atoom.id/store/dynamodb v0.31.0
+	atoom.id/strictjson v0.31.0
+	atoom.id/transport/sqs v0.31.0
 	connectrpc.com/connect v1.21.1
 	github.com/aws/aws-sdk-go-v2 v1.48.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.20
@@ -29,11 +29,11 @@ require (
 )
 
 require (
-	atoom.id/blob v0.30.0 // indirect
-	atoom.id/driver v0.30.0 // indirect
-	atoom.id/key v0.30.0 // indirect
-	atoom.id/store v0.30.0 // indirect
-	atoom.id/transport v0.30.0 // indirect
+	atoom.id/blob v0.31.0 // indirect
+	atoom.id/driver v0.31.0 // indirect
+	atoom.id/key v0.31.0 // indirect
+	atoom.id/store v0.31.0 // indirect
+	atoom.id/transport v0.31.0 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.27 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.9 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.12 // indirect
