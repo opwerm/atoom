@@ -184,6 +184,48 @@ func TestNotesAndFreeText(t *testing.T) {
 	check(t, d, page(text("a", "value", 700), stamp), "value", true)
 }
 
+// Some programs write a value on a widget that has no name of its own, and none on its field, which is the parent. PDFium takes
+// such a widget for no field and does not look at what it holds. No widget here has an appearance.
+func TestValuesOnAWidgetWithNoName(t *testing.T) {
+	d := start(t, driverBin, nil)
+	// family is a field with the flags and entries given, and a widget below it for each of the kids.
+	family := func(field string, kids ...string) []byte {
+		return pdftest.RawPage(func(doc *pdftest.Doc, p int) ([]int, []int) {
+			parent := doc.Reserve()
+			var widgets []int
+			var refs strings.Builder
+			for i, entries := range kids {
+				w := doc.Field(p, 700-30*i, fmt.Sprintf("/F 4 /Parent %d 0 R %s", parent, entries))
+				widgets = append(widgets, w)
+				fmt.Fprintf(&refs, "%d 0 R ", w)
+			}
+			doc.Set(parent, fmt.Sprintf("<< /FT /Tx /T (field) %s /Kids [%s] >>", field, refs.String()))
+			return widgets, []int{parent}
+		})
+	}
+	for name, one := range map[string]struct {
+		file   []byte
+		want   string
+		unread bool
+	}{
+		"one widget":                 {family("", "/V (number 1234.50) /Ff 0"), "page|number 1234.50", false},
+		"high bytes":                 {family("", `/V (Caf\351 \374ber 12) /Ff 0`), "page|Café über 12", false},
+		"several lines":              {family("", `/V (line 1\rline 2) /Ff 4096`), "page|line 1|line 2", false},
+		"rich text beside the value": {family("", "/V (plain 7) /Ff 33554432 /RV (<body><p>rich 7</p></body>)"), "page|plain 7", false},
+		"widgets of one field with values of their own": {family("", "/V (first 1)", "/V (second 2)", "", "/V (first 1)"), "page|first 1|second 2|first 1", false},
+		"an empty value on the field":                   {family("/V ()", "/V (kid 3)"), "page|kid 3", false},
+		"the field has another value":                   {family("/V (field 4)", "/V (kid 4)"), "page|field 4", false}, // drawn from the field
+		"a password by the flags of the widget":         {family("", "/V (secret) /Ff 8192"), "page", true},
+		"a password by the flags of the field":          {family("/Ff 8192", "/V (secret)"), "page", true},
+		"a password field whose widget says no":         {family("/Ff 8192", "/V (secret) /Ff 0"), "page", true},
+		"one widget of two is a password":               {family("", "/V (secret) /Ff 8192", "/V (open 5)"), "page|open 5", true},
+		"a hidden widget":                               {family("", "/V (secret) /F 2"), "page", true},
+		"flags of the widget that are not a number":     {family("", "/V (secret) /Ff (8192)"), "page", true},
+	} {
+		t.Run(name, func(t *testing.T) { check(t, d, one.file, one.want, one.unread) })
+	}
+}
+
 // A form of XFA alone says only that it needs another reader: the answer says that something was left.
 func TestAFormOfXFAIsSaidToBeUnread(t *testing.T) {
 	d := start(t, driverBin, nil)

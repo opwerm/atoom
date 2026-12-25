@@ -460,8 +460,30 @@ func (a *annotations) ofForm(page requests.Page, an references.FPDF_ANNOTATION, 
 			return f, err
 		}
 		f.password = flags.Flags&passwordField != 0
+		if !f.password {
+			if f.password, err = a.ownPassword(an); err != nil {
+				return f, err
+			}
+		}
 	}
 	return f, nil
+}
+
+// ownPassword reports whether the widget's own dictionary says that it is a password. A widget that is no field of its own may
+// hold flags and a value that PDFium's form does not look at.
+func (a *annotations) ownPassword(an references.FPDF_ANNOTATION) (bool, error) {
+	there, err := a.inst.FPDFAnnot_HasKey(&requests.FPDFAnnot_HasKey{Annotation: an, Key: "Ff"})
+	if err != nil || !there.HasKey {
+		return false, err
+	}
+	n, err := a.inst.FPDFAnnot_GetNumberValue(&requests.FPDFAnnot_GetNumberValue{Annotation: an, Key: "Ff"})
+	if err != nil {
+		if benign(err) {
+			return true, nil // flags that cannot be read here: a password must not pass as a text
+		}
+		return false, err
+	}
+	return int64(n.Value)&int64(passwordField) != 0, nil
 }
 
 // kind is the type of the widget's field, or unknown when PDFium finds none.
@@ -563,24 +585,25 @@ func (a *annotations) values(an references.FPDF_ANNOTATION, f field) ([]string, 
 		}
 		// A list that can be typed in holds a value that is none of its options.
 	}
-	if f.own {
-		v, err := a.inst.FPDFAnnot_GetStringValue(&requests.FPDFAnnot_GetStringValue{Annotation: an, Key: "V"})
-		if err != nil {
-			if benign(err) {
-				return nil, nil
-			}
+	if !f.own {
+		v, err := a.inst.FPDFAnnot_GetFormFieldValue(&requests.FPDFAnnot_GetFormFieldValue{FormHandle: a.form, Annotation: an})
+		if err != nil && !benign(err) {
 			return nil, err
 		}
-		return []string{v.Value}, nil
+		if err == nil && v.FormFieldValue != "" {
+			return []string{v.FormFieldValue}, nil
+		}
+		// A widget with no name of its own is no field to PDFium, which then does not look at what it holds. Some programs write
+		// the value there and none on the field: it is taken where the field has none.
 	}
-	v, err := a.inst.FPDFAnnot_GetFormFieldValue(&requests.FPDFAnnot_GetFormFieldValue{FormHandle: a.form, Annotation: an})
+	v, err := a.inst.FPDFAnnot_GetStringValue(&requests.FPDFAnnot_GetStringValue{Annotation: an, Key: "V"})
 	if err != nil {
 		if benign(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	return []string{v.FormFieldValue}, nil
+	return []string{v.Value}, nil
 }
 
 // chosen are the labels of the options of a choice list that are selected.
