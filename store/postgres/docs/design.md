@@ -37,6 +37,14 @@ One READ COMMITTED transaction, in one round trip: the advisory lock of the key 
 
 `Restore` ([store port](../../docs/store-port.md#restore)) is served only with `Options.AllowRestore`. It is one READ COMMITTED transaction, in one round trip: the advisory locks of the keys of all items that are not past their expiry, taken as a `Transact` takes them, so that no `Transact`, no add and no sweep of one of the keys runs beside it; then one statement for each item. That statement is an `INSERT ... ON CONFLICT (key) DO NOTHING`, and the index entries, the raised `meta.log_head` and the log row of a `logged` item are written only when the insert made the row. The same statement compares the row that was there, past its expiry or not, with the item: equal is `SAME`, anything else is `TAKEN`, and the row is not changed. If the transaction fails, nothing of the call was written.
 
+## Export
+
+`Export` ([store port](../../docs/store-port.md#export)) is one `REPEATABLE READ, READ ONLY` transaction for the whole stream, with one statement for each prefix, so every batch shows the store as it was at the first. It is read on a connection of its own, made as the pool makes one, so a slow export takes no connection from the writers; it takes no lock they wait for.
+
+**What a slow or idle reader costs.** The rows are read about as fast as the caller takes them, and the transaction stays open meanwhile. While it is open, vacuum cannot remove the row versions that died after it began, in any table of the database: a busy store grows, and keeps the space until a later vacuum. So the driver runs **one export at a time** for each process (a second is `resource_exhausted`/`busy`) and ends one that runs longer than `--export-max-duration` (`Options.MaxExportDuration`; an hour) with `deadline_exceeded`/`duration`. The transaction also has `statement_timeout` and `idle_in_transaction_session_timeout` set to that maximum, so the server ends it when the driver cannot. Set the maximum near the time a whole read takes, and set up the server for one more connection.
+
+An export is refused on a standby, as a linearizable read is.
+
 ## Reads
 
 `Get` and `Query` are one statement each, so one snapshot. `Query` reads the log head and the epoch in the same statement as the page, so the page shows every change up to the head and a tail from it misses nothing the page shows. Both read `pg_is_in_recovery()` too, and a linearizable read on a standby is refused (`unavailable`); the pool reaches the primary, so a read there is linearizable.

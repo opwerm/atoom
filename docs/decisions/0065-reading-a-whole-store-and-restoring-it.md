@@ -1,6 +1,6 @@
 # 0065. Reading a whole store and restoring it: a list of tenants, `Export` and `Restore`
 
-Status: accepted, 2026-12-24 (owner decision). It extends [0028](0028-the-state-block-and-its-registry-of-kinds.md) (a verb of the block) and [0036](0036-store-port-parity-with-sluis-v1.md) (a call of the store port), and refines [0042](0042-the-lease-form-of-a-temp-kind.md) (a lease across a restore) and [0043](0043-a-scoped-handler-of-the-item-port.md) (the scoped handler and `Restore`). `ListTenants` and `Restore` are built. **`Export` is decided and not built yet.**
+Status: accepted, 2026-12-24 (owner decision). It extends [0028](0028-the-state-block-and-its-registry-of-kinds.md) (a verb of the block) and [0036](0036-store-port-parity-with-sluis-v1.md) (a call of the store port), and refines [0042](0042-the-lease-form-of-a-temp-kind.md) (a lease across a restore) and [0043](0043-a-scoped-handler-of-the-item-port.md) (the scoped handler and `Restore`). `ListTenants`, `Restore` and `Export` are built.
 
 ## Context
 
@@ -30,26 +30,27 @@ In this record **a tenant** is the second part of an address. The scope is the i
 
 It says no more than the caller's listings do: for a caller kept to its own ids, and for every caller of a self-scoped kind, both show the caller's own ids only. So **a backup job must not run as a caller kept to its own ids**, and **a self-scoped kind cannot be backed up through the block by another caller**: it is read at the port.
 
-### 2. `Export`, a stream (not built yet)
+### 2. `Export`, a stream
 
-What follows is the decided design. No code of it exists.
+`ItemService.Export` streams the items under one or more prefixes, or the whole store, with the `logged` mark of each, as `Restore` takes them ([store port](../../store/docs/store-port.md#export)).
 
-`ItemService.Export` will stream the items under one or more prefixes, or the whole store, with the `logged` mark of each.
-
-- **A server stream, not pages.** A snapshot lives in one transaction or one copy.
-- **It names its guarantee.** `SNAPSHOT`: every item as it was at one moment. `INTERVAL`: every item right by itself, all read between two times that the answer names; items written in one transaction can be torn. The caller names the least it accepts, and a driver that cannot give it refuses and sends nothing.
-- **A stream without its end message is not an export**, however it stopped.
-- **The block gets a verb `export`** of its own, which names kinds of one storage class.
+- **A server stream, not pages.** A snapshot lives in one transaction or one copy. The stream is a `start`, batches that are one `Restore` request each, and an `end`.
+- **It names its guarantee.** `SNAPSHOT`: every item as it was at one moment. `INTERVAL`: every item right by itself, all read between two times that the answer names; items written in one transaction can be torn. The caller names the least it accepts, and a driver that cannot give it refuses and sends nothing. `Capabilities.export` says which a driver gives.
+- **A stream without its end message is not an export**, however it stopped. The `end` holds the number of items and a SHA-256 of them, over a form that the proto comment defines field by field, so that any language can compute it.
+- **No switch.** Whoever can call `Export` can read the same items with `Query`. The scoped handler narrows it to the scope.
+- **One at a time where it costs the store something.** `store/rqlite` (space) and `store/postgres` (vacuum, a connection) refuse a second as busy, and end one that runs past a maximum (an hour unless the host says otherwise). In the scoped handler one tenant's export can so keep another's waiting.
+- **The block has a verb `export`** of its own, which names kinds of one storage class, with no list of tenants. It does not write. A caller that the rules allow its own ids only is refused, and a self-scoped kind is exported whole. Config and secret kinds are refused.
+- **The block exports ended leases** that the store still holds, with an empty value and the lease's end as the expiry, which is what `Restore` takes. A move by `Export` and `Restore` keeps fencing tokens growing.
 - Expired items and the idempotency keys of the counters are left out. No value is opened: a plain value, a key and an index entry leave in the clear, so the archive must be encrypted.
 
-| Driver | Guarantee | How | Basis |
-| --- | --- | --- | --- |
-| `store/memory` | `SNAPSHOT` | a copy of the map under the one lock | code read |
-| `store/postgres` | `SNAPSHOT` | one `REPEATABLE READ, READ ONLY` transaction for the whole stream | code and [documentation](https://www.postgresql.org/docs/current/transaction-iso.html) read |
-| `store/rqlite` | `SNAPSHOT` | one write copies the items and their index entries into two tables; the pages come from the copy, which is then dropped | tested on one node |
-| `store/dynamodb` | `INTERVAL` only | pages of a strongly consistent `Query`; no read of a whole table is one point in time ([transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)) | code and documentation read |
+| Driver | Guarantee | How |
+| --- | --- | --- |
+| `store/memory` | `SNAPSHOT` | a copy of the items under the one lock |
+| `store/postgres` | `SNAPSHOT` | one `REPEATABLE READ, READ ONLY` transaction for the whole stream ([documentation](https://www.postgresql.org/docs/current/transaction-iso.html)) |
+| `store/rqlite` | `SNAPSHOT` | one write copies the items and their index entries into two tables; the batches come from the copy, which is then dropped |
+| `store/dynamodb` | `INTERVAL` only | pages of a strongly consistent `Query`; no read of a whole table is one point in time ([transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)) |
 
-Measured on 2026-12-24 on rqlite 10.6.6, one node, 40,100 items of 400 bytes: pages of 500 were torn in 10 reads of 10; one statement for all rows was never torn and took the engine's memory from 57 to 634 MiB; a copy made by one write, then pages from it, was never torn, took 0.8 s (the copy 0.07 s) and 76 MiB.
+Measured on 2026-12-24 on rqlite 10.6.6, one node, 40,100 items of 400 bytes, before the driver was written: pages of 500 were torn in 10 reads of 10; one statement for all rows was never torn and took the engine's memory from 57 to 634 MiB; a copy made by one write, then pages from it, was never torn, took 0.8 s (the copy 0.07 s) and 76 MiB.
 
 When no one writes, every driver gives one point in time. A move stops the writers anyway.
 
@@ -101,28 +102,29 @@ The block does not reach items of a kind that no declaration names any more, nor
 - **Versions repeat after a backup is restored.** The backup holds version 7, the lost system had gone on to 9, and the restored one gives 8 and 9 again, to other content.
   - **ETags.** A client that holds "8" is told "not modified" for bytes it never saw, or its `If-Match: 8` overwrites them. The consumer's ETag holds a mark of its own that changes at each restore from a backup.
   - **Fencing tokens.** A resource outside the store has seen token 9. It refuses the new holder's 8, or takes a late write of the old holder. Before the store opens again, the consumer makes sure that no old holder runs, and restores the lease items at a version above every token it may have given. A sealed value does not bind the version, so a margin breaks no seal.
-  - **A lease the archive does not know** starts at token 1. It was first taken after the backup, or the archive was made with `List`, which skips a lease that has ended (`Query` at the port gives it while the store keeps it). If the names are known, the consumer restores an ended item above every token for every name. If they are not, the store opens only when `lease_hold` has passed since the lost system gave its last lease.
-  - **A move repeats no version of the items it carries** if the writers stop before the reading. **A move by the block's `List` does not carry ended leases**, released ones included, so their tokens start at 1 again. To keep tokens growing, the consumer reads lease items at the port (`Query`) and gives the block's `Restore` an empty value for each. A second move has the same trap, since restored leases come back ended.
+  - **A lease the archive does not know** starts at token 1. It was first taken after the backup, or the archive was made with `List`, which skips a lease that has ended (`Export` carries it while the store keeps it). If the names are known, the consumer restores an ended item above every token for every name. If they are not, the store opens only when `lease_hold` has passed since the lost system gave its last lease.
+  - **A move repeats no version of the items it carries** if the writers stop before the reading. **A move by the block's `List` does not carry ended leases**, released ones included, so their tokens start at 1 again. **A move by `Export` carries them**, as long as the store still holds them (`lease_hold` after their end), and so does a second move, since what `Restore` wrote is exported again.
 - **The reading order: values, then key wraps, then what was taken away** (erasures, revocations, marks of compromised keys). A wrap read before the values misses the key of a value sealed in between. The restore goes the other way, and the store opens last.
 - **An archive undoes an erasure.** Erasures and revocations after the backup are not in it. The consumer keeps a list of them elsewhere and applies it before the store opens.
 - **The seal counters go back.** The consumer rotates its data keys after a restore from a backup.
 - **An engine's own copy brings the epoch along.** After a load of an rqlite backup, a `pg_restore` or a point-in-time recovery, the log gives the same sequences to other changes, and a watcher that saved a later point goes on without a word once the log has passed it. The host draws a new epoch before it opens such a store.
 - **An expiry is a moment, not a length.** Sessions of an archive from last week are all expired.
+- **An `Export` of two storage classes is two exports**, each a snapshot of its own moment.
 - **The tenants first, then a `List` for each, has a hole:** a tenant made after the first step is missing. Reading the tenants again at the end finds it.
 
 ## Consequences
 
 - A consumer can back up and move a store without knowing its engine, except for the limits above.
 - `Restore` is a strong right: whoever has it can name versions. It has its own switch, its own verb and no default.
-- Until `Export` is built, no backup of a running system is one point in time.
-- The conformance kits hold every driver to `Restore` and move a set of items between each ordered pair of engines that the run starts, reading with `Query`.
+- A backup of a running system is one point in time for one storage class of one store, on every engine but DynamoDB.
+- The conformance kits hold every driver to `Restore` and `Export` and move a set of items between each ordered pair of engines that the run starts, reading with `Export`. The item kit writes while an export is read and holds a `SNAPSHOT` driver to one point in time.
 - A Go type that implements a service handler without the generated `Unimplemented...Handler`, and a Rust type that implements a generated service trait, gain a method to write.
 
 ## What is not proven
 
 - Everything about real DynamoDB: DynamoDB Local shows neither its speed nor its cost nor how often a read is torn.
 - The speed of a restore on any driver.
-- For `Export`: the copy on a cluster of three rqlite nodes, on small boards, with a large store or a change of leader; PostgreSQL's snapshot inside the driver.
+- For `Export`: the rqlite copy on a cluster of three nodes, on small boards, with a large store or a change of leader; how long any driver takes and how much memory it uses with a large store; what a long export costs a busy PostgreSQL; real DynamoDB. The kits use one node of each engine, at most 20,000 items or 20 MiB, and do not measure memory.
 
 ## Roads not taken
 

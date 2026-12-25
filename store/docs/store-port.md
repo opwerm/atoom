@@ -2,7 +2,7 @@
 
 `atoom.store.v1alpha1.ItemService`: a store of **items**. An item is a key, a version, bytes, an optional expiry and the index entries its writer computed. A driver sees items and nothing else; it never knows what the bytes mean. The contract is [item.proto](../proto/atoom/store/v1alpha1/item.proto); this page is its rules in prose, and the conformance kit ([README](../conformance/README.md), [the suite](../conformance/docs/suite.md)) holds every driver to them.
 
-The port has seven calls:
+The port has eight calls:
 
 | Call | What it does |
 | --- | --- |
@@ -13,6 +13,7 @@ The port has seven calls:
 | `TailLog` | the change log from a sequence, as a stream; optional (see Capabilities) |
 | `Add` | adds to the counter of a key in one conditional write, up to a ceiling, once for an idempotency key; optional (see Capabilities and [Counters](#counters)) |
 | `Restore` | writes items at the versions they had, each only where the driver holds nothing; optional, and off until the host turns it on (see Capabilities and [Restore](#restore)) |
+| `Export` | streams the items under some prefixes, or the whole store, at the guarantee the driver declares (see [Export](#export)) |
 
 ## The contract
 
@@ -33,6 +34,7 @@ The port has seven calls:
 - `counter_idempotent`: whether the driver serves the idempotency key of `Add` ([record 0044](../../docs/decisions/0044-an-idempotency-key-on-add-and-count.md); [Counters](#counters)). It is true only where `counter` is;
 - `counter_idempotent_keys`: the number N of the newest idempotency keys of an item that the driver keeps for sure (1 to 4096; 128 by default, 16 for `store/dynamodb`), set when `counter_idempotent` is true. The driver keeps no more than 2N, forgets the oldest, and never refuses an add for the number of keys it holds ([Counters](#counters)).
 - `restore`: whether the driver serves `Restore`. It is false unless the host turned the call on ([Restore](#restore));
+- `export`: the guarantee `Export` gives, `SNAPSHOT` or `INTERVAL`; unset for a driver that serves no `Export` ([Export](#export)).
 - `durability` ([records 0012](../../docs/decisions/0012-store-durability.md) and [0017](../../docs/decisions/0017-the-memory-store-is-lossy.md)): what an acknowledged write survives. `DURABILITY_STRICT`: it survives a crash and a failover. `DURABILITY_LOSSY`: a failover or a restart can lose it. Unset (`DURABILITY_UNSPECIFIED`): the driver declares none, which is a driver from before the field. `store/dynamodb`, `store/postgres` and `store/rqlite` declare `strict`, `store/memory` declares `lossy`. A consumer refuses a binding that is weaker than its data needs, and one that declares nothing where its data needs a durability.
 
 The kit holds a driver to a value of the record, and the conformance run of this repository to the value in the table of drivers below; it cannot crash an engine behind a socket, so a driver's own test does (the rqlite driver kills `rqlited` and finds every acknowledged write after the restart, with the kit's `durability_before_crash` and `durability_after_restart`).
@@ -51,7 +53,7 @@ A driver with `counter_idempotent: false` answers an `Add` that names an idempot
 
 A driver with `restore: false` answers `Restore` with `unimplemented` and the reason `restore`, whatever the request holds, and writes nothing.
 
-A driver that does not serve `Capabilities` (it answers `unimplemented`) is taken to offer every call but `Restore`, which is younger. Drivers may also be stricter than the contract in the size of a `Transact` (`store/dynamodb` takes 100 writes, not 256) and say so in their documentation.
+A driver that does not serve `Capabilities` (it answers `unimplemented`) is taken to offer every call but `Restore` and `Export`, which are younger. Drivers may also be stricter than the contract in the size of a `Transact` (`store/dynamodb` takes 100 writes, not 256) and say so in their documentation.
 
 A Go host that binds a store driver by name has the start hold it to these answers: the registry of [`driver`](../../driver/README.md) calls `Capabilities` after it opens the driver and refuses the start when the host's `driver.Require` (a `Durability` of `strict` or `lossy`, `TailLog`, `Counter`) asks for more than the driver declared ([record 0037](../../docs/decisions/0037-driver-selection-and-registration.md)).
 
@@ -116,6 +118,27 @@ The traps of a restore for a consumer (versions that repeat after a backup, ETag
 
 - **An engine's own copy brings the epoch along.** After a load of an rqlite backup, a `pg_restore` or a recovery to a point in time, the log has its old epoch and gives the same sequences to other changes. A watcher that saved a later position goes on without a word once the log has passed it. A store that is filled with `Restore` has a log and an epoch of its own, and does not have this trap.
 
+## Export
+
+`Export(prefixes, at_least)` streams the items under some prefixes, or the whole store, as `Restore` takes them: for a backup, or for a move. It is the design of [record 0065](../../docs/decisions/0065-reading-a-whole-store-and-restoring-it.md). `Query` cannot do this: each of its pages is a read of its own, so items written in one transaction can be read apart.
+
+- **The stream** is a `start` (the guarantee given and the time the reading began), any number of `batch`, and an `end` (the time it ended, the number of items, and a SHA-256 of what was sent). **A stream without its `end` is not an export**, however it stopped. A caller counts and hashes what it received and takes the export only when both agree. The bytes that are hashed are in the comment of `ExportEnd.sha256` in [item.proto](../proto/atoom/store/v1alpha1/item.proto); `atoom_store::export::Check` (Rust) and `atoom.id/store/export.Read` (Go) do the whole check.
+- **The guarantee.** `SNAPSHOT`: every item as it was at one moment. `INTERVAL`: every item right by itself, all read between the two times, so items written in one transaction can be torn. `at_least` is the least the caller accepts, and unset means `SNAPSHOT`: a driver that cannot give it refuses (`failed_precondition`/`guarantee`) before anything is sent. When nobody writes, both are one point in time, and a move stops its writers anyway.
+- **The items.** Every live item once, in the order of the keys as bytes, each with its version, value, expiry, index entries, counter and the mark `logged`. An item past its expiry is left out, and so are the idempotency keys of the counters. A batch is one `Restore` request at most (100 items, about 1 MiB, or one larger item), and it goes into `Restore` as it came.
+- **Prefixes.** At most 64, each a good key. A prefix inside another adds nothing. No prefix is the whole store.
+- **A slow or gone caller.** The driver reads about as fast as the caller does and holds a few batches in memory at most. A caller that drops the stream frees what the export held.
+- **The call's deadline counts for the whole stream** in a Go driver. A caller that reads a large store sets a deadline that fits it: a client that passes a default on, such as a Rust host that calls from inside a handler (30 seconds), cuts the export there.
+- **There is no switch.** Whoever can call `Export` can read the same items with `Query`. Nothing is opened: plain values, keys and index entries leave in the clear, so an archive must be encrypted.
+
+| Driver | Guarantee | How | What it costs |
+| --- | --- | --- | --- |
+| `store/memory` | `SNAPSHOT` | a copy of the items under the one lock, then the stream from the copy | the memory of what is exported, once more; writers wait for the copy |
+| `store/rqlite` | `SNAPSHOT` | one write copies the items and their index entries into two tables; the batches are read from the copy, which is then dropped | the space of what is exported, once more on every node; one export of a namespace at a time |
+| `store/postgres` | `SNAPSHOT` | one `REPEATABLE READ, READ ONLY` transaction on a connection of its own | vacuum keeps old row versions while it is open; one export at a time for each process |
+| `store/dynamodb` | `INTERVAL` | pages of a strongly consistent `Query` | the reads |
+
+A driver that runs as many exports as it takes answers `resource_exhausted`/`busy`, and the caller asks again later. `store/rqlite` and `store/postgres` end an export that runs longer than their maximum (`--export-max-duration`, an hour by default) with `deadline_exceeded`/`duration`. [rqlite](../rqlite/docs/design.md) and [PostgreSQL](../postgres/docs/design.md) say more.
+
 ## The change log
 
 - **A put or a delete with `log: true` writes a change-log row in the same transaction.** No change that asked for a row is missed, and none is invented. A row holds the key, the version after the change and whether it was a delete; it holds no value, so a watcher reads the value when the row is delivered. A delete's row holds the version the item had when it was removed, and the delete of an absent key logs nothing.
@@ -133,13 +156,17 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 | --- | --- | --- |
 | `not_found` | `absent` | `Get` of a key that is absent or expired |
 | `invalid_argument` | `address` | a bad key, or a page token that is not a key under the prefix (`page_token`) |
-| `invalid_argument` | `batch` | a bad `Transact` (a condition that expects nothing, a key written or deleted twice, more than 256 operations), a `Restore` of more than 100 items or with a key twice, a bad `page_size` |
+| `invalid_argument` | `batch` | a bad `Transact` (a condition that expects nothing, a key written or deleted twice, more than 256 operations), a `Restore` of more than 100 items or with a key twice, an `Export` of more than 64 prefixes, a bad `page_size` |
 | `invalid_argument` | `index` | an `index_value` with no `index`, or an index entry of a put or of a restored item with no name |
 | `aborted` | `version` | a failed condition, with `conditions[i]` |
 | `invalid_argument` | `version` | a `Restore` of an item with version 0 or above 2^62 (`items[i].item.version`) |
 | `failed_precondition` | `sequence_expired` | a sequence or an epoch the log does not hold (`from_sequence`) |
 | `unimplemented` | `log` | a put, a delete or a restored item asks for a log row of a driver that keeps no change log (`puts[i].log`, `deletes[i].log`, `items[i].logged`) |
 | `unimplemented` | `restore` | `Restore` on a driver whose host did not turn it on (`restore: false`) |
+| `invalid_argument` | `guarantee` | an `Export` that asks for a guarantee the contract does not name (`at_least`) |
+| `failed_precondition` | `guarantee` | an `Export` that asks for a snapshot of a driver that gives an interval (`at_least`) |
+| `resource_exhausted` | `busy` | an `Export` while the driver runs as many as it takes |
+| `deadline_exceeded` | `duration` | an `Export` that ran past the driver's maximum |
 | `invalid_argument` | `counter` | an `Add` with a `delta` below 1 or a `ceiling` below 0 (`delta`, `ceiling`), or a `Restore` of an item with a counter below 0 (`items[i].item.counter`) |
 | `invalid_argument` | `idempotency_key` | an `Add` with an idempotency key that is not 1 to 64 bytes of printable ASCII without a space (`idempotency_key`) |
 | `unimplemented` | `idempotency_key` | an `Add` with an idempotency key on a driver that declares `counter_idempotent: false` |
@@ -166,6 +193,7 @@ A host that keeps several tenants in one store gives each a key prefix. The Go p
 - **`Query`.** The request's prefix (empty too) and page token get the prefix, so a listing never leaves the scope; the next page token and the keys lose it. An index entry is left as it is: the driver lists it "under the key prefix", which is now the tenant's.
 - **`TailLog`.** The rows of keys outside the scope are dropped and the others lose the prefix. The sequence of a row is the driver's, so a tenant sees gaps where other tenants wrote, and the log head and epoch of a `Query` are the store's.
 - **`Restore`** is refused (`unimplemented`, reason `restore`) unless the host turns it on for the scope, `scoped.New(inner, "site-a/", scoped.AllowRestore())`, also when the driver serves it: a tenant that can name versions could bring back its old ones. `Capabilities` says `restore: false` then. The host that restores a tenant makes a handler of its own for that work and does not give it to the tenant.
+- **`Export`** is of the scope only: each prefix gets the scope before it, none is the whole scope, and the keys lose it. The count and the hash of the `end` are of what the caller got. No switch: the tenant reads the same items with `Query`. A driver that runs one export at a time (`store/rqlite`, `store/postgres`) makes the tenants of one store wait for each other: a tenant that reads slowly keeps another's export `busy`, until the maximum duration ends it.
 - **The prefix** is 2 to 256 bytes of printable ASCII without a space and ends in `/`, so that `a/` is never a prefix of `ab/`. Two scopes must not nest.
 - **Refusal.** A driver's answer that names a key outside the scope is `internal` with the reason `scope`, and nothing of it is passed on. Every other refusal is the driver's.
 - **Not an access control.** Whoever holds the client of the driver reads every scope; a boundary the engine enforces is another question (#144).
