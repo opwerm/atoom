@@ -57,7 +57,7 @@ atoom/
   source/  blob/  transport/  index/  destination/    the other ports, same shape
   policy/                the Cedar loader: Go module and Rust crate side by side, and the decision test set in testdata/ (record 0019)
   directory/             port: a company directory, read only: conformance/, the drivers google/, entra/ and memory/ (record 0062)
-  search/                port: full-text search over documents that change: words/ (the language work), engine/ (the SQL of the drivers), conformance/, the drivers sqlite/ and postgres/ (record 0063)
+  search/                port: full-text search over documents that change: words/ (the language work), engine/ (the SQL of the drivers), conformance/, the drivers sqlite/ and postgres/ (record 0067)
   driver/                the registry: a host binds drivers by name, in process or over a socket, checked at start (record 0037)
   strictjson/            the strict JSON reader of a config document, with no engine: shared by policy, the state block and the key port's declaration of purposes (records 0052, 0058)
   blocks/                blocks, one directory each

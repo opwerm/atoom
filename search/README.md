@@ -1,6 +1,6 @@
 # search
 
-The search port: full-text search over documents that change, with fields, filters and counts, under the host's declaration ([record 0063](../docs/decisions/0063-search-is-a-port-of-its-own-beside-index.md), proposed). A **write side** takes changes of documents together with the feeder's next cursor in one transaction; a **read side** finds documents, counts them, and marks words in a text. As a ConnectRPC contract (`atoom.search.v1alpha1`: `SearchWriteService`, `SearchReadService`), its Go stubs, its documentation, and a conformance kit.
+The search port: full-text search over documents that change, with fields, filters and counts, under the host's declaration ([record 0067](../docs/decisions/0067-search-is-a-port-of-its-own-beside-index.md), proposed). A **write side** takes changes of documents together with the feeder's next cursor in one transaction; a **read side** finds documents, counts them, and marks words in a text. As a ConnectRPC contract (`atoom.search.v1alpha1`: `SearchWriteService`, `SearchReadService`), its Go stubs, its documentation, and a conformance kit.
 
 | Module | What it is |
 | --- | --- |

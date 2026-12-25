@@ -31,9 +31,9 @@ strictjson
 # package of the port's module.
 store/export
 
-# The language work of the search port (record 0063): it splits a text into words and gives their base forms. The search drivers' thin mains and
+# The language work of the search port (record 0067): it splits a text into words and gives their base forms. The search drivers' thin mains and
 # the kit's model need the same one. It requires golang.org/x/text alone.
 search/words
 
-# The engine of the search drivers (record 0063): the one place that writes their SQL. Each driver gives it a database.
+# The engine of the search drivers (record 0067): the one place that writes their SQL. Each driver gives it a database.
 search/engine
