@@ -70,6 +70,10 @@ func run(args []string) int {
 	if *http1 {
 		c = conformance.DialHTTP1(*socket)
 	}
+	if err := conformance.CheckNoEcho(ctx, *socket, *http1); err != nil {
+		fmt.Fprintln(os.Stderr, "key-conformance: a_malformed_request_is_not_echoed:", err)
+		return 1
+	}
 	if err := conformance.Run(ctx, c, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "key-conformance:", err)
 		return 1

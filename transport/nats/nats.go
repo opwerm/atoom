@@ -39,6 +39,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/protobuf/proto"
 
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	transportv1alpha1 "atoom.id/transport/gen/atoom/transport/v1alpha1"
 	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
@@ -224,7 +225,7 @@ func New(opts Options) (*Service, error) {
 
 // Handler returns the Connect handler of the transport service, to mount on a server or an in-memory transport.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	path, h := transportv1alpha1connect.NewTransportServiceHandler(s, opts...)
+	path, h := transportv1alpha1connect.NewTransportServiceHandler(s, codec.HandlerOptions(opts...)...)
 	// Receive sends the headers of its response before it has a delivery, so that the call of a consumer returns and the stream is open
 	// while the stream is empty. Connect sends the headers with the first message, so the handler is given the response writer to flush with.
 	return path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

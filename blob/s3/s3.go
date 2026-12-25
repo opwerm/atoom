@@ -51,6 +51,7 @@ import (
 
 	blobv1alpha1 "atoom.id/blob/gen/atoom/blob/v1alpha1"
 	"atoom.id/blob/gen/atoom/blob/v1alpha1/blobv1alpha1connect"
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 )
 
@@ -163,7 +164,7 @@ func (s *Service) Pointers() []string { return slices.Clone(s.pointers) }
 
 // Handler returns the Connect handler of the blob service, to mount on a server or an in-memory transport.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return blobv1alpha1connect.NewBlobServiceHandler(s, opts...)
+	return blobv1alpha1connect.NewBlobServiceHandler(s, codec.HandlerOptions(opts...)...)
 }
 
 // Run serves the blob port on the host's server until ctx ends.

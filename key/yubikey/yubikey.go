@@ -31,6 +31,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
@@ -382,7 +383,7 @@ func (s *Service) Close() error {
 
 // Handler returns the Connect handler of the key-store service.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, opts...)
+	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.HandlerOptions(opts...)...)
 }
 
 // Present returns the purposes that have an adopted key, in the order of the declaration.

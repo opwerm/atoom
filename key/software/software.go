@@ -28,6 +28,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
@@ -95,7 +96,7 @@ func New(opts Options) (*Service, error) {
 
 // Handler returns the Connect handler of the key-store service, to mount on a server or an in-memory transport.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, opts...)
+	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.HandlerOptions(opts...)...)
 }
 
 // Present returns the purposes that have a key, for the start-up log.

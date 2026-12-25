@@ -19,6 +19,8 @@
 //!   [`satoken`]) and the host's rule over the [`Caller`] ([`Allow::check_caller`]). A handler reads the caller with [`caller`], on
 //!   both listeners. [`dial_tls`] is its client: TLS 1.3, the server verified against a CA file and a server name, the token of a file
 //!   on every call.
+//! - [`NoEcho`] keeps the values of a request out of the error of a JSON message that cannot be read: [`serve`], [`serve_tls`] and
+//!   [`in_process`] add it. [`check_no_echo`] is the case of the conformance kits for it.
 //! - [`restart`] is the restart back-off of a program run by systemd: the sleep before an exit with a failure, by the count of
 //!   failures in a row kept in a small file.
 //! - [`call`] is the deadline and the correlation id of a call, handed down to the calls it makes: [`serve`] reads them from each call it
@@ -33,6 +35,7 @@
 //! name of its own.
 
 pub mod call;
+mod check;
 #[cfg(feature = "cli")]
 pub mod cli;
 mod client;
@@ -42,6 +45,7 @@ mod guard;
 #[cfg(feature = "cli")]
 pub mod lambda;
 mod net;
+mod noecho;
 pub mod restart;
 pub mod satoken;
 mod server;
@@ -49,6 +53,7 @@ mod server;
 pub mod testing;
 
 pub use call::{Call, HEADER_CORRELATION};
+pub use check::check_no_echo;
 pub use client::{
     Client, InProcessConfig, ResponseBody, Transport, dial, in_process, in_process_with,
 };
@@ -61,6 +66,7 @@ pub use net::{
     Authenticator, DETAIL_KEYS, REASON_KEYS, REASON_TOKEN, TlsConfig, TlsState, TokenAuthenticator,
     serve_tls,
 };
+pub use noecho::NoEcho;
 pub use server::{DEFAULT_READ_MAX_BYTES, ServerConfig, serve};
 
 /// The version of this build: the version stamped at build time through the environment variable `ATOOM_VERSION` (a release build

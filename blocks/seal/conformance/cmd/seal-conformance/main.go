@@ -19,6 +19,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 
@@ -26,6 +27,7 @@ import (
 	"atoom.id/blocks/seal/conformance"
 	"atoom.id/blocks/seal/gen/atoom/seal/v1alpha1/sealv1alpha1connect"
 	"atoom.id/common/call"
+	"atoom.id/common/codec"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/purpose"
 	"atoom.id/socket"
@@ -76,6 +78,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var client conformance.Client
+	// The client of the block's HTTP, for the case that sends what a Client cannot.
+	var web *http.Client
 	if hosted {
 		b, err := seal.New(ctx, seal.Options{
 			Keys:         keyv1alpha1connect.NewKeyStoreServiceClient(socket.Client(*keySocket), "http://key", call.ClientOptions()...),
@@ -94,9 +98,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		defer b.Close()
 		hc, stop := socket.InProcess(b.Handler())
 		defer stop()
+		web = hc
 		client = sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...)
 	} else {
-		client = sealv1alpha1connect.NewSealServiceClient(socket.Client(*blockSocket), "http://seal", call.ClientOptions()...)
+		web = socket.Client(*blockSocket)
+		client = sealv1alpha1connect.NewSealServiceClient(web, "http://seal", call.ClientOptions()...)
+	}
+	if err := codec.CheckNoEcho(ctx, web, "http://seal", sealv1alpha1connect.SealServiceSealProcedure); err != nil {
+		_, _ = fmt.Fprintln(stderr, "seal-conformance: a_malformed_request_is_not_echoed:", err)
+		return 1
 	}
 	if err := conformance.Run(ctx, client, stdout); err != nil {
 		_, _ = fmt.Fprintln(stderr, "seal-conformance:", err)

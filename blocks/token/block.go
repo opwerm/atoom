@@ -16,6 +16,7 @@ import (
 	sealv1alpha1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
 	tokenv1alpha1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
 	"atoom.id/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 )
 
@@ -202,7 +203,7 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 
 // Handler returns the path and the handler of TokenService, to mount on a socket's mux or on an in-memory transport.
 func (b *Block) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return tokenv1alpha1connect.NewTokenServiceHandler(b, opts...)
+	return tokenv1alpha1connect.NewTokenServiceHandler(b, codec.HandlerOptions(opts...)...)
 }
 
 func (b *Block) observeEvent(ctx context.Context, e Event) {

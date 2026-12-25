@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"atoom.id/common/call"
+	"atoom.id/common/codec"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 )
 
@@ -22,7 +23,18 @@ func DialHTTP1(socket string) Client {
 	return dial(socket, true)
 }
 
+// CheckNoEcho is the case of the kit for a request the driver cannot read: a malformed JSON request to Encrypt is refused, and the
+// answer holds no value of it (codec.CheckNoEcho). It is apart from Run, because a Client sends no malformed request. http1 is as
+// for DialHTTP1.
+func CheckNoEcho(ctx context.Context, socket string, http1 bool) error {
+	return codec.CheckNoEcho(ctx, httpClient(socket, http1), "http://key", keyv1alpha1connect.KeyStoreServiceEncryptProcedure)
+}
+
 func dial(socket string, http1 bool) Client {
+	return keyv1alpha1connect.NewKeyStoreServiceClient(httpClient(socket, http1), "http://key", call.ClientOptions()...)
+}
+
+func httpClient(socket string, http1 bool) *http.Client {
 	var protocols http.Protocols
 	if http1 {
 		protocols.SetHTTP1(true)
@@ -36,5 +48,5 @@ func dial(socket string, http1 bool) Client {
 		},
 		Protocols: &protocols,
 	}
-	return keyv1alpha1connect.NewKeyStoreServiceClient(&http.Client{Transport: tr}, "http://key", call.ClientOptions()...)
+	return &http.Client{Transport: tr}
 }

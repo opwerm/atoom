@@ -280,6 +280,14 @@ pub async fn thin_main(binary: &Path, store: &Path) -> Vec<Case> {
         run_case("thin_main_unnamed_uid", unnamed_uid(&rig)).await,
         run_case("thin_main_start_refusals", start_refusals(&rig)).await,
         run_case("thin_main_check", check(&rig)).await,
+        run_case(
+            "thin_main_a_malformed_request_is_not_echoed",
+            atoom_socket::check_no_echo(
+                atoom_socket::dial(&served.socket),
+                "/atoom.state.v1alpha1.StateService/Get",
+            ),
+        )
+        .await,
     ]
 }
 

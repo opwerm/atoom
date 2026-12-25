@@ -15,6 +15,7 @@ message Refusal {
 - **The field path names the field at fault**, for example `indexes.0.name`, or is empty when no field is at fault. It never holds the value in the field.
 - **The detail travels with the error** between services of one deployment, so the caller can act on the reason without parsing a message.
 - **At an edge that faces a public caller the detail is removed.** `Strip` returns the code of the error and a fixed message for that code (the lower-case name of the code, `permission denied`), with no detail, no metadata and nothing of the cause. An error that is not a Connect error becomes `internal`. A public caller learns what to do, never why someone else may do more.
+- **A request that cannot be read is refused with no value of it either.** The library under a server would quote what it could not read, so every Go handler is built with `codec.HandlerOptions` (`atoom.id/common/codec`), and `atoom-socket` adds `NoEcho` to every Rust service it makes. The kits send a malformed JSON request and look for its value in the answer.
 - **The wire name** of the detail is `atoom.common.v1alpha1.Refusal`. A Connect peer writes that bare name, a gRPC peer the Any type URL (`type.googleapis.com/atoom.common.v1alpha1.Refusal`); both readers accept either, and the value in padded or unpadded base64.
 
 ## Go
