@@ -1,0 +1,170 @@
+# 0072. The AWS drivers are one program, `atoom-aws`
+
+Status: proposed, 2026-12-25. The owner decided the shape: one program for all AWS drivers, with configuration that switches drivers on, and one small Go library for each driver, as today. The other points are proposals. If accepted, this record partly supersedes [0010](0010-distribution-per-driver-and-lambda.md) ("One binary is one driver of one port") for the AWS drivers.
+
+## Context
+
+- The AWS drivers today are `key/awskms`, `store/dynamodb`, `source/appconfig`, `source/ssm`, `blob/s3` and `transport/sqs`: six thin mains and six sets of release files. More will come (models, text and speech recognition, a content delivery network in front of S3).
+- Each thin main serves one driver on one UNIX socket, so a driver runs on the machine, or in the pod, of its caller. The [network listener](0027-a-network-listener-with-tls-and-workload-identity.md) is in `socket`, and no driver main uses it.
+- A throwaway program ran the six libraries in one process, one socket each, with false credentials and an endpoint that refuses connections (linux/amd64, repository SDK versions):
+
+  | | one driver on | all six on | six separate mains |
+  | --- | --- | --- | --- |
+  | all sockets answer, median of 30 starts | 22 ms | 21 ms | not measured |
+  | idle resident memory | 20.7 MB | 23.1 MB (24.4 MB hardened) | 83.5 MB together |
+
+  The program is 16.8 MB for linux/arm64 (5.6 MB gzipped), and 18.1 MB for linux/amd64, where the six separate mains are 80.5 MB together. With one driver on, the one program uses about 6 to 8 MB more memory than a driver's own main. No driver calls AWS at its start. A backend that fails is an error of that call only, and a driver that cannot make its socket leaves the others serving.
+- The libraries allow it: no global state to clash, no flag, no signal handler and no metrics. Each driver's options take a logger. What does not fit is listed in "Library changes".
+
+## Decision
+
+### 1. One configuration file
+
+`atoom-aws serve --config FILE`. One JSON object, read strictly: an unknown member, a member twice, another spelling of a name or a value of the wrong type stops the start ([0058](0058-the-declaration-of-purposes-is-read-strictly-and-a-der-signature-is-two-integers.md) reads a declaration so).
+
+```json
+{
+  "drivers": [
+    {"name": "items", "driver": "store-dynamodb", "socket": "/run/app/items.sock", "allowUids": [1001],
+     "region": "eu-west-1", "settings": {"table": "items"}},
+    {"name": "reports", "driver": "blob-s3", "socket": "/run/app/reports.sock", "settings": {"bucket": "example-reports"}},
+    {"name": "uploads", "driver": "blob-s3", "socket": "/run/app/uploads.sock", "settings": {"bucket": "example-uploads"},
+     "assumeRole": "arn:aws:iam::111111111111:role/example-uploads"}
+  ]
+}
+```
+
+- The list holds **instances**. `name` is unique and is in every log line of the instance. Two buckets or two queues are two instances of one driver. A driver that is not listed does not start.
+- Per instance: `driver` (the id of the library), where it listens (`socket`, or `listen` of section 6), who may call (`allowUids`, `allowAnyUid`, `socketGid`, `socketMode`, with the defaults of the [socket guard](../socket-guard.md)), `region`, `endpoint`, `assumeRole`, and `settings`, whose keys are the flags of today's main.
+- Each instance gets its own SDK configuration. Without `region`, `endpoint` and `assumeRole` it is the SDK's default chain, as today. No credential is in the file. There is no default section that instances inherit from: what an instance does is read in one place.
+- `atoom-aws check --config FILE` reads the file and calls nothing. The checks of today's mains that call AWS (`check`, `create-table`) become subcommands that name an instance.
+
+| Option | Pro | Contra |
+| --- | --- | --- |
+| **One file (pick)** | two instances are two entries; one strict parser; reads the same everywhere | a file to write, also for one driver |
+| Flags with an instance prefix (`--items.table`) | no file | a long command line, and a parser of our own for it |
+| One file per instance | simple files | no one place that says what runs; rules across instances are hard to see |
+
+### 2. One socket per instance, and the program fails as a whole
+
+The guard allows callers per socket, so each instance has its own.
+
+- **Start.** Read and check the whole file, harden if needed, make every client, bind every socket; only then serve. Any error ends the program with status 1 (2 for a bad file). Ready means every socket is bound.
+- **While running.** A failure of an AWS service is a refusal of that call and stops nothing. A listener that fails stops the whole program, and the supervisor starts it again.
+- **Health.** `atoom-aws ready --config FILE` connects to every listener and exits 0 or 1, for an exec probe in an image with no shell. It does not call AWS.
+
+| Option | Pro | Contra |
+| --- | --- | --- |
+| **All or nothing (pick)** | a supervisor sees the failure; no half-working installation | one wrong entry stops every driver of the process |
+| The others go on | more stays up | the process looks healthy and a caller finds a missing socket |
+| A member `optional` per instance | both | two behaviours to test; nobody asks for it yet |
+
+A failure that must not stop the others is a reason for a second copy.
+
+### 3. Rights: copies are the boundary, and keys are refused beside others
+
+**One process has no walls inside.** Its drivers share one address space, one base identity and one user. A fault in any driver or SDK client can read what the others hold. Run separate copies, with separate identities, when permissions differ for security, when the callers differ in trust, or when one driver must not stop another. Keys run apart from the rest.
+
+**Hardening** ([0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md), [0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)) is a property of a process. If any key instance declares material that passes in the clear (a root that encrypts or decrypts, a key that agrees), the program hardens before it makes any client. Every instance then lives under it: where no memory path holds, nothing starts; when swap appears, the program stops all of them with status 70.
+
+**A rule of the program:** a key driver with any other driver in one process is refused, unless the file says `"keysWithOtherDrivers": true`. Several key instances together are allowed.
+
+| Option | Pro | Contra |
+| --- | --- | --- |
+| **Refuse unless said (pick)** | keys are not put beside a bucket writer by accident, and a review sees the line | a policy in the program; [0021](0021-drivers-know-no-deployment-shapes.md) rejected a "do not start" switch inside a library |
+| Refuse only keys that bring material in the clear | narrower | a signing role beside other drivers is as much a risk, and the rule is harder to say |
+| No rule | the host decides everything | one added entry joins keys and data, with no sign |
+
+The pick is compatible with 0021: the program is a host, and the switch names what the process does, not where it runs. It guards against mistakes and is not a security boundary.
+
+### 4. Own servers: an example template unit
+
+One binary, one unit per identity: `atoom-aws@keys.service`, `atoom-aws@data.service`, each with `--config /etc/atoom/aws-%i.json`, its own user, credentials and runtime directory.
+
+| Option | Pro | Contra |
+| --- | --- | --- |
+| **An example in `docs/examples` (pick)** | [packages](../packages.md) stays true: a package ships no unit, user or configuration; the example is checked by `tools/units` | the installer copies it |
+| The template shipped in the package | `systemctl enable` works | a unit needs a user, a path for the configuration and for credentials: the deployment's choices |
+
+The example sets `LimitMEMLOCK=infinity`, and one user per instance: two processes of one user are not well separated.
+
+### 5. Lambda: one layer, one role per function
+
+- The release has one zip with `extensions/atoom-aws` ([0038](0038-how-a-driver-runs-as-a-lambda-extension.md)). Each function carries its own configuration file in its own package and sets `ATOOM_AWS_ARGS=["--config","/var/task/atoom-aws.json"]`. So one layer serves every function.
+- **The rule is several functions, each with its own role.** An extension runs with the same role and security context as its function (AWS Lambda documentation, extensions API), and shares its `/tmp` and user: whoever controls the function can call every socket.
+- **`assumeRole` is for another account, and for limits against mistakes.** One function that assumes a role per instance is possible, but the function's role must be allowed to assume all of them, so it is no boundary against an attacker. A role assumed from a role lasts at most one hour (IAM documentation); the SDK renews it.
+- A Go function still links the libraries it needs and uses no extension ([0023](0023-session-to-done-first.md)).
+- Start time and memory with several drivers barely differ from one on a developer machine (table above). **Not measured on Lambda**, where little memory means little CPU. Measure a cold start there before release.
+
+### 6. Kubernetes: a sidecar, and keys in a pod of their own
+
+- **The normal shape** is one image as a sidecar in the caller's pod, sockets on an `emptyDir`, configuration from a ConfigMap. The role belongs to the ServiceAccount, so to the pod, and containers are not a security boundary (EKS documentation, Pod Identity). A sidecar gives no permission separation from its caller.
+- **For keys**, and wherever the caller must not hold the permission: a pod of its own with its own ServiceAccount, through the network listener of 0027. An instance then has `listen` in place of `socket`:
+
+  ```json
+  "listen": {"address": ":8443", "tlsCert": "...", "tlsKey": "...", "tokenIssuer": "https://issuer.example",
+             "tokenAudience": "atoom-keys", "allow": ["sa:example-ns/example-app"]}
+  ```
+
+  The members are the flags of `socket.TLSFlags`, or the three `spiffe` settings in place of the token ones. `allow` is required and names whole workloads. Each instance has its own port. The caller uses `socket.DialTLS` (Go) or `dial_tls` (Rust).
+- A rule per procedure (the minter and server split of 0049) is not in the configuration. It stays two roles in two copies.
+
+### 7. Release names, and the six separate programs
+
+| Thing | Name |
+| --- | --- |
+| Executable, package | `atoom-aws` |
+| Image | `ghcr.io/opwerm/atoom-aws:<version>` |
+| Tarball (linux, darwin) | `atoom-aws_<version>_<os>_<arch>.tar.gz` |
+| Lambda zip (arm64) | `atoom-aws_<version>_linux_arm64.zip` |
+| Row of `drivers.tsv` | `aws`, a third kind of row, "program" |
+| Directory | `programs/aws`, module `atoom.id/programs/aws` |
+
+The program is the one library that may require several drivers. The isolation rules get a kind for it, and nothing may require it. The libraries of the drivers do not change their names or their dependencies.
+
+| The six old programs | Pro | Contra |
+| --- | --- | --- |
+| Gone at once | nothing built twice | an outside user of the public releases has no step between |
+| **One release with both, then gone (pick)** | a release to move in, and to compare the two | one release with 7 sets of files |
+| Kept | nobody moves | two ways to run a driver, for ever |
+
+No use of the six executables, packages or images was found in the repositories that the maintainers looked at; the known consumers link the libraries. When the mains go, the conformance runs that start them start `atoom-aws` with a one-entry file, so the kits test what is released.
+
+### 8. Security updates
+
+- The program has one version of each SDK module for all drivers. The repository already pins one core version across the six.
+- An advisory in one service client is an advisory for `atoom-aws`: the code is linked whether or not the driver is on, and every installation takes the new release. The repository has one version ([0005](0005-one-version-for-the-repository.md)), so it rebuilds everything today too; the difference is that an installation that uses only one driver can no longer skip it.
+- A Go host that links libraries is affected only by the clients it links.
+- A new AWS driver makes the program larger for everyone. Measure it when each is added.
+
+### 9. Later
+
+The same idea may cover the drivers with no cloud (one `atoom` program for local ones). This record does not design it.
+
+## Library changes
+
+| Where | What |
+| --- | --- |
+| `socket/lambda.go` | `LambdaExtensionArgs` always adds one `--socket`, and `RunLambdaExtension` registers when that one path answers. A program with many listeners needs a mode that adds no flag and registers when the program says it is ready |
+| `socket/serve.go`, `socket/tls.go` | `Serve` and `ServeTLS` bind inside and give no ready signal. Binding all before serving needs a listen step apart, or a hook after the bind |
+| `socket/guard.go`, `socket/tls.go` | a refusal is logged by `slog.Default()` with no socket or instance. The server config needs a logger |
+| each driver module | a settings type and a constructor from `aws.Config` and settings that gives path, handler and read limit. Today two have a settings type, for the registry (`entry.go`) |
+| `key/awskms/cmd/awskms/main.go` | reading the purposes and the test "brings key material" move into the library |
+| `blob/s3/cmd/s3/main.go` | the S3 client options (path style, checksum modes) and the read limit of an object move into the library |
+| `tools/isolation/rules.go` | the kind "program" |
+| `tools/release/` | the kind "program" in `drivers.sh`, `check-table.sh` and the package descriptions |
+
+## Consequences
+
+- One name to install, one image to pin, one layer for Lambda.
+- Who needs walls runs several copies, with several configurations.
+- Every new AWS driver is a library and an entry of this program, with no release row of its own.
+
+## Roads not taken
+
+| Road | Why not |
+| --- | --- |
+| One program per driver, as today | decided by the owner: one program |
+| Build tags that give smaller variants | many executables again, and none of them tested as released |
+| Plugins loaded at run time | Go's plugins need cgo and one exact build; the static executable is lost |
+| Drivers named by environment variables | two instances of one driver need invented names, and nothing reads them strictly |
