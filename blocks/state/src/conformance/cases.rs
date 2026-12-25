@@ -21,7 +21,7 @@ use crate::atoom::state::v1alpha1::{
     WriteResponse,
 };
 use crate::client::{self, State, WriteOpts};
-use crate::hooks::{Allow, Call, Event, Events, Refusal, Rules, Values, Verb};
+use crate::hooks::{Allow, Call, EVERY_TENANT, Event, Events, Refusal, Rules, Values, Verb};
 use crate::registry::Kind;
 use crate::{Binding, Options, Reloader, StartError, start};
 
@@ -165,6 +165,14 @@ impl Rules for KitRules {
             };
             if !allowed {
                 return Err(Refusal::denied("kit-rule"));
+            }
+            // A call about every tenant says so, and never with the empty tenant of the items that have none: a rule written for
+            // tenants by name must not allow it. A kind of the scope has the one namespace only.
+            if matches!(call.verb, Verb::ListTenants | Verb::Export) {
+                let scoped = call.kind.is_some_and(|k| k.scope == Scope::SCOPE_SCOPE);
+                if call.tenant != if scoped { "" } else { EVERY_TENANT } {
+                    return Err(Refusal::denied("kit-tenant"));
+                }
             }
             if claim
                 && (call.verb.writes() || call.verb == Verb::Get)
