@@ -5,6 +5,21 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+Libraries that changed since v0.29.0:
+- `key` (the contract `atoom.key.card.v1alpha1`)
+- `key/yubikey`
+
+### Added
+
+- **`CheckPuk`** in `atoom.key.card.v1alpha1.CardService`: proves a PUK and leaves its value as it is. A wrong one spends a try; a right one gives the tries back ([proving a PUK](key/yubikey/docs/card-service.md#proving-a-puk)). A host's rule sees the new verb.
+- **`key/yubikey`: the card calls in Go** (`Service.CardSetup`), with PIN, PUK and management key as byte slices of the caller and typed errors that say whether anything was sent ([the calls in Go](key/yubikey/docs/card-service.md#the-calls-in-go), [record 0070](docs/decisions/0070-the-card-service-proves-a-puk-and-is-a-go-interface.md)).
+
+### Changed
+
+- **`key/yubikey`:** the command APDU buffer is made at its full size, so that no grown copy of a command with a secret is left uncleared.
+
 ## v0.29.0 - 2026-12-25
 
 One version for the whole repository: every library is tagged 0.29.0, changed or not.

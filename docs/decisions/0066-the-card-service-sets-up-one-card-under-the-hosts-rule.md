@@ -1,6 +1,6 @@
 # 0066. The card service sets up one card, under the host's rule and with the host's management key
 
-Status: accepted, 2026-12-25. Builds the `CardService` that [0026](0026-one-yubikey-driver-over-direct-usb.md) and [0033](0033-the-card-driver-lives-in-atoom.md) decided, and settles what they left open about its fields and reasons. It differs from 0026 in two points, both under [Decision](#decision): the management key is always set with touch, and a key is made by a call of its own and not through `Ensure`.
+Status: accepted, 2026-12-25; partly superseded by [0070](0070-the-card-service-proves-a-puk-and-is-a-go-interface.md): there is a `CheckPuk` (choice 2), a twelfth call, and the calls are also a Go interface. Builds the `CardService` that [0026](0026-one-yubikey-driver-over-direct-usb.md) and [0033](0033-the-card-driver-lives-in-atoom.md) decided, and settles what they left open about its fields and reasons. It differs from 0026 in two points, both under [Decision](#decision): the management key is always set with touch, and a key is made by a call of its own and not through `Ensure`.
 
 ## Context
 

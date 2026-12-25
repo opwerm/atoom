@@ -1,0 +1,33 @@
+# 0070. The card service proves a PUK, and is also a Go interface
+
+Status: accepted, 2026-12-25 (asked for by a consumer that sets up cards). Adds to [0066](0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md) and supersedes its choice 2 for the PUK, and its count of eleven calls.
+
+## Context
+
+A host that stops half way through preparing a card does not know whether the old or the new PUK is on it. [0066](0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md) told it to repeat the change, but the driver refuses a change whose new value is the current one, and a repeated change cannot tell the two apart without setting something.
+
+The card service takes PIN, PUK and management key in Protobuf messages. The buffers that read them are not wiped, also when the host is a Go program in the driver's own process that keeps these values in locked memory.
+
+## Decision
+
+1. **A twelfth call, `CheckPuk`.** It is CHANGE REFERENCE DATA of the PUK with the value as the old and as the new one, since the card has no command that only checks. A right PUK gives all tries back, a wrong one spends one. The guard of the last try is that of `ChangePuk`. `ChangePuk` still refuses a new value that is the current one.
+2. **The calls in Go, `Service.CardSetup`.** One implementation serves it and the RPC handler; the handler decodes and encodes. No rule is on one path only.
+3. **Secrets are byte slices of the caller.** The driver never writes them or keeps them, copies them into locked memory, and wipes each copy it can. What it cannot wipe is listed on [the page](../../key/yubikey/docs/card-service.md#secrets).
+4. **Typed errors** that say the kind of refusal, whether the one command that can change the card was sent, whether a try may have been spent and whether the card may have changed. A failure between the hand-over of that command to the reader and its whole status word is "unknown".
+
+## Consequences
+
+- The contract grows by one call. A host's rule sees the verb `CheckPuk`: a rule that allows verbs by name does not allow it until it says so.
+- The refusals of a remote caller already state the same facts (the reason, and `CardOutcome`); they do not change.
+- A card whose own rules refuse the PUK as a new value cannot be checked this way. The call says `value` and proves nothing.
+- Whether a real card takes a PUK as its own new value is not measured yet; the hand test now asks.
+
+## Roads not taken
+
+| Road | Why not |
+| --- | --- |
+| `ChangePuk` takes a new value that is the current one | a caller's mistake would pass as a change, and the call would mean two things |
+| `CheckPin` as well | `Unlock` already checks a PIN |
+| `CheckPuk` answers right or wrong as a result, as `CheckManagementKey` does | a wrong PUK costs a try; it is refused as every other wrong PUK is, with the tries left |
+| `UnblockPin` as the check of a PUK | it needs a blocked PIN and sets a new one |
+| A Go interface beside the handler with its own steps | a rule would exist twice |
