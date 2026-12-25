@@ -1,4 +1,5 @@
-// The convert port: a file goes in, text comes out (record 0068, proposed). This is a draft: no code is generated from it yet.
+// The convert port: a file goes in, text comes out (record 0068, proposed). The rules a host and a driver need are in
+// convert/docs/convert-port.md.
 //
 // A driver keeps nothing: no queue, no file after the call, no text. The host owns the queue, the retries and the text.
 //

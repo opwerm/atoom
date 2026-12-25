@@ -11,6 +11,7 @@ use (
 	./blocks/state
 	./blocks/token
 	./common
+	./convert
 	./destination
 	./directory
 	./directory/conformance
@@ -56,6 +57,8 @@ replace atoom.id/blocks/state v0.28.0 => ./blocks/state
 replace atoom.id/blocks/token v0.28.0 => ./blocks/token
 
 replace atoom.id/common v0.28.0 => ./common
+
+replace atoom.id/convert v0.28.0 => ./convert
 
 replace atoom.id/destination v0.28.0 => ./destination
 
