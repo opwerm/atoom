@@ -8,10 +8,10 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, ensure};
 use atoom_socket::{Client, Transport};
-use buffa::Message;
 use atoom_store::atoom::store::v1alpha1::{
     CapabilitiesRequest, ItemGetRequest, ItemServiceClient, QueryRequest,
 };
+use buffa::Message;
 use connectrpc::ConnectError;
 use connectrpc::error::ErrorCode;
 
@@ -542,7 +542,10 @@ async fn moves_a_released_lease(store: &Client) -> anyhow::Result<()> {
     .await?;
     let next = write(&t, vec![op(WireVerb::CREATE, lease(), b"next", 0)], "").await?;
     let next = next.items.first().context("no item")?.version;
-    ensure!(next > token, "the next token is {next}, the old one {token}");
+    ensure!(
+        next > token,
+        "the next token is {next}, the old one {token}"
+    );
     Ok(())
 }
 
