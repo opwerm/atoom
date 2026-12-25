@@ -63,6 +63,8 @@ func Run(t *testing.T, newStore func(t *testing.T) storev1alpha1connect.ItemServ
 		{"a_counter_is_per_scope", counter, func(c *storev1alpha1.CapabilitiesResponse) bool { return c.GetCounter() }},
 		{"an_idempotency_key_is_per_scope", idempotencyKey, func(c *storev1alpha1.CapabilitiesResponse) bool { return c.GetCounterIdempotent() }},
 		{"the_change_log_is_filtered_to_the_scope", changeLog, func(c *storev1alpha1.CapabilitiesResponse) bool { return c.GetTailLog() }},
+		{"a_restore_is_refused_until_the_host_turns_it_on_for_the_scope", restoreOff, nil},
+		{"a_restore_stays_in_its_scope", restore, func(c *storev1alpha1.CapabilitiesResponse) bool { return c.GetRestore() }},
 		{"a_prefix_that_is_not_a_scope_is_refused", badPrefix, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -93,9 +95,9 @@ func newEnv(t *testing.T, raw storev1alpha1connect.ItemServiceClient, id string)
 }
 
 // mount serves the scoped handler of a prefix on a local server and returns a client of it.
-func mount(t *testing.T, raw storev1alpha1connect.ItemServiceClient, prefix string) storev1alpha1connect.ItemServiceClient {
+func mount(t *testing.T, raw storev1alpha1connect.ItemServiceClient, prefix string, opts ...scoped.Option) storev1alpha1connect.ItemServiceClient {
 	t.Helper()
-	svc, err := scoped.New(raw, prefix)
+	svc, err := scoped.New(raw, prefix, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,6 +636,72 @@ func changeLog(t *testing.T, e *env) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("a's tail is %v, want %v", got, want)
 	}
+}
+
+func restoreItems(c storev1alpha1connect.ItemServiceClient, items ...*storev1alpha1.DriverItem) ([]storev1alpha1.RestoreOutcome, error) {
+	req := &storev1alpha1.RestoreRequest{}
+	for _, it := range items {
+		req.Items = append(req.Items, &storev1alpha1.StoredItem{Item: it})
+	}
+	res, err := c.Restore(context.Background(), connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
+	return res.Msg.GetOutcomes(), nil
+}
+
+func offersRestore(t *testing.T, c storev1alpha1connect.ItemServiceClient) bool {
+	t.Helper()
+	res, err := c.Capabilities(context.Background(), connect.NewRequest(&storev1alpha1.CapabilitiesRequest{}))
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
+	}
+	return res.Msg.GetRestore()
+}
+
+// restoreOff: whatever the driver serves, a tenant's handler neither says it restores nor does.
+func restoreOff(t *testing.T, e *env) {
+	if offersRestore(t, e.a) {
+		t.Fatal("a scope declares restore that its host did not turn on")
+	}
+	_, err := restoreItems(e.a, &storev1alpha1.DriverItem{Key: []byte("k"), Version: 7, Value: []byte("old")})
+	if reason(err) != "unimplemented/restore" {
+		t.Fatalf("a restore in a scope: %s", reason(err))
+	}
+	absent(t, e.raw, e.pa+"k", "after a refused restore")
+}
+
+// restore: turned on for a scope, a restore writes under it, finds only what is there, and never reaches another scope's key.
+func restore(t *testing.T, e *env) {
+	on := mount(t, e.raw, e.pa, scoped.AllowRestore())
+	if !offersRestore(t, on) {
+		t.Fatal("a scope whose host turned restore on does not declare it")
+	}
+	mustPut(t, e.b, put("k", "b"))
+	mustPut(t, e.a, put("held", "a"))
+	item := func(key string) *storev1alpha1.DriverItem {
+		return &storev1alpha1.DriverItem{Key: []byte(key), Version: 7, Value: []byte("restored"), Indexes: []*commonv1alpha1.IndexEntry{{Name: "owner", Value: []byte("x")}}}
+	}
+	for _, want := range []string{"[RESTORE_OUTCOME_RESTORED RESTORE_OUTCOME_TAKEN]", "[RESTORE_OUTCOME_SAME RESTORE_OUTCOME_TAKEN]"} {
+		got, err := restoreItems(on, item("k"), item("held"))
+		if err != nil || fmt.Sprint(got) != want {
+			t.Fatalf("a restore: %v %v, want %s", got, err, want)
+		}
+	}
+	if it := mustGet(t, e.raw, e.pa+"k"); it.GetVersion() != 7 || string(it.GetValue()) != "restored" || len(it.GetIndexes()) != 1 {
+		t.Fatalf("the driver holds %v under a's prefix", it)
+	}
+	if it := mustGet(t, e.b, "k"); it.GetVersion() != 1 || string(it.GetValue()) != "b" {
+		t.Fatalf("a's restore changed b's item: %v", it)
+	}
+	if string(mustGet(t, e.a, "held").GetValue()) != "a" {
+		t.Fatal("a restore changed an item that was there")
+	}
+	_, err := restoreItems(on, item("new"), &storev1alpha1.DriverItem{Version: 1})
+	if p, _ := refusal.FieldPath(err); reason(err) != "invalid_argument/address" || p != "items[1].item.key" {
+		t.Fatalf("a restore of an item with no key: %s at %q", reason(err), p)
+	}
+	absent(t, e.a, "new", "after a refused restore")
 }
 
 // badPrefix: a scope is a name and a slash.

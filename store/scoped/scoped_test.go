@@ -63,9 +63,17 @@ func TestAnAnswerOutsideTheScopeIsRefused(t *testing.T) {
 // The request of the caller is not changed by the call.
 func TestTheRequestIsLeftAlone(t *testing.T) {
 	m := newMem()
-	svc, err := scoped.New(direct{m}, "t/")
+	svc, err := scoped.New(direct{m}, "t/", scoped.AllowRestore())
 	if err != nil {
 		t.Fatal(err)
+	}
+	r := &storev1alpha1.RestoreRequest{Items: []*storev1alpha1.StoredItem{{Item: &storev1alpha1.DriverItem{Key: []byte("r"), Version: 3}}}}
+	beforeR := proto.Clone(r)
+	if _, err := svc.Restore(context.Background(), connect.NewRequest(r)); err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(r, beforeR) {
+		t.Fatal("a restore changed the request of its caller")
 	}
 	req := &storev1alpha1.TransactRequest{
 		Conditions: []*storev1alpha1.Condition{{Key: []byte("k"), Expect: &storev1alpha1.Condition_Absent{Absent: true}}},
@@ -122,6 +130,7 @@ type unary interface {
 	Query(context.Context, *connect.Request[storev1alpha1.QueryRequest]) (*connect.Response[storev1alpha1.QueryResponse], error)
 	Transact(context.Context, *connect.Request[storev1alpha1.TransactRequest]) (*connect.Response[storev1alpha1.TransactResponse], error)
 	Add(context.Context, *connect.Request[storev1alpha1.AddRequest]) (*connect.Response[storev1alpha1.AddResponse], error)
+	Restore(context.Context, *connect.Request[storev1alpha1.RestoreRequest]) (*connect.Response[storev1alpha1.RestoreResponse], error)
 }
 
 func (d direct) Capabilities(ctx context.Context, r *connect.Request[storev1alpha1.CapabilitiesRequest]) (*connect.Response[storev1alpha1.CapabilitiesResponse], error) {
@@ -142,6 +151,10 @@ func (d direct) Transact(ctx context.Context, r *connect.Request[storev1alpha1.T
 
 func (d direct) Add(ctx context.Context, r *connect.Request[storev1alpha1.AddRequest]) (*connect.Response[storev1alpha1.AddResponse], error) {
 	return d.h.Add(ctx, r)
+}
+
+func (d direct) Restore(ctx context.Context, r *connect.Request[storev1alpha1.RestoreRequest]) (*connect.Response[storev1alpha1.RestoreResponse], error) {
+	return d.h.Restore(ctx, r)
 }
 
 func (direct) TailLog(context.Context, *connect.Request[storev1alpha1.TailLogRequest]) (*connect.ServerStreamForClient[storev1alpha1.TailLogResponse], error) {
@@ -193,7 +206,34 @@ func validKey(k []byte) bool {
 func bad(path string) error { return refusal.New(connect.CodeInvalidArgument, "address", path) }
 
 func (*mem) Capabilities(context.Context, *connect.Request[storev1alpha1.CapabilitiesRequest]) (*connect.Response[storev1alpha1.CapabilitiesResponse], error) {
-	return connect.NewResponse(&storev1alpha1.CapabilitiesResponse{Store: "test", TailLog: true, Counter: true, Durability: storev1alpha1.Durability_DURABILITY_LOSSY}), nil
+	return connect.NewResponse(&storev1alpha1.CapabilitiesResponse{Store: "test", TailLog: true, Counter: true, Restore: true, Durability: storev1alpha1.Durability_DURABILITY_LOSSY}), nil
+}
+
+// Restore writes where nothing is; the kit gives it items with no expiry and one index entry at most.
+func (m *mem) Restore(_ context.Context, req *connect.Request[storev1alpha1.RestoreRequest]) (*connect.Response[storev1alpha1.RestoreResponse], error) {
+	for i, s := range req.Msg.GetItems() {
+		if !validKey(s.GetItem().GetKey()) {
+			return nil, bad(fmt.Sprintf("items[%d].item.key", i))
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	res := &storev1alpha1.RestoreResponse{}
+	for _, s := range req.Msg.GetItems() {
+		it := s.GetItem()
+		k := string(it.GetKey())
+		held, ok := m.items[k]
+		switch {
+		case !ok:
+			m.items[k] = &entry{value: it.GetValue(), version: it.GetVersion(), indexes: it.GetIndexes(), counter: it.GetCounter()}
+			res.Outcomes = append(res.Outcomes, storev1alpha1.RestoreOutcome_RESTORE_OUTCOME_RESTORED)
+		case proto.Equal(held.item(k), it):
+			res.Outcomes = append(res.Outcomes, storev1alpha1.RestoreOutcome_RESTORE_OUTCOME_SAME)
+		default:
+			res.Outcomes = append(res.Outcomes, storev1alpha1.RestoreOutcome_RESTORE_OUTCOME_TAKEN)
+		}
+	}
+	return connect.NewResponse(res), nil
 }
 
 func (e *entry) item(key string) *storev1alpha1.DriverItem {
