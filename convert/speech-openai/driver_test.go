@@ -391,3 +391,21 @@ func TestZerosAfterATagAreSkipped(t *testing.T) {
 		}
 	}
 }
+
+// A WAV or MP3 with the word of a playlist near its start is not sent, although it has the structure of a recording.
+func TestNoWordOfAPlaylistNearTheStart(t *testing.T) {
+	stand := &speechtest.Server{}
+	c := serve(t, options(t, stand, &logged{}))
+	for _, word := range []string{"<MPD", "#EXTM3U", "ffconcat"} {
+		for _, mediaType := range []string{"audio/wav", "audio/mpeg"} {
+			_, err := send(t, c, mediaType, speechtest.File(mediaType, "\n"+word+"\n"))
+			if _, reason := convert.Classify(err); reason != "kind" || len(stand.Seen()) != 0 {
+				t.Errorf("%s with %q: %v", mediaType, word, err)
+			}
+		}
+	}
+	// Far into a file the bytes are sound.
+	if _, err := send(t, c, "audio/wav", speechtest.File("audio/wav", strings.Repeat(" ", 4<<10)+"ffconcat")); err != nil {
+		t.Error(err)
+	}
+}

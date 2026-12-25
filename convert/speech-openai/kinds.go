@@ -19,12 +19,35 @@ func whole(is func([]byte) bool) func([]byte) ([]byte, bool) {
 	return func(b []byte) ([]byte, bool) { return b, is(b) }
 }
 
-// kinds are told apart by their structure at the start, not by a word there alone: a server's converter picks its reader from
-// the content, so a file of another sort, such as a playlist that it would follow to other files or addresses, is never sent.
+// playlistWindow is how far into a file the words of a list are looked for: converters judge a file by its start.
+const playlistWindow = 4 << 10
+
+// noPlaylist refuses a file of which the bytes to send hold, near their start, a word by which a converter knows a list of other
+// files or addresses: DASH, HLS and ffconcat.
+func noPlaylist(take func([]byte) ([]byte, bool)) func([]byte) ([]byte, bool) {
+	return func(b []byte) ([]byte, bool) {
+		sent, ok := take(b)
+		if !ok {
+			return nil, false
+		}
+		start := sent[:min(len(sent), playlistWindow)]
+		for _, word := range []string{"<MPD", "#EXTM3U", "ffconcat"} {
+			if bytes.Contains(start, []byte(word)) {
+				return nil, false
+			}
+		}
+		return sent, true
+	}
+}
+
+// kinds are told apart by their structure at the start, not by a word there alone, so that a playlist or a list of files with
+// such a word in front of it is not sent. This narrows what reaches a server and does not close it: a converter picks its reader
+// from the content, and a file that has the structure of a recording can still hold text that it takes for a playlist. The server
+// needs its own restriction of the formats and protocols its converter opens.
 var kinds = []kind{
 	{"audio/ogg", "ogg", false, whole(isOgg)}, // voice messages: Opus in Ogg
-	{"audio/wav", "wav", true, whole(isWAV)},
-	{"audio/mpeg", "mp3", true, mpegFrames},
+	{"audio/wav", "wav", true, noPlaylist(whole(isWAV))},
+	{"audio/mpeg", "mp3", true, noPlaylist(mpegFrames)},
 	{"audio/flac", "flac", true, whole(isFLAC)},
 	{"audio/mp4", "m4a", false, whole(isMP4)},
 	{"audio/webm", "webm", false, whole(isWebM)},
