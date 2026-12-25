@@ -5,7 +5,22 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.27.0 - 2026-12-25
+
+One version for the whole repository: every library is tagged 0.27.0, changed or not.
+
+Libraries that changed since v0.26.0:
+- `blob`
+- `blob/s3`
+- `blocks/seal`
+- `blocks/state`
+- `blocks/token`
+- `index`
+- `key/yubikeypiv`
+- `store`
+
+The first release from `opwerm/atoom`. Additive in the contracts: one new call in `blocks/state`. The other libraries changed in their
+documents or tests only, apart from two corrections in `blob/s3`.
 
 ### Added
 
