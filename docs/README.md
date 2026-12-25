@@ -77,6 +77,7 @@ Each driver has a README and a docs folder.
 | search | postgres | [README](../search/postgres/README.md) | [docs](../search/postgres/docs/) |
 | destination | dir | [README](../destination/dir/README.md) | [docs](../destination/dir/docs/) |
 | convert | pdf | [README](../convert/pdf/README.md) | none |
+| convert | scan-openai | [README](../convert/scan-openai/README.md) | none |
 | describe | openai | [README](../describe/openai/README.md) | none |
 
 ## Shared libraries

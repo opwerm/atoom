@@ -27,6 +27,13 @@ type Files interface {
 	Encrypted(marker string) ([]byte, error)
 }
 
+// OnePart is for [Files] of a kind that holds one part only, such as a picture: the kit then makes every good file of one part,
+// and skips the case of the page limit.
+type OnePart interface {
+	Files
+	OnePart()
+}
+
 // File is a good file and what an answer to it holds.
 type File struct {
 	Data []byte
