@@ -357,3 +357,37 @@ func TestHowSureTheServerIsOfTheLanguage(t *testing.T) {
 		t.Error("started")
 	}
 }
+
+// Some taggers leave zeros after a tag, beyond the length it says: they are skipped, up to 64 KiB in all.
+func TestZerosAfterATagAreSkipped(t *testing.T) {
+	const tag = "ID3\x04\x00\x00\x00\x00\x00\x00"
+	frames := string(speechtest.File("audio/mpeg", ""))
+	stand := &speechtest.Server{}
+	c := serve(t, options(t, stand, &logged{}))
+	for name, call := range map[string]struct {
+		data  string
+		taken bool
+	}{
+		"1 KiB":                   {tag + strings.Repeat("\x00", 1<<10) + frames, true},
+		"64 KiB":                  {tag + strings.Repeat("\x00", 64<<10) + frames, true},
+		"two padded tags":         {tag + strings.Repeat("\x00", 9) + tag + strings.Repeat("\x00", 9) + frames, true},
+		"64 KiB and one":          {tag + strings.Repeat("\x00", 64<<10+1) + frames, false},
+		"more in two parts":       {tag + strings.Repeat("\x00", 40<<10) + tag + strings.Repeat("\x00", 40<<10) + frames, false},
+		"zeros with no tag":       {strings.Repeat("\x00", 16) + frames, false},
+		"zeros and nothing after": {tag + strings.Repeat("\x00", 16), false},
+		"other bytes after a tag": {tag + "\x00\x00 " + frames, false},
+	} {
+		before := len(stand.Seen())
+		_, err := send(t, c, "audio/mpeg", []byte(call.data))
+		seen := stand.Seen()[before:]
+		if !call.taken {
+			if _, reason := convert.Classify(err); reason != "kind" || len(seen) != 0 {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		if err != nil || len(seen) != 1 || seen[0].Size != len(frames) {
+			t.Errorf("%s: %v, %+v", name, err, seen)
+		}
+	}
+}
