@@ -114,6 +114,9 @@ func New(o Options) (*Driver, error) {
 		return nil, fmt.Errorf("openai: the instructions with a language are over %d bytes", maxSystemBytes)
 	}
 	l.TextBytes = uint64(system + len(fieldsSchema) + 2*describe.MaxHintsBytes) //nolint:gosec // at most maxSystemBytes
+	// The model may write more than is kept: a text_seen over its limit is cut here, so no answer is refused for its length
+	// before its fields are told apart.
+	l.AnswerBytes = model.MaxAnswerBytes
 	o.Client.Limits = l
 	c, err := client.New(o.Client)
 	if err != nil {
