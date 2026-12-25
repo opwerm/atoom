@@ -35,7 +35,7 @@ const CASES: [&str; 7] = [
 /// The size of each item that stands between the two of the torn-read case, and how many there are: more than any buffer between the
 /// driver and the caller holds, so that a driver that reads as the caller does has not read the last item when the first has arrived.
 const FILLER: usize = 100 << 10;
-const FILLERS: usize = 200;
+const FILLERS: usize = 100;
 
 /// How many items the case of many batches writes.
 const MANY: usize = 20_000;
@@ -169,6 +169,21 @@ impl Reading {
         }
         Ok(all)
     }
+}
+
+/// Bytes that do not compress: a connection that compresses would else hold a whole export of fillers in its buffers, and the
+/// cases that need an export to be still running would not have one.
+fn noise(seed: usize, len: usize) -> Vec<u8> {
+    let mut x = 0x9e37_79b9_7f4a_7c15_u64 ^ (seed as u64 + 1);
+    let mut out = Vec::with_capacity(len + 8);
+    while out.len() < len {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    out.truncate(len);
+    out
 }
 
 fn item_of(s: &StoredItem) -> DriverItem {
@@ -436,7 +451,7 @@ impl Suite {
     async fn fill(&self, case: &str) -> anyhow::Result<()> {
         for i in 0..FILLERS {
             let key = self.key(case, &format!("m{i:03}"));
-            self.transact(vec![], vec![put(&key, &vec![b'm'; FILLER])], vec![])
+            self.transact(vec![], vec![put(&key, &noise(i, FILLER))], vec![])
                 .await
                 .context("a filler")?;
         }
