@@ -33,6 +33,7 @@ Each port page says what the port abstracts, its contract and what its kit prove
 - [search](../search/docs/search-port.md): full-text search over documents that change, with fields, filters and counts.
 - [destination](../destination/docs/destination-port.md): where a published document goes.
 - [convert](../convert/docs/convert-port.md): a file in, its text out.
+- [model](../model/docs/model-port.md): one question to a language or vision model.
 
 ## Libraries
 
@@ -76,6 +77,7 @@ Each driver has a README and a docs folder.
 | search | postgres | [README](../search/postgres/README.md) | [docs](../search/postgres/docs/) |
 | destination | dir | [README](../destination/dir/README.md) | [docs](../destination/dir/docs/) |
 | convert | pdf | [README](../convert/pdf/README.md) | none |
+| model | openai | [README](../model/openai/README.md) | none |
 
 ## Shared libraries
 
