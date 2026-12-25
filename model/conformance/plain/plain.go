@@ -46,6 +46,7 @@ type Faults struct {
 	DirtyText          bool // gives the model's text as it is
 	NoCost             bool
 	ReadsAnyResponse   bool // reads a response of any size
+	UnknownIsZero      bool // counts zero tokens where the service failed and nothing is known
 }
 
 // Options are the settings of the driver.
@@ -229,6 +230,9 @@ func (d *Driver) ask(ctx context.Context, q *model.Question) (*modelv1alpha1.Gen
 			return nil, model.Refuse(model.ReasonDenied, attempt(zero()))
 		case status == http.StatusRequestEntityTooLarge || e.Error.Type == "exceed_context_size_error" || e.Error.Param == "input_tokens":
 			return nil, model.Refuse(model.ReasonBound, attempt(zero()))
+		}
+		if f.UnknownIsZero {
+			return nil, model.Refuse(model.ReasonEngine, attempt(zero()))
 		}
 		return nil, model.Refuse(model.ReasonEngine, attempt(nil))
 	}
