@@ -1,0 +1,316 @@
+//go:build linux
+
+package pdf
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"connectrpc.com/connect"
+	"golang.org/x/sys/unix"
+	"google.golang.org/protobuf/proto"
+
+	"atoom.id/convert"
+	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
+	"atoom.id/convert/gen/atoom/convert/v1alpha1/convertv1alpha1connect"
+	"atoom.id/convert/pdf/internal/wire"
+)
+
+// Driver is the PDF driver. It keeps nothing of a file after its call.
+type Driver struct {
+	convertv1alpha1connect.UnimplementedConvertServiceHandler
+	opts Options
+	gate *convert.Gate
+
+	// confined is how the self-test's child confined itself at start (wire.Ready).
+	confined uint32
+
+	mu  sync.Mutex // guards what is below; it is held for no work
+	dir *engineDir // the compiled PDFium in use
+	// sick says that the engine must pass its self-test again before it takes a file; recovering, that a call is at work on that.
+	sick, recovering bool
+}
+
+var _ convertv1alpha1connect.ConvertServiceHandler = (*Driver)(nil)
+
+// New makes a driver: it compiles PDFium into a directory of its own below the scratch and reads its self-test file. The caller
+// calls Close when it has served its last call.
+func New(ctx context.Context, opts Options) (*Driver, error) {
+	opts, err := opts.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	gate, err := convert.NewGate([]string{MediaType}, opts.Limits)
+	if err != nil {
+		return nil, err
+	}
+	// The children start in /: a relative scratch would not be found there.
+	if opts.Scratch, err = filepath.Abs(opts.Scratch); err != nil {
+		return nil, fmt.Errorf("pdf: the scratch: %w", err)
+	}
+	d := &Driver{opts: opts, gate: gate}
+	sweep(opts.Scratch)
+	if d.dir, err = d.build(ctx); err != nil {
+		return nil, err
+	}
+	res, err := d.selfTest(ctx)
+	if err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	d.confined = res.confined
+	landlock, seccomp := d.Confinement()
+	if !landlock && !seccomp && !opts.AllowUnconfined {
+		_ = d.Close()
+		return nil, errors.New("pdf: this host gives neither Landlock nor seccomp, so nothing but WebAssembly would hold a child; " +
+			"to run all the same, set --allow-unconfined (Options.AllowUnconfined)")
+	}
+	// The one choice for a host that lacks a part: the driver runs, and says so once, at start.
+	if !landlock {
+		opts.Logger.Warn("convert: no Landlock: a child that leaves WebAssembly could read the files of the driver's user")
+	}
+	if !seccomp {
+		opts.Logger.Warn("convert: no seccomp: a child that leaves WebAssembly could start processes and use sockets")
+	}
+	return d, nil
+}
+
+// Confinement reports how the children confine themselves, beyond their limits and WebAssembly: it depends on the host.
+func (d *Driver) Confinement() (landlock, seccomp bool) {
+	return d.confined&wire.Landlock != 0, d.confined&wire.Seccomp != 0
+}
+
+// Close removes the driver's directory.
+func (d *Driver) Close() error {
+	d.mu.Lock()
+	e := d.dir
+	e.retired = true
+	gone := e.users == 0
+	d.mu.Unlock()
+	if gone {
+		e.remove()
+	}
+	return nil
+}
+
+// selfTest reads the self-test file as any file is read.
+func (d *Driver) selfTest(ctx context.Context) (outcome, error) {
+	file, err := memoryFile()
+	if err != nil {
+		return outcome{}, errEngine
+	}
+	defer func() { _ = file.Close() }()
+	if _, err := file.Write(selfTestPDF()); err != nil {
+		return outcome{}, errEngine
+	}
+	res, err := d.convertFile(ctx, file)
+	if err != nil {
+		return outcome{}, fmt.Errorf("pdf: the self-test: %w", err)
+	}
+	if res.reason != "" || len(res.pages) != 1 || !bytes.Contains([]byte(res.pages[0].text), []byte(selfTestWord)) {
+		return outcome{}, fmt.Errorf("pdf: the self-test failed (%q)", res.reason)
+	}
+	return res, nil
+}
+
+// healthy reports whether the engine can be used. The first call that finds it sick, or its compiled PDFium gone, brings it back;
+// the calls that come meanwhile are told at once that it cannot work.
+func (d *Driver) healthy(ctx context.Context) bool {
+	e := d.use()
+	intact := e.intact()
+	d.done(e)
+
+	d.mu.Lock()
+	if intact && !d.sick {
+		d.mu.Unlock()
+		return true
+	}
+	d.sick = true
+	if d.recovering {
+		d.mu.Unlock()
+		return false
+	}
+	d.recovering = true
+	d.mu.Unlock()
+
+	err := d.recover(context.WithoutCancel(ctx), intact)
+
+	d.mu.Lock()
+	d.recovering, d.sick = false, err != nil
+	d.mu.Unlock()
+	if err != nil {
+		d.opts.Logger.Error("convert: the engine cannot work", "cause", err)
+		return false
+	}
+	return true
+}
+
+// recover tries the self-test again, and when it fails or the compiled PDFium is not as it was, compiles a new one beside the old
+// one and takes it in its place: a child that is at work on the old one goes on.
+func (d *Driver) recover(ctx context.Context, intact bool) error {
+	if intact {
+		if _, err := d.selfTest(ctx); err == nil {
+			return nil
+		}
+	}
+	e, err := d.build(ctx)
+	if err != nil {
+		return err
+	}
+	d.swap(e)
+	_, err = d.selfTest(ctx)
+	return err
+}
+
+// suspect runs the self-test after a child that was killed for no known reason, and reports whether the engine still works.
+func (d *Driver) suspect(ctx context.Context) bool {
+	if _, err := d.selfTest(context.WithoutCancel(ctx)); err != nil {
+		d.fallSick()
+		return false
+	}
+	return true
+}
+
+func (d *Driver) fallSick() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.sick = true
+}
+
+// memoryFile is a file with no name that lies in memory: nothing is left of it, and no other process finds it by a path.
+func memoryFile() (*os.File, error) {
+	fd, err := unix.MemfdCreate("pdf", unix.MFD_CLOEXEC)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), "pdf"), nil
+}
+
+// Handler returns the path and the handler of the service, for a server or socket.InProcess.
+func (d *Driver) Handler() (string, http.Handler) {
+	return convert.NewHandler(d, convert.Upload{})
+}
+
+// Capabilities says what the driver takes.
+func (d *Driver) Capabilities(context.Context, *connect.Request[convertv1alpha1.CapabilitiesRequest]) (*connect.Response[convertv1alpha1.CapabilitiesResponse], error) {
+	return connect.NewResponse(&convertv1alpha1.CapabilitiesResponse{
+		MediaTypes: []string{MediaType},
+		Engine:     d.engine(),
+		Limits:     proto.CloneOf(d.opts.Limits),
+		Build:      build,
+	}), nil
+}
+
+func (d *Driver) engine() *convertv1alpha1.Engine {
+	return &convertv1alpha1.Engine{Name: engineName, Version: PDFiumVersion, Service: d.opts.Service}
+}
+
+// Convert takes one file.
+func (d *Driver) Convert(ctx context.Context, stream *connect.ClientStream[convertv1alpha1.ConvertRequest]) (*connect.Response[convertv1alpha1.ConvertResponse], error) {
+	res, err := d.gate.Do(ctx, stream, func(*convertv1alpha1.Source) (convert.Job, error) {
+		f, err := memoryFile()
+		if err != nil {
+			return nil, err
+		}
+		return &job{d: d, file: f}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(res), nil
+}
+
+// job is one file in the driver's hands.
+type job struct {
+	d    *Driver
+	file *os.File
+	size uint64
+}
+
+func (j *job) Write(p []byte) (int, error) {
+	n, err := j.file.Write(p)
+	j.size += uint64(n) //nolint:gosec // not negative
+	return n, err
+}
+
+// Close drops the file.
+func (j *job) Close() error { return j.file.Close() }
+
+// header is how every PDF starts; it is all the driver reads of a file.
+const header = "%PDF-"
+
+// Convert reads the file in a child.
+func (j *job) Convert(ctx context.Context) (res *convertv1alpha1.ConvertResponse, err error) {
+	start := time.Now()
+	defer func() {
+		// Outcome, size and time, and nothing of the file.
+		outcome := "text"
+		var pages uint32
+		if err != nil {
+			outcome = convert.ReasonEngine
+			var cerr *connect.Error
+			if errors.As(err, &cerr) && cerr.Unwrap() != nil {
+				outcome = cerr.Unwrap().Error() // the reason of convert.Refuse
+			}
+			if ctx.Err() != nil {
+				outcome = "gone"
+			}
+		} else {
+			pages = res.GetExtent().GetPagesRead()
+		}
+		j.d.opts.Logger.Info("convert", "outcome", outcome, "bytes", j.size, "pages", pages, "ms", time.Since(start).Milliseconds())
+	}()
+
+	var head [len(header)]byte
+	if _, err := j.file.ReadAt(head[:], 0); err != nil || string(head[:]) != header {
+		return nil, convert.Refuse(convert.ReasonKind)
+	}
+	if !j.d.healthy(ctx) {
+		return nil, convert.Refuse(convert.ReasonEngine)
+	}
+	out, err := j.d.convertFile(ctx, j.file)
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil:
+		j.d.opts.Logger.Error("convert: the engine cannot work", "cause", err)
+		j.d.fallSick()
+		return nil, convert.Refuse(convert.ReasonEngine)
+	case out.reason == convert.ReasonKilled:
+		if !j.d.suspect(ctx) {
+			return nil, convert.Refuse(convert.ReasonEngine)
+		}
+		return nil, convert.Refuse(convert.ReasonKilled)
+	case out.reason != "":
+		return nil, convert.Refuse(out.reason)
+	}
+	return j.d.answer(out), nil
+}
+
+// answer makes the answer of what a child read.
+func (d *Driver) answer(out outcome) *convertv1alpha1.ConvertResponse {
+	pieces := make([]*convertv1alpha1.Piece, 0, len(out.pages))
+	for _, p := range out.pages {
+		pieces = append(pieces, &convertv1alpha1.Piece{Text: convert.Clean(p.text), Place: &convertv1alpha1.Piece_Page{Page: p.number}})
+	}
+	pieces, cut := convert.Cut(pieces, d.opts.Limits.GetTextBytes())
+	limit := d.opts.Limits.GetPages()
+	return &convertv1alpha1.ConvertResponse{
+		Pieces: pieces,
+		Extent: &convertv1alpha1.Extent{
+			PagesTotal: out.total,
+			PagesRead:  out.read,
+			InputCut:   limit > 0 && out.total > limit,
+			TextCut:    cut || out.textCut,
+		},
+		Engine: d.engine(),
+		Build:  build,
+	}
+}

@@ -11,6 +11,9 @@ use (
 	./blocks/state
 	./blocks/token
 	./common
+	./convert
+	./convert/conformance
+	./convert/pdf
 	./destination
 	./directory
 	./directory/conformance
@@ -62,6 +65,12 @@ replace atoom.id/blocks/state v0.29.0 => ./blocks/state
 replace atoom.id/blocks/token v0.29.0 => ./blocks/token
 
 replace atoom.id/common v0.29.0 => ./common
+
+replace atoom.id/convert v0.29.0 => ./convert
+
+replace atoom.id/convert/conformance v0.29.0 => ./convert/conformance
+
+replace atoom.id/convert/pdf v0.29.0 => ./convert/pdf
 
 replace atoom.id/destination v0.29.0 => ./destination
 

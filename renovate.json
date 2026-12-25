@@ -259,6 +259,23 @@
       "automerge": false
     },
     {
+      "description": [
+        "The PDF engine of convert/pdf: go-pdfium holds PDFium, and wazero runs it. A new version can change the text of a file,",
+        "so a human merges it: the digest of the module, the stated PDFium version and THIRD_PARTY_NOTICES change with it (a test of",
+        "convert/pdf fails until they do)."
+      ],
+      "matchPackageNames": [
+        "github.com/klippa-app/go-pdfium",
+        "github.com/tetratelabs/wazero"
+      ],
+      "matchDatasources": [
+        "go"
+      ],
+      "groupName": "engine: PDFium (convert/pdf)",
+      "groupSlug": "engine-pdfium",
+      "automerge": false
+    },
+    {
       "description": "Lock file maintenance is merged by a human (see the description at the top). This rule comes after the baseline's own rules, so a rule of the baseline that turns its automerge on cannot win over the setting above.",
       "matchUpdateTypes": [
         "lockFileMaintenance"

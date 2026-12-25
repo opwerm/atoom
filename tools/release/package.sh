@@ -5,7 +5,8 @@
 #   tools/release/package.sh <version>
 #
 # For every driver and every operating system and architecture that has an executable:
-#   atoom-<id>_<version>_<os>_<arch>.tar.gz           the executable, LICENSE and README.md (every os of the os column)
+#   atoom-<id>_<version>_<os>_<arch>.tar.gz           the executable, LICENSE and README.md (every os of the os column), and
+#                                                     THIRD_PARTY_NOTICES where the driver's directory has one (packages too)
 #   atoom-driver-<id>_<version>_<arch>.deb            for linux on amd64 and arm64, with nfpm (atoom-<id>, atoom-block-<name>, for a block)
 #   atoom-driver-<id>-<version>-1.<x86_64|aarch64>.rpm  the same
 #   atoom-<id>_<version>_linux_arm64.zip              the Lambda extension zip of a driver whose lambda column says extension (record 0038):
@@ -96,6 +97,15 @@ contents:
     file_info:
       mode: 0644
 YAML
+    # The licences of what the executable holds, for a driver that lists them.
+    if [ -f "$dir/THIRD_PARTY_NOTICES" ]; then
+        cat <<YAML
+  - src: $dir/THIRD_PARTY_NOTICES
+    dst: $doc/THIRD_PARTY_NOTICES
+    file_info:
+      mode: 0644
+YAML
+    fi
     if [ -n "$deb_dep$rpm_dep" ]; then
         echo "overrides:"
         echo "  deb:"
@@ -115,10 +125,15 @@ tarball() { # id os arch
     mkdir -p "$stage"
     cp "dist/bin/${os}_${arch}/$bin" "$stage/$bin"
     cp LICENSE "$dir/README.md" "$stage/"
+    local files=("$bin" LICENSE README.md)
+    if [ -f "$dir/THIRD_PARTY_NOTICES" ]; then
+        cp "$dir/THIRD_PARTY_NOTICES" "$stage/"
+        files+=(THIRD_PARTY_NOTICES)
+    fi
+    chmod 0644 "${files[@]/#/$stage/}"
     chmod 0755 "$stage/$bin"
-    chmod 0644 "$stage/LICENSE" "$stage/README.md"
     # Sorted, owned by root, the time of the commit, and no name or time in the gzip header: the same bytes for the same sources.
-    (cd "$stage" && tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -cf - "$bin" LICENSE README.md) |
+    (cd "$stage" && tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -cf - "${files[@]}") |
         gzip -n -9 >"$root/$out/$name"
 }
 
