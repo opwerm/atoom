@@ -85,13 +85,13 @@ func TestAnAnswerStaysWithinTwiceTextBytes(t *testing.T) {
 	score := 0.12345678901234568
 	engine := &convertv1alpha1.Engine{Name: strings.Repeat("e", 100), Version: "1", Model: "sha256:" + strings.Repeat("a", 64), Service: strings.Repeat("s", 100), Instructions: strings.Repeat("i", 100), Generated: true}
 	shapes := map[string]func(i int) *convertv1alpha1.Piece{
-		"a section, a language and both scores": func(int) *convertv1alpha1.Piece {
-			return &convertv1alpha1.Piece{Text: `"`, Language: "zh-Hant-CN-x-abcdefgh-ijklmnop", Confidence: &score, NoSpeech: &score,
+		"a section, a language and a confidence": func(int) *convertv1alpha1.Piece {
+			return &convertv1alpha1.Piece{Text: `"`, Language: "zh-Hant-CN-x-abcdefgh-ijklmnop", Confidence: &score,
 				Place: &convertv1alpha1.Piece_Section{Section: &convertv1alpha1.Section{Unit: "spreadsheet", Number: math.MaxUint32}}}
 		},
-		"a time span, a language and both scores": func(int) *convertv1alpha1.Piece {
-			return &convertv1alpha1.Piece{Text: `\`, Language: "zh-Hant-CN-x-abcdefgh-ijklmnop", Confidence: &score, NoSpeech: &score,
-				Place: &convertv1alpha1.Piece_Time{Time: &convertv1alpha1.TimeSpan{StartMs: math.MaxUint64 - 1, EndMs: math.MaxUint64}}}
+		"a page, a language and a confidence": func(int) *convertv1alpha1.Piece {
+			return &convertv1alpha1.Piece{Text: `\`, Language: "zh-Hant-CN-x-abcdefgh-ijklmnop", Confidence: &score,
+				Place: &convertv1alpha1.Piece_Page{Page: math.MaxUint32}}
 		},
 		"one text of quotes": nil,
 	}
@@ -120,7 +120,7 @@ func TestAnAnswerStaysWithinTwiceTextBytes(t *testing.T) {
 				t.Errorf("%s, text_bytes %d: %d pieces are %d bytes binary and up to %d in JSON", name, textBytes, len(kept), binary, worst)
 			}
 			res.Engine, res.Build = engine, strings.Repeat("b", 200)
-			res.Extent = &convertv1alpha1.Extent{PagesTotal: math.MaxUint32, PagesRead: math.MaxUint32, TotalMs: math.MaxUint64, ReadMs: math.MaxUint64, InputCut: true, TextCut: true}
+			res.Extent = &convertv1alpha1.Extent{PagesTotal: math.MaxUint32, PagesRead: math.MaxUint32, InputCut: true, TextCut: true}
 			full, err := protojson.Marshal(res)
 			if err != nil {
 				t.Fatal(err)

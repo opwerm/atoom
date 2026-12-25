@@ -13,8 +13,8 @@ const ChunkBytes = 1 << 20
 // maxEmptyReads is how often in a row a reader may give no byte and no error.
 const maxEmptyReads = 100
 
-// ErrSize says that a reader held fewer or more bytes than its picture's size.
-var ErrSize = errors.New("model: a picture is not of the size it was said to be")
+// ErrSize says that a reader held fewer or more bytes than the size of its input.
+var ErrSize = errors.New("model: an input is not of the size it was said to be")
 
 // ErrStopped says that the driver no longer takes the request: the answer of the call says why.
 var ErrStopped = errors.New("model: the driver stopped taking the request")
@@ -22,7 +22,7 @@ var ErrStopped = errors.New("model: the driver stopped taking the request")
 // ReadError is a failure of the host's own reader. It says nothing about the driver.
 type ReadError struct{ Err error }
 
-func (e *ReadError) Error() string { return fmt.Sprintf("model: read a picture: %v", e.Err) }
+func (e *ReadError) Error() string { return fmt.Sprintf("model: read an input: %v", e.Err) }
 
 // Unwrap returns the reader's error, or [ErrSize].
 func (e *ReadError) Unwrap() error { return e.Err }
@@ -38,7 +38,7 @@ func (e *ReadError) Unwrap() error { return e.Err }
 // SendChunks looks at ctx before each read. One Read that blocks cannot be interrupted.
 func SendChunks(ctx context.Context, sizes []uint64, srcs []io.Reader, send func([]byte) error) error {
 	if len(sizes) != len(srcs) {
-		return &ReadError{Err: errors.New("a picture of the task has no reader")}
+		return &ReadError{Err: errors.New("an input of the task has no reader")}
 	}
 	var buf []byte
 	for i, src := range srcs {

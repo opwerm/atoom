@@ -14,7 +14,6 @@ Libraries that changed since v0.30.0:
 - `convert/conformance`
 - `convert/pdf`
 - `convert/scan-openai` (new)
-- `convert/speech-openai` (new)
 - `describe` (new)
 - `describe/conformance` (new)
 - `describe/openai` (new)
@@ -27,10 +26,14 @@ Libraries that changed since v0.30.0:
 - `source/appconfig`
 - `source/ssm`
 - `store/dynamodb`
+- `transcribe` (new)
+- `transcribe/conformance` (new)
+- `transcribe/openai` (new)
 - `transport/sqs`
 
 ### Breaking
 
+- **`convert`: voice left the port; it is for documents** ([record 0074](docs/decisions/0074-voice-is-a-port-of-its-own.md)). Removed from `atoom.convert.v1alpha1`, with their numbers and names reserved: `Piece.time` and `Piece.no_speech`, `Limits.duration_ms`, `Extent.total_ms` and `Extent.read_ms`; and the message `TimeSpan`. In Go and Rust the same names are gone. **Everything else is the same on the wire and in its names: a host of `convert/pdf` 0.30.0 only raises the version.** No released driver ever set a removed field. `convert/pdf` no longer checks for a `duration_ms` setting. Speech is the new port `transcribe` (below).
 - **The six AWS executables are gone; `atoom-aws` replaces them** ([record 0072](docs/decisions/0072-the-aws-drivers-are-one-program.md)). `atoom-key-awskms`, `atoom-store-dynamodb`, `atoom-source-appconfig`, `atoom-source-ssm`, `atoom-blob-s3` and `atoom-transport-sqs` (tarballs, packages, images and Lambda zips) are not released any more, and their `cmd/` directories are removed. The libraries stay as they are.
 
   **To move**, write a configuration with one entry for each program that ran, and run `atoom-aws serve --config FILE` in its place ([the settings](programs/aws/README.md)):
@@ -58,10 +61,10 @@ Libraries that changed since v0.30.0:
 - **The six AWS driver libraries** each have `Settings`, `Check` and `Open(aws.Config, ...)`, which a Go host may use too.
 - **`describe`: a new port, a picture in and a description of it for search out** ([record 0071](docs/decisions/0071-ai-is-a-port-for-each-task.md); `atoom.describe.v1alpha1.DescribeService`), with its conformance kit. **`describe/openai`**, its driver for a model server with the OpenAI shape, is a new executable, package and image, `atoom-describe-openai`. Its instructions are not measured. See [the describe port](describe/docs/describe-port.md).
 - **`model`: a new library, what the drivers of AI tasks share when they ask a model** ([record 0071](docs/decisions/0071-ai-is-a-port-for-each-task.md), section 1). The gate of a call (reach, limits, pictures, the check of the answer, costs), a client of servers with the OpenAI shape (llama.cpp, vLLM) and a stand-in for tests. No port, program or image yet. The draft contract of `model` that 0.30.0 carried with record 0069 is removed; nothing was built from it. The client was tried against the llama.cpp server on a processor; not yet against vLLM. See [its page](model/README.md).
-- **`convert`: what a driver needs that asks a model or a service** ([record 0071](docs/decisions/0071-ai-is-a-port-for-each-task.md), section 4): the reasons `reach`, `declined`, `quota` and `denied`; `data` and `price` in `Capabilities`, `allowed_reach` and `allowed_regions` in the source, `usage` in the answer and an `Attempt` detail on a refusal. Only additions: a host of 0.30.0 works with a driver on its machine as before. A case of the conformance kit holds the reach. See [the convert port](convert/docs/convert-port.md#where-the-file-goes).
+- **`convert`: what a driver needs that asks a model or a service** ([record 0071](docs/decisions/0071-ai-is-a-port-for-each-task.md), section 4): the reasons `reach`, `declined`, `quota` and `denied`; `data` and `price` in `Capabilities`, `allowed_reach` and `allowed_regions` in the source, `usage` in the answer and an `Attempt` detail on a refusal. These are additions (what was removed is under Breaking): a host of 0.30.0 works with a driver on its machine as before. A case of the conformance kit holds the reach. See [the convert port](convert/docs/convert-port.md#where-the-file-goes).
 - **`convert/scan-openai`: the text of a picture, such as a scan, from a vision model** on a server with the OpenAI shape, as a new executable, package and image, `atoom-convert-scan-openai`. No quality is measured. See [its page](convert/scan-openai/README.md).
 - **One cleaner for the text of engines and models** (`common/cleantext`): `convert.Clean` now also takes out the tag characters, the supplementary variation selectors, U+2060 to U+2064, U+206A to U+206F, the Hangul fillers and the musical format characters, so `convert/pdf` has a new `build`. **`convert.NewHandler` reads at most 4 MiB of one message.**
-- **`convert/speech-openai`: speech, such as a voice message, written down with a Whisper server** with the OpenAI shape, as a new executable, package and image, `atoom-convert-speech-openai`. Tried with the whisper.cpp server 1.9.6 on a processor. It can say how sure the server is of a language it guessed (`Piece.language_confidence`, `--language-confidence`). It checks the start of a file before it sends it, which narrows what reaches the converter of the server: **the server needs its own restriction of the formats and protocols it opens.** See [its page](convert/speech-openai/README.md).
+- **`transcribe`: a new port, a recording in and what is said in it out, by time and language** ([record 0074](docs/decisions/0074-voice-is-a-port-of-its-own.md); `atoom.transcribe.v1alpha1.TranscribeService`), with its conformance kit. A recording without speech gives no segment and no language. **`transcribe/openai`**, its driver for a Whisper server with the OpenAI shape, is a new executable, package and image, `atoom-transcribe-openai`. Tried (before the move to this port) with the whisper.cpp server 1.9.6 on a processor. It can say how sure the server is of a language it guessed (`--language-confidence`). It checks the start of a file before it sends it, which narrows what reaches the converter of the server: **the server needs its own restriction of the formats and protocols it opens.** See [the transcribe port](transcribe/docs/transcribe-port.md) and [the driver's page](transcribe/openai/README.md).
 - **`convert`: `Extent.text_unread`**: the file holds, or may hold, text that the driver leaves unread on purpose or gave up reading. An added field of `atoom.convert.v1alpha1`.
 
 ### Fixed

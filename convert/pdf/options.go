@@ -42,7 +42,7 @@ func DefaultLimits() *convertv1alpha1.Limits {
 // Options are the settings of a driver.
 type Options struct {
 	// Limits are the limits of the port; nil is [DefaultLimits]. input_bytes, concurrency, text_bytes, wall_ms and memory_bytes
-	// must be set; pages 0 reads every page; duration_ms stays 0.
+	// must be set; pages 0 reads every page.
 	Limits *convertv1alpha1.Limits
 	// CPUTime is the most CPU time of a child, in whole seconds; 0 is [DefaultCPUTime].
 	CPUTime time.Duration
@@ -71,8 +71,6 @@ func (o Options) withDefaults() (Options, error) {
 	o.Limits = proto.CloneOf(o.Limits)
 	l := o.Limits
 	switch {
-	case l.GetDurationMs() != 0:
-		return o, errors.New("pdf: duration_ms does not apply")
 	case l.GetWallMs() == 0 || l.GetWallMs() > uint64(24*time.Hour/time.Millisecond):
 		return o, errors.New("pdf: wall_ms must be above 0 and at most a day")
 	case l.GetMemoryBytes() < MinMemoryBytes || l.GetMemoryBytes() > maxMemoryBytes:

@@ -1,5 +1,5 @@
-// The convert port: a file goes in, text comes out (record 0068). The rules a host and a driver need are in
-// convert/docs/convert-port.md.
+// The convert port: a document goes in, its text comes out by page (record 0068). Recordings are the transcribe port (record 0074).
+// The rules a host and a driver need are in convert/docs/convert-port.md.
 //
 // A driver keeps nothing: no queue, no file after the call, no text. The host owns the queue, the retries and the text.
 //
@@ -431,14 +431,11 @@ func (x *Usage) GetCurrency() string {
 // Attempt is the second detail of a refusal of a call whose file left the driver for a model or a service. A host counts it against
 // its money limit also when usage is unset: that means not known.
 type Attempt struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	Engine       *Engine                `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
-	Build        string                 `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
-	Usage        *Usage                 `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
-	RetryAfterMs *uint64                `protobuf:"varint,4,opt,name=retry_after_ms,json=retryAfterMs,proto3,oneof" json:"retry_after_ms,omitempty"` // with quota, when the service says
-	// A driver that sends a known sample after a failure, to tell the file from a server that cannot work: whether the server took
-	// it. Unset: no sample was sent.
-	SampleRead    *bool `protobuf:"varint,5,opt,name=sample_read,json=sampleRead,proto3,oneof" json:"sample_read,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Engine        *Engine                `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
+	Build         string                 `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
+	Usage         *Usage                 `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
+	RetryAfterMs  *uint64                `protobuf:"varint,4,opt,name=retry_after_ms,json=retryAfterMs,proto3,oneof" json:"retry_after_ms,omitempty"` // with quota, when the service says
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -499,13 +496,6 @@ func (x *Attempt) GetRetryAfterMs() uint64 {
 		return *x.RetryAfterMs
 	}
 	return 0
-}
-
-func (x *Attempt) GetSampleRead() bool {
-	if x != nil && x.SampleRead != nil {
-		return *x.SampleRead
-	}
-	return false
 }
 
 // Engine is the program or the model that reads the file.
@@ -602,7 +592,6 @@ type Limits struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	InputBytes uint64                 `protobuf:"varint,1,opt,name=input_bytes,json=inputBytes,proto3" json:"input_bytes,omitempty"` // the largest file
 	Pages      uint32                 `protobuf:"varint,2,opt,name=pages,proto3" json:"pages,omitempty"`                             // the pages that are read; more are left out and marked
-	DurationMs uint64                 `protobuf:"varint,3,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"` // the audio that is read; more is left out and marked
 	// The text that is kept; more is cut and marked. Always set, from 1 byte to 16 MiB: the 0 above does not apply. It counts, for
 	// each piece, the bytes of its text, its language and its section's unit, and 128 more; see ConvertResponse.
 	TextBytes     uint64 `protobuf:"varint,4,opt,name=text_bytes,json=textBytes,proto3" json:"text_bytes,omitempty"`
@@ -653,13 +642,6 @@ func (x *Limits) GetInputBytes() uint64 {
 func (x *Limits) GetPages() uint32 {
 	if x != nil {
 		return x.Pages
-	}
-	return 0
-}
-
-func (x *Limits) GetDurationMs() uint64 {
-	if x != nil {
-		return x.DurationMs
 	}
 	return 0
 }
@@ -779,7 +761,7 @@ type Source struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Size      uint64                 `protobuf:"varint,1,opt,name=size,proto3" json:"size,omitempty"`                           // the length of the file; a stream of another length is schema
 	MediaType string                 `protobuf:"bytes,2,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"` // what the host believes the file is; the driver checks the bytes itself
-	Languages []string               `protobuf:"bytes,3,rep,name=languages,proto3" json:"languages,omitempty"`                  // BCP 47 hints for a driver that reads pictures or speech; may be empty
+	Languages []string               `protobuf:"bytes,3,rep,name=languages,proto3" json:"languages,omitempty"`                  // BCP 47 hints for a driver that reads pictures; may be empty
 	// The widest reach the host allows for this file. A driver whose reach is wider refuses with reach and sends nothing: a driver
 	// that leaves the machine needs it. Unset is enough for a driver that stays on its machine.
 	AllowedReach Reach `protobuf:"varint,4,opt,name=allowed_reach,json=allowedReach,proto3,enum=atoom.convert.v1alpha1.Reach" json:"allowed_reach,omitempty"`
@@ -944,22 +926,14 @@ type Piece struct {
 	// Types that are valid to be assigned to Place:
 	//
 	//	*Piece_Page
-	//	*Piece_Time
 	//	*Piece_Section
 	Place    isPiece_Place `protobuf_oneof:"place"`
 	Language string        `protobuf:"bytes,5,opt,name=language,proto3" json:"language,omitempty"` // BCP 47, when the engine says; else empty
 	// How sure the engine is of the text, from 0 to 1. Unset: the engine does not say. It is the engine's own estimate and no
 	// measurement: compare it only between answers of one engine and one build. A host may use it to ask another engine.
-	Confidence *float64 `protobuf:"fixed64,6,opt,name=confidence,proto3,oneof" json:"confidence,omitempty"`
-	// Speech only: how likely it is, from 0 to 1, that there was no speech here and the engine made the text up. Unset: the engine
-	// does not say.
-	NoSpeech *float64 `protobuf:"fixed64,7,opt,name=no_speech,json=noSpeech,proto3,oneof" json:"no_speech,omitempty"`
-	// Speech only: how sure the engine is that language is the language of the recording, from 0 to 1. It is the engine's own
-	// estimate, for the recording and not for this piece, so the pieces of one answer hold the same value. Unset: the engine does
-	// not say, or was not asked, or the host named the language.
-	LanguageConfidence *float64 `protobuf:"fixed64,8,opt,name=language_confidence,json=languageConfidence,proto3,oneof" json:"language_confidence,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	Confidence    *float64 `protobuf:"fixed64,6,opt,name=confidence,proto3,oneof" json:"confidence,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Piece) Reset() {
@@ -1015,15 +989,6 @@ func (x *Piece) GetPage() uint32 {
 	return 0
 }
 
-func (x *Piece) GetTime() *TimeSpan {
-	if x != nil {
-		if x, ok := x.Place.(*Piece_Time); ok {
-			return x.Time
-		}
-	}
-	return nil
-}
-
 func (x *Piece) GetSection() *Section {
 	if x != nil {
 		if x, ok := x.Place.(*Piece_Section); ok {
@@ -1047,20 +1012,6 @@ func (x *Piece) GetConfidence() float64 {
 	return 0
 }
 
-func (x *Piece) GetNoSpeech() float64 {
-	if x != nil && x.NoSpeech != nil {
-		return *x.NoSpeech
-	}
-	return 0
-}
-
-func (x *Piece) GetLanguageConfidence() float64 {
-	if x != nil && x.LanguageConfidence != nil {
-		return *x.LanguageConfidence
-	}
-	return 0
-}
-
 type isPiece_Place interface {
 	isPiece_Place()
 }
@@ -1069,74 +1020,15 @@ type Piece_Page struct {
 	Page uint32 `protobuf:"varint,2,opt,name=page,proto3,oneof"` // the page, from 1
 }
 
-type Piece_Time struct {
-	Time *TimeSpan `protobuf:"bytes,3,opt,name=time,proto3,oneof"` // the part of the audio
-}
-
 type Piece_Section struct {
 	Section *Section `protobuf:"bytes,4,opt,name=section,proto3,oneof"` // a named kind of part, such as a sheet or a slide
 }
 
 func (*Piece_Page) isPiece_Place() {}
 
-func (*Piece_Time) isPiece_Place() {}
-
 func (*Piece_Section) isPiece_Place() {}
 
-// TimeSpan is a part of a recording, from its start.
-type TimeSpan struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	StartMs       uint64                 `protobuf:"varint,1,opt,name=start_ms,json=startMs,proto3" json:"start_ms,omitempty"`
-	EndMs         uint64                 `protobuf:"varint,2,opt,name=end_ms,json=endMs,proto3" json:"end_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *TimeSpan) Reset() {
-	*x = TimeSpan{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *TimeSpan) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*TimeSpan) ProtoMessage() {}
-
-func (x *TimeSpan) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use TimeSpan.ProtoReflect.Descriptor instead.
-func (*TimeSpan) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *TimeSpan) GetStartMs() uint64 {
-	if x != nil {
-		return x.StartMs
-	}
-	return 0
-}
-
-func (x *TimeSpan) GetEndMs() uint64 {
-	if x != nil {
-		return x.EndMs
-	}
-	return 0
-}
-
-// Section is a numbered part of a file that is neither a page nor a time.
+// Section is a numbered part of a file that is not a page.
 type Section struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Unit          string                 `protobuf:"bytes,1,opt,name=unit,proto3" json:"unit,omitempty"`      // "sheet", "slide"
@@ -1147,7 +1039,7 @@ type Section struct {
 
 func (x *Section) Reset() {
 	*x = Section{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[13]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1159,7 +1051,7 @@ func (x *Section) String() string {
 func (*Section) ProtoMessage() {}
 
 func (x *Section) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[13]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1172,7 +1064,7 @@ func (x *Section) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Section.ProtoReflect.Descriptor instead.
 func (*Section) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{13}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Section) GetUnit() string {
@@ -1194,9 +1086,7 @@ type Extent struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	PagesTotal uint32                 `protobuf:"varint,1,opt,name=pages_total,json=pagesTotal,proto3" json:"pages_total,omitempty"` // the pages of the file; 0 = not known, as when the engine does not say
 	PagesRead  uint32                 `protobuf:"varint,2,opt,name=pages_read,json=pagesRead,proto3" json:"pages_read,omitempty"`    // the pages that were read, those without text included
-	TotalMs    uint64                 `protobuf:"varint,3,opt,name=total_ms,json=totalMs,proto3" json:"total_ms,omitempty"`          // the length of the recording
-	ReadMs     uint64                 `protobuf:"varint,4,opt,name=read_ms,json=readMs,proto3" json:"read_ms,omitempty"`             // the part that was read
-	InputCut   bool                   `protobuf:"varint,5,opt,name=input_cut,json=inputCut,proto3" json:"input_cut,omitempty"`       // the file has more than was read: "only the first pages or minutes were read"
+	InputCut   bool                   `protobuf:"varint,5,opt,name=input_cut,json=inputCut,proto3" json:"input_cut,omitempty"`       // the file has more than was read: "only the first pages were read"
 	TextCut    bool                   `protobuf:"varint,6,opt,name=text_cut,json=textCut,proto3" json:"text_cut,omitempty"`          // text of what was read was cut at the text limit
 	// The file holds, or may hold, text that is not in the answer and that no cut at a limit of the port explains: a part that the
 	// driver leaves unread on purpose, such as the value of a password field, or one whose reading it gave up, such as a form too
@@ -1208,7 +1098,7 @@ type Extent struct {
 
 func (x *Extent) Reset() {
 	*x = Extent{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[14]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1220,7 +1110,7 @@ func (x *Extent) String() string {
 func (*Extent) ProtoMessage() {}
 
 func (x *Extent) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[14]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1233,7 +1123,7 @@ func (x *Extent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Extent.ProtoReflect.Descriptor instead.
 func (*Extent) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{14}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Extent) GetPagesTotal() uint32 {
@@ -1246,20 +1136,6 @@ func (x *Extent) GetPagesTotal() uint32 {
 func (x *Extent) GetPagesRead() uint32 {
 	if x != nil {
 		return x.PagesRead
-	}
-	return 0
-}
-
-func (x *Extent) GetTotalMs() uint64 {
-	if x != nil {
-		return x.TotalMs
-	}
-	return 0
-}
-
-func (x *Extent) GetReadMs() uint64 {
-	if x != nil {
-		return x.ReadMs
 	}
 	return 0
 }
@@ -1317,34 +1193,29 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\r_input_tokensB\x10\n" +
 	"\x0e_output_tokensB\x13\n" +
 	"\x11_reasoning_tokensB\x0e\n" +
-	"\f_cost_micros\"\x80\x02\n" +
+	"\f_cost_micros\"\xca\x01\n" +
 	"\aAttempt\x126\n" +
 	"\x06engine\x18\x01 \x01(\v2\x1e.atoom.convert.v1alpha1.EngineR\x06engine\x12\x14\n" +
 	"\x05build\x18\x02 \x01(\tR\x05build\x123\n" +
 	"\x05usage\x18\x03 \x01(\v2\x1d.atoom.convert.v1alpha1.UsageR\x05usage\x12)\n" +
-	"\x0eretry_after_ms\x18\x04 \x01(\x04H\x00R\fretryAfterMs\x88\x01\x01\x12$\n" +
-	"\vsample_read\x18\x05 \x01(\bH\x01R\n" +
-	"sampleRead\x88\x01\x01B\x11\n" +
-	"\x0f_retry_after_msB\x0e\n" +
-	"\f_sample_read\"\xa8\x01\n" +
+	"\x0eretry_after_ms\x18\x04 \x01(\x04H\x00R\fretryAfterMs\x88\x01\x01B\x11\n" +
+	"\x0f_retry_after_ms\"\xa8\x01\n" +
 	"\x06Engine\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x14\n" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12\x18\n" +
 	"\aservice\x18\x04 \x01(\tR\aservice\x12\"\n" +
 	"\finstructions\x18\x05 \x01(\tR\finstructions\x12\x1c\n" +
-	"\tgenerated\x18\x06 \x01(\bR\tgenerated\"\xdd\x01\n" +
+	"\tgenerated\x18\x06 \x01(\bR\tgenerated\"\xcf\x01\n" +
 	"\x06Limits\x12\x1f\n" +
 	"\vinput_bytes\x18\x01 \x01(\x04R\n" +
 	"inputBytes\x12\x14\n" +
-	"\x05pages\x18\x02 \x01(\rR\x05pages\x12\x1f\n" +
-	"\vduration_ms\x18\x03 \x01(\x04R\n" +
-	"durationMs\x12\x1d\n" +
+	"\x05pages\x18\x02 \x01(\rR\x05pages\x12\x1d\n" +
 	"\n" +
 	"text_bytes\x18\x04 \x01(\x04R\ttextBytes\x12\x17\n" +
 	"\awall_ms\x18\x05 \x01(\x04R\x06wallMs\x12 \n" +
 	"\vconcurrency\x18\x06 \x01(\rR\vconcurrency\x12!\n" +
-	"\fmemory_bytes\x18\a \x01(\x04R\vmemoryBytes\"m\n" +
+	"\fmemory_bytes\x18\a \x01(\x04R\vmemoryBytesJ\x04\b\x03\x10\x04R\vduration_ms\"m\n" +
 	"\x0eConvertRequest\x128\n" +
 	"\x06source\x18\x01 \x01(\v2\x1e.atoom.convert.v1alpha1.SourceH\x00R\x06source\x12\x16\n" +
 	"\x05chunk\x18\x02 \x01(\fH\x00R\x05chunkB\t\n" +
@@ -1361,40 +1232,29 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\x06extent\x18\x02 \x01(\v2\x1e.atoom.convert.v1alpha1.ExtentR\x06extent\x126\n" +
 	"\x06engine\x18\x03 \x01(\v2\x1e.atoom.convert.v1alpha1.EngineR\x06engine\x12\x14\n" +
 	"\x05build\x18\x04 \x01(\tR\x05build\x123\n" +
-	"\x05usage\x18\x05 \x01(\v2\x1d.atoom.convert.v1alpha1.UsageR\x05usage\"\xfd\x02\n" +
+	"\x05usage\x18\x05 \x01(\v2\x1d.atoom.convert.v1alpha1.UsageR\x05usage\"\xe4\x01\n" +
 	"\x05Piece\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
-	"\x04page\x18\x02 \x01(\rH\x00R\x04page\x126\n" +
-	"\x04time\x18\x03 \x01(\v2 .atoom.convert.v1alpha1.TimeSpanH\x00R\x04time\x12;\n" +
+	"\x04page\x18\x02 \x01(\rH\x00R\x04page\x12;\n" +
 	"\asection\x18\x04 \x01(\v2\x1f.atoom.convert.v1alpha1.SectionH\x00R\asection\x12\x1a\n" +
 	"\blanguage\x18\x05 \x01(\tR\blanguage\x12#\n" +
 	"\n" +
 	"confidence\x18\x06 \x01(\x01H\x01R\n" +
-	"confidence\x88\x01\x01\x12 \n" +
-	"\tno_speech\x18\a \x01(\x01H\x02R\bnoSpeech\x88\x01\x01\x124\n" +
-	"\x13language_confidence\x18\b \x01(\x01H\x03R\x12languageConfidence\x88\x01\x01B\a\n" +
+	"confidence\x88\x01\x01B\a\n" +
 	"\x05placeB\r\n" +
-	"\v_confidenceB\f\n" +
-	"\n" +
-	"_no_speechB\x16\n" +
-	"\x14_language_confidence\"<\n" +
-	"\bTimeSpan\x12\x19\n" +
-	"\bstart_ms\x18\x01 \x01(\x04R\astartMs\x12\x15\n" +
-	"\x06end_ms\x18\x02 \x01(\x04R\x05endMs\"5\n" +
+	"\v_confidenceJ\x04\b\x03\x10\x04J\x04\b\a\x10\bR\x04timeR\tno_speech\"5\n" +
 	"\aSection\x12\x12\n" +
 	"\x04unit\x18\x01 \x01(\tR\x04unit\x12\x16\n" +
-	"\x06number\x18\x02 \x01(\rR\x06number\"\xd5\x01\n" +
+	"\x06number\x18\x02 \x01(\rR\x06number\"\xc0\x01\n" +
 	"\x06Extent\x12\x1f\n" +
 	"\vpages_total\x18\x01 \x01(\rR\n" +
 	"pagesTotal\x12\x1d\n" +
 	"\n" +
-	"pages_read\x18\x02 \x01(\rR\tpagesRead\x12\x19\n" +
-	"\btotal_ms\x18\x03 \x01(\x04R\atotalMs\x12\x17\n" +
-	"\aread_ms\x18\x04 \x01(\x04R\x06readMs\x12\x1b\n" +
+	"pages_read\x18\x02 \x01(\rR\tpagesRead\x12\x1b\n" +
 	"\tinput_cut\x18\x05 \x01(\bR\binputCut\x12\x19\n" +
 	"\btext_cut\x18\x06 \x01(\bR\atextCut\x12\x1f\n" +
 	"\vtext_unread\x18\a \x01(\bR\n" +
-	"textUnread*V\n" +
+	"textUnreadJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\btotal_msR\aread_ms*V\n" +
 	"\x05Reach\x12\x15\n" +
 	"\x11REACH_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rREACH_MACHINE\x10\x01\x12\x11\n" +
@@ -1418,7 +1278,7 @@ func file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP() []byte {
 }
 
 var file_atoom_convert_v1alpha1_convert_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_atoom_convert_v1alpha1_convert_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_atoom_convert_v1alpha1_convert_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_atoom_convert_v1alpha1_convert_proto_goTypes = []any{
 	(Reach)(0),                   // 0: atoom.convert.v1alpha1.Reach
 	(*CapabilitiesRequest)(nil),  // 1: atoom.convert.v1alpha1.CapabilitiesRequest
@@ -1433,9 +1293,8 @@ var file_atoom_convert_v1alpha1_convert_proto_goTypes = []any{
 	(*Source)(nil),               // 10: atoom.convert.v1alpha1.Source
 	(*ConvertResponse)(nil),      // 11: atoom.convert.v1alpha1.ConvertResponse
 	(*Piece)(nil),                // 12: atoom.convert.v1alpha1.Piece
-	(*TimeSpan)(nil),             // 13: atoom.convert.v1alpha1.TimeSpan
-	(*Section)(nil),              // 14: atoom.convert.v1alpha1.Section
-	(*Extent)(nil),               // 15: atoom.convert.v1alpha1.Extent
+	(*Section)(nil),              // 13: atoom.convert.v1alpha1.Section
+	(*Extent)(nil),               // 14: atoom.convert.v1alpha1.Extent
 }
 var file_atoom_convert_v1alpha1_convert_proto_depIdxs = []int32{
 	7,  // 0: atoom.convert.v1alpha1.CapabilitiesResponse.engine:type_name -> atoom.convert.v1alpha1.Engine
@@ -1448,20 +1307,19 @@ var file_atoom_convert_v1alpha1_convert_proto_depIdxs = []int32{
 	10, // 7: atoom.convert.v1alpha1.ConvertRequest.source:type_name -> atoom.convert.v1alpha1.Source
 	0,  // 8: atoom.convert.v1alpha1.Source.allowed_reach:type_name -> atoom.convert.v1alpha1.Reach
 	12, // 9: atoom.convert.v1alpha1.ConvertResponse.pieces:type_name -> atoom.convert.v1alpha1.Piece
-	15, // 10: atoom.convert.v1alpha1.ConvertResponse.extent:type_name -> atoom.convert.v1alpha1.Extent
+	14, // 10: atoom.convert.v1alpha1.ConvertResponse.extent:type_name -> atoom.convert.v1alpha1.Extent
 	7,  // 11: atoom.convert.v1alpha1.ConvertResponse.engine:type_name -> atoom.convert.v1alpha1.Engine
 	5,  // 12: atoom.convert.v1alpha1.ConvertResponse.usage:type_name -> atoom.convert.v1alpha1.Usage
-	13, // 13: atoom.convert.v1alpha1.Piece.time:type_name -> atoom.convert.v1alpha1.TimeSpan
-	14, // 14: atoom.convert.v1alpha1.Piece.section:type_name -> atoom.convert.v1alpha1.Section
-	1,  // 15: atoom.convert.v1alpha1.ConvertService.Capabilities:input_type -> atoom.convert.v1alpha1.CapabilitiesRequest
-	9,  // 16: atoom.convert.v1alpha1.ConvertService.Convert:input_type -> atoom.convert.v1alpha1.ConvertRequest
-	2,  // 17: atoom.convert.v1alpha1.ConvertService.Capabilities:output_type -> atoom.convert.v1alpha1.CapabilitiesResponse
-	11, // 18: atoom.convert.v1alpha1.ConvertService.Convert:output_type -> atoom.convert.v1alpha1.ConvertResponse
-	17, // [17:19] is the sub-list for method output_type
-	15, // [15:17] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	13, // 13: atoom.convert.v1alpha1.Piece.section:type_name -> atoom.convert.v1alpha1.Section
+	1,  // 14: atoom.convert.v1alpha1.ConvertService.Capabilities:input_type -> atoom.convert.v1alpha1.CapabilitiesRequest
+	9,  // 15: atoom.convert.v1alpha1.ConvertService.Convert:input_type -> atoom.convert.v1alpha1.ConvertRequest
+	2,  // 16: atoom.convert.v1alpha1.ConvertService.Capabilities:output_type -> atoom.convert.v1alpha1.CapabilitiesResponse
+	11, // 17: atoom.convert.v1alpha1.ConvertService.Convert:output_type -> atoom.convert.v1alpha1.ConvertResponse
+	16, // [16:18] is the sub-list for method output_type
+	14, // [14:16] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_atoom_convert_v1alpha1_convert_proto_init() }
@@ -1477,7 +1335,6 @@ func file_atoom_convert_v1alpha1_convert_proto_init() {
 	}
 	file_atoom_convert_v1alpha1_convert_proto_msgTypes[11].OneofWrappers = []any{
 		(*Piece_Page)(nil),
-		(*Piece_Time)(nil),
 		(*Piece_Section)(nil),
 	}
 	type x struct{}
@@ -1486,7 +1343,7 @@ func file_atoom_convert_v1alpha1_convert_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_convert_v1alpha1_convert_proto_rawDesc), len(file_atoom_convert_v1alpha1_convert_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   15,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
