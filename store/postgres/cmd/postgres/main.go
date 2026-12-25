@@ -3,7 +3,7 @@
 // driver inside its own process links the library instead and needs no socket.
 //
 //	postgres serve --socket PATH [connection] [--schema NAME] [--sweep-interval 30s] [--changelog-retention 1h]
-//	               [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	               [--allow-restore] [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
 //	postgres create-schema [connection] [--schema NAME]
 //	postgres check [connection] [--schema NAME]
 //	postgres schema [--schema NAME]
@@ -178,6 +178,7 @@ func serve(args []string, stderr io.Writer) int {
 	socket := fs.String("socket", "", "the UNIX socket to serve on (required)")
 	interval := fs.Duration("sweep-interval", postgres.DefaultSweepInterval, "how often the sweeper frees expired items and trims the change log")
 	retention := fs.Duration("changelog-retention", postgres.DefaultRetention, "how long the change log keeps a row (at most 168h)")
+	restore := fs.Bool("allow-restore", false, "serve the call Restore, which writes an item at the version it had where the store holds none; on for a recovery or a move, then off")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -214,7 +215,7 @@ func serve(args []string, stderr io.Writer) int {
 	host := postgres.Host{Serve: func(ctx context.Context, path string, h http.Handler) error {
 		return atoomsocket.Serve(ctx, cfg, path, h)
 	}}
-	opts := postgres.Options{Pool: pool, Schema: c.schema}
+	opts := postgres.Options{Pool: pool, Schema: c.schema, AllowRestore: *restore}
 	sweep := postgres.SweepOptions{Interval: *interval, Retention: *retention}
 	if err := postgres.Run(ctx, opts, sweep, host); err != nil {
 		_, _ = fmt.Fprintln(stderr, "postgres:", err)

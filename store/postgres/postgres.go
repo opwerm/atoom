@@ -56,6 +56,9 @@ type Options struct {
 	// a key past N removes the oldest of the item in the same statement, and never refuses for it. 0 is DefaultIdempotencyKeys; the most
 	// is MaxIdempotencyKeys.
 	IdempotencyKeys int
+	// AllowRestore turns the call Restore on (store/docs/store-port.md "Restore"). It is off by default: Restore chooses versions, which no
+	// other call can, so a host turns it on for the time of a recovery or a move and off again.
+	AllowRestore bool
 }
 
 // DefaultIdempotencyKeys is the number of the newest idempotency keys of an item that the driver keeps when the host names none.
@@ -82,6 +85,8 @@ type Service struct {
 	now    func() time.Time
 	// idemKeys is how many idempotency keys of an item are kept (Options.IdempotencyKeys).
 	idemKeys int
+	// restore says that the call Restore is on (Options.AllowRestore).
+	restore bool
 }
 
 // New returns the service. It calls nothing: EnsureSchema makes the tables.
@@ -103,7 +108,8 @@ func New(opts Options) (*Service, error) {
 	if idem < 1 || idem > MaxIdempotencyKeys {
 		return nil, fmt.Errorf("postgres: Options.IdempotencyKeys is %d, want 1 to %d", idem, MaxIdempotencyKeys)
 	}
-	return &Service{pool: opts.Pool, t: tablesOf(schema), caller: opts.Caller, logger: opts.Logger, now: time.Now, idemKeys: idem}, nil
+	return &Service{pool: opts.Pool, t: tablesOf(schema), caller: opts.Caller, logger: opts.Logger, now: time.Now, idemKeys: idem,
+		restore: opts.AllowRestore}, nil
 }
 
 // log is the logger of the driver: the host's Options.Logger, or slog.Default() read now when the host gave none.

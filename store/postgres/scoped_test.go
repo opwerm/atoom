@@ -7,9 +7,11 @@ import (
 	"testing"
 
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
+	"atoom.id/store/postgres"
 	"atoom.id/store/scoped/scopedtest"
 )
 
 func TestScopedKit(t *testing.T) {
-	scopedtest.Run(t, func(t *testing.T) storev1alpha1connect.ItemServiceClient { return newStore(t).c })
+	restore := func(o *postgres.Options) { o.AllowRestore = true }
+	scopedtest.Run(t, func(t *testing.T) storev1alpha1connect.ItemServiceClient { return newStore(t, restore).c })
 }
