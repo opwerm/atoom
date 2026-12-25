@@ -81,9 +81,9 @@ type CardServiceClient interface {
 	// ChangePuk replaces the PUK. A wrong current PUK spends a try.
 	ChangePuk(context.Context, *connect.Request[v1alpha1.ChangePukRequest]) (*connect.Response[v1alpha1.ChangePukResponse], error)
 	// CheckPuk proves a PUK and leaves its value as it is. The card has no command that only checks, so it is a change of the PUK to
-	// itself: a right one gives the PUK all its tries again (simulated; not yet measured on a real card), a wrong one spends a try.
-	// The last try is guarded as for ChangePuk. A card whose own rules refuse the value as a new one answers with the reason value, and
-	// then nothing says whether it is the PUK.
+	// itself: a right one gives the PUK all its tries again, a wrong one spends a try. Measured on firmware 5.8.0 with the factory PUK;
+	// not measured on other firmware, nor with another PUK. The last try is guarded as for ChangePuk. A card whose own rules refuse the
+	// value as a new one answers with the reason value, and then nothing says whether it is the PUK.
 	CheckPuk(context.Context, *connect.Request[v1alpha1.CheckPukRequest]) (*connect.Response[v1alpha1.CheckPukResponse], error)
 	// UnblockPin sets a new PIN on a card whose PIN is blocked, with the PUK. A wrong PUK spends a try of the PUK.
 	UnblockPin(context.Context, *connect.Request[v1alpha1.UnblockPinRequest]) (*connect.Response[v1alpha1.UnblockPinResponse], error)
@@ -277,9 +277,9 @@ type CardServiceHandler interface {
 	// ChangePuk replaces the PUK. A wrong current PUK spends a try.
 	ChangePuk(context.Context, *connect.Request[v1alpha1.ChangePukRequest]) (*connect.Response[v1alpha1.ChangePukResponse], error)
 	// CheckPuk proves a PUK and leaves its value as it is. The card has no command that only checks, so it is a change of the PUK to
-	// itself: a right one gives the PUK all its tries again (simulated; not yet measured on a real card), a wrong one spends a try.
-	// The last try is guarded as for ChangePuk. A card whose own rules refuse the value as a new one answers with the reason value, and
-	// then nothing says whether it is the PUK.
+	// itself: a right one gives the PUK all its tries again, a wrong one spends a try. Measured on firmware 5.8.0 with the factory PUK;
+	// not measured on other firmware, nor with another PUK. The last try is guarded as for ChangePuk. A card whose own rules refuse the
+	// value as a new one answers with the reason value, and then nothing says whether it is the PUK.
 	CheckPuk(context.Context, *connect.Request[v1alpha1.CheckPukRequest]) (*connect.Response[v1alpha1.CheckPukResponse], error)
 	// UnblockPin sets a new PIN on a card whose PIN is blocked, with the PUK. A wrong PUK spends a try of the PUK.
 	UnblockPin(context.Context, *connect.Request[v1alpha1.UnblockPinRequest]) (*connect.Response[v1alpha1.UnblockPinResponse], error)

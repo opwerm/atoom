@@ -149,7 +149,7 @@ func (c *state) changeReference(cmd *command) reply {
 		return status(r.wrong())
 	}
 	r.value = append([]byte(nil), next...)
-	r.isDefault = false // a change to the factory value too: the flag is kept, not computed (assumed: R23)
+	r.isDefault = false // to the factory value too (assumed: R23; firmware 5.8.0 computes it)
 	r.left = r.max
 	return status(swOK)
 }

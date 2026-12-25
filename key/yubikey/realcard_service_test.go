@@ -190,8 +190,8 @@ func measurePukTries(t *testing.T, r running) {
 	back := &restore{t: t, r: r}
 	t.Cleanup(back.run)
 
-	// CheckPuk: the card has no command that only checks, so these are changes of the PUK to itself. Whether a card takes the factory PUK
-	// as a new value, what its "factory" flag says afterwards and whether a right check gives the tries back.
+	// CheckPuk: the card has no command that only checks, so these are changes of the PUK to itself. Measured on firmware 5.8.0: the card
+	// takes the factory PUK as a new value, keeps saying "factory" and gives the tries back after a right check.
 	if err := r.checkPuk(factoryPUK, false); err != nil {
 		t.Fatalf("MEASURED: CheckPuk of the factory PUK: %v", err)
 	}
