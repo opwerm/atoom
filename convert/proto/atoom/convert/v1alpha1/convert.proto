@@ -91,6 +91,12 @@ message Piece {
     Section section = 4;  // a named kind of part, such as a sheet or a slide
   }
   string language = 5;  // BCP 47, when the engine says; else empty
+  // How sure the engine is of the text, from 0 to 1. Unset: the engine does not say. It is the engine's own estimate and no
+  // measurement: compare it only between answers of one engine and one build. A host may use it to ask another engine.
+  optional double confidence = 6;
+  // Speech only: how likely it is, from 0 to 1, that there was no speech here and the engine made the text up. Unset: the engine
+  // does not say.
+  optional double no_speech = 7;
 }
 
 // TimeSpan is a part of a recording, from its start.

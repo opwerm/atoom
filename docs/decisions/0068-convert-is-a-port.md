@@ -113,7 +113,11 @@ The FSF's [FAQ](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation), whic
 
 The speech driver parses nothing. It sends the file to the address the host gives and needs the network for that one address only. From a test of whisper.cpp on a small GPU board: with `verbose_json` the whole-text field was cut inside words, so the driver joins the segments; silence gives empty text only when the server runs voice detection; an unreadable file gives HTTP 500, so the driver sends a known sample before it says `broken`; two requests run one after the other, so the driver says `busy`; a minute of speech took 4 to 5 s, so an hour is about 5 minutes and limits and deadlines are in minutes. That server has no login: a network rule is its only wall.
 
-A new limit, a new kind of place or a confidence value is an added field or `oneof` member, which breaks nothing.
+A piece may say how sure the engine is (`confidence`) and, for speech, how likely it is that nobody spoke (`no_speech`). Both are optional and are the engine's own estimates. The driver only reports them: whether a poor answer is worth a second engine is the host's decision, because a second engine may be a hosted service and the host must choose what leaves its machines. From whisper.cpp's `verbose_json` the driver takes `exp(avg_logprob)` and `no_speech_prob` of each segment (read in its source, not measured).
+
+When the caller goes away or its deadline passes, the speech driver closes its connection; whisper.cpp then stops the work (read in its source, not measured).
+
+A new limit or a new kind of place is an added field or `oneof` member, which breaks nothing.
 
 ### The conformance kit
 
