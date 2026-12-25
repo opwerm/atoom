@@ -226,3 +226,24 @@ func TestCleanAndCut(t *testing.T) {
 		}
 	}
 }
+
+// One message of a request is bounded, so that a caller cannot make a driver hold more than its limits say.
+func TestAMessageOverTheReadLimit(t *testing.T) {
+	gate, err := convert.NewGate([]string{"text/x-echo"}, &convertv1alpha1.Limits{InputBytes: 8 << 20, TextBytes: 1 << 20, Concurrency: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &echo{gate: gate}
+	mux := http.NewServeMux()
+	mux.Handle(convert.NewHandler(e, convert.Upload{}))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	s := convertv1alpha1connect.NewConvertServiceClient(srv.Client(), srv.URL).Convert(t.Context())
+	// An error of Send says only that the stream ended: the reason is what CloseAndReceive returns.
+	_ = s.Send(&convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Source{Source: source(convert.ReadMaxBytes + 1)}})
+	_ = s.Send(&convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Chunk{Chunk: make([]byte, convert.ReadMaxBytes+1)}})
+	_, err = s.CloseAndReceive()
+	if connect.CodeOf(err) != connect.CodeResourceExhausted || e.converted.Load() != 0 {
+		t.Fatalf("%v, %d conversions", err, e.converted.Load())
+	}
+}
