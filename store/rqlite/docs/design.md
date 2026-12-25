@@ -47,6 +47,20 @@ The sum and the comparison are made by SQLite on the leader, inside the Raft ent
 
 The index entries come first because they ask the same question as the insert of the item, and after that insert the answer would always be "it is there". For the items that returned no row, one `linearizable` read compares what the store holds with the item: equal is `SAME`, anything else is `TAKEN`. It is made after the transaction, so an item that another writer deletes or changes in between is `TAKEN`; it was not written in either case.
 
+## Export
+
+rqlite keeps no transaction open between requests, so `Export` ([store port](../../docs/store-port.md#export)) copies first and reads the copy:
+
+1. **One write** takes the namespace's export, makes the tables `<ns>_export_<id>` and `<ns>_export_<id>_index`, copies the live items under the prefixes and their index entries into them, and counts the items. It is one transaction and one Raft entry, so the copy is one point in time. It writes no log row and no other table, so no read, watch, sweep or restore sees the copy.
+2. **The batches** are read from the copy at the `linearizable` level, at most 100 items or about 1 MiB of values each. The writers of the store are not held up.
+3. **The drop** of the two tables comes before the `end` is sent, and also when the caller goes away, when a read fails and after the maximum duration (`--export-max-duration`, `Driver::with_export_max_duration`; an hour).
+
+**Space.** The copy takes the space of what is exported once more, on every node, until it is dropped; SQLite keeps the freed pages in its file for later writes. rqlite's log holds the copying statement, not the copied rows. Leave room for a whole store before the first export.
+
+**One export of a namespace at a time**, over every driver and node of the cluster; a second is `resource_exhausted`/`busy`. A row in `<ns>_meta` holds the export and is renewed while it runs. A driver that died, or lost rqlite, leaves the row and the tables: after 60 seconds the row holds nothing, and the next export, the sweeper on the leader or the next start of a driver drops them. So an export can be refused for up to a minute after a driver died.
+
+The copying write is one request and is bounded by the driver's request timeout to rqlite (35 seconds). Measured on 2026-12-24 on one node with 40,100 items of 400 bytes, outside the driver: the copy took 0.07 s, and the copy with the reading 0.8 s. It was not measured on a cluster of three nodes, on small boards or with a large store.
+
 ## Read levels
 
 `Get` and `Query` read at rqlite's `weak` level when the request does not ask, which is what a read always was, and at `linearizable` when `linearizable: true`, where the leader confirms its leadership with a quorum before it answers. The driver never answers one level for the other: if rqlite cannot answer at the asked level, the call is `unavailable`. (Measured on 2026-10-30 on a three-node cluster: a local read on a follower missed a write acknowledged just before it, every time, and caught up within about 50 ms; linearizable and default reads were never stale.)
