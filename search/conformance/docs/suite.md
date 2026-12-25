@@ -19,7 +19,12 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `a_phrase_is_as_written_and_in_order` | no other forms and no other order; no phrase over two parts; quotes that do not close |
 | `the_beginning_of_a_word` | `договор*`; fewer than three letters are refused; nothing in the middle; no meaning inside a phrase or a word |
 | `or_joins_two_things` | two neighbours; `OR` in capitals; `OR` at the start, at the end and beside `-word`; a word of several parts after it is a phrase |
-| `all_words_are_in_one_place` | words of two parts do not meet; the first place and the number of places |
+| `words_of_two_texts_do_not_meet` | words of two texts do not meet; the first place and the number of places |
+| `words_meet_across_the_names_and_one_text` | names with a text and names alone; a phrase inside one name joins, a phrase out of a name does not; `-word`, `OR`, beginnings; a name has no other forms |
+| `the_place_and_the_count_of_a_hit` | the first place with a word of the query itself; the names count as one place |
+| `words_of_a_long_text_meet_across_its_cuts` | words and phrases of two pieces of one text; no phrase over a cut |
+| `a_budget_marks_a_document_partly_searchable` | at the edge of `beside_names` and `beside_text`; the mark in `Apply` and in hits; it goes with the text and stays over a `set` |
+| `many_names_stay_whole` | names that take several places: each stays whole, and names alone find the document |
 | `a_minus_hides_the_whole_document` | a word in another part, over the cut, in another form; phrases, beginnings, and words of several parts |
 | `a_query_with_nothing_to_look_for` | a blank text asks the filters only; signs only or `-word` only is refused; 64 words are the most |
 | `signs_in_a_query_mean_nothing_to_the_database` | more than 40 texts with FTS5, tsquery and SQL signs, alone, hidden and in quotes; the same as ids, tenants, scopes and values |

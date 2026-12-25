@@ -76,11 +76,11 @@ Go costs a second SQLite in the repository. Rust costs a rewrite, a PostgreSQL c
 
 - **A document** has an id, a tenant, a time, declared fields, and parts.
 - **A part** is one text and where it is: a name and a number, such as `page` 12 or `second` 221. Words reach parts only. A subject or a file name that words must reach is a part.
-- **A place is what words are matched in.** A part is one place. A part that is longer than the cut is several places, all with the name and number of the part. The cut is part of the contract, because it can be seen: two words on two sides of a cut are not found together, nor is a phrase across it. A page of a book is far below the cut; a table with 300 equal cells is above it. A host that has long texts cuts them where it makes sense, by page or by paragraph.
+- **A place is what a driver keeps as one row.** A text is one place, or several pieces when it is longer than the cut; the names of a document are together one place, or several. The cut is part of the contract, because it can be seen: a phrase across it is not found. A page of a book is far below the cut; a table with 300 equal cells is above it.
 
 ### The words of a query
 
-`word` in any form, `"a phrase"` as written, `begin*`, `a OR b`, and `-word`. All words must hold in **one place**, so that a hit can say where it is.
+`word` in any form, `"a phrase"` as written, `begin*`, `a OR b`, and `-word`. A query holds for **one text together with all the names** of a document, or for the names alone; words of two texts do not meet, and a phrase holds inside one place. A hit says the first place that has a word of the query itself ([the rules](../../search/docs/search-port.md#where-the-words-of-a-query-must-hold); how, [below](#words-beside-a-place)).
 
 **`-word` holds for the whole document.** In the prototype it holds for one place, and not for a part: in a part of 5,000 words that holds both "huis" and "koop", `huis -koop` finds the part. Who writes `-word` wants no document with that word. For one place, the answer also changes with the cut and with how a file was split into pages.
 
@@ -186,7 +186,8 @@ The kit is a Go program that speaks the contract, with its own declaration (`sea
 | cursor | revision 0 at first; plus 1 at each `Apply`; the state comes back; another revision is `aborted`/`version` and writes nothing; of two writers at one revision one wins |
 | changes | a put replaces fields, parts, tenant and time; a set replaces one field and leaves the texts; a set of an absent document is named; a removal of an absent one is quiet; put, set, remove and put of one id in one request keep their order; one bad change refuses the whole request |
 | grant | no scope, no tenant, `*` beside a tenant are refused, for `Search` and `Facets`; another tenant's document is never found, never counted and never told by a page token; a put that moves a document to another tenant moves it at once |
-| words | folding (`Straße`, `ΟΔΟΣ`, `Łódź`, `й`); phrase; `begin*`; `OR`; two words of two places are not found together; a text with nothing but separators; only `-word` is refused |
+| words | folding (`Straße`, `ΟΔΟΣ`, `Łódź`, `й`); phrase; `begin*`; `OR`; two words of two texts are not found together; a text with nothing but separators; only `-word` is refused |
+| words beside | a word of a name with a word of a text; names alone; two words on two pages of a long text; a phrase inside one name or piece with a word elsewhere, and none across; the place and count of a hit; the budgets and their mark |
 | `-word` | the word in another part, in another place of the same part, and in another form |
 | the cut | at 4,000 words and at 255 repeats: both sides are found, a phrase across is not; a word of 3,000 bytes |
 | languages | pairs of forms for each language; a word that is in two languages; the hint on a short text; the languages of a query |
@@ -241,8 +242,8 @@ The contract, the kit, the words library, and the drivers for SQLite and Postgre
 - **The cut has a third edge, by bytes** (500,000). PostgreSQL refuses a tsvector of 1 MiB, and with 23 languages and no lists 4,000 words can have more than that.
 - **The words library reads the query** (`Parse`), and its rules are the contract's: `begin*` with fewer than three letters is refused; a word of several parts, such as `e-mail`, is a phrase after a minus and on either side of `OR`, and keeps a star for its last part; a mark is one word, also in a phrase.
 - **A part can be exact** (`Declaration.exact_parts`): the words of names and addresses are found as written only. The first consumer needs it.
-- **Not built: words of one query spread over the names and one text of a document**, such as "anna invoice" for an invoice that Anna sent. All words must hold in one place. It needs a rule for the place and the number of places of a hit when a word is in a name only, and a query that asks for each word on its own, in the names or in the place, where today one question to the word index answers for all words. The words of the names cannot be repeated beside each text: names are not bounded (300 recipients of one domain are more than 255 repeats), so they would need a cut of their own.
-- **In PostgreSQL the label is not asked for.** A base form has a mark in its key, so it never equals a written word, and the index alone gives the answer. The place and the label of its own stay, so that no phrase meets it.
+- **A query holds for a text together with the names.** The draft asked for all words in one place, so "anna invoice" did not find an invoice that Anna sent, and two words of a long text on two sides of a cut were not found. The first consumer needs both. See below.
+- **In PostgreSQL the label is not asked for.** A base form has a mark in its key, so it never equals a written word, and the index alone gives the answer. The place of its own stays, so that no phrase meets it.
 - **PostgreSQL keeps no statistics** of columns with a caller's data. `pg_statistic` cannot be cleaned by the owner of a table, so the samples must never be taken. SQLite has the same leak in `sqlite_stat4` after an `ANALYZE`, and `Erase` empties it.
 - **Tables and indexes have numbers for names**, so that no declaration can give two of them one name. Both drivers act on their own tables only: a PostgreSQL schema may hold others.
 - **`Erase` in SQLite copies the file through a temporary file**, not through memory. It holds the living data and has no name; [docs/erase.md](../../search/sqlite/docs/erase.md) says where it lies. Writes wait for an `Erase` no longer than their deadline.
@@ -250,6 +251,13 @@ The contract, the kit, the words library, and the drivers for SQLite and Postgre
 - **Time tells something.** The word index is one for all tenants, so the time of a query grows with the matches of all of them. Counts and pages tell nothing. The port's page says what a host can do.
 
 Measurements are with the drivers: [SQLite](../../search/sqlite/docs/measurements.md), [PostgreSQL](../../search/postgres/docs/measurements.md).
+
+### Words beside a place
+
+- **A place keeps the different words beside it**, apart from its own and marked in their keys: those of the other names, and for a piece of a text those of the other pieces. One question to the word index then gives the candidates: every word of the query holds in own or beside words, and at least one in the own words. A query of one thing asks the own words only, as before.
+- **A phrase in a query of several things** is first asked as its words beside. Then each candidate is held to it by a lookup of that document: the phrase stands in the place itself, or in a name or a piece of the same text.
+- **The names of a document are one place**, not one for each name part, with a gap between two names that no phrase passes. A place for each name with the other names beside it would grow with the square of the names: a mail to 1,000 people would have 1,001 places of some 2,000 words each. So a hit of a word that is only in names is told as the first name part, and the names count as one place.
+- **The words beside have a budget**, because a database holds only so much in a row: `beside_names` and `beside_text` different words for a place (2,000 and 8,000), 500,000 bytes for a place, 64 MiB for a document. A document that lost words is marked, partly searchable, in the answer to `Apply` and in its hits.
 
 ## Consequences
 
