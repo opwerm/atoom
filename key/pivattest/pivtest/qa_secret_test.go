@@ -460,7 +460,7 @@ func TestQaTheLogTheTripwireAndTheAnswersNeverHoldAPINAPUKOrABody(t *testing.T) 
 func TestQaTheErrorTextsOfNewNeverHoldTheValue(t *testing.T) {
 	for _, o := range []Options{
 		{PIN: "\x91\x82\x73\x64\x55"}, {PIN: "\x91\x82\x73\x64\x55\x46\x37\x28\x19"}, {PUK: "\xA1\xB2\xC3\xD4\xE5"}, {PUK: "\xA1\xB2\xC3\xD4\xE5\xF6\x17\x28\x39"},
-		{MaxPINTries: 16, PIN: string(qaPIN)}, {ResponseMode: 9, PUK: string(qaPUK)},
+		{ResponseMode: 9, PIN: string(qaPIN)}, {ResponseMode: 9, PUK: string(qaPUK)},
 	} {
 		text := qaPanicText(func() { New(o) })
 		if text == "" {

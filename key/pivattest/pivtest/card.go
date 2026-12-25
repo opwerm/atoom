@@ -91,8 +91,8 @@ type Options struct {
 	PIN string
 	PUK string
 
-	MaxPINTries byte // 1 to 15; zero: 3
-	MaxPUKTries byte // 1 to 15; zero: 3
+	MaxPINTries byte // 1 to 255; zero: 3. 63Cx counts to 15
+	MaxPUKTries byte // 1 to 255; zero: 3. 63Cx counts to 15
 
 	// ManagementKey is the management key: 16, 24 or 32 bytes for AES-128, AES-192 and AES-256 (ManagementKeyAlgorithm). Empty: the
 	// factory key DefaultManagementKey, and the card says it is the default. Like the PIN, it is the caller's input in the clear.

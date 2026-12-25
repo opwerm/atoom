@@ -17,9 +17,6 @@ func newReference(name, given, factory string, most byte) reference {
 	if most == 0 {
 		most = 3
 	}
-	if most > 15 {
-		panic("pivtest: the most tries of " + name + " is 15, the 63Cx status word has four bits")
-	}
 	r := reference{value: []byte(factory), isDefault: true, left: most, max: most}
 	if given != "" {
 		if !validValue([]byte(given)) {
@@ -56,7 +53,9 @@ func (r *reference) wrong() uint16 {
 	return r.counter()
 }
 
-func (r *reference) counter() uint16 { return swTriesLeft | uint16(r.left) }
+// counter is 63Cx. The four bits of x count to 15: with more tries left the word is 63CF, "15 or more" (assumed: the driver reads it
+// so). GET METADATA states the number itself.
+func (r *reference) counter() uint16 { return swTriesLeft | uint16(min(r.left, 15)) }
 
 func (c *state) ref(p2 byte) *reference {
 	switch p2 {
