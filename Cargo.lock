@@ -259,6 +259,7 @@ dependencies = [
  "atoom-socket",
  "atoom-source",
  "atoom-store",
+ "atoom-store-export",
  "atoom-strictjson",
  "aws-lc-rs",
  "base64 0.22.1",
@@ -518,7 +519,6 @@ dependencies = [
 name = "atoom-store"
 version = "0.27.1"
 dependencies = [
- "aws-lc-rs",
  "buffa",
  "buffa-types",
  "connectrpc",
@@ -534,6 +534,7 @@ dependencies = [
  "atoom-common",
  "atoom-socket",
  "atoom-store",
+ "atoom-store-export",
  "buffa",
  "buffa-types",
  "clap",
@@ -541,6 +542,15 @@ dependencies = [
  "futures",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "atoom-store-export"
+version = "0.26.0"
+dependencies = [
+ "atoom-store",
+ "aws-lc-rs",
+ "buffa-types",
 ]
 
 [[package]]

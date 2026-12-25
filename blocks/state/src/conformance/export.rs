@@ -9,7 +9,7 @@ use atoom_socket::{Client, Transport};
 use atoom_store::atoom::store::v1alpha1::{
     CapabilitiesRequest, ExportGuarantee as StoreGuarantee, ItemServiceClient,
 };
-use atoom_store::export::Digest;
+use atoom_store_export::Digest;
 use connectrpc::ConnectError;
 use connectrpc::error::ErrorCode;
 

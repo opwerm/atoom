@@ -13,7 +13,7 @@ use atoom_store::atoom::store::v1alpha1::__buffa::oneof::export_response::Part a
 use atoom_store::atoom::store::v1alpha1::{
     DriverItem, ExportGuarantee as StoreGuarantee, ExportResponse as StoreResponse,
 };
-use atoom_store::export::{Check, Digest};
+use atoom_store_export::{Check, Digest};
 use buffa_types::google::protobuf::Timestamp;
 use connectrpc::{ConnectError, ServiceStream};
 use futures::StreamExt;

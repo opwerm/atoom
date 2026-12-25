@@ -30,6 +30,7 @@ atoom-strictjson = { path = "../../strictjson" }
 atoom-socket = { path = "../../socket", features = ["cli"] }
 atoom-source = { path = "../../source" }
 atoom-store = { path = "../../store" }
+atoom-store-export = { path = "../../store/export" }
 # The digest that binds a page token of a listing to its query and its caller, and the digest of a config document (SHA-384).
 aws-lc-rs = "1"
 # A page token is URL-safe base64 with no padding.

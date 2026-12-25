@@ -26,6 +26,7 @@ members = [
   "source/file",
   "store",
   "store/conformance",
+  "store/export",
   "store/memory",
   "store/rqlite",
   "strictjson",
