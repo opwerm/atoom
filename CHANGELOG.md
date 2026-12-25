@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Added
+
+- **`key/yubikey`: a small test against a real card** (`TestRealCardPukTries`) shows that `UnblockPin` gives the used tries of the PUK back on firmware 5.8.0; [the card service](key/yubikey/docs/card-service.md) had this as an open point.
+
 ## v0.28.0 - 2026-12-25
 
 One version for the whole repository: every library is tagged 0.28.0, changed or not.
