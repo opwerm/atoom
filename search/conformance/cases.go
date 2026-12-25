@@ -41,6 +41,7 @@ var cases = []testCase{
 	{"an_exact_part_is_found_as_written", exactParts},
 	{"filters_on_fields", filtersOnFields},
 	{"filters_on_groups", filtersOnGroups},
+	{"the_largest_filters_beside_any_grant", largestFilters},
 	{"what_is_not_declared_is_refused", undeclared},
 	{"facets_count_documents", facets},
 	{"pages_hold_every_document_once", pagesCase},
@@ -791,6 +792,47 @@ func filtersOnFields(r *run) {
 }
 
 func sv(s string) *searchv1alpha1.Value { return text(s) }
+
+// The largest filters beside grants of few and of many pairs of a scope and a tenant: a query without words may be asked pair by pair, and
+// no database takes any number of values in one statement.
+func largestFilters(r *run) {
+	r.apply("s0", put(doc("a", 2, fields{"kind": texts("v0"), "membership": elements(members{"folder": text("v0"), "seen": integer(0)})}, "word")),
+		put(doc("b", 1, fields{"kind": texts("other")}, "word")))
+	set := func() (out []*searchv1alpha1.Value) {
+		for i := range search.MaxSet {
+			out = append(out, text(fmt.Sprint("v", i)))
+		}
+		return out
+	}()
+	var plain, grouped []*searchv1alpha1.Filter
+	var conditions []*searchv1alpha1.MemberFilter
+	for range search.MaxFilters {
+		conditions = append(conditions, memberIs("folder", set...))
+	}
+	for range search.MaxFilters {
+		plain = append(plain, anyOf("kind", set...))
+		grouped = append(grouped, element("membership", conditions...))
+	}
+	grant := func(scopes, tenants int, f []*searchv1alpha1.Filter, text string) {
+		var s, t []string
+		for i := range scopes {
+			s = append(s, fmt.Sprint("s", i))
+		}
+		t = append(t, "t")
+		for i := 1; i < tenants; i++ {
+			t = append(t, fmt.Sprint("t", i))
+		}
+		q := r.query(text, t, s...)
+		q.Filters = f
+		r.findsQuery(q, "a")
+	}
+	for _, f := range [][]*searchv1alpha1.Filter{plain, grouped} {
+		for _, n := range [][2]int{{1, 1}, {4, 5}, {7, 3}, {8, 4}, {32, 1}, {11, 3}, {search.MaxGrant, search.MaxGrant}} {
+			grant(n[0], n[1], f, "")
+		}
+		grant(8, 4, f, "word")
+	}
+}
 
 func filtersOnGroups(r *run) {
 	in := func(folder string, flags ...int64) members {

@@ -29,6 +29,7 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `an_exact_part_is_found_as_written` | names and addresses: no other form finds or hides them, a beginning and a phrase do; marks in such a part |
 | `filters_on_fields` | one value and many, ranges, time, `none`, documents without the field |
 | `filters_on_groups` | all conditions hold for one element; `none` of a group |
+| `the_largest_filters_beside_any_grant` | 16 filters of 100 values, and 16 conditions of 100 values on a group, beside 1 to 100 scopes and tenants, with and without words |
 | `what_is_not_declared_is_refused` | fields, members, types and sizes of filters and facets, with their paths |
 | `facets_count_documents` | documents, not values or elements; order, ties and limits; the count under a filter and a text |
 | `pages_hold_every_document_once` | many documents of one time and one id in two scopes, on pages of 1 to 200 |
