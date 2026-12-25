@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -148,16 +149,14 @@ func (m *Model) Apply(_ context.Context, r *connect.Request[searchv1alpha1.Apply
 			next.docs[id] = d
 		}
 	}
-	// A place too many is a fault of the request, whatever the revision is.
 	var puts []*document
 	for _, c := range r.Msg.GetChanges() {
 		if p := c.GetPut(); p != nil {
 			d := &document{scope: name, id: p.GetId(), tenant: p.GetTenant(), time: p.GetTimeMs(), fields: map[string]*searchv1alpha1.FieldValue{}}
 			setFields(d.fields, p.GetFields())
 			d.places = m.places(p.GetParts())
-			d.partly = m.beside(d.places)
-			if len(d.places) > search.MaxPlaces {
-				return nil, search.Refuse("changes.put.parts")
+			if len(d.places) <= search.MaxPlaces { // a document of more is refused below, if it is written at all
+				d.partly = m.beside(d.places)
 			}
 			puts = append(puts, d)
 		}
@@ -198,22 +197,29 @@ func (m *Model) Apply(_ context.Context, r *connect.Request[searchv1alpha1.Apply
 			put[id] = false
 		}
 	}
-	// A request of several documents writes a bounded number of words. next is a copy: a refusal leaves the scope as it was.
-	documents, total := 0, 0
-	for id, is := range put {
-		if is {
-			documents, total = documents+1, total+wordBytes(next.docs[id].places)
-		}
-	}
-	if documents > 1 && total > search.RequestBytes {
-		return nil, search.Refuse("changes")
-	}
-	// The documents that were put and lost words, in the order in which the request names them first.
-	named := map[string]bool{}
+	// What is written is what is left of each document at the end of the request: a put that a later put or a removal supersedes is not
+	// looked at. The documents are written in the order in which the request names them first, after the revision is checked, and the first
+	// fault ends the request: a document of too many places, or more words than a request of several documents writes. next is a copy, so
+	// that a refusal leaves the scope as it was.
+	written := written(r.Msg.GetChanges())
+	documents := len(written) // every document that is put, or that fields are set on
+	named, total := map[string]bool{}, 0
 	for _, c := range r.Msg.GetChanges() {
 		id := cmp.Or(c.GetPut().GetId(), c.GetSet().GetId(), c.GetRemoveId())
-		if !named[id] && put[id] && next.docs[id].partly {
-			out.PartlySearchableIds = append(out.PartlySearchableIds, id)
+		if !named[id] && (put[id] || written[id] != nil) {
+			if put[id] {
+				d := next.docs[id]
+				if len(d.places) > search.MaxPlaces {
+					return nil, search.Refuse("changes.put.parts")
+				}
+				total += wordBytes(d.places)
+				if d.partly {
+					out.PartlySearchableIds = append(out.PartlySearchableIds, id)
+				}
+			}
+			if total += valueBytes(written[id]); documents > 1 && total > search.RequestBytes {
+				return nil, search.Refuse("changes")
+			}
 		}
 		named[id] = true
 	}
@@ -348,11 +354,63 @@ func (m *Model) beside(places []place) (left bool) {
 	return left
 }
 
-// wordBytes is what the words of places count against the bound of a request: their own as written, and those beside them.
+// written gives the fields whose values a request writes, for each document: those of its last put with the sets after it, or else
+// those of the sets before any removal. A removal, or a later put, leaves nothing of what was before it.
+func written(changes []*searchv1alpha1.Change) map[string]map[string]*searchv1alpha1.FieldValue {
+	out, gone := map[string]map[string]*searchv1alpha1.FieldValue{}, map[string]bool{}
+	add := func(id string, fields []string, from map[string]*searchv1alpha1.FieldValue) {
+		if out[id] == nil {
+			out[id] = map[string]*searchv1alpha1.FieldValue{}
+		}
+		for _, n := range fields {
+			out[id][n] = from[n]
+		}
+	}
+	for _, c := range changes {
+		switch k := c.GetKind().(type) {
+		case *searchv1alpha1.Change_Put:
+			delete(out, k.Put.GetId())
+			gone[k.Put.GetId()] = false
+			add(k.Put.GetId(), slices.Collect(maps.Keys(k.Put.GetFields())), k.Put.GetFields())
+		case *searchv1alpha1.Change_RemoveId:
+			delete(out, k.RemoveId)
+			gone[k.RemoveId] = true
+		case *searchv1alpha1.Change_Set:
+			if !gone[k.Set.GetId()] {
+				add(k.Set.GetId(), slices.Collect(maps.Keys(k.Set.GetFields())), k.Set.GetFields())
+			}
+		}
+	}
+	return out
+}
+
+// valueBytes is what the values of fields count against the bound of a request.
+func valueBytes(fields map[string]*searchv1alpha1.FieldValue) (n int) {
+	var values []*searchv1alpha1.Value
+	for _, f := range fields {
+		values = append(values, f.GetValues()...)
+		for _, e := range f.GetElements() {
+			values = slices.AppendSeq(values, maps.Values(e.GetMembers()))
+		}
+	}
+	for _, v := range values {
+		n += search.ValueCount + len(v.GetText())
+	}
+	return n
+}
+
+// wordBytes is what places count against the bound of a request: search.PlaceCount for each, their own words as written, the different
+// base forms of those, once for a place, and the words beside them.
 func wordBytes(places []place) (n int) {
 	for _, p := range places {
+		n += search.PlaceCount
+		own := newKeys()
 		for _, w := range p.words() {
 			n += len(w.Exact) + search.WordBytes
+			own.add(words.Token{Forms: w.Forms})
+		}
+		for f := range own.forms {
+			n += len(f) + search.WordBytes
 		}
 		for _, set := range []map[string]bool{p.beside.exact, p.beside.forms} {
 			for k := range set {

@@ -46,9 +46,12 @@ const (
 	MaxBeside          = 100_000  // the largest number a declaration may name
 	BesideBytes        = 64 << 20 // bytes of the words beside all places of one document, counted as PlaceBytes are
 
-	// RequestBytes bounds how long one Apply of several documents holds a database's writer: the bytes of the words of all their places,
-	// as written and beside them, each with WordBytes more. An Apply of one document is not held to it.
+	// RequestBytes bounds how long one Apply of several documents holds a database's writer. It counts what is written of them: of
+	// each place PlaceCount, and each word as written, each different base form of its words once, and the words beside it, each with
+	// WordBytes more; and of each value of a field ValueCount and the bytes of its text. An Apply of one document is not held to it.
 	RequestBytes = 64 << 20
+	PlaceCount   = 256 // what a place counts against RequestBytes besides its words: its rows take time however few its words
+	ValueCount   = 128 // what a value of a field counts against RequestBytes besides its text: a row and its place in the indexes
 )
 
 // fixed are the names of what every document has, which no declared field may take.

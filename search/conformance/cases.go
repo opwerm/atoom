@@ -38,6 +38,7 @@ var cases = []testCase{
 	{"words_of_a_long_text_meet_across_its_cuts", longTexts},
 	{"a_budget_marks_a_document_partly_searchable", budgets},
 	{"a_document_and_a_request_are_bounded", bounds},
+	{"the_base_forms_count_against_a_request", baseForms},
 	{"many_names_stay_whole", manyNames},
 	{"a_phrase_beside_a_document_of_many_places", manyPlaces},
 	{"a_minus_hides_the_whole_document", minus},
@@ -921,6 +922,27 @@ func bounds(r *run) {
 	r.must("Search", err)
 	if hits := res.Msg.GetHits(); len(hits) != 1 || hits[0].GetId() != "one" {
 		r.errorf("the words of one document: %s", brief(hits))
+	}
+}
+
+// baseForms holds the bound of a request to what is written, the base forms with it: each of the 2,000 words of one of these documents
+// is different, and has a base form in English and in Dutch. 200 such documents count some 27 MiB by their words as written, under the
+// bound, and nearly three times that, over it, with their base forms.
+func baseForms(r *run) {
+	const letters = "bcdfghklmnprst"
+	var text strings.Builder
+	for i := range 2000 {
+		// A word of 62 letters: a stemmer leaves a word of some hundreds as it is.
+		fmt.Fprintf(&text, "%s%c%c%cing ", strings.Repeat("ab", 28), letters[i%14], letters[i/14%14], letters[i/196])
+	}
+	var changes []*searchv1alpha1.Change
+	for i := range 200 {
+		changes = append(changes, put(doc(fmt.Sprint(i), 1, nil, text.String())))
+	}
+	_, err := r.c.Write.Apply(r.ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: r.scope("s"), NextState: []byte("state"), Changes: changes}))
+	r.refused("documents over the bound of a request by their base forms", err, connect.CodeInvalidArgument, search.ReasonArgument, "changes")
+	if rev := r.cursor("s").GetRevision(); rev != 0 {
+		r.errorf("after a refused request the revision is %d", rev)
 	}
 }
 
