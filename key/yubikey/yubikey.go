@@ -750,7 +750,8 @@ func (s *Service) use(ctx context.Context, method, name string, op func(*session
 
 // meetPIN gives the card what the key's PIN policy asks for: nothing for never; for once, the held PIN when the session has not verified
 // it yet; for always, the held PIN right before the operation. A driver that holds no PIN refuses with locked. A PIN that the card
-// refuses is wiped and never tried again.
+// refuses is wiped and never tried again. The counter is read before a held PIN is sent: with one try left, or with a counter the card
+// does not say, it is wiped and not sent.
 func (s *Service) meetPIN(ctx context.Context, method string, sess *session, k *slotKey) *connect.Error {
 	if k.pin == piv.PINNever || (k.pin == piv.PINOnce && sess.verified) {
 		return nil
@@ -763,6 +764,15 @@ func (s *Service) meetPIN(ctx context.Context, method string, sess *session, k *
 		return s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonLocked, "")
 	}
 	defer clear(pin)
+	retries, verified, err := s.pinCounter(sess)
+	switch {
+	case err != nil && piv.SW(err) == 0:
+		return s.cardFailed(ctx, method, err)
+	case err == nil && !verified && retries == 0:
+		return s.dropPIN(ctx, method, reasonBlocked, "pin_blocked: no try of the PIN is left; the held PIN is wiped and was not sent: unblock the PIN, then Unlock again")
+	case err != nil || verified || retries == 1:
+		return s.dropPIN(ctx, method, reasonRetries, "pin_retries: the card has one try left, or does not say how many; the held PIN is wiped and was not sent: Unlock again")
+	}
 	if err := sess.card.Verify(pin, s.budget); err != nil {
 		var pe *piv.PINError
 		if errors.As(err, &pe) {
@@ -773,6 +783,32 @@ func (s *Service) meetPIN(ctx context.Context, method string, sess *session, k *
 	}
 	sess.verified = true
 	return nil
+}
+
+// pinCounter reads how many tries the PIN has left. The card hides the counter while the PIN is verified, so a verification is ended
+// first. verified is true only when the card still says so after that. The caller holds the card token.
+func (s *Service) pinCounter(sess *session) (retries int, verified bool, err error) {
+	retries, verified, err = sess.card.PINStatus(s.budget)
+	if err != nil || !verified {
+		return retries, verified, err
+	}
+	sess.verified = false
+	if err := sess.card.EndVerification(s.budget); err != nil {
+		return 0, false, err
+	}
+	return sess.card.PINStatus(s.budget)
+}
+
+// dropPIN wipes the held PIN that the driver does not send, and refuses with the reason and a fixed text that says what to do. The text
+// is the message of the error in place of the bare reason; it holds no value.
+func (s *Service) dropPIN(ctx context.Context, method, reason, text string) *connect.Error {
+	s.lockLocked("the held PIN is not sent: " + reason)
+	refused := s.refuse(ctx, method, connect.CodeFailedPrecondition, reason, "")
+	cerr := connect.NewError(refused.Code(), errors.New(text))
+	for _, d := range refused.Details() {
+		cerr.AddDetail(d)
+	}
+	return cerr
 }
 
 // afterAlways ends what a PIN serves after an operation of a key with the PIN policy always: a PIN for one operation is wiped; a PIN held
