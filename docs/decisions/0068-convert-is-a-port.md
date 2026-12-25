@@ -174,6 +174,13 @@ What the text above and the contract left open, chosen as small as possible:
 - The kit's `input_cut` case covers the page limit. The time limit (`duration_ms`) has no case until the kit can make audio.
 - The kit's large answer case is a skip, not a failure, for a driver started with a smaller `text_bytes`; the suite is run a second time for it.
 
+## Added for forms (2026-12-25)
+
+A fault was reported: a PDF whose text was in the fields of a form gave an empty answer, which a host could not tell from a file with no text.
+
+- The PDF driver reads field values and free text from the dictionaries, after the text of each page. Flattening the page first was tried and left: it appends at the end of the page all the same, drew a field that is not to be viewed and the appearance of a password field, and drew nothing for a field with no appearance unless PDFium's view of the page was made first.
+- The extent has a third mark, `text_unread`: the file holds, or may hold, text that the driver does not read on purpose. It is an added field. No existing one says it: `text_cut` and `input_cut` are limits that a host raises and then converts again.
+
 ## Choices for the owner
 
 | Question | Proposed | Pro | Contra |

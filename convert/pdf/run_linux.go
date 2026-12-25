@@ -66,6 +66,8 @@ type outcome struct {
 	total   uint32
 	read    uint32
 	textCut bool
+	// textUnread says that the file holds, or may hold, text that is not read on purpose.
+	textUnread bool
 	// ready says that the child was about to look at the file, and confined how it had confined itself (wire.Ready).
 	ready    bool
 	confined uint32
@@ -269,7 +271,7 @@ func (d *Driver) records(r io.Reader) (res records, err error) {
 			res.pages = append(res.pages, pageText{number: rec.A, text: string(rec.Text)})
 		case rec.Kind == wire.End && header && rec.A >= last && rec.A <= res.total && (limit == 0 || rec.A <= limit):
 			res.ended = true
-			res.read, res.textCut = rec.A, rec.B == 1
+			res.read, res.textCut, res.textUnread = rec.A, rec.B&wire.Cut != 0, rec.B&wire.Unread != 0
 			// The end is the end: nothing that still holds the pipe is waited for.
 			return res, nil
 		default:

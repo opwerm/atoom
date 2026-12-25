@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/klippa-app/go-pdfium"
+	"github.com/klippa-app/go-pdfium/enums"
 	pdfiumerrors "github.com/klippa-app/go-pdfium/errors"
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/webassembly"
@@ -213,9 +214,16 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer) int {
 		pages, failed int
 		cut           bool
 	)
+	annots := &annotations{inst: inst, doc: doc.Document}
+	// A form of XFA alone is drawn by a program of its own, which nothing here runs: its pages say only that.
+	kind, err := inst.FPDF_GetFormType(&requests.FPDF_GetFormType{Document: doc.Document})
+	if err != nil {
+		return failure(err)
+	}
+	annots.unread = kind.FormType == enums.FPDF_FORMTYPE_XFA_FULL
 	for i := 0; i < limit && !cut; i++ {
 		// A page with no text of its own still costs a record head; the rest of the output is text.
-		text, more, err := page(inst, requests.FPDF_LoadPage{Document: doc.Document, Index: i}, c.OutputByte-written)
+		text, more, err := page(inst, annots, requests.FPDF_LoadPage{Document: doc.Document, Index: i}, c.OutputByte-written)
 		if err != nil {
 			if code := failure(err); code == wire.ExitTrap {
 				return code
@@ -249,7 +257,10 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer) int {
 	}
 	end := wire.Record{Kind: wire.End, A: uint32(pages)}
 	if cut {
-		end.B = 1
+		end.B |= wire.Cut
+	}
+	if annots.unread {
+		end.B |= wire.Unread
 	}
 	if wire.Write(out, end) != nil {
 		return wire.ExitSetup
@@ -257,9 +268,9 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer) int {
 	return wire.ExitOK
 }
 
-// page is the text of one page in PDFium's own order: every character it has but those with no code, at most room bytes of it. more
-// says that the page holds more.
-func page(inst pdfium.Pdfium, ref requests.FPDF_LoadPage, room uint64) (text string, more bool, err error) {
+// page is the text of one page: PDFium's text in its own order, every character it has but those with no code, then what the
+// annotations of the page show (annotations.page). It is at most room bytes; more says that the page holds more.
+func page(inst pdfium.Pdfium, annots *annotations, ref requests.FPDF_LoadPage, room uint64) (text string, more bool, err error) {
 	loaded, err := inst.FPDF_LoadPage(&ref)
 	if err != nil {
 		return "", false, err
@@ -274,13 +285,29 @@ func page(inst pdfium.Pdfium, ref requests.FPDF_LoadPage, room uint64) (text str
 	if err != nil {
 		return "", false, err
 	}
-	return join(n.Count, room, func(i int) (rune, error) {
+	text, more, err = join(n.Count, room, func(i int) (rune, error) {
 		u, err := inst.FPDFText_GetUnicode(&requests.FPDFText_GetUnicode{TextPage: tp.TextPage, Index: i})
 		if err != nil {
 			return 0, err
 		}
 		return rune(u.Unicode), nil //nolint:gosec // a value that is no rune is written as U+FFFD
 	})
+	if err != nil || more {
+		return text, more, err
+	}
+	// The line feed between the page's own text and the rest takes a byte of the room.
+	used := uint64(len(text))
+	if used > 0 {
+		used++
+	}
+	shown, more, err := annots.page(loaded.Page, room-min(used, room))
+	if err != nil || shown == "" {
+		return text, more, err
+	}
+	if text != "" {
+		text += "\n"
+	}
+	return text + shown, more, nil
 }
 
 // join makes a text of the n values that unit gives, at most room bytes of it. PDFium gives a character beyond the first plane as

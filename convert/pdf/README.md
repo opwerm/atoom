@@ -13,13 +13,43 @@ atoom-convert-pdf --version
 ## What an answer holds
 
 - One piece for each page that has text, with the page number. A page with no text, or only white space, is left out; the numbers of the other pages stay right.
-- `pages_total` is the number of pages of the file. `input_cut` is set when the file has more pages than the limit. `text_cut` is set when text was left out.
+- `pages_total` is the number of pages of the file. `input_cut` is set when the file has more pages than the limit. `text_cut` is set when text was left out at the text or output limit.
+- `text_unread` is set when the file holds, or may hold, text that the driver does not read on purpose ([below](#forms-and-annotations)). An answer with no piece and no `text_unread` says that the driver found no text.
 - The engine is `pdfium`, its version is the PDFium branch of the module (`chromium/8111`), and `service` is what `--service` says (`local`).
 - `build` is `pdfium/<branch> go-pdfium/<version> wazero/<version> rules/<number>`. The number goes up when the driver's own rules on the text change.
 
 PDFium gives the text in the order that the file stores it. A file that stores its text out of order gives text out of order.
 
 **A page that fails** while others work is left out, with no mark. The file is `broken` when no page can be read, or when the first 100 pages all fail.
+
+**Letters of a font that is not in the file** can be lost. PDFium then measures with a font of its own. In our test files, a piece of text that was drawn alone was left out when that font had no shape for its codes and the file gave no widths: a single Cyrillic letter in a font with no `/Encoding`, for example. The same letters drawn together with others, or with `/Encoding /WinAnsiEncoding`, were read. There is no mark.
+
+## Forms and annotations
+
+PDFium's text of a page does not hold what annotations show. The driver reads that from the file's dictionaries and puts it **after the text of its page**, one line for each value, from the top of the page to its foot and from left to right. So a value does not stand beside its label. Nothing is flattened or drawn into the page, and no JavaScript runs.
+
+| In the file | In the text |
+| --- | --- |
+| a text field | its value, with an appearance or without one (`/NeedAppearances`) |
+| a checkbox or radio button that is on | the name of its state (`/AS`), such as `Yes` |
+| a choice list | the labels of the chosen options; a typed value that is no option as it is |
+| free text | its contents |
+
+The value is the one the file stores, not the formatted one that a script of the file may draw (a date, an amount).
+
+Left unread, and `text_unread` is set when there is something to leave:
+
+- the value of a password field;
+- a field or free text that is hidden, not to be viewed, or of no size;
+- comments: sticky notes, highlights and other annotations with contents;
+- what only a drawing holds: a stamp or a signature with an appearance;
+- a form of XFA alone, whose pages only say that another reader is needed;
+- a field that PDFium cannot find, as below a tree of fields that goes round, or whose type is two or more levels above it;
+- the annotations of a page that would take a file past 50,000 annotations, the fields of a page that would take it past 10,000 widgets, and options of a choice list past 4,096.
+
+Also not read, with no mark: the captions of push buttons, the targets of links, attached files, and the drawings of other annotations. Only the pages that are read are looked at.
+
+Fields that PDFium's form must be asked about (choice lists, and fields with a parent) take longer the more fields the file has; the wall and CPU limits hold them.
 
 ## Outcomes
 
@@ -138,6 +168,16 @@ On one x86-64 desktop, 25 December 2026, with 75 real documents:
 | memory of the driver process | under 40 MiB |
 | memory of one child, most (all pages) | 121 MiB, for a file of 20 MB |
 
+Forms, measured on 25 December 2026 on a shared 32-core x86-64 machine under load, with files that a test makes: the child alone, all pages, without and with the reading of annotations.
+
+| | without | with |
+| --- | --- | --- |
+| 3 pages, 180 text fields | 0.12 s, 55 MiB | 0.13 s, 55 MiB |
+| 500 pages of text | 1.7 s, 70 MiB | 1.8 s, 70 MiB |
+| 500 pages of text, 20,000 text fields (10,000 read) | 1.6 s, 83 MiB | 2.2 s, 100 MiB |
+| one page, 10,000 text fields | 0.1 s, 57 MiB | 0.5 s, 69 MiB |
+| one page, 20,000 links | 0.1 s, 59 MiB | 0.3 s, 68 MiB |
+
 ## Container
 
 The image is made as the images of the other static drivers are (`deploy/release/Dockerfile.static.tmpl`). Run it with a read-only root, no network, no capabilities, no new privileges, a memory and process limit, a user that is not root, and a `/tmp` in memory:
@@ -154,7 +194,7 @@ The host must run as a user that may open the socket (`--allow-uid`, or `--socke
 
 ## Tests
 
-- `go test ./...` in this directory (Linux): the driver with the built program; stand-in children that spin, allocate, write without end and crash; hostile files that the test makes (a page tree that holds itself, a decompression bomb, amplified text); the conformance kit, also with the large answer.
+- `go test ./...` in this directory (Linux): the driver with the built program; stand-in children that spin, allocate, write without end and crash; hostile files that the test makes (a page tree that holds itself, a decompression bomb, amplified text, forms with trees of fields that go round or are very deep, too many fields, huge values); the conformance kit, also with the large answer.
 - `convert/pdf/conformance.sh` (part of `just conformance`): the kit through the socket.
 
 The kit judges the driver with its default settings. The case of the large answer needs more: a text limit over 4 MiB, and more CPU and wall time.

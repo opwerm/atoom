@@ -310,6 +310,7 @@ func (d *Driver) answer(out outcome) *convertv1alpha1.ConvertResponse {
 			PagesRead:  out.read,
 			InputCut:   limit > 0 && out.total > limit,
 			TextCut:    cut || out.textCut,
+			TextUnread: out.textUnread,
 		},
 		Engine: d.engine(),
 		Build:  build,
