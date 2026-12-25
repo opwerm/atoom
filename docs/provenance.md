@@ -411,6 +411,12 @@ From sluis `df108e5`.
 
 What stayed in sluis: the wrapper `main` and exporter@, the actor that calls the port.
 
+## convert
+
+<a id="convert"></a>
+
+New code written for atoom (record [0068](decisions/0068-convert-is-a-port.md)). The rules a driver follows for a file (the stream, the limits, the text) come from the record, which describes a helper that the first consumer built; no code of it is here.
+
 ## policy
 
 <a id="policy"></a>

@@ -31,6 +31,7 @@ Each port page says what the port abstracts, its contract and what its kit prove
 - [transport](../transport/docs/transport-port.md): a durable ordered queue.
 - [index](../index/docs/index-port.md): a search index of an append-only log.
 - [destination](../destination/docs/destination-port.md): where a published document goes.
+- [convert](../convert/docs/convert-port.md): a file in, its text out (no driver for real files yet).
 
 ## Libraries
 

@@ -10,6 +10,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Added
 
 - **`key/yubikey`: a small test against a real card** (`TestRealCardPukTries`) shows that `UnblockPin` gives the used tries of the PUK back on firmware 5.8.0; [the card service](key/yubikey/docs/card-service.md) had this as an open point.
+- **`convert`: a new port, a file in and its text out** (record 0068, proposed; `atoom.convert.v1alpha1.ConvertService`). New libraries `convert` (the stubs; `Handler`, `Gate`, `Clean` and `Cut` for a driver; `Send` and `Classify` for a host) and `convert/conformance` with `convert-conformance` and a driver for tests only. There is no driver for real files yet. See [the convert port](convert/docs/convert-port.md).
 
 ## v0.28.0 - 2026-12-25
 

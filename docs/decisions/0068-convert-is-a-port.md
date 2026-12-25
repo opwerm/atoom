@@ -141,6 +141,16 @@ A Go program that speaks the contract. It makes its own test files (no third-par
 
 `slow`, `killed` and `engine` cannot be ordered over a socket. A driver's own tests hold them, and the isolation tests above.
 
+## Settled while building the kit
+
+What the text above and the contract left open, chosen as small as possible:
+
+- A source with no media type is `schema`. A media type the driver does not declare is `kind`.
+- A file of 0 bytes is `kind` for every driver, so no driver reads an empty text file as an empty text.
+- A driver takes the file's place at the source, before its bytes, and says `busy` then. A slow upload so holds a place until the caller's deadline.
+- The kit's `input_cut` case covers the page limit. The time limit (`duration_ms`) has no case until the kit can make audio.
+- The kit's large answer case is a skip, not a failure, for a driver started with a smaller `text_bytes`; the suite is run a second time for it.
+
 ## Choices for the owner
 
 | Question | Proposed | Pro | Contra |
