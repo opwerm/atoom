@@ -24,25 +24,42 @@ concurrency:
 
 jobs:
   # Every library builds and passes its tests on linux/amd64, linux/arm64 and darwin (arm64), each on a runner of its own: nothing is
-  # cross-compiled and nothing runs under QEMU (decision 0004). The runners are GitHub-hosted, free for a public repository.
-  build-test:
-    name: build and test (${{ matrix.os }})
+  # cross-compiled and nothing runs under QEMU (decision 0004). The runners are GitHub-hosted, free for a public repository. The work of
+  # an architecture is in jobs that run side by side: the Go modules in the parts of the Justfile (`just check-go-parts` holds that every
+  # module is in one), the Cargo workspace, and the conformance kits.
+  #
+  # Caches. Each of these jobs restores the Go caches, the Cargo caches or both, and only a run of a push to master saves them: a pull
+  # request and a merge group restore and never write. A key holds the lock files, so a saved cache is not written again until one
+  # changes; master then starts empty (no restore-keys there), so that the old versions do not pile up in the 10 GB of the repository.
+  # The keys start with `ci-`: nothing that builds a candidate or a release restores them (candidate.yaml).
+  go:
+    name: Go, ${{ matrix.part }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+        part: [keys, rest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The card driver (key/yubikeypiv) is built a second time with its tag atoom_card, after the build and test without it (which need no
-      # C library): cgo over libpcsclite on Linux, the PC/SC framework on macOS. Every runner does it natively, so each architecture has
-      # its own build (decision 0004). devbox sets CC to a compiler that does not search /usr/include, where libpcsclite-dev puts
-      # winscard.h, so the Linux job names the host's compiler and pkg-config.
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/Library/Caches/go-build
+          key: ci-go-${{ matrix.part }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.work.sum', '**/go.sum', 'devbox.lock') }}
+          restore-keys: ${{ github.ref != 'refs/heads/master' && format('ci-go-{0}-{1}-{2}-', matrix.part, runner.os, runner.arch) || '' }}
+      # The card driver (key/yubikeypiv, in the part `keys`) is built a second time with its tag atoom_card, after the build and test without
+      # it (which need no C library): cgo over libpcsclite on Linux, the PC/SC framework on macOS. Every runner does it natively, so each
+      # architecture has its own build (decision 0004). devbox sets CC to a compiler that does not search /usr/include, where
+      # libpcsclite-dev puts winscard.h, so the Linux job names the host's compiler and pkg-config.
       - name: The C dependencies of the card driver (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'keys'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
@@ -64,19 +81,141 @@ jobs:
             echo "::error::swap is still on after swapoff -a"
             exit 1
           fi
-      - run: devbox run -- just build test conformance
+      - run: devbox run -- just go-build ${{ matrix.part }}
+      - run: devbox run -- just go-test ${{ matrix.part }}
       - name: The card driver with the tag atoom_card (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'keys'
         run: devbox run -- just go-card
         env:
           ATOOM_CARD_REQUIRED: "1"
           ATOOM_CARD_CC: /usr/bin/gcc
           ATOOM_CARD_PKG_CONFIG: /usr/bin/pkg-config
       - name: The card driver with the tag atoom_card (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.part == 'keys'
         run: devbox run -- just go-card
         env:
           ATOOM_CARD_REQUIRED: "1"
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/Library/Caches/go-build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # The Cargo workspace. No incremental artifacts and only line tables: smaller caches and a quicker build; the tests are the same.
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/
+          key: ci-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml', 'devbox.lock') }}
+          restore-keys: ${{ github.ref != 'refs/heads/master' && format('ci-rust-{0}-{1}-', runner.os, runner.arch) || '' }}
+      - uses: truvity/ci-actions/setup-devbox@3152a8b146886d783af7d999cd1b594c4d89d228 # v3.15.0
+      - name: Show the machine
+        run: uname -sm
+      # Record 0049: a test that starts a thin main needs no swap (see the job conformance).
+      - name: No swap on the runner (record 0049, the thin mains start only with locked memory or no swap)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo swapoff -a
+          cat /proc/swaps
+          grep '^SwapTotal:' /proc/meminfo
+          if [ "$(tail -n +2 /proc/swaps | wc -l)" -ne 0 ] || ! grep -qE '^SwapTotal:[[:space:]]+0 kB$' /proc/meminfo; then
+            echo "::error::swap is still on after swapoff -a"
+            exit 1
+          fi
+      - run: devbox run -- just rust-build rust-test
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # The conformance kits against the drivers, through their sockets (`just conformance`). They build what they start themselves, Go and
+  # Rust, so this job keeps a cache of both.
+  conformance:
+    name: conformance (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/Library/Caches/go-build
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/
+          key: ci-conformance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.work.sum', '**/go.sum', 'Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml', 'devbox.lock') }}
+          restore-keys: ${{ github.ref != 'refs/heads/master' && format('ci-conformance-{0}-{1}-', runner.os, runner.arch) || '' }}
+      - uses: truvity/ci-actions/setup-devbox@3152a8b146886d783af7d999cd1b594c4d89d228 # v3.15.0
+      - name: Show the machine
+        run: uname -sm
+      # The thin mains harden their process (record 0049) and start only with locked memory or with no swap. A runner has swap and a
+      # memlock of 8 MiB, so the conformance runs that start a thin main would be refused: swap is turned off, and the step fails if any
+      # remains. macOS has no such thin main to start (they run on Linux only).
+      - name: No swap on the runner (record 0049, the thin mains start only with locked memory or no swap)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo swapoff -a
+          cat /proc/swaps
+          grep '^SwapTotal:' /proc/meminfo
+          if [ "$(tail -n +2 /proc/swaps | wc -l)" -ne 0 ] || ! grep -qE '^SwapTotal:[[:space:]]+0 kB$' /proc/meminfo; then
+            echo "::error::swap is still on after swapoff -a"
+            exit 1
+          fi
+      - run: devbox run -- just conformance
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/Library/Caches/go-build
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # Format and lint: Go, Rust, the proto files, the shell scripts and the workflows. The result does not depend on the architecture.
   lint:
@@ -160,7 +299,7 @@ jobs:
   check:
     name: check
     if: ${{ always() }}
-    needs: [build-test, lint, contracts, supply, release-rehearsal, release-candidate]
+    needs: [go, rust, conformance, lint, contracts, supply, release-rehearsal, release-candidate]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

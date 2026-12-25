@@ -17,28 +17,60 @@ build: go-build rust-build
 test: go-test rust-test
 
 # Format check and lint of everything: Go, Rust, the proto files, the shell scripts and the workflows.
-lint: go-lint rust-lint proto-lint shell-lint workflow-lint
+lint: go-lint rust-lint proto-lint shell-lint workflow-lint check-go-parts
 
-# The Go modules of the workspace (go.work), one directory per line.
+# The parts that CI builds and tests the Go modules in, each in a job of its own (ci.yaml): `keys` is the modules under key/, `rest` is
+# every other module. `just check-go-parts` holds that no module falls out and that CI runs every part.
+go-parts := "keys rest"
+
+# The Go modules of the workspace (go.work), one directory per line; with a part (go-parts), those of that part.
 [private]
-go-modules:
-    @go work edit -json | jq -r '.Use[].DiskPath'
-
-# Build every Go module.
-go-build:
+go-modules part="":
     #!/usr/bin/env bash
     set -euo pipefail
-    for d in $(just go-modules); do
+    all=$(go work edit -json | jq -r '.Use[].DiskPath')
+    case "{{ part }}" in
+        "") echo "$all" ;;
+        keys) grep -E '^\./key(/|$)' <<<"$all" ;;
+        rest) grep -vE '^\./key(/|$)' <<<"$all" ;;
+        *) echo "go-modules: no part '{{ part }}' (parts: {{ go-parts }})" >&2; exit 1 ;;
+    esac
+
+# Every module of go.work is in exactly one part, and the matrix of ci.yaml names every part.
+[private]
+check-go-parts:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    all=$(just go-modules | sort)
+    split=""
+    for p in {{ go-parts }}; do
+        m=$(just go-modules "$p")
+        split+="$m"$'\n'
+    done
+    diff <(echo "$all") <(printf '%s' "$split" | sort) \
+        || { echo "::error::check-go-parts: the parts ({{ go-parts }}) do not hold every Go module exactly once" >&2; exit 1; }
+    parts="{{ go-parts }}"
+    grep -qxF "        part: [${parts// /, }]" .github/workflows/ci.yaml \
+        || { echo "::error::check-go-parts: the matrix of ci.yaml does not name the parts: ${parts// /, }" >&2; exit 1; }
+    echo "check-go-parts: every module is in one of: $parts"
+
+# Build every Go module, or those of one part.
+go-build part="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    modules=$(just go-modules "{{ part }}")
+    for d in $modules; do
         echo "go build: $d"
         (cd "$d" && go build -o /dev/null ./...)
     done
 
-# Test every Go module with the race detector, uncached. The run is verbose so that a skipped test shows its reason in the log (a
-# skip is not a pass); the lines of passing tests are dropped, and the exit status is that of go test.
-go-test:
+# Test every Go module (or those of one part) with the race detector, uncached. The run is verbose so that a skipped test shows its
+# reason in the log (a skip is not a pass); the lines of passing tests are dropped, and the exit status is that of go test.
+go-test part="":
     #!/usr/bin/env bash
     set -euo pipefail
-    for d in $(just go-modules); do
+    modules=$(just go-modules "{{ part }}")
+    for d in $modules; do
         echo "go test: $d"
         (cd "$d" && go test -race -count=1 -v ./... 2>&1 \
           | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/ && !/^no test files$/' ; test "${PIPESTATUS[0]}" -eq 0)
