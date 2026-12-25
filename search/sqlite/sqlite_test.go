@@ -52,7 +52,9 @@ func newDriverOf(t testing.TB, path string, s *search.Schema, lists string) *sql
 	return d
 }
 
+// The two long tests run beside each other: one after the other they come near the ten minutes under the race detector.
 func TestConformance(t *testing.T) {
+	t.Parallel()
 	d, _ := newDriver(t)
 	wp, w := d.WriteHandler()
 	rp, r := d.ReadHandler()
@@ -86,6 +88,7 @@ func serve(t *testing.T, declaration []byte, lists string) conformance.Clients {
 }
 
 func TestTheLimitsWithEveryLanguage(t *testing.T) {
+	t.Parallel()
 	if err := conformance.RunEveryLanguage(t.Context(), serve(t, conformance.EveryLanguage(), "")); err != nil {
 		t.Error(err)
 	}
