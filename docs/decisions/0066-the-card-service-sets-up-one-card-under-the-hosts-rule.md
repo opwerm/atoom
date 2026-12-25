@@ -8,7 +8,7 @@ A host that makes root keys needs the driver `key/yubikey` to set up the PIV par
 
 These calls can ruin a card. A wrong PIN or PUK spends one of a few tries, a deleted key is gone, and a management key that nobody holds closes the card. A card can also be pulled out between a command and its answer, and then nobody knows whether the command was carried out.
 
-The vendor's documentation says what the commands look like. It is silent on several points that a host cares about, and no call has run against a real card yet.
+The vendor's documentation says what the commands look like. It is silent on several points that a host cares about. The hand test of 2026-12-25 on one real card (firmware 5.8.0) passed and settled most of them ([the list](../../key/yubikey/docs/card-service.md#what-is-not-confirmed)).
 
 ## Decision
 
@@ -37,12 +37,12 @@ The owner accepted the answers below on 2026-12-25, and the code follows them. E
 | --- | --- | --- | --- |
 | 1 | May `UnblockPin` run while the PIN still has tries? | No, `pin_not_blocked`. The PUK is used only when it is needed | allow it, for a host whose PIN is lost and not blocked. Today that host must first use up the tries |
 | 2 | A call that checks a PIN or a PUK, for a stop between two values that are both not factory ones? | No. `Unlock` already checks a PIN. For a PUK the host repeats the change, at the cost of a try | a `CheckPin` and a `CheckPuk` that say they cost a try when wrong |
-| 3 | Two reasons in place of `management_key_or_touch`? | Not yet. One reason and `waited_ms`, until the hand test has measured both causes at firmware 5.7 or later | split them now, on numbers from older cards |
+| 3 | Two reasons in place of `management_key_or_touch`? | No. One reason and `waited_ms`: the hand test showed the same status word for both, and only the time differs (14.5 s without a touch, the moment of the touch with a wrong key) | split them now, on numbers from older cards |
 | 4 | May the driver start on a card whose declared slot holds a key it refuses? | Only with `StartWithRefusedKeys`. The default refuses the start, as before | always start when the card service is on |
 | 5 | The call that closes a card for good (rule 8 of 0033)? | Later, in a change of its own. The consumer of today keeps its management key | build it now: the driver sets a random key and forgets it |
 | 6 | Which characters may a new PIN or PUK have? | Printable ASCII, 6 to 8. The vendor asks for ASCII in a PUK from firmware 5.7, and a person can type these | any octets, or digits only |
 | 7 | From which firmware does `DeleteKey` work? | From the driver's floor, 5.7.0, as the vendor's library says. A card that does not know the command is refused with `firmware` | from 5.7.4, as the vendor's technical manual says |
-| 8 | Who runs the hand test, and on which card? | The owner, on a card that holds nothing, before a release that calls this service ready | release it as written, with the list of what is not confirmed |
+| 8 | Who runs the hand test, and on which card? | The owner, on a card that holds nothing, before a release that calls this service ready. Done on 2026-12-25, passed | release it as written, with the list of what is not confirmed |
 
 ## Consequences
 
