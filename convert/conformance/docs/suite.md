@@ -29,6 +29,7 @@ The rules the cases hold a driver to are on the [port's page](../../docs/convert
 | `many_calls_at_once_answer_or_say_busy` | with every place held by an open upload, further calls give answers or `busy` |
 | `a_good_file_works_after_every_bad_file` | each bad file, then a good one |
 | `a_large_answer_arrives_whole` | more than 4 MiB of text, the client's limit raised (only when `text_bytes` allows it) |
+| `a_file_is_not_sent_further_than_allowed` | a driver that leaves its machine refuses a source with no reach or a narrower one (`reach`); skipped for a driver that stays on its machine or does not say |
 
 ## How the kit knows where a call is
 

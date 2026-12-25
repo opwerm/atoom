@@ -50,10 +50,28 @@ A host that sends a large file slowly (behind `socket.Serve`, less than one `Chu
 | `busy` | `resource_exhausted` | tries later; not counted |
 | `engine` | `unavailable` | waits; never counted against the file |
 | `schema` | `invalid_argument` | a bug of the host |
+| `reach` | `failed_precondition` | a bug of the host or of the wiring: the driver sends further than the call allows |
+| `declined` | `failed_precondition` | the model or a filter would not answer; never with this build |
+| `quota` | `resource_exhausted` | waits (`retry_after_ms`, when the service says) and slows down |
+| `denied` | `permission_denied` | stops using this driver and tells a person |
+
+The last four came with drivers that ask a model or a service ([record 0071](../../docs/decisions/0071-ai-is-a-port-for-each-task.md), section 4). A host of an earlier release reads them as an error that blames nobody.
 
 A refusal holds no text, name or byte of the file. Only the reason blames a file: the code alone does not. An error with no reason (a cut connection, the caller's own deadline) blames nobody; a host still limits how often one file may end so, with a higher limit, because a file can take a driver down. `convert.Classify` sorts an error so.
 
 `broken` is only a normal error exit of the engine. An engine that ends by a signal the driver did not send for a limit is `killed`.
+
+## Where the file goes
+
+`Capabilities.data` says how far a driver sends a file: its own machine, another machine of the host's owner, or a hosted service, with the destination and the regions as the driver's settings state them. `Source.allowed_reach` is the widest the host allows for this file, and `allowed_regions`, when set, holds a hosted driver to them.
+
+- A driver that stays on its machine takes a source that names no reach: hosts of earlier releases keep working.
+- A driver that leaves its machine refuses a source with no reach or a narrower one (`reach`), before the bytes.
+- A driver of an earlier release says nothing in `data` and reads neither field.
+
+## What a call cost
+
+A driver that asks a model or a service puts `usage` on its answer and the price it was given in `Capabilities.price`. When the file had left the driver, a refusal carries an `Attempt` detail with the engine and what was counted (`convert.AttemptOf`): the service may bill it, so a host counts it against its money limit, also when `usage` is unset, which means not known. A driver of a parser sets none of this.
 
 ## The text
 
@@ -111,7 +129,7 @@ Give the context a deadline that fits the driver's `wall_ms`. A host of a large 
 `convert.Gate` holds the rules of the stream, the input limit and the places, so that no driver writes them again:
 
 ```go
-gate, err := convert.NewGate([]string{"application/pdf"}, limits)
+gate, err := convert.NewGate([]string{"application/pdf"}, limits) // convert.WithData for a driver that leaves its machine
 // in the handler of Convert:
 res, err := gate.Do(ctx, stream, func(src *convertv1alpha1.Source) (convert.Job, error) {
 	return newStagedFile(), nil // Write takes the bytes, Convert runs the engine, Close removes the file
@@ -120,7 +138,7 @@ res, err := gate.Do(ctx, stream, func(src *convertv1alpha1.Source) (convert.Job,
 
 The driver supplies:
 
-- the `Job`: where the bytes go, the engine, and the removal of what it holds. `Convert` returns the answer or `convert.Refuse(reason)`: `kind`, `encrypted`, `broken`, `slow`, `killed` or `engine`, and `bound` for a limit that shows only while the file is read. The gate keeps such a refusal only when the job returns it as it is, wrapped in nothing. Any other error, the refusal of another service too, reaches the host as `engine`, with nothing of its text or field path.
+- the `Job`: where the bytes go, the engine, and the removal of what it holds. `Convert` returns the answer or `convert.Refuse(reason)`: `kind`, `encrypted`, `broken`, `slow`, `killed` or `engine`, `bound` for a limit that shows only while the file is read, and for a model or a service `declined`, `quota` or `denied`. A job that had already sent the file uses `convert.RefuseSent(reason, attempt)`. The gate keeps such a refusal only when the job returns it as it is, wrapped in nothing. Any other error, the refusal of another service too, reaches the host as `engine`, with nothing of its text or field path.
 - its own wall time and the other limits of the engine; it stops when the context ends.
 - `Capabilities`, with `build`, and the same engine and build on every answer.
 - the text: `convert.Clean` and `convert.Cut` make it fit.

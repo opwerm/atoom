@@ -16,6 +16,17 @@
 //   busy       resource_exhausted   the driver has no free place: not the file's fault
 //   engine     unavailable          the driver or its engine cannot work: never the file's fault
 //   schema     invalid_argument     the request is wrong: the host's fault
+//
+// And for a driver that asks a model or a service (record 0071):
+//
+//   reason     code                 meaning
+//   reach      failed_precondition  the driver sends further, or to other regions, than the call allows
+//   declined   failed_precondition  the model or a filter of the service would not answer: not again with this build
+//   quota      resource_exhausted   the service takes no more calls now; see Attempt.retry_after_ms
+//   denied     permission_denied    the service refuses the account or the credential: a person must act
+//
+// When such a driver sent the file, or a part of it, out of its own process to a model or a service, a refusal also has an Attempt
+// detail: the service may bill it.
 syntax = "proto3";
 
 package atoom.convert.v1alpha1;
@@ -39,6 +50,50 @@ message CapabilitiesResponse {
   // limits with every text and every refusal. It may convert again when build differs; after a limit goes up, only the files with
   // input_cut, text_cut, bound, slow or killed.
   string build = 4;
+  // Where the file goes. Unset: a driver of an earlier release, which reads no allowed_reach either; the host then knows from its
+  // own settings where that driver is.
+  DataFlow data = 5;
+  Price price = 6;  // unset: not known, or no charge
+}
+
+// Reach is how far the input of a call travels. The values are in order: each is wider than the one before.
+enum Reach {
+  REACH_UNSPECIFIED = 0;  // never said by a driver that sets DataFlow
+  REACH_MACHINE = 1;      // it stays on the machine of the driver
+  REACH_NETWORK = 2;      // it goes to another machine that the host's owner runs
+  REACH_HOSTED = 3;       // it goes to a service that another party runs
+}
+
+// DataFlow says where the input goes, as the driver's settings state it.
+message DataFlow {
+  Reach reach = 1;
+  string destination = 2;       // the host and port, or the hosted service; no credential, path or query; empty on the machine
+  repeated string regions = 3;  // every region where a hosted service may process the input; empty: not stated
+}
+
+// Price is what the service asks, in millionths of the currency.
+message Price {
+  string currency = 1;  // ISO 4217, such as "EUR"
+  uint64 input_per_million_micros = 2;   // per million tokens
+  uint64 output_per_million_micros = 3;  // per million tokens
+}
+
+// Usage is what the service counted. Unset fields are not known.
+message Usage {
+  optional uint64 input_tokens = 1;      // all input, cached input included
+  optional uint64 output_tokens = 2;     // all output, thinking included
+  optional uint64 reasoning_tokens = 3;  // the part of output_tokens spent on thinking
+  optional uint64 cost_micros = 4;       // from the counts and Price: an estimate, not the bill
+  string currency = 5;
+}
+
+// Attempt is the second detail of a refusal of a call whose file left the driver for a model or a service. A host counts it against
+// its money limit also when usage is unset: that means not known.
+message Attempt {
+  Engine engine = 1;
+  string build = 2;
+  Usage usage = 3;
+  optional uint64 retry_after_ms = 4;  // with quota, when the service says
 }
 
 // Engine is the program or the model that reads the file.
@@ -80,6 +135,11 @@ message Source {
   uint64 size = 1;                // the length of the file; a stream of another length is schema
   string media_type = 2;          // what the host believes the file is; the driver checks the bytes itself
   repeated string languages = 3;  // BCP 47 hints for a driver that reads pictures or speech; may be empty
+  // The widest reach the host allows for this file. A driver whose reach is wider refuses with reach and sends nothing: a driver
+  // that leaves the machine needs it. Unset is enough for a driver that stays on its machine.
+  Reach allowed_reach = 4;
+  // Not empty: a hosted driver refuses with reach unless every region it states is in this list.
+  repeated string allowed_regions = 5;
 }
 
 // ConvertResponse is the text of one file. No pieces means: the file was read and there is nothing in it. It is one message: a
@@ -91,6 +151,7 @@ message ConvertResponse {
   Extent extent = 2;          // how much of the file was read
   Engine engine = 3;          // the engine that made this answer; the host keeps it with the text
   string build = 4;           // the build that made this answer
+  Usage usage = 5;            // of every question of this call together; unset: the driver counts nothing
 }
 
 // Piece is one text and where it is. The text is UTF-8 with no control characters but line feed and tab, no character that turns the
