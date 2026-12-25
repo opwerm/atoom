@@ -25,6 +25,8 @@ A consumer that makes files searchable needs their text. The first consumer has 
 | driver on another machine | yes | yes | no |
 | what the driver can see | one file | one file | a directory that the host must fill and both must mount |
 
+**A signed link** (a presigned URL) is the fourth way. It copies nothing through the host and suits large audio in S3 or R2, and hosted services that read from S3 themselves. But the driver then needs the network, which the isolation of a parser of hostile files takes away; it must accept links to named hosts only, or a wrong link makes it read something inside the network; and a file on a local disk has no link. So the stream is the way every driver has, and a link is an added member of `ConvertRequest.content` for a driver that says so in `Capabilities`. It comes with the first driver that needs it.
+
 The path form copies nothing, but it makes a shared volume part of the port. The cost of the copy over a socket is not measured. The host hashes while it sends, and cancels the call when the digest is not the one it expects. A cancelled call gives no answer and leaves the driver working.
 
 **The size of the answer.** The socket hosts limit a request message to 4 MiB; the answer is limited by the client. A Go client has no limit by default. The Rust client of `connectrpc` 0.9.1 has 4 MiB. So the answer stays one message, and **a host whose driver keeps more than 3 MiB of text raises its client's read limit** to at least twice `text_bytes` (room for the framing and for a JSON codec). The port's page says so, the driver refuses a `text_bytes` over 16 MiB, and the kit has a case. The other two ways: a cap of 3 MiB would cut long books; a server stream would make every host put the text together for a rare case.
@@ -49,6 +51,8 @@ A refusal never holds text of the file. Only the reason blames a file. An error 
 `broken` is only a normal error exit of the engine. A child that ends by a signal the driver did not send for a limit (a crash, the kernel's memory kill) is `killed`.
 
 **The rebuild.** `build` covers the engine, its version, its model and the driver's own rules, not the limits: those are in `Capabilities`. A host keeps both with every text and every refusal. After the `build` changes, it may make everything again. After a limit goes up, it redoes only the files with `input_cut`, `text_cut`, `bound`, `slow` or `killed`: no other result can change.
+
+**Who made this text.** Every answer names its engine: the program and its version, the exact model, the service that ran it, the version of the instructions a language model got, and whether a model wrote the text (`generated`). The host keeps all of it with every text, and the date. So it can find each text of one model and make it again, see which files went to a hosted service, and warn a reader that a text may hold words that are not in the file. When a second engine makes the text again, the new answer names that engine; which of the two is kept is the host's decision.
 
 ### The host owns the queue, the retries and the text
 
@@ -143,7 +147,7 @@ A Go program that speaks the contract. It makes its own test files (no third-par
 | --- | --- | --- | --- |
 | Does atoom publish an image with Poppler? | No: the binary and a recipe | atoom ships only its MIT code; no duty to offer GPL source | each host builds an image |
 | Which PDF engine first? (A) Poppler as built, (B) PDFium at once, (C) a short comparison of Poppler and PDFium (as WebAssembly, in a Go program with no cgo) before the driver is built | C | the choice is measured; the first consumer has a working helper, so nobody waits | the driver comes later |
-| How does the file reach the driver? | As a stream | works across machines; no shared volume | one copy of each file |
+| How does the file reach the driver? | As a stream, which every driver takes. A signed link (a presigned URL) later, as a second way that a driver may offer | the stream works across machines and for files on a local disk, and a driver with no network can read hostile files | one copy of each file; a link saves it for large files that already are in S3 or R2 |
 | Are "never" results tried again after a change of build? | Yes, the host may | a newer engine fixes old files | rebuild work |
 
 ## Consequences

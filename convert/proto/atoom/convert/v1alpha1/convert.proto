@@ -44,7 +44,14 @@ message CapabilitiesResponse {
 message Engine {
   string name = 1;     // such as "pdftotext"
   string version = 2;  // as the engine itself reports it; a host's setting when the engine cannot say
-  string model = 3;    // the model, for a driver that has one; else empty
+  string model = 3;    // the exact model, with its own version or digest, for a driver that has one; else empty
+  // Where the engine ran, as the host named it in the driver's settings: a machine of its own or a hosted service, such as
+  // "local" or "aws-bedrock/eu-central-1". It tells later which files left the house.
+  string service = 4;
+  // For a model that is told in words what to do: the version or the digest of those instructions. Else empty.
+  string instructions = 5;
+  // A model wrote the text, so it can hold words that are not in the file. False for a parser, which only copies.
+  bool generated = 6;
 }
 
 // Limits are the driver's settings. A value of 0 means that the limit does not apply to this driver.
@@ -77,7 +84,7 @@ message Source {
 message ConvertResponse {
   repeated Piece pieces = 1;  // in the order of the file; a place without text has no piece
   Extent extent = 2;          // how much of the file was read
-  Engine engine = 3;          // the engine that made this answer
+  Engine engine = 3;          // the engine that made this answer; the host keeps it with the text
   string build = 4;           // the build that made this answer
 }
 
