@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Added
+
+- **`blob/s3`: run by hand against S3 itself**, on a plain bucket and on one with Object Lock: the kit passes on both ([what was tested](blob/s3/docs/s3.md#not-tested-here)). The test against a real server now takes `AWS_REGION` and `AWS_SESSION_TOKEN`.
+
 ## v0.27.1 - 2026-12-25
 
 One version for the whole repository: every library is tagged 0.27.1, changed or not.
