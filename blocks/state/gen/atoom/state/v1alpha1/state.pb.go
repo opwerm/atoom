@@ -2010,9 +2010,10 @@ func (x *ExportStart) GetStartedAt() *timestamppb.Timestamp {
 }
 
 // ExportBatch is some items, as Restore takes them: a batch is one Restore request at most (64 items, about 1 MiB, or one larger item). The
-// items come in the order of their keys in the store: by tenant, then kind, then id. A sealed value stays sealed. An item of a lease kind
-// whose lease has ended, and that the store still holds, comes with an empty value and the lease's end as its expiry, so that a move by
-// Export and Restore keeps the fencing tokens growing.
+// items come in the byte order of their keys in the store, `<scope>/<tenant, or "-">/<kind>/<id>`: that is not the order by tenant, then
+// kind, then id (the tenant "a-b" comes before the tenant "a"), and a reader must not rely on an order of those three. A sealed value
+// stays sealed. An item of a lease kind whose lease has ended, and that the store still holds, comes with an empty value and the lease's
+// end as its expiry, so that a move by Export and Restore keeps the fencing tokens growing.
 type ExportBatch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Items         []*Item                `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
