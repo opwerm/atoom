@@ -10,7 +10,7 @@ The card service takes PIN, PUK and management key in Protobuf messages. The buf
 
 ## Decision
 
-1. **A twelfth call, `CheckPuk`.** It is CHANGE REFERENCE DATA of the PUK with the value as the old and as the new one, since the card has no command that only checks. A right PUK gives all tries back (so far only simulated, not yet measured on a real card), a wrong one spends one. The guard of the last try is that of `ChangePuk`. `ChangePuk` still refuses a new value that is the current one.
+1. **A twelfth call, `CheckPuk`.** It is CHANGE REFERENCE DATA of the PUK with the value as the old and as the new one, since the card has no command that only checks. A right PUK gives all tries back (measured on firmware 5.8.0 with the factory PUK), a wrong one spends one. The guard of the last try is that of `ChangePuk`. `ChangePuk` still refuses a new value that is the current one.
 2. **The calls in Go, `Service.CardSetup`.** One implementation serves it and the RPC handler; the handler decodes and encodes. No rule is on one path only.
 3. **Secrets are byte slices of the caller.** The driver never writes them or keeps them, copies them into locked memory, and wipes each copy it can. What it cannot wipe is listed on [the page](../../key/yubikey/docs/card-service.md#secrets).
 4. **Typed errors** that say the kind of refusal, whether the one command that can change the card was sent, whether a try may have been spent and whether the card may have changed. A failure between the hand-over of that command to the reader and its whole status word is "unknown".
@@ -26,7 +26,7 @@ The card service takes PIN, PUK and management key in Protobuf messages. The buf
 - The contract grows by one call. A host's rule sees the verb `CheckPuk`: a rule that allows verbs by name does not allow it until it says so.
 - The refusals of a remote caller already state the same facts (the reason, and `CardOutcome`); they do not change.
 - A card whose own rules refuse the PUK as a new value cannot be checked this way. The call says `value` and proves nothing.
-- Whether a real card takes a PUK as its own new value is not measured yet; the hand test now asks.
+- A card of firmware 5.8.0 takes its factory PUK as its own new value, keeps its "factory" flag and gives the tries back (measured). Other firmware, and a PUK that is not the factory one, are not measured.
 
 ## Roads not taken
 

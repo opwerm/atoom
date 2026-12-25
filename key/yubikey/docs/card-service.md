@@ -29,7 +29,7 @@ The start needs what the key port needs: the card with the given serial, firmwar
 
 A host that stopped half way through a change of the PUK does not know whether the old or the new one is on the card. It calls **`CheckPuk`** with the new one and then, when the card refused that, with the old one, once each. **With one try left, do not spend it on a guess:** either value may be the wrong one, and the PUK is then blocked for good.
 
-That a right PUK gives all tries back is so far only simulated: **it is not yet measured on a real card.**
+**Measured on firmware 5.8.0** with the factory PUK: the card takes it as its own new value and still says "factory: yes"; a wrong value then leaves 2 of 3 tries, and the right one brings back 3. **Open:** other firmware, and a PUK that is not the factory one.
 
 The card has no command that only checks a PUK. `CheckPuk` is **CHANGE REFERENCE DATA of the PUK with the value as the old and as the new one**: a right PUK is "changed" to itself, and the card puts the PUK's counter back to its maximum. It takes any value that can be a PUK on a card, 6 to 8 octets that do not end in `FF`: the rules for a new value (printable, not the factory one) do not apply, since nothing new is set. It does not touch the PIN's counter, and a PIN that the driver holds stays.
 
@@ -42,13 +42,13 @@ The card has no command that only checks a PUK. `CheckPuk` is **CHANGE REFERENCE
 | the same: wrong | yes | the last one: blocked | `puk_blocked`, `ANSWERED`, `tries_left` 0 |
 | blocked | no | none | `puk_blocked`, `NOT_SENT` |
 | not 6 to 8 octets, or ending in `FF` | no | none | `puk` (`invalid_argument`), `NOT_SENT` |
-| the factory PUK, on a card that takes it as a new value | yes | as for any right or wrong value | success when it is the card's |
+| the factory PUK, on a card that takes it as a new value (firmware 5.8.0 does) | yes | as for any right or wrong value | success when it is the card's |
 | a value that the card's own rules refuse as a new value (`6985`, `6A80`): a factory PUK or a simple one under a PIN-complexity setting, a value of another tool that is not printable | yes | what the counter says, which the driver reads again: `tries_left`, and `PUK_TRIES` only when it moved | `value`, `ANSWERED` |
 | the card is lost or the answer is | maybe | none, one spent, or all again: nobody knows | `card` or `store`, `UNKNOWN`, `PUK_TRIES` |
 
 - **A refusal with `value` proves nothing.** Nothing says whether the card looked at the old value before it refused the new one. The host does not count the value as wrong or right. It has no way to check such a PUK here; `UnblockPin`, on a blocked PIN, is the call that sends a PUK with no new value of the PUK.
 - **The value never changes,** so `UNKNOWN` names only the counter. Calling again is safe for the value and may cost one try.
-- **`Describe` may say "factory: no" or "yes" as before:** a card of firmware 5.8.0 answers from the value. The simulated card answers from whether the value was ever changed.
+- **`Describe` says "factory" as before:** a card of firmware 5.8.0 answers from the value. The simulated card differs: it answers from whether the value was ever changed, so after `CheckPuk` of the factory PUK it says "no".
 
 ## The calls in Go
 
@@ -340,19 +340,19 @@ No public source settles these. The driver is written so that each stays safe if
 | the certificate object stays when the key is deleted | the host removes it with a call of its own | not tested |
 | the card makes a key in a slot that holds an object, and leaves the object | a placeholder before `MakeKey` | yes |
 | after `Close`, the card's other applications open at once, with no power cycle or pause between | a host that goes on to OpenPGP | not tested |
-| a card takes a PUK as its own new value (CHANGE REFERENCE DATA with new = old), the factory PUK included | `CheckPuk` rests on it | not tested. A change **to** the factory PUK from another value was taken. A card with a PIN-complexity setting may refuse (`value`) |
+| a card takes a PUK as its own new value (CHANGE REFERENCE DATA with new = old), the factory PUK included, and gives the tries back | `CheckPuk` rests on it | yes for the factory PUK: it stays "factory", a wrong value leaves 2 of 3 tries, the right one brings back 3. **Open:** a PUK that is not the factory one. A card with a PIN-complexity setting may refuse (`value`) |
 | whether a card that refuses a new value (`6985`) has checked the old one first | what a `value` refusal of `CheckPuk` proves | not tested: the driver says it proves nothing |
 
 ## The hand test
 
-`TestRealCardService` (`realcard_service_test.go`, build tag `atoom_card`) runs the calls against a real card in factory state with slot 95 empty. It passed on firmware 5.8.0 on 2026-12-25, in 47 seconds with eight touches. **The `CheckPuk` steps were added after that run and have not run on a real card.** It needs a person at the card, who follows what it prints. The first touch comes after two or three seconds, and the card waits about 14 seconds for each; a missed one ends the test, which then sets the factory values back:
+`TestRealCardService` (`realcard_service_test.go`, build tag `atoom_card`) runs the calls against a real card in factory state with slot 95 empty. It passed on firmware 5.8.0 on 2026-12-25, in 47 seconds with eight touches. **Its `CheckPuk` steps were added after that run and have not run on a real card;** those of `TestRealCardPukTries`, below, have. It needs a person at the card, who follows what it prints. The first touch comes after two or three seconds, and the card waits about 14 seconds for each; a missed one ends the test, which then sets the factory values back:
 
 ```sh
 cd key/yubikey
 ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_SETUP=1 go test -tags atoom_card -count=1 -v -run 'TestRealCardService$' .
 ```
 
-`TestRealCardPukTries` is a smaller one that nobody has to attend: it changes the PIN, checks the PUK, spends a try of it twice, blocks the PIN and unblocks it, with no management key and no key slot. It runs with `ATOOM_YUBIKEY_PUK_TRIES=1` in place of `ATOOM_YUBIKEY_SETUP=1`, and it passed on the same card, before the `CheckPuk` steps were added.
+`TestRealCardPukTries` is a smaller one that nobody has to attend: it changes the PIN, checks the PUK, spends a try of it twice, blocks the PIN and unblocks it, with no management key and no key slot. It runs with `ATOOM_YUBIKEY_PUK_TRIES=1` in place of `ATOOM_YUBIKEY_SETUP=1`, and it passed on the same card on 2026-12-25, with its `CheckPuk` steps.
 
 - **What it leaves:** the factory PIN, PUK and management key without touch, and slot 95 with no key and no certificate object, also when a step fails. A card with firmware 5.8.0 then says "factory" for them again; another firmware may not.
 - **When the test itself is stopped** (the process killed, the card pulled out), the card holds the values that the test declares as constants: PIN `7391-pin`, PUK `8264-puk` and the management key `hostKey`. Use a card that holds nothing of value.

@@ -141,7 +141,7 @@
 //	     bytes, counting the last part, and a last part with another header than the chain runs alone.
 //	R22  A command with no Le is read as a command with the largest Le: 256 bytes, or 65536 when it came extended in the mode Extended.
 //	R23  A change of the PIN or the PUK to the factory value leaves the default flag at 0: the card keeps a flag, and does not compare the
-//	     value. A card might compare it.
+//	     value. A card of firmware 5.8.0 compares it (measured), so this card differs from it here.
 //	R24  An Le shorter than the answer is cut and followed by 61xx, never 6Cxx, which ISO 7816-4 also allows.
 //	R40  A wait for a touch that gets none lasts TouchTimeout (15 s) and the command answers 6982; a touch policy "cached" asks for a
 //	     touch at every use, as "always" does; a management key that needs a touch waits at the second step of its authentication,
@@ -162,7 +162,8 @@
 //	     uncompressed point of the curve: another length is 6A80, where a card might cut or pad a digest.
 //	R46  ATTEST of a slot with no key, and of any slot on a card made without Options.Attest, is 6A82.
 //	R47  RESET RETRY COUNTER with a right PUK brings the counter of the PUK back to its maximum too (the standard leaves it open), works
-//	     on a PIN that is not blocked, and clears the default flag of the PIN. Its refusals of a malformed command are those of R8.
+//	     on a PIN that is not blocked, and clears the default flag of the PIN. Its refusals of a malformed command are those of R8. That
+//	     the counter of the PUK comes back is measured on firmware 5.8.0; the rest of this row is not.
 //	R48  PUT DATA: an object with more than 3063 bytes inside its 53 is 6A84 (the size is the buffer of the vendor's library, not a stated
 //	     limit of the card); an empty 53 removes the object, so that GET DATA answers 6A82; the management key is asked for before the
 //	     data is read; data of another shape is 6A80. The id is not checked: a card may refuse one it does not know.
@@ -173,5 +174,7 @@
 // What the research pages measured, and is built as measured: an empty VERIFY reads the counter and spends no try (63Cx when the PIN is
 // not verified, 9000 when it is), a wrong PIN answers 63Cx with x the tries left, and a right PIN brings the counter back to its maximum.
 // And, on a card of firmware 5.8.0 (the first run of the key/yubikey test against a real card): GET METADATA of a key slot with no key
-// answers 6A88, not 6A82 as R42 once guessed (seen for the slots 87, 90, 91, 93 and 94).
+// answers 6A88, not 6A82 as R42 once guessed (seen for the slots 87, 90, 91, 93 and 94). Also on 5.8.0: CHANGE REFERENCE DATA of the
+// factory PUK to itself is taken and the PUK stays "factory"; after one wrong value 2 of 3 tries are left, and the right one brings back 3.
+// Not measured: other firmware, and a change to itself of a PUK that is not the factory one.
 package pivtest
