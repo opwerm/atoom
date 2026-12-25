@@ -1,0 +1,213 @@
+package engine
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"atoom.id/search"
+	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
+)
+
+// Dialect is what differs between the databases: the tables, how the words of a place are kept, and how they are asked for.
+type Dialect struct {
+	name    string
+	version string // of the tables; another one is another build
+	syntax  syntax
+	// setup runs before the tables are made, and tables makes those of the places.
+	setup  []string
+	tables []string
+	// put writes the ord-th place of the document that the two last values find, by its scope and its id. last runs after everything else.
+	put func(ord int64, p place) (now, last []Statement)
+	// drop removes the places of the documents that the condition finds.
+	drop []string
+	// doc and first are the document and the place of a row of the word index, table the index, and match its condition with one ?.
+	doc, first, table, match string
+	// documents reads the document d of each row of the list m, by its number and in no other way: a planner that knows nothing of the words
+	// may think that reading every document is cheaper.
+	documents string
+	// hidden is the condition that a document is not in the list h.
+	hidden string
+	// place joins the first place of the document to the row r.
+	place string
+	// The types: the number of a document, a whole number, a text that is compared byte by byte, and bytes.
+	key, integer, text, bytes string
+	// after ends the tables.
+	after []string
+	// strict ends a table that has a primary key of its own.
+	strict, strictKey string
+}
+
+// at finds a document by its scope and its id.
+const at = `d.scope = ? and d.id = ?`
+
+// SQLite is SQLite with FTS5, for a driver that reaches it in any way: a file, or a cluster over HTTP. A place is a row of part and a row of
+// a contentless FTS5 table, both under the number of the document times 65,536 plus the order of the place.
+func SQLite() *Dialect {
+	return &Dialect{
+		name:    "sqlite",
+		version: "1",
+		syntax:  syntax{and: " AND ", or: " OR ", next: " + ", begun: " *", quote: '"'},
+		tables: []string{
+			`create table if not exists part(n integer primary key, name text not null, pos integer not null) strict`,
+			`create virtual table if not exists words using fts5(written, forms, content='', contentless_delete=1, tokenize='ascii')`,
+		},
+		put: func(ord int64, p place) (now, last []Statement) {
+			var written, forms strings.Builder
+			seen := map[string]bool{}
+			for i, w := range p.words {
+				if i > 0 {
+					written.WriteByte(' ')
+				}
+				key(&written, w.Written)
+				for _, f := range w.Forms {
+					if !seen[f] {
+						seen[f] = true
+						formKey(&forms, f)
+						forms.WriteByte(' ')
+					}
+				}
+			}
+			// FTS5 writes what it holds in memory to the file at every statement that may be taken back in part, such as an insert from a
+			// select. So its rows are written together at the end, each by a statement of one row: a load takes half the time.
+			return []Statement{{SQL: `insert into part(name, pos, n) select ?, ?, d.n * 65536 + ? from doc d where ` + at, Args: []any{p.name, p.position, ord}}},
+				[]Statement{{SQL: `insert into words(written, forms, rowid) values (?, ?, ? + (select d.n * 65536 from doc d where ` + at + `))`,
+					Args: []any{written.String(), forms.String(), ord}}}
+		},
+		drop: []string{
+			`delete from words where rowid in (select p.n from doc d cross join part p where p.n >= d.n * 65536 and p.n < (d.n + 1) * 65536 and `,
+			`delete from part where n in (select p.n from doc d cross join part p where p.n >= d.n * 65536 and p.n < (d.n + 1) * 65536 and `,
+		},
+		doc: `rowid / 65536`, first: `rowid`, table: `words`, match: `words match ?`,
+		documents: `m cross join doc d where d.n = m.doc and `,
+		hidden:    `d.n not in (select doc from h)`,
+		place:     `p.n = r.first`,
+		key:       `integer primary key`, integer: `integer`, text: `text`, bytes: `blob`, strict: ` strict`, strictKey: ` strict, without rowid`,
+	}
+}
+
+// Postgres is PostgreSQL with a tsvector for each place. The words as written have their position and the label A; the base forms have one
+// position after the last word and the label D, so that they are never a part of a phrase.
+func Postgres() *Dialect {
+	return &Dialect{
+		name:    "postgres",
+		version: "1",
+		syntax:  syntax{and: " & ", or: " | ", next: " <-> ", begun: ":*", quote: '\''},
+		// Two drivers that start at once make the tables one after the other.
+		setup: []string{`select pg_advisory_xact_lock(7092873391026)`},
+		tables: []string{
+			`create table if not exists part(doc bigint not null, ord bigint not null, name text not null, pos bigint not null, words tsvector not null, primary key (doc, ord))`,
+			`create index if not exists part_words on part using gin (words)`,
+		},
+		put: func(ord int64, p place) (now, last []Statement) {
+			return []Statement{{SQL: `insert into part(doc, ord, name, pos, words) select d.n, cast(? as bigint), cast(? as text), cast(? as bigint), cast(cast(? as text) as tsvector) from doc d where ` + at,
+				Args: []any{ord, p.name, p.position, vector(p.words)}}}, nil
+		},
+		drop: []string{`delete from part where doc in (select d.n from doc d where `},
+		doc:  `doc`, first: `ord`, table: `part`, match: `words @@ cast(cast(? as text) as tsquery)`,
+		documents: `m cross join lateral (select * from doc x where x.n = m.doc offset 0) d where `,
+		hidden:    `not exists (select 1 from h where h.doc = d.n)`,
+		place:     `p.doc = r.n and p.ord = r.first`,
+		// PostgreSQL's statistics of a column are samples of what it holds, in a catalogue that no Erase of these tables reaches: only the
+		// numbers of the documents and the places have them.
+		after: []string{`do $$ declare c record; begin
+	for c in select a.attrelid::regclass as t, a.attname as n from pg_attribute a join pg_class r on r.oid = a.attrelid
+		where r.relnamespace = current_schema()::regnamespace and r.relkind = 'r' and a.attnum > 0 and a.attname not in ('n', 'doc', 'ord') loop
+		execute format('alter table %s alter column %I set statistics 0', c.t, c.n);
+	end loop;
+end $$`},
+		key: `bigint generated always as identity primary key`, integer: `bigint`, text: `text collate "C"`, bytes: `bytea`,
+	}
+}
+
+// vector writes words as the text of a tsvector.
+func vector(words []search.Word) string {
+	var order []string
+	positions := map[string][]byte{}
+	forms := map[string]bool{}
+	for i, w := range words {
+		k := w.Written
+		if positions[k] == nil {
+			order = append(order, k)
+		} else {
+			positions[k] = append(positions[k], ',')
+		}
+		positions[k] = append(strconv.AppendInt(positions[k], int64(i+1), 10), 'A')
+	}
+	var b strings.Builder
+	for _, k := range order {
+		b.WriteByte('\'')
+		key(&b, k)
+		b.WriteString("':")
+		b.Write(positions[k])
+		b.WriteByte(' ')
+	}
+	for _, w := range words {
+		for _, f := range w.Forms {
+			if !forms[f] {
+				forms[f] = true
+				b.WriteByte('\'')
+				formKey(&b, f)
+				b.WriteString("':" + strconv.Itoa(search.PlaceWords+1) + "D ")
+			}
+		}
+	}
+	return b.String()
+}
+
+// The columns of a declared field. A name of the declaration is [a-z][a-z0-9_]*, and gets a prefix here, so it is never a word of SQL.
+func column(f *searchv1alpha1.FieldDeclaration) string { return "f_" + f.GetName() }
+func many(f *searchv1alpha1.FieldDeclaration) string   { return "v_" + f.GetName() }
+func group(f *searchv1alpha1.FieldDeclaration) string  { return "g_" + f.GetName() }
+func member(name string) string                        { return "m_" + name }
+
+func (x *Dialect) typeOf(f *searchv1alpha1.FieldDeclaration) string {
+	if f.GetType() == searchv1alpha1.FieldType_FIELD_TYPE_TEXT {
+		return x.text
+	}
+	return x.integer
+}
+
+func kind(f *searchv1alpha1.FieldDeclaration) (single, several, grouped bool) {
+	switch {
+	case f.GetType() == searchv1alpha1.FieldType_FIELD_TYPE_GROUP:
+		return false, false, true
+	case f.GetMany():
+		return false, true, false
+	}
+	return true, false, false
+}
+
+// schema is the SQL that makes the tables of a declaration.
+func (x *Dialect) schema(s *search.Schema) (out []string) {
+	var columns strings.Builder
+	var tables []string
+	for _, f := range s.Fields() {
+		single, several, _ := kind(f)
+		switch {
+		case single:
+			fmt.Fprintf(&columns, ", %s %s", column(f), x.typeOf(f))
+		case several:
+			tables = append(tables,
+				fmt.Sprintf(`create table if not exists %s(doc %s not null, v %s not null, primary key (doc, v))%s`, many(f), x.integer, x.typeOf(f), x.strictKey),
+				fmt.Sprintf(`create index if not exists %s_v on %s(v, doc)`, many(f), many(f)))
+		default:
+			var members strings.Builder
+			for _, m := range f.GetMembers() {
+				fmt.Fprintf(&members, ", %s %s", member(m.GetName()), x.typeOf(m))
+				if m.GetType() == searchv1alpha1.FieldType_FIELD_TYPE_TEXT {
+					tables = append(tables, fmt.Sprintf(`create index if not exists %s_%s on %s(%s, doc)`, group(f), member(m.GetName()), group(f), member(m.GetName())))
+				}
+			}
+			tables = append([]string{fmt.Sprintf(`create table if not exists %s(doc %s not null, ord %s not null%s, primary key (doc, ord))%s`,
+				group(f), x.integer, x.integer, members.String(), x.strictKey)}, tables...)
+		}
+	}
+	i := x.integer
+	out = append(out,
+		fmt.Sprintf(`create table if not exists cursor(scope %s primary key, rev %s not null, state %s)%s`, x.text, i, x.bytes, x.strict),
+		fmt.Sprintf(`create table if not exists doc(n %s, scope %s not null, id %s not null, tenant %s not null, t %s not null%s, unique (scope, id))%s`, x.key, x.text, x.text, x.text, i, columns.String(), x.strict),
+		`create index if not exists doc_tenant on doc(scope, tenant, t, id)`,
+		`create index if not exists doc_time on doc(scope, t, id)`)
+	return append(append(out, x.tables...), append(tables, x.after...)...)
+}

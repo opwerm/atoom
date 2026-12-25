@@ -12,7 +12,7 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `a_set_replaces_fields_and_leaves_the_texts` | fields and whole groups; an empty value clears; absent ids are named once |
 | `the_changes_of_a_request_keep_their_order` | put, set, remove and put of one document in one request, over a document that was there and one that was not |
 | `one_bad_change_refuses_the_whole_request` | every rule on a change, with its path; the largest document that is allowed |
-| `a_reader_sees_a_whole_apply_or_none_of_it` | counts read while a writer replaces 40 documents at a time |
+| `a_reader_sees_a_whole_apply_or_none_of_it` | counts read while a writer replaces 40 documents at a time, also while `Erase` runs |
 | `a_query_names_its_scopes_and_tenants` | no scope or no tenant is refused; `*` stands alone; names are no patterns |
 | `nothing_of_another_tenant_or_scope_is_told` | 1,200 combinations of grants, texts and filters: no hit, count, facet value or further page tells of another tenant; a page token does not carry its grant; a write stays in its scope |
 | `words_are_folded` | case, accents, `ß`, `ł`, final sigma, `ё` and `й`, compatibility forms, signs inside a word, a word of 3,000 bytes |
