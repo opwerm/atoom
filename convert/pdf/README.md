@@ -33,9 +33,11 @@ PDFium's text of a page does not hold what annotations show. The driver reads th
 | In the file | In the text |
 | --- | --- |
 | a text field | its value, with an appearance or without one (`/NeedAppearances`) |
-| a checkbox or radio button that is on | the name of its state (`/AS`), such as `Yes` |
+| a checkbox or radio button that is on | the name of its state (`/AS`), such as `male`, where the name says something (below) |
 | a choice list | the labels of the chosen options; a typed value that is no option as it is |
 | free text | its contents |
+
+A state that only says that the button is on is noise to a search, and is left out, with no mark: a name of digits alone, or `Yes`, `On`, `Off`, `True`, `False`, `X` or `Ja`, in any case. So a ticked box of that kind shows nothing, also where the form calls its states by number and keeps their words elsewhere.
 
 The value is the one the file stores, not the formatted one that a script of the file may draw (a date, an amount).
 
