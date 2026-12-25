@@ -14,7 +14,7 @@ import (
 const EntryName = "store-postgres"
 
 // EntrySettings are the settings of the entry (record 0037, rule 3); the keys are the json tags, and a key not listed is refused. They
-// are Settings (how to reach PostgreSQL), the schema and the sweeper's two values; durations are text such as "30s".
+// are Settings (how to reach PostgreSQL), the schema, the sweeper's two values and the switch of Restore; durations are text such as "30s".
 type EntrySettings struct {
 	// DSN, Host, Port, Database, User, PasswordFile, TLSCA, TLSCert, TLSKey, TLSServerName and MaxConns are the fields of Settings.
 	DSN           string `json:"dsn"`
@@ -33,6 +33,8 @@ type EntrySettings struct {
 	// SweepInterval and Retention are SweepOptions.Interval and Retention as durations ("30s", "1h"); empty is the default.
 	SweepInterval string `json:"sweepInterval"`
 	Retention     string `json:"retention"`
+	// AllowRestore is Options.AllowRestore: the call Restore is off without it.
+	AllowRestore bool `json:"allowRestore"`
 }
 
 // Entry is the driver as a registry binds it (package driver, record 0037), in process, as Run serves it: it makes the pool, makes the
@@ -73,7 +75,7 @@ func openEntry(ctx context.Context, settings driver.Settings) (storev1alpha1conn
 	if err != nil {
 		return nil, nil, err
 	}
-	svc, err := New(Options{Pool: pool, Schema: s.Schema})
+	svc, err := New(Options{Pool: pool, Schema: s.Schema, AllowRestore: s.AllowRestore})
 	if err != nil {
 		pool.Close()
 		return nil, nil, err
