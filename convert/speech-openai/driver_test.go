@@ -303,3 +303,57 @@ func TestARecordingThatSaysItIsTooLong(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The server is asked how sure it is of a language only when it guesses it, as the setting says, and the answer holds the value only
+// when it is of the language that the answer names.
+func TestHowSureTheServerIsOfTheLanguage(t *testing.T) {
+	stand := &speechtest.Server{}
+	wav := func(seconds int, text string) []byte {
+		return speechtest.File("audio/wav", text+strings.Repeat(" ", 32000*seconds))
+	}
+	mp3 := speechtest.File("audio/mpeg", "a")
+	for _, c := range []struct {
+		setting, language, mediaType string
+		data                         []byte
+		hints                        []string
+		sure                         bool
+	}{
+		{"", "auto", "audio/wav", wav(1, "a"), nil, true},
+		{"", "", "audio/wav", wav(1, "a"), nil, true},
+		{"", "auto", "audio/wav", wav(1, "a"), []string{"nl", "en"}, true},
+		{"", "auto", "audio/wav", wav(31, "a"), nil, false},
+		{"", "auto", "audio/mpeg", mp3, nil, false},
+		{"", "auto", "audio/wav", wav(1, "a"), []string{"nl"}, false},
+		{"", "nl", "audio/wav", wav(1, "a"), nil, false},
+		{"never", "auto", "audio/wav", wav(1, "a"), nil, false},
+		{"guessed", "auto", "audio/wav", wav(31, "a"), nil, true},
+		{"guessed", "auto", "audio/mpeg", mp3, nil, true},
+		{"guessed", "auto", "audio/wav", wav(1, "a"), []string{"ru"}, false},
+	} {
+		o := options(t, stand, &logged{})
+		o.Language, o.LanguageConfidence = c.language, c.setting
+		res, err := send(t, serve(t, o), c.mediaType, c.data, c.hints...)
+		if err != nil {
+			t.Fatalf("%+q %q %v: %v", c.setting, c.language, c.hints, err)
+		}
+		seen := stand.Seen()
+		p := res.GetPieces()[0]
+		want := "true"
+		if c.sure {
+			want = "false"
+		}
+		if seen[len(seen)-1].Probabilities != want || (p.LanguageConfidence != nil) != c.sure || c.sure && p.GetLanguageConfidence() != 0.75 {
+			t.Errorf("setting %q, language %q, hints %v, %s of %d bytes: asked %s, piece %v", c.setting, c.language, c.hints,
+				c.mediaType, len(c.data), seen[len(seen)-1].Probabilities, p)
+		}
+	}
+	res, err := send(t, serve(t, options(t, stand, &logged{})), "audio/wav", wav(1, "!otherlanguage"))
+	if err != nil || res.GetPieces()[0].LanguageConfidence != nil || res.GetPieces()[0].GetLanguage() != "nl" {
+		t.Errorf("another language found: %v %v", res, err)
+	}
+	o := options(t, stand, &logged{})
+	o.LanguageConfidence = "sometimes"
+	if _, err := speechopenai.New(o); err == nil {
+		t.Error("started")
+	}
+}

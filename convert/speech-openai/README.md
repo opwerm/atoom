@@ -4,7 +4,7 @@ The driver of the [convert port](../docs/convert-port.md) that writes down speec
 
 It has been tried with the whisper.cpp server 1.9.6 on a processor, with `large-v3-turbo` (q5_0) and voice detection, on a few short and five-minute recordings; the tests run against a stand-in. No quality or speed is promised. The rules come from [record 0068](../../docs/decisions/0068-convert-is-a-port.md) and from reading the source of that server.
 
-A recording gives one piece for each segment the server heard: its text, its time, the language, `confidence` (`exp(avg_logprob)`) and `no_speech` (`no_speech_prob`), as far as the server says. The whole-text field of the answer is not read. The text is a model's: it can hold words that were not said.
+A recording gives one piece for each segment the server heard: its text, its time, the language, `confidence` (`exp(avg_logprob)`), `no_speech` (`no_speech_prob`) and, when asked (`--language-confidence`), `language_confidence` (`detected_language_probability`, only when the language found is the one of the answer), as far as the server says. The whole-text field of the answer is not read. The text is a model's: it can hold words that were not said.
 
 The driver decodes no audio. It reads the structure at the start of a file (two audio frames of an MP3, the first page of Ogg, the chunks of WAV, the first block of FLAC, the `ftyp` box of MP4, the document type of WebM), takes the ID3 tags off an MP3 file, and refuses what is not of the kind the host named (`kind`). A server's converter picks its reader from the content, so a playlist or a list of files must never reach it, whatever stands in front of it. A file that passes is still only as safe as the server's readers: give the server no access to files or addresses it does not need. It goes to the address of the settings and nowhere else: no redirect is followed and no proxy is taken from the environment. One request, no retry. No text of a transcript and no byte of a recording is logged or put into an error.
 
@@ -60,6 +60,7 @@ The sample is half a second of silence in the same container as the file (WAV, O
 | `--temperature` | 0 | of the sampling |
 | `--language` | `auto` | sent when the host names no one language the driver knows. `auto` is for whisper.cpp, whose own default is English; empty sends none, as for a server that does not take `auto` |
 | `--input-bytes` | 25 MiB | the largest file |
+| `--language-confidence` | `short` | when the server is asked how sure it is of a language it guessed: `never`, `short` (the recording is known to be shorter than 30 s) or `guessed` (always). It costs the server one more run of its encoder |
 | `--duration-ms` | 1 hour | the part of a recording that is kept |
 | `--max-duration-ms` | 2 hours | the longest recording that is sent, as its WAV, FLAC or Ogg header says |
 | `--text-bytes` | 256 KiB | the text that is kept |

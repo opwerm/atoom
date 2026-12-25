@@ -65,6 +65,10 @@ A refusal holds no text, name or byte of the file. Only the reason blames a file
 
 **A host limits how often one file may end in `engine` or in `slow`**, with a higher limit than for `killed`, and then sets the file aside and tells a person. A file can be what makes a server fail or take long, such as a long recording whose header hides its length, and a host that waits without a limit sends it for ever, and pays for each try where the server charges.
 
+## A doubtful language
+
+A speech engine that guesses the language can guess wrong, and then writes words that were not said in that language. `Piece.language_confidence` is how sure the engine is of `Piece.language`, when it says. **A host marks a doubtful text; it does not throw it away.** The limit below which a text is doubtful is the host's: the value is the engine's own estimate, comparable only between answers of one engine and one build. Very short recordings, of a second or a few, are often heard in the wrong language. Unset says nothing either way: the engine does not say or was not asked, or the host named the language.
+
 ## Where the file goes
 
 `Capabilities.data` says how far a driver sends a file: its own machine, another machine of the host's owner, or a hosted service, with the destination and the regions as the driver's settings state them. `Source.allowed_reach` is the widest the host allows for this file, and `allowed_regions`, when set, holds a hosted driver to them.
