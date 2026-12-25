@@ -1,6 +1,6 @@
 # 0072. The AWS drivers are one program, `atoom-aws`
 
-Status: proposed, 2026-12-25. The owner decided the shape: one program for all AWS drivers, with configuration that switches drivers on, and one small Go library for each driver, as today. The other points are proposals. If accepted, this record partly supersedes [0010](0010-distribution-per-driver-and-lambda.md) ("One binary is one driver of one port") for the AWS drivers.
+Status: proposed, 2026-12-25; sections 3, 4 and 7 accepted the same day. The owner decided the shape: one program for all AWS drivers, with configuration that switches drivers on, and one small Go library for each driver, as today. The owner then accepted the key rule (section 3), the template unit in the package (section 4) and the removal of the six programs in the release that brings this one (section 7). The other points are proposals. This record partly supersedes [0010](0010-distribution-per-driver-and-lambda.md) ("One binary is one driver of one port") for the AWS drivers.
 
 ## Context
 
@@ -37,7 +37,7 @@ Status: proposed, 2026-12-25. The owner decided the shape: one program for all A
 - The list holds **instances**. `name` is unique and is in every log line of the instance. Two buckets or two queues are two instances of one driver. A driver that is not listed does not start.
 - Per instance: `driver` (the id of the library), where it listens (`socket`, or `listen` of section 6), who may call (`allowUids`, `allowAnyUid`, `socketGid`, `socketMode`, with the defaults of the [socket guard](../socket-guard.md)), `region`, `endpoint`, `assumeRole`, and `settings`, whose keys are the flags of today's main.
 - Each instance gets its own SDK configuration. Without `region`, `endpoint` and `assumeRole` it is the SDK's default chain, as today. No credential is in the file. There is no default section that instances inherit from: what an instance does is read in one place.
-- `atoom-aws check --config FILE` reads the file and calls nothing. The checks of today's mains that call AWS (`check`, `create-table`) become subcommands that name an instance.
+- `atoom-aws check --config FILE` reads the file and calls nothing; the name and place of the file do not matter. The checks of the old mains that called AWS become `probe` and `create-table`, which name an instance.
 
 | Option | Pro | Contra |
 | --- | --- | --- |
@@ -77,16 +77,16 @@ A failure that must not stop the others is a reason for a second copy.
 
 The pick is compatible with 0021: the program is a host, and the switch names what the process does, not where it runs. It guards against mistakes and is not a security boundary.
 
-### 4. Own servers: an example template unit
+### 4. Own servers: one template unit in the package, installed disabled
 
-One binary, one unit per identity: `atoom-aws@keys.service`, `atoom-aws@data.service`, each with `--config /etc/atoom/aws-%i.json`, its own user, credentials and runtime directory.
+The package ships `atoom-aws@.service`. One process runs for each enabled instance: `atoom-aws@NAME` reads `/etc/atoom/aws/NAME.json`, and without that file it is skipped, not failed (`ConditionPathExists`). The unit has `DynamicUser`, a runtime directory for each instance, `Restart=on-failure`, `LimitMEMLOCK=infinity` and the hardening of the other units. It has no `ExecStartPre`: `serve` refuses everything that `check` refuses before it makes or binds anything.
+
+The package enables and starts nothing, ships no preset and puts no settings file in place; `/etc/atoom/aws` is empty. An update restarts the instances that run, a removal stops them, and settings files stay. A host gives an instance its login to AWS with a drop-in (`LoadCredential`), or uses the role of the machine; no secret is in the unit or the settings file.
 
 | Option | Pro | Contra |
 | --- | --- | --- |
-| **An example in `docs/examples` (pick)** | [packages](../packages.md) stays true: a package ships no unit, user or configuration; the example is checked by `tools/units` | the installer copies it |
-| The template shipped in the package | `systemctl enable` works | a unit needs a user, a path for the configuration and for credentials: the deployment's choices |
-
-The example sets `LimitMEMLOCK=infinity`, and one user per instance: two processes of one user are not well separated.
+| **The template in the package, disabled (pick, the owner's)** | a configuration tool installs, writes the settings, checks them and enables; one unit for everybody | the package takes some choices for the host (the user, the paths); [packages](../packages.md) has an exception to "no package ships a unit" |
+| An example in `docs/examples` | a package ships no unit | every installer copies it and keeps it up to date |
 
 ### 5. Lambda: one layer, one role per function
 
@@ -122,13 +122,15 @@ The example sets `LimitMEMLOCK=infinity`, and one user per instance: two process
 
 The program is the one library that may require several drivers. The isolation rules get a kind for it, and nothing may require it. The libraries of the drivers do not change their names or their dependencies.
 
+The six old programs are removed in the same release that brings `atoom-aws`. The changelog marks it as breaking and says how to move.
+
 | The six old programs | Pro | Contra |
 | --- | --- | --- |
-| Gone at once | nothing built twice | an outside user of the public releases has no step between |
-| **One release with both, then gone (pick)** | a release to move in, and to compare the two | one release with 7 sets of files |
+| **Gone at once (pick, the owner's)** | nothing built twice, and one way to run a driver from the first release | an outside user of the public releases has no step between |
+| One release with both, then gone | a release to move in, and to compare the two | one release with 7 sets of files |
 | Kept | nobody moves | two ways to run a driver, for ever |
 
-No use of the six executables, packages or images was found in the repositories that the maintainers looked at; the known consumers link the libraries. When the mains go, the conformance runs that start them start `atoom-aws` with a one-entry file, so the kits test what is released.
+No use of the six executables, packages or images was found in the repositories that the maintainers looked at; the known consumers link the libraries. The conformance runs of the six drivers start `atoom-aws` with a one-entry file, so the kits test what is released.
 
 ### 8. Security updates
 
@@ -142,6 +144,8 @@ No use of the six executables, packages or images was found in the repositories 
 The same idea may cover the drivers with no cloud (one `atoom` program for local ones). This record does not design it.
 
 ## Library changes
+
+Each of these is built.
 
 | Where | What |
 | --- | --- |
@@ -157,6 +161,7 @@ The same idea may cover the drivers with no cloud (one `atoom` program for local
 ## Consequences
 
 - One name to install, one image to pin, one layer for Lambda.
+- A release that brings this program breaks every installation that ran one of the six executables.
 - Who needs walls runs several copies, with several configurations.
 - Every new AWS driver is a library and an entry of this program, with no release row of its own.
 

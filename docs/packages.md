@@ -2,27 +2,21 @@
 
 Every driver of atoom is released three ways, under the one version of the repository ([decision 0005](decisions/0005-one-version-for-the-repository.md), [0007](decisions/0007-release-management.md)): as a **tarball**, as a **`.deb` and an `.rpm` package**, and as an **OCI image**; and the drivers of the Lambda column below also as a **Lambda extension zip**. The libraries (Go modules and Rust crates) are released as before and are what a consumer links in-process, on a Lambda function for one. The packages and the images are for a consumer that cannot embed a driver, or runs it as a process of its own: a systemd host, or a sidecar. Helm charts are not part of atoom (decision 0007): a chart references the images by digest.
 
-The table of what is released is [`tools/release/drivers.tsv`](../tools/release/drivers.tsv), one row for each driver; every script reads it, and `just release-check-table` fails when a thin main of the tree is neither a row nor one of the programs that are not released (the conformance kits, the bench of the card driver).
+The table of what is released is [`tools/release/drivers.tsv`](../tools/release/drivers.tsv), one row for each executable; every script reads it, and `just release-check-table` fails when a thin main of the tree is neither a row nor one of the programs that are not released (the conformance kits, the bench of the card driver).
 
 | Driver | Executable (`/usr/bin`) | Package | Image `ghcr.io/opwerm/…` | Tarballs | Lambda extension zip |
 | --- | --- | --- | --- | --- | --- |
 | `key/software` | `atoom-key-software` | `atoom-driver-key-software` | `atoom-key-software` | linux | extension zip; a Go function links the library instead |
 | `key/yubikeypiv` | `atoom-key-yubikeypiv` | `atoom-driver-key-yubikeypiv` | `atoom-key-yubikeypiv` | linux | no: Lambda has no hardware |
-| `key/awskms` | `atoom-key-awskms` | `atoom-driver-key-awskms` | `atoom-key-awskms` | linux, darwin | extension zip; a Go function links the library instead |
-| `store/dynamodb` | `atoom-store-dynamodb` | `atoom-driver-store-dynamodb` | `atoom-store-dynamodb` | linux, darwin | extension zip; a Go function links the library instead |
 | `store/postgres` | `atoom-store-postgres` | `atoom-driver-store-postgres` | `atoom-store-postgres` | linux, darwin | no: a Lambda function reaches no PostgreSQL of a cluster, and a Go host links the library instead |
 | `store/rqlite` | `atoom-store-rqlite` | `atoom-driver-store-rqlite` | `atoom-store-rqlite` | linux | no: Lambda runs no rqlite |
 | `store/memory` | `atoom-store-memory` | `atoom-driver-store-memory` | `atoom-store-memory` | linux | extension zip, for tests |
 | `source/file` | `atoom-source-file` | `atoom-driver-source-file` | `atoom-source-file` | linux | extension zip; a Go function links the Go [`source/file`](#the-go-file-driver) instead |
-| `source/appconfig` | `atoom-source-appconfig` | `atoom-driver-source-appconfig` | `atoom-source-appconfig` | linux, darwin | extension zip, for a function in another language; a Go function links the library instead (session's do, [record 0023](decisions/0023-session-to-done-first.md)) |
-| `source/ssm` | `atoom-source-ssm` | `atoom-driver-source-ssm` | `atoom-source-ssm` | linux, darwin | extension zip, for a function in another language; a Go function links the library instead |
 | `source/credential` | `atoom-source-credential` | `atoom-driver-source-credential` | `atoom-source-credential` | linux | no: Lambda has no systemd credentials |
 | `blob/fs` | `atoom-blob-fs` | `atoom-driver-blob-fs` | `atoom-blob-fs` | linux | no: Lambda has no lasting local disk |
 | `blob/fsreadonly` | `atoom-blob-fsreadonly` | `atoom-driver-blob-fsreadonly` | `atoom-blob-fsreadonly` | linux | no: Lambda has no lasting local disk |
-| `blob/s3` | `atoom-blob-s3` | `atoom-driver-blob-s3` | `atoom-blob-s3` | linux, darwin | extension zip, for a function in another language; a Go function links the library instead (audit's writer, [record 0025](decisions/0025-generic-blob-transport-and-index.md)) |
 | `transport/spool` | `atoom-transport-spool` | `atoom-driver-transport-spool` | `atoom-transport-spool` | linux | no: Lambda has no lasting local disk |
 | `transport/nats` | `atoom-transport-nats` | `atoom-driver-transport-nats` | `atoom-transport-nats` | linux, darwin | extension zip, for a function in another language; a Go host links the library instead ([record 0023](decisions/0023-session-to-done-first.md)) |
-| `transport/sqs` | `atoom-transport-sqs` | `atoom-driver-transport-sqs` | `atoom-transport-sqs` | linux, darwin | none for audit: a Go function links the library, with no spool sidecar as an extension ([record 0022](decisions/0022-the-blocks-order-after-0-7-0.md)) |
 | `index/sqlite` | `atoom-index-sqlite` | `atoom-driver-index-sqlite` | `atoom-index-sqlite` | linux | no: Lambda has no lasting local disk |
 | `search/sqlite` | `atoom-search-sqlite` | `atoom-driver-search-sqlite` | `atoom-search-sqlite` | linux, darwin | no: Lambda has no lasting local disk |
 | `search/postgres` | `atoom-search-postgres` | `atoom-driver-search-postgres` | `atoom-search-postgres` | linux, darwin | no: as `store/postgres` |
@@ -30,6 +24,9 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 | `convert/pdf` | `atoom-convert-pdf` | `atoom-driver-convert-pdf` | `atoom-convert-pdf` | linux | no: not tried; a child needs `memfd` and `/proc` |
 | `blocks/token` (a block) | `atoom-block-token` | `atoom-block-token` | `atoom-block-token` | linux, darwin | no: a Go function links the block instead |
 | `blocks/state` (a block) | `atoom-block-state` | `atoom-block-state` | `atoom-block-state` | linux | no: a Rust host links the crate, and a Lambda function reaches its state through a host of its own |
+| [`programs/aws`](../programs/aws/README.md) (a program: `key/awskms`, `store/dynamodb`, `source/appconfig`, `source/ssm`, `blob/s3`, `transport/sqs`) | `atoom-aws` | `atoom-aws` | `atoom-aws` | linux, darwin | extension zip, for a function in another language; a Go function links the libraries instead ([record 0023](decisions/0023-session-to-done-first.md)) |
+
+**Programs** are the third kind of row ([record 0072](decisions/0072-the-aws-drivers-are-one-program.md)): one executable over several drivers, with a configuration file that says which instances run. The six AWS drivers have no executable of their own.
 
 **Blocks** are the second kind of row. The thin main of a block is how a host in another language reaches it (sluis's Rust `signer` reaches the `token` block, [record 0020](decisions/0020-the-token-block-is-stateless.md); a Go host such as audit reaches the Rust `state` block, [record 0028](decisions/0028-the-state-block-and-its-registry-of-kinds.md)), and it is released in the same forms as a driver, under names of its own: `atoom-block-<name>` for the executable, the package, the tarball and the image. The release scripts treat the two kinds alike, and the checks hold each to its names: `release-check-table`, the packages, the smoke, and the evidence of the candidate, which lists the blocks it smoked beside the drivers.
 
@@ -49,6 +46,8 @@ The thin main is the extension ([record 0038](decisions/0038-how-a-driver-runs-a
 - serves on **`/tmp/atoom/<id>.sock`** unless the array names `--socket`; the guard's default (the uid of the process) admits the function, which Lambda runs as the same user;
 - registers with the Extensions API for `SHUTDOWN` once its socket answers, so the function's runtime starts after the driver is ready, and stops on `SHUTDOWN` as on SIGTERM.
 
+`atoom-aws` differs in two points: `ATOOM_AWS_ARGS` is the flags of `serve`, normally `["--config","/var/task/atoom-aws.json"]`, no `--socket` is added (the file names the sockets, under `/tmp`), and it registers once every listener is bound ([an example](../programs/aws/README.md#as-a-lambda-extension)).
+
 Started with arguments, or without the API, the same executable runs as it always did. A function that needs a driver in another language sets the variable, for example `ATOOM_SOURCE_FILE_ARGS=["--dir","/opt/<project>/config"]`, and dials the socket. Merging the zips a function needs into **one layer** is the consumer's: each zip holds one file under `extensions/`, so unpacking them into one tree and zipping it makes the layer. atoom ships no layer tool.
 
 ## The Go file driver
@@ -57,12 +56,12 @@ Started with arguments, or without the API, the same executable runs as it alway
 
 ## The naming rules
 
-One name for each driver, the **id**, `<port>-<driver>`: the directory of the driver with its slash turned into a dash (`store/rqlite` is `store-rqlite`). A block's id is `block-<name>` for its directory `blocks/<name>` (`blocks/token` is `block-token`). Everything else is the id with a fixed prefix:
+One name for each driver, the **id**, `<port>-<driver>`: the directory of the driver with its slash turned into a dash (`store/rqlite` is `store-rqlite`). A block's id is `block-<name>` for its directory `blocks/<name>` (`blocks/token` is `block-token`), and a program's is `<name>` for `programs/<name>` (no dash). Everything else is the id with a fixed prefix:
 
 | Thing | Name | Why |
 | --- | --- | --- |
 | The executable, in the tarball, the package and the image | `atoom-<id>`, at `/usr/bin/atoom-<id>` | The thin mains are called `software`, `awskms`, `dynamodb`, `yubikeypiv` in Go and `store-rqlite`, `source-file` in Rust: two rules in one directory. The `atoom-` prefix keeps a driver off the name of anything else in `/usr/bin`, and the port is in the name because a driver name alone (`memory`, `file`, `dir`) says nothing. The program's own help and `--version` still print the name of the thin main. |
-| The package | `atoom-driver-<id>` for a driver; `atoom-<id>`, so `atoom-block-<name>`, for a block | A package of a driver, as sluis names its own (`sluis-driver-<owner>-<name>`), so that a sluis package can depend on it. A block is not a driver, and its package says so; its id already starts with `block-`. |
+| The package | `atoom-driver-<id>` for a driver; `atoom-<id>` for a block (`atoom-block-<name>`) and for a program (`atoom-aws`) | A package of a driver, as sluis names its own (`sluis-driver-<owner>-<name>`), so that a sluis package can depend on it. A block is not a driver, and its package says so; its id already starts with `block-`. |
 | The image | `ghcr.io/opwerm/atoom-<id>:<version>` (releases made before the [move](decisions/0063-the-repository-moves-to-opwerm.md) are under `ghcr.io/truvity/`) | One image for each driver. The tag is the version, `0.2.0`: there is no `latest` and no floating tag, and a tag is never moved. A consumer pins the digest, which `release-images.txt` lists. |
 | The tarball | `atoom-<id>_<version>_<os>_<arch>.tar.gz` | Holds `atoom-<id>`, `LICENSE` and `README.md`, at the top. |
 | The Lambda extension zip | `atoom-<id>_<version>_linux_arm64.zip` | The group's name of a Lambda asset, `<project>-<component>_<version>_linux_<arch>.zip`: the tarball's name with `.zip`, so the two never take one name. Holds `extensions/atoom-<id>` alone, mode 0755; Lambda's name of the extension is its file name. |
@@ -71,14 +70,14 @@ The packages come out as `atoom-driver-<id>_<version>-1_<amd64|arm64>.deb` and `
 
 ## What runs where
 
-- **Architectures.** linux/amd64 and linux/arm64 for every driver, packages and images alike (the images are multi-architecture manifests); the Lambda zips for arm64 only. **darwin/amd64 and darwin/arm64 tarballs** only for the Go drivers that are pure Go and can run there: `key/awskms`, `store/dynamodb`, `store/postgres`, `search/sqlite`, `search/postgres`, `source/appconfig`, `source/ssm`, `blob/s3`, `transport/nats`, `transport/sqs`, and the thin main of `blocks/token`. The Rust drivers are Linux only or have no consumer on macOS; the card driver is not built for macOS (its PC/SC build there is unverified, [record 0004](decisions/0004-multi-architecture.md)); `key/software` is not either, because its thin main hardens every command but `version` ([record 0049](decisions/0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md)) and the hardening is Linux only. The macOS tarball of `key/awskms` serves signing keys only; a declaration with a `ROOT` purpose that decrypts or encrypts, or a purpose that agrees (a seal block's wrapping key always does), hardens the process and does not start there ([record 0055](decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)). Likewise the macOS tarball of `blocks/token` serves only a server over `--seal-socket`: its minter (`--role minter`) and its server with a hosted seal block (`--key-socket`) harden the process and refuse to start on macOS.
+- **Architectures.** linux/amd64 and linux/arm64 for every driver, packages and images alike (the images are multi-architecture manifests); the Lambda zips for arm64 only. **darwin/amd64 and darwin/arm64 tarballs** only for the Go programs that are pure Go and can run there: `atoom-aws`, `store/postgres`, `search/sqlite`, `search/postgres`, `transport/nats`, and the thin main of `blocks/token`. The Rust drivers are Linux only or have no consumer on macOS; the card driver is not built for macOS (its PC/SC build there is unverified, [record 0004](decisions/0004-multi-architecture.md)); `key/software` is not either, because its thin main hardens every command but `version` ([record 0049](decisions/0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md)) and the hardening is Linux only. The macOS tarball of `atoom-aws` serves KMS signing keys only; a declaration with a `ROOT` purpose that decrypts or encrypts, or a purpose that agrees (a seal block's wrapping key always does), hardens the process and does not start there ([record 0055](decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)). Likewise the macOS tarball of `blocks/token` serves only a server over `--seal-socket`: its minter (`--role minter`) and its server with a hosted seal block (`--key-socket`) harden the process and refuse to start on macOS.
 - **Static executables.** Go with CGO off, Rust through cargo-zigbuild to static musl: no C library is needed at run time, and one executable runs on any Linux. The one exception is the card driver.
 - **The card driver, `key/yubikeypiv`,** links libpcsclite with cgo. It is never cross-compiled: it is built on a runner of each architecture, in an Ubuntu 22.04 userland whose glibc (2.35) is older than every system the packages support, and the build fails if the executable asks for a symbol newer than `GLIBC_2.34`, the glibc of Amazon Linux 2023. Its package depends on **`pcscd`** and **`libpcsclite1`** (`pcsc-lite` and `pcsc-lite-libs` on Rocky and Amazon Linux) and recommends the CCID driver (`libccid`, `pcsc-lite-ccid`). No other package has a dependency.
 
 ## The packages
 
 - The executable in `/usr/bin`, the README of the driver and [the socket guard](socket-guard.md) in `/usr/share/doc/<package>/`, the licence in `copyright` (deb) or `/usr/share/licenses/<package>/` (rpm). A driver whose directory has a `THIRD_PARTY_NOTICES` file (an executable that holds other people's programs, such as `convert/pdf`) also has it in `/usr/share/doc/<package>/` and in its tarball. Nothing else.
-- **No systemd unit, no user, no directory of state, no configuration, no maintainer script.** How a driver is run, as which user, with which callers and where its state lives, is the deployment's, and so the consumer's. A package that created a user or a unit would take that decision from the consumer, and two consumers want different ones. The flags are in each driver's README and in [the socket guard](socket-guard.md); the checks of the release refuse a package that holds a file outside `/usr/bin` and `/usr/share/{doc,licenses}` or has a script.
+- **No systemd unit, no user, no directory of state, no configuration, no maintainer script**, in the package of a driver or a block ([`atoom-aws`](#the-package-of-atoom-aws) is the exception). How a driver is run, as which user, with which callers and where its state lives, is the deployment's, and so the consumer's. A package that created a user or a unit would take that decision from the consumer, and two consumers want different ones. The flags are in each driver's README and in [the socket guard](socket-guard.md); the checks of the release refuse such a package that holds a file outside `/usr/bin` and `/usr/share/{doc,licenses}` or has a script.
 - A unit of a consumer starts it like this (the card driver adds `--admin-socket`, see its README):
 
   ```text
@@ -87,6 +86,67 @@ The packages come out as `atoom-driver-<id>_<version>-1_<amd64|arm64>.deb` and `
 
   `--socket PATH` is the one flag that every driver has; `--allow-uid`, `--allow-any-uid`, `--socket-gid` and `--socket-mode` guard it. The default is mode 0600 and the uid of the process.
 - Built with [nfpm](https://nfpm.goreleaser.com/) from the same executables as the tarballs, with the time of the commit as the time of every file, so that nothing in a file depends on when it was built. (No claim of bit-for-bit reproducibility: it is not measured, as in sluis.)
+
+## The package of atoom-aws
+
+`atoom-aws` ships what a driver's package does not ([record 0072](decisions/0072-the-aws-drivers-are-one-program.md)):
+
+| What | Where |
+| --- | --- |
+| The template unit, **installed disabled** | `/usr/lib/systemd/system/atoom-aws@.service`: the instance `NAME` reads `/etc/atoom/aws/NAME.json`, and is skipped (not failed) without it |
+| The settings directory, **empty** | `/etc/atoom/aws/` |
+| Examples | `/usr/share/doc/atoom-aws/examples/` (`keys.json`, `data.json`, `purposes.json`); a minimised system that leaves out `/usr/share/doc` has none |
+| Maintainer scripts | `daemon-reload`; an update restarts the instances that run; a removal stops them; settings files stay |
+
+The package enables and starts nothing and ships no preset. The unit, the login to AWS and the callers of a socket are on the program's page: [on your own server](../programs/aws/README.md#on-your-own-server).
+
+### With Ansible
+
+An example, not a role: install, write the settings, enable the instance and wait for it. `check` calls nothing and takes any path, so it serves as `validate:`; a file that the settings name (a key instance's `purposes`) must be on the host first.
+
+```yaml
+- hosts: app
+  become: true
+  tasks:
+    - name: Install atoom-aws
+      ansible.builtin.package:
+        name: atoom-aws
+        state: present
+
+    - name: Write the settings of the instance data
+      ansible.builtin.template:
+        src: atoom-aws-data.json.j2
+        dest: /etc/atoom/aws/data.json
+        mode: "0644"
+        validate: /usr/bin/atoom-aws check --config %s
+      notify: Restart atoom-aws data
+
+    - name: Enable and start the instance
+      ansible.builtin.systemd_service:
+        name: atoom-aws@data.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Apply a change of the settings now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait until every listener answers
+      ansible.builtin.command: /usr/bin/atoom-aws ready --config /etc/atoom/aws/data.json
+      register: ready
+      until: ready.rc == 0
+      retries: 30
+      delay: 2
+      changed_when: false
+
+  handlers:
+    - name: Restart atoom-aws data
+      ansible.builtin.systemd_service:
+        name: atoom-aws@data.service
+        state: restarted
+```
+
+The package comes from the release's files (a repository of your own, or `ansible.builtin.apt` with `deb:` and `ansible.builtin.dnf` with the `.rpm`'s path). A file written again with the same content changes nothing, so nothing restarts.
 
 ## The images
 
@@ -112,7 +172,7 @@ The packages come out as `atoom-driver-<id>_<version>-1_<amd64|arm64>.deb` and `
 
 ## Building it
 
-[`docs/release.md`](release.md) has the flow. In short: `candidate.yaml` builds everything once on both architectures, assembles the files (the Lambda zips with them), installs every package on Ubuntu 24.04, Rocky Linux 10 and Amazon Linux 2023 and runs every executable and image (`--version`), writes the evidence, and shows that its gate refuses a changed byte, an extra file, a missing file, another commit, a rehearsal's evidence and an incomplete smoke. The tag run takes those bytes and publishes them.
+[`docs/release.md`](release.md) has the flow. In short: `candidate.yaml` builds everything once on both architectures, assembles the files (the Lambda zips with them), installs every package on Ubuntu 24.04, Rocky Linux 10 and Amazon Linux 2023 and runs every executable and image (`--version`; for `atoom-aws` also that nothing is enabled or running, that `check` takes the examples and that settings outlive the removal), writes the evidence, and shows that its gate refuses a changed byte, an extra file, a missing file, another commit, a rehearsal's evidence and an incomplete smoke. The tag run takes those bytes and publishes them.
 
 On one machine (it needs docker, for the card driver and the smoke):
 
@@ -126,4 +186,4 @@ The scripts are in `tools/release/`: `drivers.tsv` (the table), `build.sh`, `nat
 
 ## Why not GoReleaser
 
-sluis generates a GoReleaser configuration from its tree and builds its packages with its own tool. atoom has one table of its drivers and blocks, and one exception that no single build stage can hold (the card driver is built on two native hosts), so the same table drives plain scripts for the build, the tarballs, the packages (nfpm) and the images, and nothing is generated that could drift. What is the same as in sluis: the build once and promotion by hash, static musl through zig, `cargo auditable`, syft, the sums, the draft-then-publish order, the candidate and its mutants, the native build for the C library.
+sluis generates a GoReleaser configuration from its tree and builds its packages with its own tool. atoom has one table of its drivers, blocks and programs, and one exception that no single build stage can hold (the card driver is built on two native hosts), so the same table drives plain scripts for the build, the tarballs, the packages (nfpm) and the images, and nothing is generated that could drift. What is the same as in sluis: the build once and promotion by hash, static musl through zig, `cargo auditable`, syft, the sums, the draft-then-publish order, the candidate and its mutants, the native build for the C library.

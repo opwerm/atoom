@@ -1,13 +1,13 @@
 # transport/sqs
 
-The Amazon SQS driver of the [transport port](../docs/transport-port.md): the transport contract over one SQS FIFO queue. A Lambda function (or any Go host) links it and mounts its handler in its own process, so that a function on Lambda emits with no spool sidecar ([record 0022](../../docs/decisions/0022-the-blocks-order-after-0-7-0.md); [record 0023](../../docs/decisions/0023-session-to-done-first.md), session's step 5); the thin main serves both sides on one UNIX socket. It passes the [conformance suite](../conformance/docs/suite.md), the redelivery and duplicate case included.
+The Amazon SQS driver of the [transport port](../docs/transport-port.md): the transport contract over one SQS FIFO queue. A Lambda function (or any Go host) links it and mounts its handler in its own process, so that a function on Lambda emits with no spool sidecar ([record 0022](../../docs/decisions/0022-the-blocks-order-after-0-7-0.md); [record 0023](../../docs/decisions/0023-session-to-done-first.md), session's step 5); [`atoom-aws`](../../programs/aws/README.md) serves both sides on one socket. It passes the [conformance suite](../conformance/docs/suite.md), the redelivery and duplicate case included.
 
 | | |
 | --- | --- |
 | Go module | `atoom.id/transport/sqs` (requires the port, the common types, [`socket`](../../socket/README.md) and the AWS SDK for Go v2; no other driver) |
 | Library | package `sqs`: `New(Options)` takes an SQS client (`API`; `*sqs.Client` is one), the URL of a FIFO queue and the emitter (`Emitter`, or `Identify`), and returns a `Service`; `Service.Handler()` is the Connect handler to mount in-process or on a server; `Run(ctx, opts, host)` serves it on a server the host provides |
-| Thin main | `cmd/sqs`: `sqs serve --socket PATH --queue-url URL [--emitter NAME] [--message-group ID] [--wait-time D\|0s] [--visibility-timeout D]`, `sqs version` (and `--version`) |
-| Guard flags | `--allow-uid UID` (repeatable; without it only this process's uid may call), `--allow-any-uid`, `--socket-gid GID`, `--socket-mode MODE`: the [socket guard](../../docs/socket-guard.md) |
+| Program | [`atoom-aws`](../../programs/aws/README.md), an instance with `"driver": "transport-sqs"`; settings `queueUrl` (required), `emitter`, `messageGroup`, `waitTime`, `visibilityTimeout` |
+| Who may call | the instance members `allowUids` (without it only the uid of the process may call), `allowAnyUid`, `socketGid`, `socketMode`: the [socket guard](../../docs/socket-guard.md), or `listen` for the network listener |
 | Documentation | [docs/sqs.md](docs/sqs.md): how the contract maps to SQS, the window of a FIFO queue, the redelivery and the consumer's dedup, the IAM actions |
 | Where it came from | [provenance](../../docs/provenance.md#transport-sqs) |
 
@@ -36,4 +36,4 @@ An emitting function needs `sqs:SendMessage` on the queue (and `kms:GenerateData
 
 ## Tests
 
-`go test ./...` runs the driver over an in-process fake of a FIFO queue (`internal/sqsfake`: the order, the group's window, visibility, receipt handles, deduplication, attempt ids) through the Connect handler and through the thin main's socket, on every platform. With `ATOOM_SQS_ENDPOINT` set, the tests of `local_test.go` run through the real AWS SDK client against ElasticMQ; `just conformance` starts ElasticMQ in a container, runs the transport kit against the thin main over it and runs those tests (CI requires it on Linux). No AWS account is used.
+`go test ./...` runs the driver over an in-process fake of a FIFO queue (`internal/sqsfake`: the order, the group's window, visibility, receipt handles, deduplication, attempt ids) through the Connect handler and through a UNIX socket, on every platform. With `ATOOM_SQS_ENDPOINT` set, the tests of `local_test.go` run through the real AWS SDK client against ElasticMQ; `just conformance` starts ElasticMQ in a container, runs the transport kit against `atoom-aws` over it and runs those tests (CI requires it on Linux). No AWS account is used.

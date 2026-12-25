@@ -1,0 +1,57 @@
+# An example, not run on a cluster: atoom-aws as a sidecar (record 0072, section 6). The socket is shared on an emptyDir; the group
+# 2000 of the pod lets the app open it, and allowUids admits the app's uid. The AWS role belongs to the ServiceAccount, so to the pod:
+# the containers are no boundary between each other. Pin the image by its digest.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: atoom-aws
+data:
+  aws.json: |
+    {"drivers": [
+      {"name": "items", "driver": "store-dynamodb", "region": "eu-west-1", "socket": "/run/atoom/items.sock",
+       "allowUids": [1000], "socketGid": 2000, "settings": {"table": "example-items"}}
+    ]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-app
+spec:
+  selector:
+    matchLabels: {app: example-app}
+  template:
+    metadata:
+      labels: {app: example-app}
+    spec:
+      serviceAccountName: example-app
+      securityContext:
+        fsGroup: 2000
+      initContainers:
+        # A sidecar: it starts before the app and stops after it.
+        - name: atoom-aws
+          image: ghcr.io/opwerm/atoom-aws:0.31.0
+          restartPolicy: Always
+          args: ["serve", "--config", "/etc/atoom/aws.json"]
+          startupProbe:
+            exec:
+              command: ["/usr/bin/atoom-aws", "ready", "--config", "/etc/atoom/aws.json"]
+            periodSeconds: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/atoom, readOnly: true}
+            - {name: sockets, mountPath: /run/atoom}
+      containers:
+        - name: app
+          image: registry.example/app:1
+          securityContext:
+            runAsUser: 1000
+          volumeMounts:
+            - {name: sockets, mountPath: /run/atoom}
+      volumes:
+        - name: config
+          configMap: {name: atoom-aws}
+        - name: sockets
+          emptyDir: {medium: Memory}

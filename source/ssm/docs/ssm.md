@@ -6,7 +6,7 @@ How the [source port](../../docs/source-port.md) maps to AWS Systems Manager Par
 
 | Port | Parameter Store |
 | --- | --- |
-| The source | the parameters below one path that the host names (`Options.Path`, `--path`: `/example/devel`), in the account and region of the client. The driver gives the words of the path no meaning ([record 0021](../../../docs/decisions/0021-drivers-know-no-deployment-shapes.md)). Without a path, the top-level parameters |
+| The source | the parameters below one path that the host names (`Options.Path`, the setting `path`: `/example/devel`), in the account and region of the client. The driver gives the words of the path no meaning ([record 0021](../../../docs/decisions/0021-drivers-know-no-deployment-shapes.md)). Without a path, the top-level parameters |
 | A name | a parameter: `<path>/<name>`, or the parameter that `Options.Parameters` maps the name to (a full name or an ARN, for a parameter in another hierarchy or whose last segment is not kebab-case). A name is kebab-case, 1 to 63 characters, as for the file and AppConfig drivers, so one name reads the same value from any of them |
 | `Read` | one `GetParameter` with `WithDecryption`; nothing is kept between two reads |
 | The bytes | the parameter's value, exactly as Parameter Store returns it: a SecureString decrypted, a String or a StringList as it is |

@@ -1,13 +1,13 @@
 # source/ssm
 
-The AWS Systems Manager Parameter Store driver of the [source port](../docs/source-port.md): the secret source contract, and the source of small values, over the parameters below one path. A value is asked for by a kebab-case name (`upstream-workforce`, `site`), which is the last segment of its parameter below the path the host gives; the driver returns the value Parameter Store holds, a SecureString decrypted, and never parses it. It passes the [conformance suite](../conformance/docs/suite.md) through the socket of its thin main.
+The AWS Systems Manager Parameter Store driver of the [source port](../docs/source-port.md): the secret source contract, and the source of small values, over the parameters below one path. A value is asked for by a kebab-case name (`upstream-workforce`, `site`), which is the last segment of its parameter below the path the host gives; the driver returns the value Parameter Store holds, a SecureString decrypted, and never parses it. It passes the [conformance suite](../conformance/docs/suite.md) through the socket of `atoom-aws`.
 
 | | |
 | --- | --- |
 | Go module | `atoom.id/source/ssm` (requires the port, the common types, [`socket`](../../socket/README.md) and the AWS SDK for Go v2; no other driver) |
 | Library | package `ssm`: `New(Options)` takes a Parameter Store client (`API`; `*ssm.Client` of the SDK is one) and the path, and returns a `Service`; `Service.Handler()` is the Connect handler to mount in-process or on a server; `Service.Value(ctx, name)` reads one value without the port; `Run(ctx, opts, host)` serves it on a server the host provides |
-| Thin main | `cmd/ssm`: `ssm serve --socket PATH [--path /HIERARCHY] [--parameter NAME=PARAMETER]...` (a socket of mode 0600 that admits this process's uid), `ssm check --name NAME [--path /HIERARCHY]` (prints the size and the label, never the value; exit 3 when the value cannot be served), `ssm version` (and `--version`) |
-| Guard flags | `--allow-uid UID` (repeatable; without it only this process's uid may call), `--allow-any-uid`, `--socket-gid GID`, `--socket-mode MODE`: the [socket guard](../../docs/socket-guard.md) |
+| Program | [`atoom-aws`](../../programs/aws/README.md), an instance with `"driver": "source-ssm"`; settings `path`, `parameters`; `atoom-aws probe --name NAME` (prints the size and the label, never the value; exit 3 when the value cannot be served) |
+| Who may call | the instance members `allowUids` (without it only the uid of the process may call), `allowAnyUid`, `socketGid`, `socketMode`: the [socket guard](../../docs/socket-guard.md), or `listen` for the network listener |
 | Watch | `NONE`: Parameter Store tells a running process of no change; a host reads again on its own clock. `Watch` is `unimplemented` |
 | Documentation | [docs/ssm.md](docs/ssm.md): how the contract maps to Parameter Store, the size limit, the IAM actions, what the fake cannot judge |
 | Where it came from | [provenance](../../docs/provenance.md#source-ssm) |
@@ -37,4 +37,4 @@ The role of the function needs `ssm:GetParameter` on the parameters it reads (`a
 
 ## Tests
 
-`go test ./...` runs the driver through the real AWS SDK client talking to a fake of Parameter Store (`internal/ssmfake`, an HTTP server that speaks the AWS JSON 1.1 protocol of `GetParameter`, and answers a SecureString in clear only when decryption is asked for), through the Connect handler on an in-memory transport and again through the UNIX socket of the thin main. `just conformance` runs the source kit through the socket of the thin main over the same fake, served on a loopback port by `internal/ssmfake/cmd/ssmfake`. No AWS account and no network are used; what the fake cannot judge is in [docs/ssm.md](docs/ssm.md#what-the-fake-cannot-judge).
+`go test ./...` runs the driver through the real AWS SDK client talking to a fake of Parameter Store (`internal/ssmfake`, an HTTP server that speaks the AWS JSON 1.1 protocol of `GetParameter`, and answers a SecureString in clear only when decryption is asked for), through the Connect handler on an in-memory transport and again through the UNIX socket of `atoom-aws`. `just conformance` runs the source kit through the socket of `atoom-aws` over the same fake, served on a loopback port by `internal/ssmfake/cmd/ssmfake`. No AWS account and no network are used; what the fake cannot judge is in [docs/ssm.md](docs/ssm.md#what-the-fake-cannot-judge).

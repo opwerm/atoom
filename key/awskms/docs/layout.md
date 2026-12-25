@@ -6,7 +6,7 @@ The driver ([README](../README.md)) is a thin mapping of the [key contract](../.
 
 | Contract | KMS | Notes |
 | --- | --- | --- |
-| a purpose | one KMS key, found by `alias/<prefix>/<purpose>` or by the identifier in `Options.KeyIDs` | the purposes are the host's: `Options.Purposes` (or `--purposes FILE`) declares each name with its algorithm and operations, and no other name is served. A KMS key has no PIN, so a purpose named `pin-release` is only a name here and the PIN release calls answer `unimplemented` |
+| a purpose | one KMS key, found by `alias/<prefix>/<purpose>` or by the identifier in `Options.KeyIDs` | the purposes are the host's: `Options.Purposes` (or the file of the setting `purposes`) declares each name with its algorithm and operations, and no other name is served. A KMS key has no PIN, so a purpose named `pin-release` is only a name here and the PIN release calls answer `unimplemented` |
 | `Ensure` | `DescribeKey` on the alias; when absent and `Options.CreateKeys` is on: `CreateKey` (with tags), `CreateAlias`; then `GetPublicKey` | `created` is true only for the call that made the key; `created_at` is the key's `CreationDate` |
 | `Sign` | `Sign` with `MessageType: DIGEST` | the digest length is checked first (48 octets for `ES384`, 32 for `ES256` and `RS256`) |
 | `PublicKey` | `GetPublicKey` | SubjectPublicKeyInfo in DER, as the contract says; kept after the first read |

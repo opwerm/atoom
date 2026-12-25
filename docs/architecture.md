@@ -7,7 +7,8 @@ How the repository is laid out, what each kind of directory is, and the rules th
 | Kind | What it is | Records |
 | --- | --- | --- |
 | **Port** | a Protobuf contract, its generated ConnectRPC stubs (Go, Rust), its documentation and a conformance kit | [0002](decisions/0002-ports-and-drivers-over-connectrpc.md) |
-| **Driver** | one implementation of one port: a library plus a thin main that serves it on a socket | [0002](decisions/0002-ports-and-drivers-over-connectrpc.md), [0010](decisions/0010-distribution-per-driver-and-lambda.md) |
+| **Driver** | one implementation of one port: a library plus a thin main that serves it on a socket (the AWS drivers have no main of their own) | [0002](decisions/0002-ports-and-drivers-over-connectrpc.md), [0010](decisions/0010-distribution-per-driver-and-lambda.md) |
+| **Program** | one executable over several drivers, with a configuration file that says which instances run: [`atoom-aws`](../programs/aws/README.md) | [0072](decisions/0072-the-aws-drivers-are-one-program.md) |
 | **Registry** | a Go library in which a host binds drivers by name: the host builds it, adds the entries of the drivers it links and one socket entry, and each binding is checked against the driver's `Capabilities` at start: [`driver`](../driver/README.md) | [0037](decisions/0037-driver-selection-and-registration.md) |
 | **Block** | a contract built from other ports and blocks, with no backend code, a kit, and rules supplied by its host | [0008](decisions/0008-blocks.md) |
 | **Kit** | the tests of a port or a block, run through its ConnectRPC endpoint in any language | [0002](decisions/0002-ports-and-drivers-over-connectrpc.md), [0014](decisions/0014-what-atoom-proves.md) |
@@ -61,6 +62,7 @@ atoom/
   convert/               port: a file in, its text out: conformance/ with a driver for tests only, the driver pdf/ (record 0068)
   driver/                the registry: a host binds drivers by name, in process or over a socket, checked at start (record 0037)
   strictjson/            the strict JSON reader of a config document, with no engine: shared by policy, the state block and the key port's declaration of purposes (records 0052, 0058)
+  programs/              programs, one directory each: aws/ (atoom-aws, record 0072)
   blocks/                blocks, one directory each
     seal/                the seal block: proto, stubs, the Go implementation, README, docs/, the kit (package conformance)
     token/               the token block: the same, with Rust stubs (a crate beside the Go module) and a thin main, cmd/token
@@ -98,6 +100,7 @@ Checked in CI by `just check-isolation` ([0003](decisions/0003-libraries-with-th
 - a **library around an engine** (`policy`, [0019](decisions/0019-the-policy-bundle-and-its-loader.md)) requires only `common`, ports, shared libraries and its engine, never a driver or a block, and no library of the repository requires it. Its engine-free part, the strict JSON reader of the payload, is the shared library `strictjson` ([0052](decisions/0052-configuration-is-never-signed-and-the-signed-mode-is-removed.md)), which a block may require;
 - **no program imports test support.** A Go package is test support when its directory name ends in `test` (`usbccidtest`, `pivtest`) or when it sits below such a directory; no other package, and no main, imports it, and only `_test.go` files may. Every `.go` file is read, whatever its build tag, in every directory the rule reads, except a `_test.go` file and a file whose name starts with `.` or `_`. The rule does not read a directory whose name starts with `.` or `_`, `testdata`, `node_modules`, `tools` at the root and `target` at the root, and a file that imports a package below one of them is a problem. A program built from such a directory is outside the rule: nothing imports a program, so the rule has nothing to report. A link is refused, not followed: a link where the rule would have read a Go file or a directory is a problem. The directories whose name ends in `test` and that are not test support are listed in `tools/isolation/not-test-support.txt` (`key/pivattest`: the check of an attestation, a library); a line holds for that directory and not for what is below it. The rule goes by name: a package whose directory name ends in `test` is taken for test support, so a program must not be named that way, because the rule cannot see one that is, and a helper whose name does not end in `test` (a port's conformance kit) is outside the rule. This rule is for Go; Rust has no such rule;
 - the **registry** (`driver`, [0037](decisions/0037-driver-selection-and-registration.md)) requires only `common`, the ports it reads the `Capabilities` of, and the shared libraries; never a driver, a block or a library around an engine. A driver module requires it for its `Entry()`, and no port, block or library around an engine does;
+- a **program** (`programs/<name>`, [0072](decisions/0072-the-aws-drivers-are-one-program.md)) may require drivers and whatever they require, never a library around an engine, and no library requires a program;
 - a consumer that takes `key` and `key/software` has no AWS SDK, PC/SC, DynamoDB or PostgreSQL code in its module graph.
 
 The cgo and PC/SC dependency of `key/yubikeypiv` is behind the build tag `atoom_card`. Without the tag the driver builds with no C code and refuses to open a card.
@@ -127,7 +130,7 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 
 ## Drivers
 
-A Go host binds drivers by name through the [registry](../driver/README.md): each driver module that has one offers an `Entry()`, and one socket entry binds any driver that serves the port on a UNIX socket. The entries built are `key/software`, `key/awskms`, `store/postgres` and `store/dynamodb`. Each driver has a README and a page in its `docs/` folder. [Packages](packages.md) lists every driver with the forms it is released in, Lambda included. Every thin main guards its socket the same way ([socket guard](socket-guard.md)). The research behind a backend is next to the driver ([0006](decisions/0006-driver-research-lives-here.md)).
+A Go host binds drivers by name through the [registry](../driver/README.md): each driver module that has one offers an `Entry()`, and one socket entry binds any driver that serves the port on a UNIX socket. The entries built are `key/software`, `key/awskms`, `store/postgres` and `store/dynamodb`. Each driver has a README and a page in its `docs/` folder. [Packages](packages.md) lists every driver with the forms it is released in, Lambda included. Every program that serves a socket guards it the same way ([socket guard](socket-guard.md)). The research behind a backend is next to the driver ([0006](decisions/0006-driver-research-lives-here.md)).
 
 ## Where each kind of fact lives
 

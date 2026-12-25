@@ -1,13 +1,13 @@
 # source/appconfig
 
-The AWS AppConfig driver of the [source port](../docs/source-port.md): the config source contract over the configurations that AppConfig deploys to one application and environment. A document is asked for by a kebab-case name (`site`, `policy-bundle`), which is the identifier of its configuration profile; the driver returns the bytes AppConfig deployed and never parses them. It passes the [conformance suite](../conformance/docs/suite.md) through the socket of its thin main.
+The AWS AppConfig driver of the [source port](../docs/source-port.md): the config source contract over the configurations that AppConfig deploys to one application and environment. A document is asked for by a kebab-case name (`site`, `policy-bundle`), which is the identifier of its configuration profile; the driver returns the bytes AppConfig deployed and never parses them. It passes the [conformance suite](../conformance/docs/suite.md) through the socket of `atoom-aws`.
 
 | | |
 | --- | --- |
 | Go module | `atoom.id/source/appconfig` (requires the port, the common types, [`socket`](../../socket/README.md) and the AWS SDK for Go v2; no other driver) |
 | Library | package `appconfig`: `New(Options)` takes an AppConfig data client (`API`; `*appconfigdata.Client` is one), the application and the environment, and returns a `Service`; `Service.Handler()` is the Connect handler to mount in-process or on a server; `Service.Document(ctx, name)` reads one document without the port; `Run(ctx, opts, host)` serves it on a server the host provides |
-| Thin main | `cmd/appconfig`: `appconfig serve --socket PATH --application APP --environment ENV [--profile NAME=ID]... [--poll-interval D]` (a socket of mode 0600 that admits this process's uid), `appconfig check --application APP --environment ENV --name NAME` (exit 3 when the document cannot be served), `appconfig version` (and `--version`) |
-| Guard flags | `--allow-uid UID` (repeatable; without it only this process's uid may call), `--allow-any-uid`, `--socket-gid GID`, `--socket-mode MODE`: the [socket guard](../../docs/socket-guard.md) |
+| Program | [`atoom-aws`](../../programs/aws/README.md), an instance with `"driver": "source-appconfig"`; settings `application`, `environment` (required), `profiles`, `pollInterval`; `atoom-aws probe --name NAME` (exit 3 when the document cannot be served) |
+| Who may call | the instance members `allowUids` (without it only the uid of the process may call), `allowAnyUid`, `socketGid`, `socketMode`: the [socket guard](../../docs/socket-guard.md), or `listen` for the network listener |
 | Watch | `POLL`: every read says in `poll_after` when the driver will next ask AppConfig; `Watch` is `unimplemented` |
 | Documentation | [docs/appconfig.md](docs/appconfig.md): how the contract maps to AppConfig, the IAM actions, what the fake cannot judge |
 | Where it came from | [provenance](../../docs/provenance.md#source-appconfig) |
@@ -40,4 +40,4 @@ The role of the function needs `appconfig:StartConfigurationSession` and `appcon
 
 ## Tests
 
-`go test ./...` runs the driver through the real AWS SDK client talking to a fake of the AppConfig data plane (`internal/appconfigfake`, an HTTP server that speaks its REST-JSON protocol with tokens that are good for one call), through the Connect handler on an in-memory transport and again through the UNIX socket of the thin main. `just conformance` runs the source kit through the socket of the thin main over the same fake, served on a loopback port by `internal/appconfigfake/cmd/appconfigfake`. No AWS account and no network are used; what the fake cannot judge is in [docs/appconfig.md](docs/appconfig.md#what-the-fake-cannot-judge).
+`go test ./...` runs the driver through the real AWS SDK client talking to a fake of the AppConfig data plane (`internal/appconfigfake`, an HTTP server that speaks its REST-JSON protocol with tokens that are good for one call), through the Connect handler on an in-memory transport and again through the UNIX socket of `atoom-aws`. `just conformance` runs the source kit through the socket of `atoom-aws` over the same fake, served on a loopback port by `internal/appconfigfake/cmd/appconfigfake`. No AWS account and no network are used; what the fake cannot judge is in [docs/appconfig.md](docs/appconfig.md#what-the-fake-cannot-judge).
