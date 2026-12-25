@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,22 @@ func thaw(dir string) {
 		}
 		return nil
 	})
+}
+
+// On a scratch that does not keep modes the driver does not start, and leaves nothing there.
+func TestAScratchThatKeepsNoModes(t *testing.T) {
+	scratch := t.TempDir()
+	d, err := pdf.New(t.Context(), pdf.Options{Child: []string{standInBin, "loose"}, Scratch: scratch})
+	if err == nil {
+		_ = d.Close()
+		t.Fatal("the driver started")
+	}
+	if !strings.Contains(err.Error(), "modes") {
+		t.Errorf("the error does not say what is wrong: %v", err)
+	}
+	if left := roots(t, scratch); len(left) != 0 {
+		t.Errorf("left in the scratch: %q", left)
+	}
 }
 
 // While one call brings the engine back, the others are told at once that it cannot work: they do not wait for it.

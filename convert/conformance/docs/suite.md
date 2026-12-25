@@ -38,10 +38,11 @@ A kit sees a driver from outside, and a sleep proves nothing on a busy machine. 
 - To see that a cancelled call is over, they hold all other places: a further file is read only once the cancelled call's place is free. Two files are read then, so that what a driver does wrong as it frees the place shows.
 - They wait up to 15 s (or `--busy-wait`, when longer) for a driver to reach a state or to leave it. A slow machine costs time and no verdict.
 
-Two things stay open:
+Three things stay open:
 
 - **That the engine runs cannot be seen from outside.** The case cancels at ten points over the life of a call. A fault that shows only when the cancellation meets a very short part of that life can be missed.
 - **A driver with more than 64 places is not filled.** For it these cases give the driver 100 ms where they would see it busy, and can miss a fault.
+- **A driver that fails only on one very long page is not caught.** The kit spreads its long texts over the pages of a file, about 64 KiB on each, so that a driver is judged with its default settings. A driver tests one long page itself.
 
 `convert-conformance` adds one check of its own: a malformed request is not echoed.
 

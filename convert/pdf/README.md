@@ -75,6 +75,8 @@ It is a **deny list**, a few dozen calls in a small BPF program of our own (`int
 - no new process (`fork`, `vfork`, `clone` without a thread, `clone3` answers "not there"), no program (`execve`), no way out of the process group (`setsid`, `setpgid`);
 - no socket of any kind (`socket`, `connect`, `bind`, `sendto`, `sendmsg`, `io_uring`, ...), so no UDP and no UNIX socket;
 - no signal, trace or memory of another process;
+- no shared memory, message queues or semaphores, and no memory that the data limit would not count (shared anonymous memory, a mapping that grows as a stack, `memfd`);
+- no way to become dumpable again;
 - no open for writing, no new, removed or renamed file, no change of mode, owner, time or length;
 - no mounts, namespaces, keys, BPF or `ioctl`;
 - every call newer than `mseal`, and every call of the x32 ABI, answers "not there". A call of another architecture ends the process.
@@ -93,7 +95,7 @@ Some kernels and container runtimes give no Landlock or no seccomp to a process,
 | seccomp | starts, and warns in its log (`convert: no seccomp: ...`) | start processes that outlive the call, connect to UNIX sockets (the driver's own too), send UDP, change the mode of files |
 | both | **does not start**, unless `--allow-unconfined` | all of that |
 
-`Confinement()` of the library says what the host has.
+`Confinement()` of the library says what the host has. That is found at start. A later child that cannot put up one of the walls that were there then does not read the file: the answer is `engine`.
 
 The log has one line for each file: the outcome, the size, the pages and the time. When the engine cannot work, one more line says why (how the child failed before it read anything). Never a text, a name or a digest.
 
@@ -108,7 +110,7 @@ Two things bound a child:
 
 `GOMEMLIMIT` is also set, to half of `memory_bytes`. It only makes the Go runtime collect earlier; it bounds nothing.
 
-PDFium needs about 250 bytes for each character of a page. Under the default limits a page of 1,000,000 characters is read; a page of 2,000,000 characters is `bound`. PDFium often grows a buffer by doubling it, so a file can be `bound` although a little more than the limit would have been enough. A growth that is refused is not tried again with a smaller size (`TestARefusedGrowthIsNotTriedSmaller` holds that for the module in use). A host with a large `--text-bytes` also raises `--memory-bytes`.
+PDFium needs about 250 bytes for each character of a page. Under the default limits a page of 900,000 characters is read; a page of 2,000,000 characters is `bound` (`TestOneVeryLongPage`; the conformance kit does not try one long page). PDFium often grows a buffer by doubling it, so a file can be `bound` although a little more than the limit would have been enough. A growth that is refused is not tried again with a smaller size (`TestARefusedGrowthIsNotTriedSmaller` holds that for the module in use). A host with a large `--text-bytes` also raises `--memory-bytes`.
 
 ### Memory of the container
 
@@ -122,7 +124,7 @@ Compiling PDFium takes seconds. The driver does it once, at start, in a child, i
 
 A driver that is killed leaves its directory. A driver holds a lock on its own, and at start it removes the directories of the same user below `--scratch` that nobody holds. If a cleaner takes the directory or changes its mode, the next file makes a new one.
 
-The scratch must be writable. In a container with a read-only root it is a file system in memory (`--tmpfs /tmp`), of 64 MiB or more.
+The scratch must be writable and keep file modes: the driver does not start on one that does not. In a container with a read-only root it is a file system in memory (`--tmpfs /tmp`), of 64 MiB or more.
 
 ## Measured
 
