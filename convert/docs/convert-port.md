@@ -63,7 +63,7 @@ A refusal holds no text, name or byte of the file. Only the reason blames a file
 
 ### A limit for each file
 
-**A host limits how often one file may end in `engine` or in `slow`**, with a higher limit than for `killed`, and then sets the file aside and tells a person. A file can be what makes a server fail or take long, such as a long recording whose header hides its length, and a host that waits without a limit sends it for ever, and pays for each try where the server charges.
+**A host counts, for each file, how often it ended in `engine`, and stops after a few:** it sets the file aside and tells a person. It does the same with `slow`, with a higher limit than for `killed`. `engine` is not the file's fault as far as the driver can tell, but a file can be what makes a server fail or take long, such as a long recording whose header hides its length. A host that waits for such a file without a limit sends it for ever, and pays for each try where the server charges.
 
 ## A doubtful language
 
