@@ -76,7 +76,7 @@ A refusal never holds a byte of the request or of the answer. When the request l
 
 A small part of JSON Schema, so that one schema works with every driver: `object`, `array`, `string`, `integer`, `number`, `boolean`, `null`, `enum`, `const`, `properties`, `required`, `items`, `description`. Every schema has a `type`, an `enum` or a `const`. A type is one name, or a pair of one name and `null`. Every object has `additionalProperties: false` and lists all its properties in `required`. At most 16 properties may be `null`. A schema and an answer nest at most 32 levels. Anything else is `schema`.
 
-The driver checks every answer against the schema itself. It first removes control and direction characters from every string and name, so that no escape hides one, and writes the value again without space. Lengths, patterns and ranges are the host's to check.
+The driver checks every answer against the schema itself. It first removes the characters that an answer does not hold (below) from every string and name, so that no escape hides one, and writes the value again without space. Lengths, patterns and ranges are the host's to check.
 
 ## Pictures
 
@@ -92,4 +92,4 @@ Memory: at most one picture is held as it came, plus its decoded form (about 4 t
 
 ## The answer
 
-At most 3 MiB (`answer_bytes`), so that it fits one message. It holds no control character but line feed and tab, and none that turns the direction of text.
+At most 3 MiB (`answer_bytes`), so that it fits one message. It holds no control character but line feed and tab, none that turns the direction of text (U+202A to U+202E, U+2066 to U+2069) and no tag character (U+E0000 to U+E007F), which shows as nothing and can carry hidden words into a later prompt. The direction marks U+200E, U+200F and U+061C stay: Hebrew and Arabic text needs them.

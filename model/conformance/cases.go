@@ -676,14 +676,17 @@ func noEcho(r *run) {
 
 func dirty(s string) bool {
 	return strings.ContainsFunc(s, func(c rune) bool {
-		return c != '\n' && c != '\t' && (unicode.IsControl(c) || c >= '\u202a' && c <= '\u202e' || c >= '\u2066' && c <= '\u2069')
+		return c != '\n' && c != '\t' && (unicode.IsControl(c) || c >= '\u202a' && c <= '\u202e' || c >= '\u2066' && c <= '\u2069' || c >= 0xe0000 && c <= 0xe007f)
 	})
 }
 
 func controls(r *run) {
-	res, _ := r.answered("an answer with control characters", r.send(r.marked(standin.OK, "a\x00b\x1b[31mc\u202ed\r\ne\tf\u2067g")))
+	res, _ := r.answered("an answer with control characters", r.send(r.marked(standin.OK, "a\x00b\x1b[31mc\u202ed\r\ne\tf\u2067g\U000e0001h\U000e007f \u200e\u200f\u061c")))
 	if dirty(res.GetText()) || !strings.HasPrefix(res.GetText(), "ab") {
 		r.errorf("the text %q", res.GetText())
+	}
+	if !strings.HasSuffix(res.GetText(), "gh \u200e\u200f\u061c") {
+		r.errorf("the direction marks are gone: %q", res.GetText())
 	}
 	if !r.caps.GetAnswerSchema() {
 		return

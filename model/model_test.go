@@ -63,6 +63,7 @@ func TestAnswer(t *testing.T) {
 		reason string
 	}{
 		{nil, "a\x00b", false, 10, "ab", ""},
+		{nil, "a\U000e0000\U000e0041\U000e007fb\u200e\u200f\u061c", false, 20, "ab\u200e\u200f\u061c", ""},
 		{nil, "half", true, 10, "half", ""},
 		{nil, "\x00", true, 10, "", "cut"},
 		{nil, "  ", false, 10, "", "unfit"},
