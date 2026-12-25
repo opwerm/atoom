@@ -12,7 +12,7 @@ const (
 	wazeroVersion   = "1.12.0"
 	// rulesVersion is the version of the driver's own rules on the text: raise it when a file can give another text or another
 	// refusal than before with the same engine.
-	rulesVersion = "1"
+	rulesVersion = "2"
 )
 
 // build is the build of every answer.
