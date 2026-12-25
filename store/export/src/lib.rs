@@ -1,11 +1,12 @@
 //! What both sides of an `Export` share (store/docs/store-port.md "Export"): the digest that the last message carries, and the check a
 //! caller makes of a stream before it takes it. The Go twin is the package `atoom.id/store/export`.
+//!
+//! It is a crate of its own, and not a module of the port, because it needs a hash library, which the port does not require.
 
+use atoom_store::atoom::store::v1alpha1::__buffa::oneof::export_response::Part;
+use atoom_store::atoom::store::v1alpha1::{ExportGuarantee, ExportResponse, StoredItem};
 use aws_lc_rs::digest::{Context, SHA256};
 use buffa_types::google::protobuf::Timestamp;
-
-use crate::atoom::store::v1alpha1::__buffa::oneof::export_response::Part;
-use crate::atoom::store::v1alpha1::{ExportGuarantee, ExportResponse, StoredItem};
 
 /// The count and the SHA-256 of the items of an export, in the order sent. The encoding of an item is the one the proto comment of
 /// `ExportEnd.sha256` states: every number big endian, and each run of bytes with its length (4 bytes) before it.
@@ -212,8 +213,8 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atoom::common::v1alpha1::IndexEntry;
-    use crate::atoom::store::v1alpha1::{DriverItem, ExportBatch, ExportEnd, ExportStart};
+    use atoom_store::atoom::common::v1alpha1::IndexEntry;
+    use atoom_store::atoom::store::v1alpha1::{DriverItem, ExportBatch, ExportEnd, ExportStart};
 
     fn two_items() -> Vec<StoredItem> {
         let first = DriverItem {

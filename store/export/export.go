@@ -1,6 +1,6 @@
 // Package export is what the two sides of an Export of the item port share (store/docs/store-port.md "Export"): the check of a request
 // that every driver applies, the messages of the stream a driver sends, the digest that the last one carries, and the read of a stream that
-// takes only a complete export. The Rust twin is atoom_store::export and the export rules of the conformance crate.
+// takes only a complete export. The Rust twin is the crate atoom-store-export and the export rules of the conformance crate.
 //
 // A caller reads with Read, which answers an error for a stream that stopped before its end message:
 //

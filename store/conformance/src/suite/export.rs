@@ -7,7 +7,7 @@ use atoom_store::atoom::store::v1alpha1::{
     CapabilitiesResponse, DriverItem, ExportGuarantee, ExportRequest, ExportResponse, Put,
     StoredItem,
 };
-use atoom_store::export::Check;
+use atoom_store_export::Check;
 use connectrpc::ConnectError;
 use connectrpc::error::ErrorCode;
 use futures::{StreamExt, TryStreamExt};
@@ -363,6 +363,9 @@ impl Suite {
             self.exported(&k("nothing/")).await?.is_empty(),
             "an empty prefix gave items"
         );
+        // The clean-up at the end finds what a query shows, which an expired item is not.
+        self.transact(vec![], vec![], vec![del(&k("expired"))])
+            .await?;
         Ok(())
     }
 

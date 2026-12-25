@@ -15,7 +15,7 @@ use atoom_store::atoom::store::v1alpha1::{
     AddRequest, DriverItem, ExportBatch, ExportEnd, ExportGuarantee, ExportRequest, ExportResponse,
     ExportStart, RestoreOutcome, RestoreRequest, RestoreResponse, StoredItem, TransactRequest,
 };
-use atoom_store::export::Digest;
+use atoom_store_export::Digest;
 use connectrpc::ServiceStream;
 use futures::{Stream, StreamExt};
 
@@ -550,7 +550,7 @@ fn export_end(digest: &Digest) -> ExportResponse {
 #[cfg(test)]
 mod tests {
     use atoom_store::atoom::common::v1alpha1::IndexEntry;
-    use atoom_store::export::Check;
+    use atoom_store_export::Check;
 
     use super::*;
 

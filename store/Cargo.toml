@@ -16,8 +16,6 @@ workspace = true
 doctest = false
 
 [dependencies]
-# The SHA-256 of an export (src/export.rs), as the block's digests are.
-aws-lc-rs = "1"
 buffa = { version = "=0.9.2", features = ["json"] }
 buffa-types = { version = "=0.9.2", features = ["json"] }
 connectrpc = { version = "=0.9.1", default-features = false, features = ["json", "gzip", "client", "server"] }

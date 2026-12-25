@@ -25,7 +25,7 @@ func twoItems() []*storev1alpha1.StoredItem {
 	}
 }
 
-// The vector that the Rust crate checks too (store/src/export.rs), so that the two languages hash the same bytes.
+// The vector that the Rust crate checks too (store/export/src/lib.rs), so that the two languages hash the same bytes.
 func TestTheDigestOfTwoItemsAndOfNone(t *testing.T) {
 	d := export.NewDigest()
 	_, sum := d.Sum()
