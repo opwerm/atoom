@@ -199,7 +199,7 @@ func (d *Driver) ask(ctx context.Context, q *model.Question) (*modelv1alpha1.Gen
 	}
 	if status != http.StatusOK {
 		var e struct {
-			Error struct{ Type, Message string } `json:"error"`
+			Error struct{ Type, Message, Param string } `json:"error"`
 		}
 		_ = json.Unmarshal(raw, &e)
 		d.said.Store(e.Error.Message)
@@ -224,7 +224,7 @@ func (d *Driver) ask(ctx context.Context, q *model.Question) (*modelv1alpha1.Gen
 				return nil, model.Refuse(model.ReasonEngine, attempt(zero()))
 			}
 			return nil, model.Refuse(model.ReasonDenied, attempt(zero()))
-		case status == http.StatusRequestEntityTooLarge || e.Error.Type == "exceed_context_size_error":
+		case status == http.StatusRequestEntityTooLarge || e.Error.Type == "exceed_context_size_error" || e.Error.Param == "input_tokens":
 			return nil, model.Refuse(model.ReasonBound, attempt(zero()))
 		}
 		return nil, model.Refuse(model.ReasonEngine, attempt(nil))

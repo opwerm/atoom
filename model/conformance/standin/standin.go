@@ -37,7 +37,8 @@ const (
 	NoKey        Behaviour = "401"           // the credential is refused
 	Forbidden    Behaviour = "403"           // the account may not
 	NoModel      Behaviour = "404"           // no such model for this account
-	TooLong      Behaviour = "400-context"   // the input does not fit the context
+	TooLong      Behaviour = "400-context"   // the input does not fit the context, as llama.cpp says it
+	TooLongNamed Behaviour = "400-param"     // the same, as vLLM says it: only the parameter names the input
 	TooLarge     Behaviour = "413"           // the request is too large
 	Broken       Behaviour = "500"           // the server fails
 	Loading      Behaviour = "503"           // the model is still loading
@@ -262,15 +263,16 @@ var statuses = map[Behaviour]struct {
 	code int
 	kind string
 }{
-	Busy:      {http.StatusTooManyRequests, "rate_limit_error"},
-	BusyRetry: {http.StatusTooManyRequests, "rate_limit_error"},
-	NoKey:     {http.StatusUnauthorized, "authentication_error"},
-	Forbidden: {http.StatusForbidden, "permission_error"},
-	NoModel:   {http.StatusNotFound, "not_found_error"},
-	TooLong:   {http.StatusBadRequest, "exceed_context_size_error"},
-	TooLarge:  {http.StatusRequestEntityTooLarge, "invalid_request_error"},
-	Broken:    {http.StatusInternalServerError, "server_error"},
-	Loading:   {http.StatusServiceUnavailable, "unavailable_error"},
+	Busy:         {http.StatusTooManyRequests, "rate_limit_error"},
+	BusyRetry:    {http.StatusTooManyRequests, "rate_limit_error"},
+	NoKey:        {http.StatusUnauthorized, "authentication_error"},
+	Forbidden:    {http.StatusForbidden, "permission_error"},
+	NoModel:      {http.StatusNotFound, "not_found_error"},
+	TooLong:      {http.StatusBadRequest, "exceed_context_size_error"},
+	TooLongNamed: {http.StatusBadRequest, "BadRequestError"},
+	TooLarge:     {http.StatusRequestEntityTooLarge, "invalid_request_error"},
+	Broken:       {http.StatusInternalServerError, "server_error"},
+	Loading:      {http.StatusServiceUnavailable, "unavailable_error"},
 }
 
 func writeStatus(w http.ResponseWriter, r reply) bool {
@@ -281,7 +283,14 @@ func writeStatus(w http.ResponseWriter, r reply) bool {
 	if r.behaviour == BusyRetry {
 		w.Header().Set("Retry-After", strconv.Itoa(RetryAfterSeconds))
 	}
-	writeJSON(w, st.code, map[string]any{"error": map[string]any{"code": st.code, "type": st.kind, "message": "refused: " + r.echo}})
+	e := map[string]any{"code": st.code, "type": st.kind, "message": "refused: " + r.echo}
+	switch r.behaviour {
+	case TooLong: // the further fields of llama.cpp (build b13709, measured)
+		e["n_prompt_tokens"], e["n_ctx"] = 9010, 4096
+	case TooLongNamed: // the fields of vLLM (read from its source, not measured)
+		e["param"] = "input_tokens"
+	}
+	writeJSON(w, st.code, map[string]any{"error": e})
 	return true
 }
 

@@ -326,6 +326,7 @@ func serviceErrors(r *run) {
 		{standin.Forbidden, "denied", true},
 		{standin.NoModel, "denied", true},
 		{standin.TooLong, "bound", true},
+		{standin.TooLongNamed, "bound", true},
 		{standin.TooLarge, "bound", true},
 		{standin.Broken, "engine", false},
 		{standin.Loading, "engine", false},
@@ -654,7 +655,7 @@ func noEcho(r *run) {
 	}
 	for _, b := range []standin.Behaviour{
 		standin.Cut, standin.CutThinking, standin.Filtered, standin.Refused, standin.UnknownStop, standin.Busy, standin.NoKey,
-		standin.Forbidden, standin.NoModel, standin.TooLong, standin.TooLarge, standin.Broken, standin.Loading, standin.Garbage,
+		standin.Forbidden, standin.NoModel, standin.TooLong, standin.TooLongNamed, standin.TooLarge, standin.Broken, standin.Loading, standin.Garbage,
 	} {
 		c := r.send(question(b, `"`+word))
 		if holds(c.err, word) {

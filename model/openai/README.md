@@ -5,7 +5,7 @@ The driver of the [model port](../docs/model-port.md) for servers with the shape
 ```
 atoom-model-openai serve --socket /run/atoom/model.sock \
   --address http://127.0.0.1:8080 --reach machine --service local \
-  --model qwen --engine-name llama.cpp --engine-version b6000
+  --model qwen --engine-name llama.cpp --engine-version b13709
 atoom-model-openai --version
 ```
 
@@ -23,14 +23,26 @@ One `POST /v1/chat/completions` for each call: the instructions as the system me
 | `length` | free text with `cut`; with a schema or no text, `cut` |
 | `content_filter`, or a `refusal` | `declined` |
 | any other ending, a body that cannot be read, 3xx, 400, 500, 502, 503, 504 | `engine` |
-| 400 `exceed_context_size_error` or `context_length_exceeded`, 413, an answer too large | `bound` |
+| 400 `exceed_context_size_error` or `context_length_exceeded`, 400 `BadRequestError` for `input_tokens` or `input_text`, 413, an answer too large | `bound` |
 | 401, 403, 404 | `denied` |
 | 429 | `quota`, with `retry_after_ms` from `Retry-After` |
 | 408, or nothing within `--wall` | `slow` |
 
 The content of the server's message is the text: a server that puts the model's thinking into it, and not beside it, gives it into the answer.
 
-A server with a full queue that answers 503 looks like a server that is loading: `engine`. vLLM's error for a too long input was not measured; if it uses neither word above, it is `engine`.
+A server with a full queue that answers 503 looks like a server that is loading: `engine`. vLLM's `BadRequestError` for a too long input is taken from its source and was not measured; where its engine refuses without naming a parameter (some inputs with pictures may), the outcome is `engine`.
+
+## Against a real server
+
+Tried once with the llama.cpp server (build b13709, on a processor) and Qwen3.5 0.8B with its projector. These worked: free text, an answer with a schema, also with thinking on, a picture, thinking on and off, a cut answer, a too long input, a cancel (the server stops the task) and a server that is still loading (503, `engine`). To know:
+
+- The model of this trial thinks unless told not to, and its thinking counts against `max_output_tokens`: with a small limit and no `--thinking off` the outcome is `cut`.
+- llama.cpp does not count the thinking tokens apart, so `reasoning_tokens` stays unset.
+- llama.cpp answers under any `--model` name. The answer's `engine` says what the flags say, not what the server loaded.
+- Where the prompt and `max_tokens` do not fit the context together, llama.cpp ends the answer at the context's end: `cut`.
+- Start a Qwen vision model with `--image-min-tokens 1024`: without it the trial's model misread large plain letters.
+
+vLLM was not tried.
 
 ## Settings
 
@@ -72,7 +84,7 @@ The socket flags (`--allow-uid`, `--socket-gid`, `--socket-mode`, `--allow-any-u
 
 ## Tests
 
-`go test ./...`: the [conformance kit](../conformance/README.md) against a stand-in on the loopback, in process and through the socket of the program. `conformance.sh` is part of `just conformance`. No model is called. **Not tried against a real server.**
+`go test ./...`: the [conformance kit](../conformance/README.md) against a stand-in on the loopback, in process and through the socket of the program. `conformance.sh` is part of `just conformance`. No model is called.
 
 ## Licence
 
