@@ -134,32 +134,36 @@ func (s *Service) matches(q *sql, r words.Expr) (from string) {
 	}
 	// The index takes a phrase of a query of several groups as its words, own or beside: each place that answers is then asked where the
 	// phrase stands, in itself or in a place that is beside it. Where it stands is listed first, once for each such group.
-	type phrase struct {
-		list   string
-		others []words.Term
-	}
+	type phrase struct{ several, others []words.Term }
 	var asked []phrase
-	joins := ``
 	if len(r.All) > 1 {
 		for _, g := range r.All {
-			several, others := phrases(g)
-			if len(several) == 0 {
-				continue
+			if several, others := phrases(g); len(several) > 0 {
+				asked = append(asked, phrase{several, others})
 			}
-			list := `p` + strconv.Itoa(len(asked))
-			q.add(list+`(k) as materialized (`+s.x.stands+`), `, s.x.syntax.text(several))
-			joins += strings.ReplaceAll(s.x.joins, `{p}`, list)
-			asked = append(asked, phrase{list, others})
 		}
 	}
-	q.add(`m as materialized (select `+s.x.doc+` as doc, min(`+s.x.first+`) as first, count(*) as places from `+s.x.table+joins+` where `+s.x.match, s.x.syntax.question(r.All))
-	for _, p := range asked {
-		q.add(` and (`)
+	question := s.x.syntax.question(r.All)
+	// The rows that the conditions are put to: those of the word index that answer the question, or the list of them where a dialect makes
+	// one first.
+	rows, answers, args := s.x.table, s.x.match, []any{question}
+	if len(asked) > 0 && s.x.candidates != "" {
+		q.add(`found as materialized (`+s.x.candidates+`), `, question)
+		rows, answers, args = `found c`, `true`, nil
+	}
+	var joins, conditions sql
+	for i, p := range asked {
+		list := `p` + strconv.Itoa(i)
+		q.add(list+`(k) as materialized (`+s.x.stands+`), `, s.x.syntax.text(p.several))
+		joins.add(strings.ReplaceAll(s.x.joins, `{p}`, list))
+		conditions.add(` and (`)
 		if len(p.others) > 0 {
-			q.add(s.x.holds+` or `, s.x.syntax.anywhere(p.others))
+			conditions.add(s.x.holds+` or `, s.x.syntax.anywhere(p.others))
 		}
-		q.add(strings.ReplaceAll(s.x.near, `{p}`, p.list) + `)`)
+		conditions.add(strings.ReplaceAll(s.x.near, `{p}`, list) + `)`)
 	}
+	q.add(`m as materialized (select `+s.x.doc+` as doc, min(`+s.x.first+`) as first, count(*) as places from `+rows+joins.b.String()+` where `+answers, args...)
+	q.add(conditions.b.String(), conditions.args...)
 	q.add(` group by 1), `)
 	from = s.x.documents
 	if len(r.Not) > 0 {
