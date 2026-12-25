@@ -10,7 +10,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Added
 
 - **`model`: a new port, one question to a language or vision model** ([record 0069](docs/decisions/0069-a-language-or-vision-model-is-a-port.md); `atoom.model.v1alpha1.ModelService`). Text and pictures go in; text, or JSON that fits a schema, comes out. New libraries `model` and `model/conformance` with `model-conformance`. See [the model port](model/docs/model-port.md).
-- **`model/openai`: the first driver of `model`**, for servers with the OpenAI shape (llama.cpp, vLLM). A new executable, package and image, `atoom-model-openai`. Tried against a llama.cpp server, not against vLLM. See [its page](model/openai/README.md).
+- **`model/openai`: the first driver of `model`**, for servers with the OpenAI shape (llama.cpp, vLLM). A new executable, package and image, `atoom-model-openai`. Tried against the llama.cpp server on a processor; not yet against vLLM. See [its page](model/openai/README.md).
 
 ### Fixed
 
