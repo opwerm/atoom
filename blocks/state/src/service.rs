@@ -15,8 +15,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use atoom_store::atoom::common::v1alpha1::IndexEntry as StoreIndexEntry;
 use atoom_store::atoom::store::v1alpha1::__buffa::oneof::condition::Expect;
 use atoom_store::atoom::store::v1alpha1::{
-    AddRequest, Condition, Delete, DriverItem, Durability, Put, QueryRequest, TransactRequest,
-    TransactResponse,
+    AddRequest, Condition, Delete, DriverItem, Durability, Put, QueryRequest,
+    RestoreOutcome as StoreOutcome, StoredItem, TransactRequest, TransactResponse,
 };
 use buffa_types::google::protobuf::Timestamp;
 use connectrpc::error::ErrorCode;
@@ -29,15 +29,16 @@ use crate::atoom::common::v1alpha1::IndexEntry;
 use crate::atoom::state::v1alpha1::{
     Address, ChangeType, Class, Consistency, CountRequest, CountResponse, Declaration,
     DescribeRequest, DescribeResponse, GetRequest, GetResponse, Item, ListRequest, ListResponse,
-    ListTenantsRequest, ListTenantsResponse, Scope, StateService, StateServiceExt, Treatment,
-    Verb as WireVerb, WatchRequest, WatchResponse, WriteRequest, WriteResponse,
+    ListTenantsRequest, ListTenantsResponse, RestoreOutcome, RestoreRequest, RestoreResponse,
+    Scope, StateService, StateServiceExt, Treatment, Verb as WireVerb, WatchRequest, WatchResponse,
+    WriteRequest, WriteResponse,
 };
 use crate::config::{Config, ConfigBinding, ConfigError, Reloader, Snap};
 use crate::hooks::{Allow, Call, ConfigSet, Event, Events, Identify, Refusal, Rules, Values, Verb};
 use crate::lease;
 use crate::registry::{DeclarationError, Kind, Registry, duration_of};
 use crate::secret::{SecretError, Secrets, secret_name};
-use crate::store::{AddError, Binding, Declared, Store, StoreError};
+use crate::store::{AddError, Binding, Declared, RestoreError, Store, StoreError};
 use crate::tenants::{Tokens, Walk};
 use crate::watch::{self, LogWatch, Slots};
 
@@ -1731,6 +1732,226 @@ impl StateBlock {
         })
     }
 
+    // ---- Restore ----
+
+    /// Items at the versions they had, each written only where the store holds nothing (docs/state-block.md, "Restore"): the address, the
+    /// class and the rules of every item, then the shape of every item, then the store. The answer has one outcome for each item.
+    async fn restore_inner(&self, caller: &str, req: RestoreRequest) -> Res<RestoreResponse> {
+        if req.items.is_empty() || req.items.len() > BATCH_MAX {
+            return Err(refuse(ErrorCode::InvalidArgument, "batch", "items"));
+        }
+        let blame = |kind: &Kind, mut r: Refuse| {
+            r.kind = Some(kind.name.clone());
+            r.verb = Some(Verb::Restore);
+            r
+        };
+        let mut targets = Vec::with_capacity(req.items.len());
+        let mut keys = HashSet::new();
+        for (i, item) in req.items.iter().enumerate() {
+            let field = format!("items[{i}].address");
+            let addr = item.address.as_option().cloned().unwrap_or_default();
+            let t = self.target(&field, &addr)?;
+            // The source of a config or a secret kind holds it, not a store: a fact of the kind, judged before the rules.
+            if !matches!(
+                t.kind.store_class(),
+                Class::CLASS_DURABLE | Class::CLASS_TEMP
+            ) {
+                return Err(blame(
+                    t.kind,
+                    refuse(
+                        ErrorCode::InvalidArgument,
+                        "address",
+                        format!("{field}.kind"),
+                    ),
+                ));
+            }
+            let allow = self
+                .authorise(Call {
+                    caller,
+                    verb: Verb::Restore,
+                    kind: Some(t.kind),
+                    tenant: &t.tenant,
+                    id: Some(&t.id),
+                    authorization: &req.authorization,
+                })
+                .await?;
+            // The rules hook alone narrows a restore: the flag of a self-scoped kind would keep a backup of it from ever coming back.
+            if allow == Allow::OwnIds && !Self::is_own(&t.id, caller) {
+                return Err(blame(
+                    t.kind,
+                    refuse(ErrorCode::PermissionDenied, "rule", format!("{field}.id")),
+                ));
+            }
+            let key = address::key(&self.scope, &t.tenant, &t.kind.segment, &t.id);
+            if !keys.insert(key.clone()) {
+                return Err(blame(
+                    t.kind,
+                    refuse(ErrorCode::InvalidArgument, "batch", field),
+                ));
+            }
+            targets.push((t, key));
+        }
+        // One store takes the whole call, as for a write.
+        let class = targets[0].0.kind.store_class();
+        if let Some((i, (t, _))) = targets
+            .iter()
+            .enumerate()
+            .find(|(_, (t, _))| t.kind.store_class() != class)
+        {
+            return Err(blame(
+                t.kind,
+                refuse(
+                    ErrorCode::InvalidArgument,
+                    "batch",
+                    format!("items[{i}].address"),
+                ),
+            ));
+        }
+        let now = self.now();
+        let mut items = Vec::with_capacity(targets.len());
+        for (i, ((t, key), item)) in targets.iter().zip(&req.items).enumerate() {
+            let stored = self
+                .restored_item(i, t, key.clone(), item, now)
+                .map_err(|r| blame(t.kind, r))?;
+            items.push(stored);
+        }
+
+        let store = self.store(class)?;
+        let got = store.restore(items).await.map_err(|e| match e {
+            RestoreError::Unsupported => {
+                let mut r = refuse(ErrorCode::Unimplemented, "restore", "");
+                r.verb = Some(Verb::Restore);
+                r
+            }
+            // What this engine cannot hold: the item is named as the caller named it.
+            RestoreError::Refused { reason, path } => {
+                let path = path
+                    .replace("].item.key", "].address")
+                    .replace("].item.", "].");
+                let mut r = refuse(ErrorCode::InvalidArgument, &reason, path);
+                r.verb = Some(Verb::Restore);
+                r
+            }
+            RestoreError::Unavailable => {
+                let mut r = engine_down();
+                r.verb = Some(Verb::Restore);
+                r
+            }
+        })?;
+        let mut outcomes = Vec::with_capacity(got.len());
+        for (((t, key), item), outcome) in targets.iter().zip(&req.items).zip(got) {
+            outcomes.push(
+                match outcome {
+                    StoreOutcome::RESTORE_OUTCOME_RESTORED => {
+                        RestoreOutcome::RESTORE_OUTCOME_RESTORED
+                    }
+                    StoreOutcome::RESTORE_OUTCOME_SAME => RestoreOutcome::RESTORE_OUTCOME_SAME,
+                    StoreOutcome::RESTORE_OUTCOME_EXPIRED => {
+                        RestoreOutcome::RESTORE_OUTCOME_EXPIRED
+                    }
+                    // A restored lease is kept from the moment of its restore, so the same restore a moment later is another item to the
+                    // store. The block says SAME for it when the store holds an ended lease at this version.
+                    StoreOutcome::RESTORE_OUTCOME_TAKEN if t.kind.is_lease() => {
+                        let held = store
+                            .get(key.clone(), true)
+                            .await
+                            .map_err(|_| blame(t.kind, engine_down()))?;
+                        if held.is_some_and(|h| lease::ended_at(&h, item.version, now)) {
+                            RestoreOutcome::RESTORE_OUTCOME_SAME
+                        } else {
+                            RestoreOutcome::RESTORE_OUTCOME_TAKEN
+                        }
+                    }
+                    _ => RestoreOutcome::RESTORE_OUTCOME_TAKEN,
+                }
+                .into(),
+            );
+        }
+        Ok(RestoreResponse {
+            outcomes,
+            ..RestoreResponse::default()
+        })
+    }
+
+    /// The item of a restore as the store keeps it, held to what the kind declares.
+    fn restored_item(
+        &self,
+        i: usize,
+        t: &Target<'_>,
+        key: Vec<u8>,
+        item: &Item,
+        now: SystemTime,
+    ) -> Res<StoredItem> {
+        let invalid = |reason: &str, field: &str| {
+            refuse(
+                ErrorCode::InvalidArgument,
+                reason,
+                format!("items[{i}].{field}"),
+            )
+        };
+        if item.version == 0 {
+            return Err(invalid("version", "version"));
+        }
+        let counter = t.kind.class == Class::CLASS_COUNTER;
+        if item.counter < 0 || (item.counter != 0 && !counter) {
+            return Err(invalid("counter", "counter"));
+        }
+        let mut indexes = Vec::with_capacity(item.indexes.len());
+        for (j, ix) in item.indexes.iter().enumerate() {
+            if !t.kind.indexes.contains(&ix.name) {
+                return Err(invalid("index", &format!("indexes[{j}]")));
+            }
+            indexes.push(StoreIndexEntry {
+                name: ix.name.clone(),
+                value: ix.value.clone(),
+                ..StoreIndexEntry::default()
+            });
+        }
+        if counter {
+            // A counter has no value, and no write gives it one.
+            if !item.value.is_empty() {
+                return Err(invalid("schema", "value"));
+            }
+        } else if !(t.kind.is_lease() && item.value.is_empty()) {
+            // An ended lease has no value, so one may come without; a value that is given is still held to the kind.
+            if t.kind.treatment == Treatment::TREATMENT_SEALED && !envelope_ok(&item.value) {
+                return Err(invalid("schema", "value"));
+            }
+            if let Some(v) = &self.values
+                && !v.check(t.kind, &t.tenant, &t.id, &item.value)
+            {
+                return Err(invalid("schema", "value"));
+            }
+        }
+        let (value, expires_at) = if t.kind.is_lease() {
+            // Nobody holds a lease after a restore: it comes back ended, as a release leaves it (record 0042), and its version is kept for
+            // a whole `lease_hold` from now.
+            let keep = now.checked_add(t.kind.lease_hold).ok_or_else(engine_down)?;
+            (lease::frame(now, &[]), Some(to_timestamp(keep)))
+        } else {
+            let given = item.expires_at.as_option().cloned();
+            // A temp item lives for a time: one without an end would stay for ever.
+            if given.is_none() && t.kind.store_class() == Class::CLASS_TEMP {
+                return Err(invalid("ttl", "expires_at"));
+            }
+            (item.value.clone(), given)
+        };
+        Ok(StoredItem {
+            item: DriverItem {
+                key,
+                version: item.version,
+                value,
+                expires_at: expires_at.into(),
+                indexes,
+                counter: item.counter,
+                ..DriverItem::default()
+            }
+            .into(),
+            logged: t.kind.watchable,
+            ..StoredItem::default()
+        })
+    }
+
     // ---- Describe ----
 
     async fn describe_inner(&self, caller: &str) -> Res<DescribeResponse> {
@@ -1963,6 +2184,16 @@ impl StateService for StateBlock {
         let r = self
             .list_tenants_inner(&who, request.to_owned_message())
             .await;
+        self.answer(&who, r).await
+    }
+
+    async fn restore(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, RestoreRequest>,
+    ) -> ServiceResult<RestoreResponse> {
+        let who = self.caller(&ctx).await?;
+        let r = self.restore_inner(&who, request.to_owned_message()).await;
         self.answer(&who, r).await
     }
 }
