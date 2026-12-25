@@ -6,8 +6,8 @@ use std::future::Future;
 use atoom_socket::{Client, Transport};
 use atoom_store::atoom::store::v1alpha1::{
     AddRequest, AddResponse, CapabilitiesRequest, DriverItem, Durability, ItemGetRequest,
-    ItemServiceClient, QueryRequest, QueryResponse, TailLogRequest, TailLogResponse,
-    TransactRequest, TransactResponse,
+    ItemServiceClient, QueryRequest, QueryResponse, RestoreOutcome, RestoreRequest, StoredItem,
+    TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
 };
 use connectrpc::error::ErrorCode;
 
@@ -68,6 +68,17 @@ pub(crate) enum AddError {
     Unavailable,
 }
 
+/// Why a `Restore` gave no outcomes.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RestoreError {
+    /// The driver does not serve `Restore`: its host did not turn it on.
+    Unsupported,
+    /// The driver takes no such item (`invalid_argument`), and wrote nothing: the reason, and the field path in the driver's request.
+    Refused { reason: String, path: String },
+    /// The driver is down, slow or answered something outside its contract. Some of the items may be written.
+    Unavailable,
+}
+
 /// The rows of the change log as a task reads them from the driver: bounded, so a slow consumer stops the read and the driver's stream
 /// waits (flow control is the only buffer). The channel closing without an error is a driver that ended its stream.
 pub(crate) type LogRows = tokio::sync::mpsc::Receiver<Result<TailLogResponse, StoreError>>;
@@ -105,6 +116,8 @@ pub(crate) struct Declared {
     pub(crate) counter: bool,
     /// Whether the driver serves the idempotency key of `Add` (record 0044). A driver that does not serve `Capabilities` serves none.
     pub(crate) counter_idempotent: bool,
+    /// Whether the driver serves `Restore`. A driver that does not serve `Capabilities` does not.
+    pub(crate) restore: bool,
 }
 
 /// The store of one class.
@@ -114,6 +127,8 @@ pub(crate) struct Store {
     class: &'static str,
     /// What the driver declared at the start (record 0044); false until the block has asked.
     counter_idempotent: bool,
+    /// Whether the driver declared at the start that it serves `Restore`; false until the block has asked.
+    restore: bool,
 }
 
 /// The index in a `conditions[N]` field path.
@@ -130,12 +145,14 @@ impl Store {
             client: ItemServiceClient::new(binding.client.transport(), binding.client.config()),
             class,
             counter_idempotent: false,
+            restore: false,
         }
     }
 
-    /// Takes what the driver declared: whether it serves the idempotency key of `Add`.
+    /// Takes what the driver declared: whether it serves the idempotency key of `Add`, and `Restore`.
     pub(crate) fn declare(&mut self, d: &Declared) {
         self.counter_idempotent = d.counter_idempotent;
+        self.restore = d.restore;
     }
 
     fn down(&self, e: &connectrpc::ConnectError) -> StoreError {
@@ -167,6 +184,7 @@ impl Store {
                     tail_log: c.tail_log,
                     counter: c.counter,
                     counter_idempotent: c.counter_idempotent,
+                    restore: c.restore,
                 })
             }
             Err(e) if e.code == ErrorCode::Unimplemented => Ok(Declared {
@@ -175,6 +193,7 @@ impl Store {
                 tail_log: true,
                 counter: false,
                 counter_idempotent: false,
+                restore: false,
             }),
             Err(e) => Err(self.down(&e)),
         }
@@ -254,6 +273,53 @@ impl Store {
             Err(e) => {
                 self.down(&e);
                 Err(AddError::Unavailable)
+            }
+        }
+    }
+
+    /// Writes items at the versions they had, each only where the driver holds nothing: one outcome for each item, in order.
+    pub(crate) async fn restore(
+        &self,
+        items: Vec<StoredItem>,
+    ) -> Result<Vec<RestoreOutcome>, RestoreError> {
+        if !self.restore {
+            return Err(RestoreError::Unsupported);
+        }
+        let asked = items.len();
+        let request = RestoreRequest {
+            items,
+            ..RestoreRequest::default()
+        };
+        match self.client.restore(request).await {
+            Ok(r) => {
+                let outcomes: Option<Vec<_>> = r
+                    .into_owned()
+                    .outcomes
+                    .iter()
+                    .map(|o| {
+                        o.as_known()
+                            .filter(|o| *o != RestoreOutcome::RESTORE_OUTCOME_UNSPECIFIED)
+                    })
+                    .collect();
+                outcomes.filter(|o| o.len() == asked).ok_or_else(|| {
+                    tracing::warn!(
+                        class = self.class,
+                        "the store driver answered a restore with other outcomes than the contract has"
+                    );
+                    RestoreError::Unavailable
+                })
+            }
+            Err(e) => {
+                self.down(&e);
+                let r = atoom_common::refusal::detail(&e);
+                Err(match (e.code, r) {
+                    (ErrorCode::Unimplemented, _) => RestoreError::Unsupported,
+                    (ErrorCode::InvalidArgument, Some(r)) => RestoreError::Refused {
+                        reason: r.reason,
+                        path: r.field_path,
+                    },
+                    _ => RestoreError::Unavailable,
+                })
             }
         }
     }
@@ -343,8 +409,8 @@ mod tests {
 
     use atoom_store::atoom::store::v1alpha1::{
         AddRequest, AddResponse, CapabilitiesRequest, CapabilitiesResponse, ItemGetRequest,
-        ItemGetResponse, ItemService, ItemServiceExt, QueryRequest, QueryResponse, RestoreRequest,
-        RestoreResponse, TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
+        ItemGetResponse, ItemService, ItemServiceExt, QueryRequest, QueryResponse, RestoreResponse,
+        TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
     };
     use connectrpc::{
         ConnectError, RequestContext, Response, Router, ServiceRequest, ServiceResult,

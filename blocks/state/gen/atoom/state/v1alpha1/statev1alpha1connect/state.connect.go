@@ -54,6 +54,8 @@ const (
 	// StateServiceListTenantsProcedure is the fully-qualified name of the StateService's ListTenants
 	// RPC.
 	StateServiceListTenantsProcedure = "/atoom.state.v1alpha1.StateService/ListTenants"
+	// StateServiceRestoreProcedure is the fully-qualified name of the StateService's Restore RPC.
+	StateServiceRestoreProcedure = "/atoom.state.v1alpha1.StateService/Restore"
 )
 
 // StateServiceClient is a client for the atoom.state.v1alpha1.StateService service.
@@ -65,6 +67,7 @@ type StateServiceClient interface {
 	Describe(context.Context, *connect.Request[v1alpha1.DescribeRequest]) (*connect.Response[v1alpha1.DescribeResponse], error)
 	Count(context.Context, *connect.Request[v1alpha1.CountRequest]) (*connect.Response[v1alpha1.CountResponse], error)
 	ListTenants(context.Context, *connect.Request[v1alpha1.ListTenantsRequest]) (*connect.Response[v1alpha1.ListTenantsResponse], error)
+	Restore(context.Context, *connect.Request[v1alpha1.RestoreRequest]) (*connect.Response[v1alpha1.RestoreResponse], error)
 }
 
 // NewStateServiceClient constructs a client for the atoom.state.v1alpha1.StateService service. By
@@ -120,6 +123,12 @@ func NewStateServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(stateServiceMethods.ByName("ListTenants")),
 			connect.WithClientOptions(opts...),
 		),
+		restore: connect.NewClient[v1alpha1.RestoreRequest, v1alpha1.RestoreResponse](
+			httpClient,
+			baseURL+StateServiceRestoreProcedure,
+			connect.WithSchema(stateServiceMethods.ByName("Restore")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -132,6 +141,7 @@ type stateServiceClient struct {
 	describe    *connect.Client[v1alpha1.DescribeRequest, v1alpha1.DescribeResponse]
 	count       *connect.Client[v1alpha1.CountRequest, v1alpha1.CountResponse]
 	listTenants *connect.Client[v1alpha1.ListTenantsRequest, v1alpha1.ListTenantsResponse]
+	restore     *connect.Client[v1alpha1.RestoreRequest, v1alpha1.RestoreResponse]
 }
 
 // Get calls atoom.state.v1alpha1.StateService.Get.
@@ -169,6 +179,11 @@ func (c *stateServiceClient) ListTenants(ctx context.Context, req *connect.Reque
 	return c.listTenants.CallUnary(ctx, req)
 }
 
+// Restore calls atoom.state.v1alpha1.StateService.Restore.
+func (c *stateServiceClient) Restore(ctx context.Context, req *connect.Request[v1alpha1.RestoreRequest]) (*connect.Response[v1alpha1.RestoreResponse], error) {
+	return c.restore.CallUnary(ctx, req)
+}
+
 // StateServiceHandler is an implementation of the atoom.state.v1alpha1.StateService service.
 type StateServiceHandler interface {
 	Get(context.Context, *connect.Request[v1alpha1.GetRequest]) (*connect.Response[v1alpha1.GetResponse], error)
@@ -178,6 +193,7 @@ type StateServiceHandler interface {
 	Describe(context.Context, *connect.Request[v1alpha1.DescribeRequest]) (*connect.Response[v1alpha1.DescribeResponse], error)
 	Count(context.Context, *connect.Request[v1alpha1.CountRequest]) (*connect.Response[v1alpha1.CountResponse], error)
 	ListTenants(context.Context, *connect.Request[v1alpha1.ListTenantsRequest]) (*connect.Response[v1alpha1.ListTenantsResponse], error)
+	Restore(context.Context, *connect.Request[v1alpha1.RestoreRequest]) (*connect.Response[v1alpha1.RestoreResponse], error)
 }
 
 // NewStateServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -229,6 +245,12 @@ func NewStateServiceHandler(svc StateServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(stateServiceMethods.ByName("ListTenants")),
 		connect.WithHandlerOptions(opts...),
 	)
+	stateServiceRestoreHandler := connect.NewUnaryHandler(
+		StateServiceRestoreProcedure,
+		svc.Restore,
+		connect.WithSchema(stateServiceMethods.ByName("Restore")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/atoom.state.v1alpha1.StateService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case StateServiceGetProcedure:
@@ -245,6 +267,8 @@ func NewStateServiceHandler(svc StateServiceHandler, opts ...connect.HandlerOpti
 			stateServiceCountHandler.ServeHTTP(w, r)
 		case StateServiceListTenantsProcedure:
 			stateServiceListTenantsHandler.ServeHTTP(w, r)
+		case StateServiceRestoreProcedure:
+			stateServiceRestoreHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -280,4 +304,8 @@ func (UnimplementedStateServiceHandler) Count(context.Context, *connect.Request[
 
 func (UnimplementedStateServiceHandler) ListTenants(context.Context, *connect.Request[v1alpha1.ListTenantsRequest]) (*connect.Response[v1alpha1.ListTenantsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.state.v1alpha1.StateService.ListTenants is not implemented"))
+}
+
+func (UnimplementedStateServiceHandler) Restore(context.Context, *connect.Request[v1alpha1.RestoreRequest]) (*connect.Response[v1alpha1.RestoreResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.state.v1alpha1.StateService.Restore is not implemented"))
 }

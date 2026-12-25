@@ -5,6 +5,9 @@
 //!
 //! It has `get`, `list`, `list_tenants` (record 0064), the writes and, for a counter kind, `count` (record 0041), and [`watch`] follows a
 //! kind: the list-watch loop with its resume point, resyncs, reconnects and the confirmation that the stream is caught up.
+//!
+//! It has no `Restore`. A restore gives back an item as it was, byte for byte, and this client shows neither an item's index entries nor
+//! the bytes of its value. The job that restores a backup uses the generated `StateServiceClient`.
 
 use std::fmt;
 use std::time::{Duration, SystemTime};

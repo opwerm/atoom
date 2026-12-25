@@ -20,6 +20,7 @@ service StateService {
   rpc Describe(DescribeRequest) returns (DescribeResponse); // the registry in force: its kinds and who declared each
   rpc Count(CountRequest) returns (CountResponse);          // adds to a counter of a counter kind, up to a ceiling, in one conditional write
   rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse);  // the tenants that hold items of a kind
+  rpc Restore(RestoreRequest) returns (RestoreResponse);    // items at the versions they had, each only where the store holds none
 }
 
 // Address names an item: the text form at a store driver is <scope>/<tenant | ->/<kind>/<id>, and the scope is the instance's, never a
@@ -33,7 +34,7 @@ message Address {
 // Item is a stored item as the block returns it.
 message Item {
   Address address = 1;                                     // where the item lives
-  uint64 version = 2;                                      // 1 at create, plus 1 at each change; set by the store. A config item: its document's revision; a secret: 1
+  uint64 version = 2;                                      // 1 at create, plus 1 at each change; set by the store, except in a Restore, which names it. A config item: its document's revision; a secret: 1
   // The kind's Protobuf message; for a sealed kind, the envelope. For a config kind (record 0032): the item's binary Protobuf
   // encoding when the kind declares a message, its canonical JSON when it does not, the payload as it is for an opaque kind. For a
   // secret kind: the secret's bytes.
@@ -213,6 +214,34 @@ message CountResponse {
   // true when the call was a repeat of one that its idempotency key names: nothing was added now, and the counter and the version are
   // those of the first answer.
   bool replayed = 3;
+}
+
+// RestoreRequest writes items at the versions they had, for a store that was lost or that moves to another engine
+// (docs/state-block.md, "Restore"). An item is written only where the store holds nothing: no call lowers a version or changes an item
+// that is there. The store driver serves it only when its host turned it on (else unimplemented, reason restore), and the rules hook is
+// asked for a verb of its own, restore, for each item. The request is checked whole first, and a bad item refuses it with nothing written.
+message RestoreRequest {
+  // At most 64, each address once, of kinds of one storage class, as List and Get give them: the version (1 or more), the value, the
+  // expiry, the declared indexes and the counter. A config or a secret kind is refused (invalid_argument, reason address). An expiry
+  // is taken as it is; an item of a temp store must have one (reason ttl). An item of a lease kind comes back as a lease that has ended,
+  // at its version, kept for the kind's lease_hold from now: its value and its expiry are not used, and its value may be empty.
+  repeated Item items = 1;
+  bytes authorization = 2;  // opaque to the block: the host's rules hook reads it, as for a write
+}
+
+// RestoreResponse says what became of each item.
+message RestoreResponse {
+  repeated RestoreOutcome outcomes = 1;  // one for each item, in the order of the request
+}
+
+// RestoreOutcome is what a Restore did with one item. The same request again, after one that failed in the middle, answers SAME for what
+// was written.
+enum RestoreOutcome {
+  RESTORE_OUTCOME_UNSPECIFIED = 0;  // not set
+  RESTORE_OUTCOME_RESTORED = 1;     // the address was free, and the item is written
+  RESTORE_OUTCOME_SAME = 2;         // the store holds exactly this item; for a lease kind, an ended lease at this version
+  RESTORE_OUTCOME_TAKEN = 3;        // the store holds something else at the address, live or expired; it is left as it is
+  RESTORE_OUTCOME_EXPIRED = 4;      // the item's expiry has passed; nothing is written
 }
 
 // DescribeRequest asks for the registry in force.
