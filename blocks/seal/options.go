@@ -49,7 +49,7 @@ type Purpose struct {
 	Use Use
 	// Code names a UseSeal purpose in its envelopes: 1 to 255, one per purpose. It is part of the envelope's authenticated data, so a
 	// code must never be given to another purpose while an envelope sealed under it lives. sluis's codes are data 1, evidence 2,
-	// cookie 3, grant 4, chain 5 and credential 6.
+	// cookie 3, grant 4, chain 5, credential 6 and secret 7 (the data key of a KV store).
 	Code byte
 	// Algorithm is the algorithm of a UseSign purpose's key: purpose.ES384, purpose.ES256 or purpose.RS256. A UseSignWrapped purpose
 	// takes purpose.ES384 or purpose.ES256 only.
