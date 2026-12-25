@@ -1,6 +1,6 @@
 # 0066. The card service sets up one card, under the host's rule and with the host's management key
 
-Status: proposed, 2026-12-25. Builds the `CardService` that [0026](0026-one-yubikey-driver-over-direct-usb.md) and [0033](0033-the-card-driver-lives-in-atoom.md) decided, and settles what they left open about its fields and reasons. It differs from 0026 in two points, both under [Decision](#decision): the management key is always set with touch, and a key is made by a call of its own and not through `Ensure`.
+Status: accepted, 2026-12-25. Builds the `CardService` that [0026](0026-one-yubikey-driver-over-direct-usb.md) and [0033](0033-the-card-driver-lives-in-atoom.md) decided, and settles what they left open about its fields and reasons. It differs from 0026 in two points, both under [Decision](#decision): the management key is always set with touch, and a key is made by a call of its own and not through `Ensure`.
 
 ## Context
 
@@ -29,11 +29,11 @@ The vendor's documentation says what the commands look like. It is silent on sev
 13. **A proof that cannot be read is not a bad proof.** The key is not served, is not named for deletion, and its attestation is read again at the next use.
 14. **A refused proof can be read, never accepted.** `ReadUnacceptedAttestation` hands the host the certificates of a declared slot whose key is not served, and names the part that failed. It is a call of its own, so that the host's rule decides it apart from `Describe`, and the key port's `Attest` keeps meaning "accepted". No call lets the host tell the driver to serve the key: a newer issuer reaches the driver through its pinned list.
 
-## Choices for the owner
+## Choices
 
-The code follows the proposed answer. Each can change without touching the others.
+The owner accepted the answers below on 2026-12-25, and the code follows them. Each can change later without touching the others.
 
-| # | Question | Proposed answer | The other way |
+| # | Question | Answer | The other way |
 | --- | --- | --- | --- |
 | 1 | May `UnblockPin` run while the PIN still has tries? | No, `pin_not_blocked`. The PUK is used only when it is needed | allow it, for a host whose PIN is lost and not blocked. Today that host must first use up the tries |
 | 2 | A call that checks a PIN or a PUK, for a stop between two values that are both not factory ones? | No. `Unlock` already checks a PIN. For a PUK the host repeats the change, at the cost of a try | a `CheckPin` and a `CheckPuk` that say they cost a try when wrong |

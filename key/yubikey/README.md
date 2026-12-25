@@ -8,7 +8,7 @@ The key-port driver over the PIV application of one YubiKey, reached over direct
 | Packages | `yubikey` (this page) and `yubikey/internal/piv` (the PIV commands over a reader) |
 | API | `New(Options)`, `Service.Handler`, `Service.UnlockHandler`, `Service.Present`, `Service.Close`; `Problems`, `ErrSerial`, `FirmwareFloor`, `StoreName`. The card service: `Service.CardHandler`, `CardOptions`, `CardCall`, `ErrCardOff`, `ErrCardRule` |
 | Platforms | Linux (amd64 and arm64): the card is found in sysfs and opened through usbfs, and the PIN is held in locked memory. On any other system it builds, and `New` fails: the USB layer answers `ErrNotSupported` |
-| Status | B17 ([plan](../../docs/plan.md)): a library with no thin main yet. The card service ([record 0066](../../docs/decisions/0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md), proposed) has run against the simulated card only. Not yet: RSA, the PIN release (`unimplemented`), closing a card |
+| Status | B17 ([plan](../../docs/plan.md)): a library with no thin main yet. The card service ([record 0066](../../docs/decisions/0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md)) has run against the simulated card only. Not yet: RSA, the PIN release (`unimplemented`), closing a card |
 | Where it came from | [provenance](../../docs/provenance.md#key-yubikey) |
 
 ## What it does
