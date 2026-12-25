@@ -1,10 +1,9 @@
 package convert
 
 import (
-	"strings"
-	"unicode"
 	"unicode/utf8"
 
+	"atoom.id/common/cleantext"
 	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
 )
 
@@ -12,23 +11,9 @@ import (
 // its marks and its framing take in an answer. It keeps an answer of many small pieces within twice text_bytes, also in JSON.
 const PieceBytes = 128
 
-// Clean makes the text of an engine fit a piece. It removes bytes that are not UTF-8, every control character but line feed and tab,
-// the characters that turn the direction of text (U+202A to U+202E, U+2066 to U+2069) and the byte order mark (U+FEFF); the line and
-// paragraph separators (U+2028, U+2029) become a line feed. Everything else stays, the joiners (U+200B to U+200D) too.
-func Clean(s string) string {
-	s = strings.ToValidUTF8(s, "")
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\t':
-			return r
-		case r == '\u2028' || r == '\u2029':
-			return '\n'
-		case unicode.IsControl(r), r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069', r == '\ufeff':
-			return -1
-		}
-		return r
-	}, s)
-}
+// Clean makes the text of an engine fit a piece, as [cleantext.Clean] says: no control character but line feed and tab, none of
+// the characters that turn the direction of text or that show as nothing.
+func Clean(s string) string { return cleantext.Clean(s) }
 
 // Cut keeps the pieces that fit into textBytes, in their order, and cuts the text of the last one on a character boundary. A piece
 // counts the bytes of its text, its language and the unit of its section, and [PieceBytes]. A piece with no text is left out. cut says

@@ -14,7 +14,7 @@ What the drivers of AI tasks share when they ask a language or vision model ([re
 - **One call is one question to one model.** No retry: a driver that states a small fixed number of requests counts each in the usage.
 - **How far the data may go is the caller's word** (`Task.AllowedReach`, `AllowedRegions`): this machine, this network, or a hosted service. A driver that would send it farther is refused before it reads a picture.
 - **What is bounded:** the bytes of text, the pictures, their bytes and pixels, the tokens and bytes of the answer, the time and the calls at once. A hostile picture is refused by its header, before it is decoded.
-- **The answer is checked** against the schema of the task, and its control characters and tags are taken out. A cut answer is never taken for JSON.
+- **The answer is checked** against the schema of the task, and its control, direction and invisible characters are taken out. A cut answer is never taken for JSON.
 - **A refusal says what to do next** (`Classify`): never again, with more tokens, again later, slower, or look at the service. It carries no words of the server and none of the data.
 - **A missing count stays unknown**, and no cost is made from half the counts.
 
