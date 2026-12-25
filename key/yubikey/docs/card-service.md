@@ -29,7 +29,7 @@ The start needs what the key port needs: the card with the given serial, firmwar
 
 A host that stopped half way through a change of the PUK does not know whether the old or the new one is on the card. It calls **`CheckPuk`** with the new one and then, when the card refused that, with the old one, once each. **With one try left, do not spend it on a guess:** either value may be the wrong one, and the PUK is then blocked for good.
 
-**Measured on firmware 5.8.0** with the factory PUK: the card takes it as its own new value and still says "factory: yes"; a wrong value then leaves 2 of 3 tries, and the right one brings back 3. **Open:** other firmware, and a PUK that is not the factory one.
+**Measured on firmware 5.8.0** with the factory PUK: the card takes it as its own new value and still says "factory: yes"; a wrong value then leaves 2 of 3 tries, and the right one brings back 3. A PUK that is not the factory one gets its 3 tries back as well (2026-12-25). **Open:** other firmware.
 
 The card has no command that only checks a PUK. `CheckPuk` is **CHANGE REFERENCE DATA of the PUK with the value as the old and as the new one**: a right PUK is "changed" to itself, and the card puts the PUK's counter back to its maximum. It takes any value that can be a PUK on a card, 6 to 8 octets that do not end in `FF`: the rules for a new value (printable, not the factory one) do not apply, since nothing new is set. It does not touch the PIN's counter, and a PIN that the driver holds stays.
 
@@ -340,7 +340,7 @@ No public source settles these. The driver is written so that each stays safe if
 | the certificate object stays when the key is deleted | the host removes it with a call of its own | not tested |
 | the card makes a key in a slot that holds an object, and leaves the object | a placeholder before `MakeKey` | yes |
 | after `Close`, the card's other applications open at once, with no power cycle or pause between | a host that goes on to OpenPGP | not tested |
-| a card takes a PUK as its own new value (CHANGE REFERENCE DATA with new = old), the factory PUK included, and gives the tries back | `CheckPuk` rests on it | yes for the factory PUK: it stays "factory", a wrong value leaves 2 of 3 tries, the right one brings back 3. **Open:** a PUK that is not the factory one. A card with a PIN-complexity setting may refuse (`value`) |
+| a card takes a PUK as its own new value (CHANGE REFERENCE DATA with new = old), the factory PUK included, and gives the tries back | `CheckPuk` rests on it | yes for the factory PUK: it stays "factory", a wrong value leaves 2 of 3 tries, the right one brings back 3; the tries come back for another PUK too. **Open:** other firmware. A card with a PIN-complexity setting may refuse (`value`) |
 | whether a card that refuses a new value (`6985`) has checked the old one first | what a `value` refusal of `CheckPuk` proves | not tested: the driver says it proves nothing |
 
 ## The hand test
