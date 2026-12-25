@@ -185,10 +185,10 @@ Forms, measured on 25 December 2026 on a shared 32-core x86-64 machine under loa
 
 | | without | with |
 | --- | --- | --- |
-| 3 pages, 180 text fields | 0.12 s, 55 MiB | 0.13 s, 55 MiB |
-| 500 pages of text | 1.7 s, 70 MiB | 1.8 s, 70 MiB |
-| 500 pages of text, 20,000 text fields (10,000 read) | 1.6 s, 83 MiB | 2.2 s, 100 MiB |
-| one page, 10,000 text fields | 0.1 s, 57 MiB | 0.5 s, 69 MiB |
+| 3 pages, 180 text fields | 0.11 s, 55 MiB | 0.12 s, 56 MiB |
+| 500 pages of text | 1.6 s, 70 MiB | 1.8 s, 70 MiB |
+| 500 pages of text, 20,000 text fields (10,000 read) | 1.9 s, 82 MiB | 2.5 s, 99 MiB |
+| one page, 10,000 text fields | 0.1 s, 58 MiB | 0.4 s, 69 MiB |
 | one page, 20,000 links | 0.1 s, 59 MiB | 0.3 s, 68 MiB |
 
 ## Container
