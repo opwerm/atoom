@@ -19,7 +19,8 @@ The whisper.cpp server needs:
 
 - `--inference-path /v1/audio/transcriptions`;
 - `--convert`, with `ffmpeg` on its machine, to read voice messages (Ogg Opus), MP4 and WebM. Without it, it reads WAV, FLAC and MP3;
-- voice detection (`--vad`, `--vad-model`), or silence can give invented text.
+- voice detection (`--vad`, `--vad-model`), or silence can give invented text;
+- **a limit of its own on the size and the time of a request**, such as in a proxy in front of it. The driver refuses a recording whose header says it is longer than `--max-duration-ms`, but a header can lie, and it does not read the length of MP3, MP4 or WebM.
 
 It has no login: a network rule is its only wall. It does one recording after another. The version and the model in every answer are your settings: the HTTP shape does not report them.
 
@@ -35,6 +36,7 @@ It has no login: a network rule is its only wall. It does one recording after an
 | nothing heard | no piece |
 | longer than `--duration-ms` | the segments that start within it, with `input_cut`. The server still works through the whole file |
 | more text than `--text-bytes` | cut, with `text_cut` |
+| the header says it is longer than `--max-duration-ms` | `bound`, and nothing is sent |
 | the server cannot read it (400, 415) and then takes a sample of the same container | `broken` |
 | the server fails on it (500) and then takes the sample | `killed`: a limited number of tries. The whisper.cpp server with `--convert` answers so for a damaged file |
 | it refuses or fails on the file and on the sample | `engine`: the server cannot work, such as one without `--convert` for a voice message |
@@ -59,6 +61,7 @@ The sample is half a second of silence in the same container as the file (WAV, O
 | `--language` | `auto` | sent when the host names no one language the driver knows. `auto` is for whisper.cpp, whose own default is English; empty sends none, as for a server that does not take `auto` |
 | `--input-bytes` | 25 MiB | the largest file |
 | `--duration-ms` | 1 hour | the part of a recording that is kept |
+| `--max-duration-ms` | 2 hours | the longest recording that is sent, as its WAV, FLAC or Ogg header says |
 | `--text-bytes` | 256 KiB | the text that is kept |
 | `--wall` | 15 min | the longest one recording may take |
 | `--concurrency` | 1 | recordings at once; a busy driver answers `busy` |
