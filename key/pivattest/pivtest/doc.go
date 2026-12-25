@@ -113,6 +113,10 @@
 // in which the vendor's tools keep a stored management key and its flags), and a SELECT of an application of the vendor's
 // own: the configuration of the card and its lock are in one.
 //
+// In a chain (CLA 10) the rules read each command as received and the joined one. A later piece may begin with any byte, so the rule of PUT
+// DATA takes one only when it begins as a PUT DATA of its own does (5C 03, an id, 53): what a chain that was given up would hide. An
+// object's name split over two pieces is seen in the joined command alone, so not in a chain that is never finished.
+//
 // Log and Forbidden are instrumentation, not card state: they are not cleared by a power cycle.
 //
 // # What is assumed
