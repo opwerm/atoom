@@ -96,8 +96,8 @@ Get(question_id, wait) -> open
 Cancel(question_id)
 ```
 
-- A question is a template too, with 2 to 4 fixed answers and the same rules for its text.
-- One question is for one request. It is answered once, by a person listed for that destination, known by the provider's user id and never by a shown name.
+- A question is a template too, with 2 to 4 answers and the same rules for its text. An answer's label is fixed, or it is one typed field, a number of at most three digits, so that a question can offer numbers.
+- One question is for one request. It is answered once, by a person listed for that destination (for a class: by the recipient of the question and nobody else), known by the provider's user id and never by a shown name.
 - The expiry is short: 5 minutes by default, 15 at most (a proposal). Only the caller that asked may read or cancel its question.
 - **Fail closed.** No answer, a refusal, `unknown` (which opens no question), an unknown question and a restart of the program all mean no. Open questions are kept in memory.
 - The provider is polled; no public webhook. A webhook, where a provider needs one, checks the provider's secret header.
@@ -237,8 +237,10 @@ The owner decided on 2026-12-25: a tap in a chat may approve a sign-in, as an op
 What follows is proposed:
 
 - **Turning it on needs a strong sign-in,** a passkey or the company's login, just before.
-- **The session is marked as weak.** A service can refuse it or ask for a passkey. It never reaches the administration of the sign-in service, keys and signatures, the linking of accounts, passkeys, recovery, or this option itself.
+- **The session is marked as weak.** A service that takes it can still ask for a passkey for a single step. No service takes such a session unless it says so: closed by default. It never reaches the administration of the sign-in service, keys and signatures, a store of secrets, the sign-in of a command line on another device, the linking of accounts, passkeys, recovery, or this option itself.
 - **The question is one that the person can judge:** the service, the device, the place as far as it is known, and the time. "No, that was not me" stands beside it, closes the sign-in and is told to the person's other addresses.
+- **A number ties the tap to the page.** The sign-in page shows a number and the question offers three. Somebody else can start a sign-in in a person's name; only the person at the page knows which number is right. A wrong one closes the sign-in.
+- **One question for one attempt:** valid for about two minutes and used once. The sign-in service compares the provider's user id of the one who tapped with the linked account.
 - **Few questions.** One open question for a person, a limit for an hour, and a pause after a refusal: many questions in a row are how such a tap is won.
 - `ask` does not change: its answer still has no `acr`, `amr` or `auth_time`. What the session is worth is the sign-in service's statement.
 
