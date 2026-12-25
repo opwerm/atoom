@@ -28,6 +28,7 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 | `search/postgres` | `atoom-search-postgres` | `atoom-driver-search-postgres` | `atoom-search-postgres` | linux, darwin | no: as `store/postgres` |
 | `destination/dir` | `atoom-destination-dir` | `atoom-driver-destination-dir` | `atoom-destination-dir` | linux | no: Lambda has no lasting local disk |
 | `convert/pdf` | `atoom-convert-pdf` | `atoom-driver-convert-pdf` | `atoom-convert-pdf` | linux | no: not tried; a child needs `memfd` and `/proc` |
+| `model/openai` | `atoom-model-openai` | `atoom-driver-model-openai` | `atoom-model-openai` | linux, darwin | no: not tried |
 | `blocks/token` (a block) | `atoom-block-token` | `atoom-block-token` | `atoom-block-token` | linux, darwin | no: a Go function links the block instead |
 | `blocks/state` (a block) | `atoom-block-state` | `atoom-block-state` | `atoom-block-state` | linux | no: a Rust host links the crate, and a Lambda function reaches its state through a host of its own |
 
