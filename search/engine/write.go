@@ -192,9 +192,9 @@ func (s *Service) dropAll(scope string, changes []*change) (out []Statement) {
 		if single || len(ids) == 0 {
 			continue
 		}
-		table := group(f)
+		table := group(s.schema, f)
 		if several {
-			table = many(f)
+			table = many(s.schema, f)
 		}
 		cond, args := in(ids)
 		out = append(out, Statement{SQL: `delete from ` + table + ` where doc in (select d.n from doc d where ` + cond, Args: args})
@@ -274,7 +274,7 @@ func (s *Service) values(scope, id string, fields map[string]*searchv1alpha1.Fie
 					args = append(args, y)
 				}
 			}
-			rows(many(f)+`(doc, v)`, []string{s.x.cast(f)}, args)
+			rows(many(s.schema, f)+`(doc, v)`, []string{s.x.cast(f)}, args)
 		case grouped && len(v.GetElements()) > 0:
 			columns, types := `(doc, ord`, []string{s.x.integer}
 			for _, m := range f.GetMembers() {
@@ -288,7 +288,7 @@ func (s *Service) values(scope, id string, fields map[string]*searchv1alpha1.Fie
 					args = append(args, value(e.GetMembers()[m.GetName()]))
 				}
 			}
-			rows(group(f)+columns+`)`, types, args)
+			rows(group(s.schema, f)+columns+`)`, types, args)
 		}
 	}
 	return out
