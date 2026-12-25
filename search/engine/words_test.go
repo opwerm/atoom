@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
 	"atoom.id/search/words"
 )
@@ -75,7 +76,14 @@ func TestMarkOfTheLargestTextIsQuick(t *testing.T) {
 
 // Whatever the words are, a place stays below what a tsvector holds: 1,048,575 bytes of words and positions.
 func TestAPlaceFitsATsvector(t *testing.T) {
-	w := &Words{words: library(t, words.Known()...)}
+	schema, err := search.NewSchema(&searchv1alpha1.Declaration{Languages: words.Known()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := OpenWords(schema, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, text := range map[string]string{
 		"many forms": strings.Join(each(6000, func(i int) string {
 			return "é" + letters(i)

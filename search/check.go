@@ -310,5 +310,8 @@ func (s *Schema) CheckMark(r *searchv1alpha1.MarkRequest) error {
 	if l := r.GetLanguage(); l != "" && !languageTag.MatchString(l) {
 		return Refuse("language")
 	}
+	if n := r.GetPart(); n != "" && !nameOK(n, MaxPartName) {
+		return Refuse("part")
+	}
 	return nil
 }

@@ -54,7 +54,7 @@ func TestTheOrderOfADeclarationDoesNotCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := &searchv1alpha1.Declaration{Languages: a.Languages()}
+	other := &searchv1alpha1.Declaration{Languages: a.Languages(), ExactParts: []string{"To: name", "from"}}
 	for _, f := range a.Fields() {
 		f = proto.CloneOf(f)
 		slices.Reverse(f.Members)
