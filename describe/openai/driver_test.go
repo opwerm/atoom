@@ -5,9 +5,13 @@ package openai_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/png"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -356,5 +360,33 @@ func TestLongInstructions(t *testing.T) {
 		strings.Repeat("{language}", 200) + `"}`)
 	if _, err := openai.New(o); err == nil {
 		t.Error("started")
+	}
+}
+
+// A long text_seen is cut and marked, however long the model made it: as a scan of a second question, and as a field.
+func TestALongTextSeenIsCut(t *testing.T) {
+	long := strings.Repeat("word ", 2000)
+	for _, way := range []string{openai.AskTextAndScan, openai.AskFields} {
+		content := long
+		if way == openai.AskFields {
+			content = `{"description":"A wall of words.","text_seen":"` + long + `"}`
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+			answer := content
+			if way == openai.AskTextAndScan && !bytes.Contains(body, []byte("Write down all text")) {
+				answer = "A wall of words."
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{ //nolint:errchkjson // a test
+				"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": answer}}},
+			})
+		}))
+		t.Cleanup(srv.Close)
+		o := newStand(t).options()
+		o.Client.Address, o.Ask, o.DescriptionBytes, o.TextSeenBytes = srv.URL, way, 64, 16
+		res, err := ask(t, serve(t, o), nil)
+		if err != nil || !res.GetTextSeenCut() || res.GetTextSeen() != "word word word w" || res.GetDescription() != "A wall of words." {
+			t.Errorf("%s: %v %v", way, res, err)
+		}
 	}
 }
