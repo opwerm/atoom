@@ -1,6 +1,6 @@
 # The card service
 
-`CardService` of `atoom.key.card.v1alpha1` sets up the PIV application of the card that the driver holds: its PIN, its PUK, its management key, its keys and their certificate objects ([record 0066](../../../docs/decisions/0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md)). The contract is [card.proto](../../proto/atoom/key/card/v1alpha1/card.proto).
+`CardService` of `atoom.key.card.v1alpha1` sets up the PIV application of the card that the driver holds: its PIN, its PUK, its management key, its keys and their certificate objects ([record 0066](../../../docs/decisions/0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md), [record 0070](../../../docs/decisions/0070-the-card-service-proves-a-puk-and-is-a-go-interface.md)). The contract is [card.proto](../../proto/atoom/key/card/v1alpha1/card.proto). A Go host in the driver's process has [the same calls in Go](#the-calls-in-go).
 
 It is tested against a simulated card, and its [hand test](#the-hand-test) passed on a real one, a YubiKey 5 with firmware 5.8.0, on 2026-12-25. [What no source confirms](#what-is-not-confirmed) lists what that run showed and what is still open.
 
@@ -15,14 +15,86 @@ s, err := yubikey.New(yubikey.Options{
 	},
 })
 path, handler, err := s.CardHandler()
+// or, in the same process: setup, err := s.CardSetup()
 ```
 
-- **Off by default.** Without `Options.Card`, `CardHandler` is `ErrCardOff`. A start with `Options.Card` and no `Allow` is `ErrCardRule`.
+- **Off by default.** Without `Options.Card`, `CardHandler` and `CardSetup` are `ErrCardOff`. A start with `Options.Card` and no `Allow` is `ErrCardRule`.
 - **The host's rule decides every call.** `Allow` is asked first, before the fields of the request are looked at and before the card. A request that is refused before it is read, [below](#what-the-handler-reads), never reaches the rule. It is given the verb, the slot and the purpose as they were sent, and whether the caller asks to use the last try. An error refuses the call (`caller`); its text is not logged.
 - **The handler is apart** from `Handler` and `UnlockHandler`. A host mounts it where only the people who set up cards reach it. The requests carry a PIN, a PUK and a management key.
 - **`StartWithRefusedKeys`** starts the driver although a declared slot holds a key that it does not adopt. That purpose is then absent on the key port. It is for the host that wants to look at such a card, [judge the key](#a-key-that-the-driver-does-not-accept) or delete it. By default the start fails.
 
 The start needs what the key port needs: the card with the given serial, firmware 5.7 or later, and the attestation certificate of the maker in slot f9.
+
+## Proving a PUK
+
+A host that stopped half way through a change of the PUK does not know whether the old or the new one is on the card. It calls **`CheckPuk`** with the new one and then, when the card refused that, with the old one, once each.
+
+The card has no command that only checks a PUK. `CheckPuk` is **CHANGE REFERENCE DATA of the PUK with the value as the old and as the new one**: a right PUK is "changed" to itself, and the card puts the PUK's counter back to its maximum. It takes any value that can be a PUK on a card, 6 to 8 octets that do not end in `FF`: the rules for a new value (printable, not the factory one) do not apply, since nothing new is set. It does not touch the PIN's counter, and a PIN that the driver holds stays.
+
+| The card and the call | Sent | Tries of the PUK | Answer |
+| --- | --- | --- | --- |
+| right PUK, two tries or more | yes | all again, also those that were used | success |
+| wrong PUK, two tries or more | yes | one spent | `puk`, `ANSWERED`, `PUK_TRIES`, `tries_left` |
+| one try left, or the card does not say how many; `allow_last_try` not set | no | none | `puk_retries`, `NOT_SENT` |
+| the same with `allow_last_try`, and the rule allows it: right | yes | all again | success |
+| the same: wrong | yes | the last one: blocked | `puk_blocked`, `ANSWERED`, `tries_left` 0 |
+| blocked | no | none | `puk_blocked`, `NOT_SENT` |
+| not 6 to 8 octets, or ending in `FF` | no | none | `puk` (`invalid_argument`), `NOT_SENT` |
+| the factory PUK, on a card that takes it as a new value | yes | as for any right or wrong value | success when it is the card's |
+| a value that the card's own rules refuse as a new value (`6985`, `6A80`): a factory PUK or a simple one under a PIN-complexity setting, a value of another tool that is not printable | yes | what the counter says, which the driver reads again: `tries_left`, and `PUK_TRIES` only when it moved | `value`, `ANSWERED` |
+| the card is lost or the answer is | maybe | none, one spent, or all again: nobody knows | `card` or `store`, `UNKNOWN`, `PUK_TRIES` |
+
+- **A refusal with `value` proves nothing.** Nothing says whether the card looked at the old value before it refused the new one. The host does not count the value as wrong or right. It has no way to check such a PUK here; `UnblockPin`, on a blocked PIN, is the call that sends a PUK with no new value of the PUK.
+- **The value never changes,** so `UNKNOWN` names only the counter. Calling again is safe for the value and may cost one try.
+- **`Describe` may say "factory: no" or "yes" as before:** a card of firmware 5.8.0 answers from the value. The simulated card answers from whether the value was ever changed.
+
+## The calls in Go
+
+`Service.CardSetup()` gives a `CardSetup`: the calls of the service as Go methods, with no Protobuf message between. **One implementation serves it and the handler**: the host's rule, the guard of the tries, the proof of the right card, the refusals, the journal lines and the order of the steps are the same, and the handler only decodes and encodes. A table of the refusals runs on both paths (`TestEveryRefusalHoldsOnBothPaths`).
+
+```go
+setup, err := s.CardSetup()
+err = setup.ChangePuk(ctx, current, next, false) // current, next: []byte of the caller's
+```
+
+| Method | As the call |
+| --- | --- |
+| `Describe(ctx)` | `Describe`, in Go types; a number that the card does not report is -1 |
+| `ChangePin`, `ChangePuk(ctx, current, next, allowLastTry)` | the same |
+| `CheckPuk(ctx, puk, allowLastTry)` | the same |
+| `UnblockPin(ctx, puk, next, allowLastTry)` | the same |
+| `SetManagementKey(ctx, current, next)` | the same |
+| `CheckManagementKey(ctx, key)` | the same; a wrong key is a result, not an error |
+| `MakeKey(ctx, purpose, managementKey)` | the same |
+| `DeleteKey(ctx, slot, expectedSPKI, managementKey)` | the same |
+| `WriteCertificate(ctx, CardCertificateWrite, managementKey)` | the same |
+| `ReadCertificate`, `ReadUnacceptedAttestation(ctx, slot)` | the same |
+
+**Whose memory.** PIN, PUK and management key are `[]byte`, never `string`. **The caller owns them and wipes them.** The driver does not write them, keeps no reference after the call returns, and does not copy them into memory that is not locked, except as [below](#secrets). Every copy that it can wipe, it wipes before the call returns, also on an error and on a panic. A caller does not change a slice while its call runs. (The handler does clear the slices of a request: those are the driver's.)
+
+**Errors.** Every error of a method is a `*CardError`. It holds no secret. `errors.As` gives it; `errors.Is` tells the kinds apart with no text read:
+
+| `errors.Is` | When |
+| --- | --- |
+| `ErrCardWrongSecret` | the card refused the PIN, the PUK or the management key; `TriesLeft()` for a PIN or a PUK |
+| `ErrCardBlocked` | no try left, found before anything was sent, or by the refusal of the last one (then also a wrong secret) |
+| `ErrCardTooFewTries` | one try left, or the card does not say, and the last one was not allowed; nothing sent |
+| `ErrCardNoTouch` | a card that wants a touch refused the management key: nobody touched in time, or the key is wrong; `Waited()` |
+| `ErrCardValue` | a new value that the driver or the card does not take (reason `value`) |
+| `ErrCardGone` | reason `card` or `interface_busy` |
+| `ErrCardOutcomeUnknown` | the command was sent and no usable answer came |
+| `context.Canceled` | the caller's context ended before the command was sent |
+
+`Reason()`, `Field()`, `Change()` and `Parts()` give the rest: the same words and values as the detail a remote caller gets.
+
+**What "sent" means.** One call has at most one command that can change the card or spend a try: CHANGE REFERENCE DATA, RESET RETRY COUNTER, SET MANAGEMENT KEY, GENERATE, DELETE KEY or PUT DATA. Reading the card (the counters, the metadata, the objects, the attestations) and authenticating the management key, which has no counter, are not it.
+
+- **`Sent()` is false:** the driver did not give the command to its reader. Of a command in parts (a long certificate), the last part was not given: the card runs nothing before it. The card has the values and the counters that it had.
+- **`Sent()` is true:** the command was given to the reader. With `Change()` `CardAnswered` the card said what it did. With `CardUnknown` nobody knows: the card may never have got it. The driver errs to this side, for every failure from the hand-over until the whole status word is in: a lost card, a USB error, a time limit.
+- **`MayHaveSpentTry()`** says whether a try of the PIN or the PUK was spent or may have been; **`MayHaveChanged()`** whether something the card holds, not counting the counters, changed or may have.
+- **A context that ends** stops a call only before the command. Once it is sent the driver waits for the answer.
+
+**After `ErrCardOutcomeUnknown`** of a change, read the card back: for a new PUK `CheckPuk` with the new value and then with the old one; for a new PIN `Unlock` in the same order; for a management key `CheckManagementKey`; else `Describe` or `ReadCertificate`. `TestTheGoErrorOfACutAtEveryTransfer` cuts every changing call at every USB transfer.
 
 ## What the handler reads
 
@@ -39,6 +111,7 @@ A request refused here was not read: the rule was not asked and nothing was sent
 | `Describe` | any | the same; no try is spent | |
 | `ChangePin` | the current PIN, a try left | the new PIN, all tries | `Describe`: `pin.factory`, `pin.tries_left` |
 | `ChangePuk` | the current PUK, a try left | the new PUK, all tries | `Describe`: `puk.factory`, `puk.tries_left` |
+| `CheckPuk` | the PUK, a try left | the same PUK, all tries | `Describe`: `puk.tries_left` |
 | `UnblockPin` | the PIN blocked; the PUK, a try left | the new PIN, all tries; the PUK has all its tries again | `Describe`: `pin.tries_left` |
 | `SetManagementKey` | an AES-192 management key that the host knows | the host's AES-192 key, touch needed for each use | `Describe`: `management_key`; `CheckManagementKey` |
 | `CheckManagementKey` | any AES-192 management key | the same | |
@@ -53,6 +126,8 @@ A request refused here was not read: the rule was not asked and nothing was sent
 **A new PIN or PUK** is 6 to 8 printable ASCII characters, and neither the current nor the factory value. The factory values are PIN `123456` and PUK `12345678`.
 
 **The last try.** The driver reads the counter first. With one try left, or when the card does not say how many are left, the call is refused (`pin_retries`, `puk_retries`), unless the request sets `allow_last_try` and the rule, which is told so, allows it. Each value is sent once.
+
+**`CheckPuk`** proves a PUK and leaves it as it is ([below](#proving-a-puk)).
 
 **A refused `ChangePin`,** once the command was sent, wipes the PIN that the driver holds and ends the card's verification: the driver is locked until the next `Unlock`. Were the PIN kept, the next use of a key would send it and reset the card's counter, and a caller could guess the PIN without end. `ChangePuk` and `UnblockPin` send the PUK, which the driver never holds, so nothing of the driver resets its counter.
 
@@ -150,7 +225,7 @@ Each refusal of a request that was read is a Connect error with two details: `at
 - **`UNKNOWN` is wide on purpose.** A card pulled out just before it took the command and one pulled out just after look the same to the driver. So do all failures after the card began its answer with `61xx`, a status word that would refuse the command included.
 - **`ANSWERED` with the part `KEY`** is a refusal of `MakeKey` after the card made the key: the attestation is wrong (`attestation`), it could not be read (`attestation_unread`), or the card went before it could be read (`card`). In the last two cases the key is adopted later, when its attestation is read.
 - **No answer at all.** A remote caller whose own connection broke has no detail. It treats the call as `UNKNOWN`, with all the parts of that call.
-- **What `Describe` cannot tell:** after an `UNKNOWN` change from one PIN or PUK to another, both not factory values, it does not say which one is on the card. Trying the new value with `Unlock` or `ChangePin` tells, and a wrong guess costs a try.
+- **What `Describe` cannot tell:** after an `UNKNOWN` change from one PIN or PUK to another, both not factory values, it does not say which one is on the card. Trying the new value with `CheckPuk` (a PUK) or `Unlock` (a PIN), then the old one, tells, and a wrong guess costs a try.
 
 ## One card, one session
 
@@ -181,8 +256,14 @@ A management key with touch needs one touch per call: at its authentication, bef
 
 ## Secrets
 
-- **In memory.** Each PIN, PUK and management key of a request is copied to a page of its own that is locked in RAM and left out of core dumps ([record 0049](../../../docs/decisions/0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md)). The slice of the request is cleared at once, and the page is wiped and given back when the call ends. Without locked memory the call is refused (`memory`).
-- **What the driver cannot wipe.** The command that carries a secret to the card, and the key schedule of AES, are on the Go heap. The command is cleared after it is sent; the key schedule, and the buffers of Connect and Protobuf that read the request, are not. The host locks its heap with `harden.Process`, and prefers to call the service in its own process.
+- **In memory.** Each PIN, PUK and management key of a call is copied to a page of its own that is locked in RAM and left out of core dumps ([record 0049](../../../docs/decisions/0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md)), and the page is wiped and given back when the call ends. Without locked memory the call is refused (`memory`). The slices of a request are cleared as soon as they are copied; those of a Go caller are the caller's.
+- **The way to the card,** from that page: the block of two values or the data of SET MANAGEMENT KEY (cleared), the command APDU (made at its full size, so that no grown copy is left; cleared), the message buffer of the CCID reader (cleared), and the ioctl that hands that buffer to the kernel.
+- **What the driver cannot wipe,** on both paths:
+  - the key schedule of AES for the authentication of the management key (`CheckManagementKey`, `SetManagementKey` with the current key, `MakeKey`, `DeleteKey`, `WriteCertificate`): Go's `crypto/aes` keeps it on the heap, **its first words are the key itself**, and nothing clears it; it stays until the memory is used again;
+  - what the kernel copies of a USB transfer, and what the host controller and the reader hold;
+  - copies that the Go runtime or the processor makes: a stack that moves while a short buffer is on it, registers.
+- **The heap is not locked by the driver.** The command buffers and the key schedule are on the Go heap, so a host locks and hardens its process with `harden.Process`.
+- **Through the handler, also:** the buffers of HTTP, TLS, Connect and Protobuf that read a request are not wiped. A host that has the secrets in its own locked memory uses [the calls in Go](#the-calls-in-go), which make none of these.
 - **In no text.** No error, log line or detail holds a secret or a piece of one. The fields are marked `debug_redact`. Do not print a request with `%v`: Go's Protobuf does not follow that mark.
 
 ## What is never sent
@@ -234,17 +315,19 @@ No public source settles these. The driver is written so that each stays safe if
 | the certificate object stays when the key is deleted | the host removes it with a call of its own | not tested |
 | the card makes a key in a slot that holds an object, and leaves the object | a placeholder before `MakeKey` | yes |
 | after `Close`, the card's other applications open at once, with no power cycle or pause between | a host that goes on to OpenPGP | not tested |
+| a card takes a PUK as its own new value (CHANGE REFERENCE DATA with new = old), the factory PUK included | `CheckPuk` rests on it | not tested. A change **to** the factory PUK from another value was taken. A card with a PIN-complexity setting may refuse (`value`) |
+| whether a card that refuses a new value (`6985`) has checked the old one first | what a `value` refusal of `CheckPuk` proves | not tested: the driver says it proves nothing |
 
 ## The hand test
 
-`TestRealCardService` (`realcard_service_test.go`, build tag `atoom_card`) runs the calls against a real card in factory state with slot 95 empty. It passed on firmware 5.8.0 on 2026-12-25, in 47 seconds with eight touches. It needs a person at the card, who follows what it prints. The first touch comes after two or three seconds, and the card waits about 14 seconds for each; a missed one ends the test, which then sets the factory values back:
+`TestRealCardService` (`realcard_service_test.go`, build tag `atoom_card`) runs the calls against a real card in factory state with slot 95 empty. It passed on firmware 5.8.0 on 2026-12-25, in 47 seconds with eight touches. **The `CheckPuk` steps were added after that run and have not run on a real card.** It needs a person at the card, who follows what it prints. The first touch comes after two or three seconds, and the card waits about 14 seconds for each; a missed one ends the test, which then sets the factory values back:
 
 ```sh
 cd key/yubikey
 ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_SETUP=1 go test -tags atoom_card -count=1 -v -run 'TestRealCardService$' .
 ```
 
-`TestRealCardPukTries` is a smaller one that nobody has to attend: it changes the PIN, spends one try of the PUK, blocks the PIN and unblocks it, with no management key and no key slot. It runs with `ATOOM_YUBIKEY_PUK_TRIES=1` in place of `ATOOM_YUBIKEY_SETUP=1`, and it passed on the same card.
+`TestRealCardPukTries` is a smaller one that nobody has to attend: it changes the PIN, checks the PUK, spends a try of it twice, blocks the PIN and unblocks it, with no management key and no key slot. It runs with `ATOOM_YUBIKEY_PUK_TRIES=1` in place of `ATOOM_YUBIKEY_SETUP=1`, and it passed on the same card, before the `CheckPuk` steps were added.
 
 - **What it leaves:** the factory PIN, PUK and management key without touch, and slot 95 with no key and no certificate object, also when a step fails. A card with firmware 5.8.0 then says "factory" for them again; another firmware may not.
 - **When the test itself is stopped** (the process killed, the card pulled out), the card holds the values that the test declares as constants: PIN `7391-pin`, PUK `8264-puk` and the management key `hostKey`. Use a card that holds nothing of value.

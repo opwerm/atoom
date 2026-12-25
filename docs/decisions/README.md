@@ -76,6 +76,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0065](0065-reading-a-whole-store-and-restoring-it.md) | A whole store is read and restored: `ListTenants`, `Restore` at the versions items had, off until a host turns it on, and `Export`, one consistent copy | 2026-12-24 |
 | [0066](0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md) | The card service of `key/yubikey` sets up one card, under the host's rule and with the host's management key | 2026-12-25 |
 | [0067](0067-search-is-a-port-of-its-own-beside-index.md) | Search is a port of its own beside `index`: full-text search over documents that change, one Go engine for SQLite, PostgreSQL and later rqlite, with `Erase` | 2026-12-24 |
+| [0070](0070-the-card-service-proves-a-puk-and-is-a-go-interface.md) | The card service proves a PUK, and is also a Go interface (adds to 0066) | 2026-12-25 |
 
 0039 is not used.
 
