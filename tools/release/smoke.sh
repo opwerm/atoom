@@ -7,8 +7,11 @@
 # For each system (Ubuntu 24.04 with apt, Rocky Linux 10 and Amazon Linux 2023 with dnf; the first two on the architecture of this host,
 # the packages of that architecture) it installs EVERY package of a driver or a block at once from the files, so that apt or dnf resolve the dependencies
 # from the system's own repositories (the card driver pulls pcscd and libpcsclite), then for every driver it checks that:
-#   - the package puts its executable at /usr/bin/atoom-<id> and nothing outside /usr/bin and /usr/share/{doc,licenses}:
-#     no unit, no user, no directory of state, no maintainer script;
+#   - the package of a driver or a block puts its executable at /usr/bin/atoom-<id> and nothing outside /usr/bin and
+#     /usr/share/{doc,licenses}: no unit, no user, no directory of state, no maintainer script. The package of a program (atoom-aws)
+#     also puts its template unit and its empty settings directory, and has maintainer scripts; after the install nothing is enabled or
+#     runs, `check` takes each example file, and a settings file put there stays after the removal. No container runs systemd, so what
+#     the unit and the scripts do under it is not shown here;
 #   - `atoom-<id> --version` runs and prints the version of the release;
 # and then it removes the packages and checks that nothing of them is left. The images are smoked by tools/release/images.sh smoke.
 # It needs docker, and it leaves no container behind. The images are pinned by digest of their multi-architecture index (checked 2026-11-20).
@@ -39,7 +42,8 @@ esac
 dist=$root/dist/release
 [ -d "$dist" ] || { echo "smoke: no dist/release: run release-build and release-packages first" >&2; exit 1; }
 ids=$(driver_ids | tr '\n' ' ')
-# The package of each id, in the same order: atoom-driver-<id> for a driver, atoom-block-<name> for a block (drivers.sh, package_name).
+# The package of each id, in the same order: atoom-driver-<id> for a driver, atoom-<id> for a block or a program (drivers.sh, package_name).
+programs=$(ids_of_kind program | tr '\n' ' ')
 pkgs=""
 for id in $ids; do pkgs="$pkgs $(package_name "$id")"; done
 
@@ -58,6 +62,34 @@ check_installed() { # the executables work and print the version
         ok "atoom-$id --version: $out"
     done
 }
+check_programs() { # nothing enabled or running, the settings directory empty, the examples accepted; then settings to outlive the removal
+    local id ex
+    for id in $SMOKE_PROGRAMS; do
+        [ -f "/usr/lib/systemd/system/atoom-$id@.service" ] || die "atoom-$id: no template unit"
+        [ -z "$(find /etc/systemd/system -name "atoom-$id@*" 2>/dev/null)" ] || die "atoom-$id: something is enabled"
+        ! grep -q -a "^/usr/bin/atoom-$id" /proc/[0-9]*/cmdline 2>/dev/null || die "atoom-$id: something is running"
+        [ -d "/etc/atoom/$id" ] && [ -z "$(ls -A "/etc/atoom/$id")" ] || die "atoom-$id: /etc/atoom/$id is not an empty directory"
+        ! "/usr/bin/atoom-$id" check --config "/etc/atoom/$id/none.json" >/dev/null 2>&1 || die "atoom-$id check passed with no settings file"
+        for ex in /pkgroot/usr/share/doc/atoom-$id/examples/keys.json /pkgroot/usr/share/doc/atoom-$id/examples/data.json; do
+            # The example of the keys names its declaration under /usr/share/doc, which a minimised system leaves out at install.
+            mkdir -p "/usr/share/doc/atoom-$id" && cp -r "/pkgroot/usr/share/doc/atoom-$id/examples" "/usr/share/doc/atoom-$id/"
+            out=$("/usr/bin/atoom-$id" check --config "$ex" 2>&1) || die "atoom-$id check refused $ex: $out"
+            ok "atoom-$id check ${ex##*/}: $out"
+        done
+        rm -rf "/usr/share/doc/atoom-$id/examples"
+        cp "/pkgroot/usr/share/doc/atoom-$id/examples/data.json" "/etc/atoom/$id/kept.json"
+        ok "atoom-$id: installed disabled, not running, /etc/atoom/$id empty"
+    done
+}
+check_kept() {
+    local id
+    for id in $SMOKE_PROGRAMS; do
+        [ -f "/etc/atoom/$id/kept.json" ] || die "atoom-$id: the removal took a settings file"
+        [ ! -e "/usr/lib/systemd/system/atoom-$id@.service" ] || die "atoom-$id: the unit is still there"
+        ok "atoom-$id: the settings file stays after the removal, the unit is gone"
+    done
+}
+is_program() { case " $SMOKE_PROGRAMS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 check_gone() {
     local id
     for id in $SMOKE_IDS; do [ ! -e "/usr/bin/atoom-$id" ] || die "atoom-$id is still there after the removal"; done
@@ -69,32 +101,55 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
 files=""
 for pkg in $SMOKE_PKGS; do files="$files /pkg/${pkg}_${SMOKE_VERSION}-1_${SMOKE_ARCH}.deb"; done
-for f in $files; do
+for id in $SMOKE_IDS; do
+    pkg=atoom-driver-$id
+    case "$id" in block-*) pkg=atoom-$id ;; esac
+    ! is_program "$id" || pkg=atoom-$id
+    f=/pkg/${pkg}_${SMOKE_VERSION}-1_${SMOKE_ARCH}.deb
     paths=$(dpkg-deb -c "$f" | awk "{ print \$NF }" | grep -v "/\$" | grep -v -e "^./usr/bin/atoom-" -e "^./usr/share/doc/" || true)
-    [ -z "$paths" ] || die "$f holds files outside /usr/bin and /usr/share/doc: $paths"
-    [ -z "$(dpkg-deb -I "$f" | grep -E "^ (preinst|postinst|prerm|postrm)" || true)" ] || die "$f has a maintainer script"
+    if is_program "$id"; then
+        [ "$paths" = "./usr/lib/systemd/system/atoom-$id@.service" ] || die "$f holds other files than its unit outside /usr/bin and /usr/share/doc: $paths"
+        dpkg-deb -x "$f" /pkgroot
+    else
+        [ -z "$paths" ] || die "$f holds files outside /usr/bin and /usr/share/doc: $paths"
+        [ -z "$(dpkg-deb -I "$f" | grep -E "^ (preinst|postinst|prerm|postrm)" || true)" ] || die "$f has a maintainer script"
+    fi
 done
-ok "no deb holds a file outside /usr/bin and /usr/share/doc, and none has a maintainer script"
+ok "only a program'\''s deb has a unit and maintainer scripts"
 apt-get install -y -qq --no-install-recommends $files >/dev/null
-ok "apt installed every package of the drivers and blocks"
+ok "apt installed every package of the drivers, blocks and programs"
 check_installed
+check_programs
 for pkg in $SMOKE_PKGS; do apt-get remove -y -qq "$pkg" >/dev/null; done
 check_gone
+check_kept
 '
 rpm_script="$common"'
 files=""
 for pkg in $SMOKE_PKGS; do files="$files /pkg/${pkg}-${SMOKE_VERSION}-1.${SMOKE_RPMARCH}.rpm"; done
-for f in $files; do
+for id in $SMOKE_IDS; do
+    pkg=atoom-driver-$id
+    case "$id" in block-*) pkg=atoom-$id ;; esac
+    ! is_program "$id" || pkg=atoom-$id
+    f=/pkg/${pkg}-${SMOKE_VERSION}-1.${SMOKE_RPMARCH}.rpm
     paths=$(rpm -qpl "$f" | grep -v -e "^/usr/bin/atoom-" -e "^/usr/share/doc/" -e "^/usr/share/licenses/" || true)
-    [ -z "$paths" ] || die "$f holds files outside /usr/bin, /usr/share/doc and /usr/share/licenses: $paths"
-    [ -z "$(rpm -qp --scripts "$f" | grep -v "^$" || true)" ] || die "$f has a scriptlet"
+    if is_program "$id"; then
+        [ "$paths" = "$(printf "/etc/atoom/$id\n/usr/lib/systemd/system/atoom-$id@.service")" ] || die "$f holds other paths than its unit and settings directory: $paths"
+        mkdir -p /pkgroot/usr/share/doc
+    else
+        [ -z "$paths" ] || die "$f holds files outside /usr/bin, /usr/share/doc and /usr/share/licenses: $paths"
+        [ -z "$(rpm -qp --scripts "$f" | grep -v "^$" || true)" ] || die "$f has a scriptlet"
+    fi
 done
-ok "no rpm holds a file outside /usr/bin, /usr/share/doc and /usr/share/licenses, and none has a scriptlet"
+ok "only a program'\''s rpm has a unit and scriptlets"
 dnf install -y -q --setopt=install_weak_deps=False $files >/dev/null
-ok "dnf installed every package of the drivers and blocks"
+ok "dnf installed every package of the drivers, blocks and programs"
+for id in $SMOKE_PROGRAMS; do mkdir -p /pkgroot/usr/share/doc; cp -r "/usr/share/doc/atoom-$id" /pkgroot/usr/share/doc/; done
 check_installed
+check_programs
 for pkg in $SMOKE_PKGS; do dnf remove -y -q "$pkg" >/dev/null; done
 check_gone
+check_kept
 '
 
 names=()
@@ -113,7 +168,7 @@ for p in "${platforms[@]}"; do
     echo "smoke: $p ($arch)"
     if docker run --name "$name" --rm \
         --volume "$dist:/pkg:ro" \
-        --env "SMOKE_IDS=$ids" --env "SMOKE_PKGS=$pkgs" --env "SMOKE_VERSION=$version" --env "SMOKE_ARCH=$arch" --env "SMOKE_RPMARCH=$rpmarch" \
+        --env "SMOKE_IDS=$ids" --env "SMOKE_PROGRAMS=$programs" --env "SMOKE_PKGS=$pkgs" --env "SMOKE_VERSION=$version" --env "SMOKE_ARCH=$arch" --env "SMOKE_RPMARCH=$rpmarch" \
         "${image[$p]}" bash -c "$script"; then
         echo "smoke: $p: passed"
     else

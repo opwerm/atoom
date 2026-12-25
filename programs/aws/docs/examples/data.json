@@ -1,0 +1,10 @@
+{
+  "drivers": [
+    {"name": "items", "driver": "store-dynamodb", "region": "eu-west-1",
+     "socket": "/run/atoom/aws-data/items.sock", "settings": {"table": "example-items"}},
+    {"name": "config", "driver": "source-ssm", "region": "eu-west-1",
+     "socket": "/run/atoom/aws-data/config.sock", "settings": {"path": "/example/app"}},
+    {"name": "files", "driver": "blob-s3", "region": "eu-west-1",
+     "socket": "/run/atoom/aws-data/files.sock", "settings": {"bucket": "example-files", "prefix": "app/"}}
+  ]
+}

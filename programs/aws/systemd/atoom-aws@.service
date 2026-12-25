@@ -1,0 +1,60 @@
+# atoom-aws, one process for each enabled instance (record 0072, section 4). The instance NAME reads /etc/atoom/aws/NAME.json and
+# nothing else of the host, so `systemctl enable --now atoom-aws@keys` runs what keys.json lists. The package installs this unit and
+# enables and starts nothing; without its settings file an instance is skipped, not failed. A host changes it with a drop-in
+# (/etc/systemd/system/atoom-aws@NAME.service.d/*.conf): its AWS login, and the group of its callers. See
+# /usr/share/doc/atoom-aws/README.md. No secret goes into this unit, a drop-in's Environment= or the settings file.
+[Unit]
+Description=atoom AWS drivers (%i)
+Documentation=https://github.com/opwerm/atoom/tree/master/programs/aws
+ConditionPathExists=/etc/atoom/aws/%i.json
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# `serve` refuses everything that `check` refuses before it makes or binds anything, so there is no ExecStartPre.
+ExecStart=/usr/bin/atoom-aws serve --config /etc/atoom/aws/%i.json
+Restart=on-failure
+RestartSec=5
+# Status 2 is a refused configuration: a restart cannot mend it.
+RestartPreventExitStatus=2
+DynamicUser=yes
+# The sockets go below /run/atoom/aws-NAME. A caller other than this process is admitted by the settings (allowUids, socketGid), and
+# for socketGid the drop-in adds the group: SupplementaryGroups=<group>.
+RuntimeDirectory=atoom/aws-%i
+RuntimeDirectoryMode=0755
+# A key instance whose keys decrypt or agree hardens its process (common/harden, records 0049 and 0055) and does not start when a step
+# fails. Its memory step locks every page (mlockall), which needs this limit on a host with swap: the default makes it fail, and the
+# paths without the lock read files that ProcSubset=pid below hides.
+LimitMEMLOCK=infinity
+
+# Hardening
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+# It calls AWS, and listens on the network when an instance says listen.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

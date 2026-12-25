@@ -4,16 +4,17 @@
 #
 #   tools/release/package.sh <version>
 #
-# For every driver and every operating system and architecture that has an executable:
+# For every row (a driver, a block or a program) and every operating system and architecture that has an executable:
 #   atoom-<id>_<version>_<os>_<arch>.tar.gz           the executable, LICENSE and README.md (every os of the os column), and
 #                                                     THIRD_PARTY_NOTICES where the driver's directory has one (packages too)
-#   atoom-driver-<id>_<version>_<arch>.deb            for linux on amd64 and arm64, with nfpm (atoom-<id>, atoom-block-<name>, for a block)
+#   atoom-driver-<id>_<version>_<arch>.deb            for linux on amd64 and arm64, with nfpm (atoom-<id> for a block or a program)
 #   atoom-driver-<id>-<version>-1.<x86_64|aarch64>.rpm  the same
 #   atoom-<id>_<version>_linux_arm64.zip              the Lambda extension zip of a driver whose lambda column says extension (record 0038):
 #                                                     the linux/arm64 executable alone, as extensions/atoom-<id> (tools/lambdazip)
 # Then a `.sha256` beside every tarball, package and zip, one SHA256SUMS over every file, an SPDX SBOM beside every tarball and zip (syft), and
-# metadata.json (the version, the commit, the files). No package has a maintainer script and none makes a user or a directory, and none ships a systemd
-# unit: how a driver runs is its consumer's (docs/packages.md). The times of the files are the time of the commit, so the same sources give
+# metadata.json (the version, the commit, the files). The package of a driver or a block has no maintainer script, makes no user and no directory
+# and ships no systemd unit: how it runs is its consumer's (docs/packages.md). The package of a program (record 0072) ships a template unit
+# that nothing enables, the empty directory of its settings, examples, and maintainer scripts that only restart or stop running instances. The times of the files are the time of the commit, so the same sources give
 # the same tarballs and zips; every zip is made twice, the second time in another time zone, and the two must be the same bytes. It holds
 # no credential.
 set -euo pipefail
@@ -52,8 +53,16 @@ nfpm_config() { # id arch -> stdout
     pkg=$(package_name "$id")
     bin=$(binary_name "$id")
     doc=/usr/share/doc/$pkg
-    local what="the driver" serves="one port"
+    local what="the driver" serves="one port" about
     if [ "$(kind_of "$id")" = block ]; then what="the block" serves="one block"; fi
+    about=" The thin main of $what, $bin. It serves $serves of atoom on a
+   UNIX socket and does nothing else; how it is run is the business of its
+   consumer, so the package ships no unit, makes no user and keeps no state."
+    if [ "$(kind_of "$id")" = program ]; then
+        about=" One program, $bin, over several drivers: one process for each instance of the
+   template unit $bin@.service, which reads /etc/atoom/$id/NAME.json. The package
+   enables and starts nothing and puts no settings file in place."
+    fi
     cat <<YAML
 name: $pkg
 arch: $arch
@@ -68,9 +77,7 @@ homepage: https://github.com/opwerm/atoom
 license: MIT
 description: |
   $summary.
-   The thin main of $what, $bin. It serves $serves of atoom on a
-   UNIX socket and does nothing else; how it is run is the business of its
-   consumer, so the package ships no unit, makes no user and keeps no state.
+  $about
    See $doc/README.md.
 contents:
   - src: dist/bin/linux_$arch/$bin
@@ -97,6 +104,28 @@ contents:
     file_info:
       mode: 0644
 YAML
+    # A program's unit (installed disabled), its empty settings directory and its examples.
+    if [ "$(kind_of "$id")" = program ]; then
+        cat <<YAML
+  - src: $dir/systemd/$bin@.service
+    dst: /usr/lib/systemd/system/$bin@.service
+    file_info:
+      mode: 0644
+  - dst: /etc/atoom/$id
+    type: dir
+    file_info:
+      mode: 0755
+YAML
+        local ex
+        for ex in "$dir"/docs/examples/*.json; do
+            cat <<YAML
+  - src: $ex
+    dst: $doc/examples/$(basename "$ex")
+    file_info:
+      mode: 0644
+YAML
+        done
+    fi
     # The licences of what the executable holds, for a driver that lists them.
     if [ -f "$dir/THIRD_PARTY_NOTICES" ]; then
         cat <<YAML
@@ -104,6 +133,14 @@ YAML
     dst: $doc/THIRD_PARTY_NOTICES
     file_info:
       mode: 0644
+YAML
+    fi
+    if [ "$(kind_of "$id")" = program ]; then
+        cat <<YAML
+scripts:
+  postinstall: $dir/packaging/postinstall.sh
+  preremove: $dir/packaging/preremove.sh
+  postremove: $dir/packaging/postremove.sh
 YAML
     fi
     if [ -n "$deb_dep$rpm_dep" ]; then
@@ -171,7 +208,7 @@ for id in $(driver_ids); do
         count=$((count + 1))
     done
 done
-echo "package: $count files for $(driver_ids | wc -l) drivers and blocks"
+echo "package: $count files for $(driver_ids | wc -l) drivers, blocks and programs"
 
 # The SBOM of every tarball: syft reads the Go modules from the build information of the executable and the Rust crates from the list that
 # cargo auditable records in it. Made before the sums, so that the sums cover it.
