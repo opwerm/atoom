@@ -44,8 +44,10 @@ const LanguageAuto = "auto"
 const (
 	DefaultInputBytes = 25 << 20
 	DefaultDurationMs = uint64(time.Hour / time.Millisecond)
-	DefaultTextBytes  = 256 << 10
-	DefaultWall       = 15 * time.Minute
+	// DefaultMaxDurationMs is above [DefaultDurationMs]: a recording a little longer than what is kept is still taken.
+	DefaultMaxDurationMs = uint64(2 * time.Hour / time.Millisecond)
+	DefaultTextBytes     = 256 << 10
+	DefaultWall          = 15 * time.Minute
 )
 
 // Options are the settings of the driver.
@@ -57,6 +59,9 @@ type Options struct {
 	Language string
 	// InputBytes is the largest file, DurationMs the part of a recording that is kept, TextBytes the text that is kept.
 	InputBytes, DurationMs, TextBytes uint64
+	// MaxDurationMs is the longest recording that is sent, as far as its container says its length (WAV, FLAC, Ogg); a longer
+	// one is refused. The server needs a limit of its own: a header can lie, and of MP3, MP4 and WebM the length is not read.
+	MaxDurationMs uint64
 	// Wall is the longest one recording may take.
 	Wall time.Duration
 	// Concurrency is the recordings at once. The whisper.cpp server does one after another: more than 1 only waits there.
@@ -70,6 +75,7 @@ type Driver struct {
 	gate     *convert.Gate
 	language string
 	wall     time.Duration
+	longest  uint64
 	build    string
 	limits   *convertv1alpha1.Limits
 }
@@ -84,6 +90,9 @@ func New(o Options) (*Driver, error) {
 	if o.DurationMs == 0 {
 		o.DurationMs = DefaultDurationMs
 	}
+	if o.MaxDurationMs == 0 {
+		o.MaxDurationMs = max(DefaultMaxDurationMs, o.DurationMs)
+	}
 	if o.TextBytes == 0 {
 		o.TextBytes = DefaultTextBytes
 	}
@@ -94,7 +103,7 @@ func New(o Options) (*Driver, error) {
 		o.Concurrency = 1
 	}
 	switch {
-	case o.InputBytes > 1<<30 || o.DurationMs > uint64(24*time.Hour/time.Millisecond) || o.Concurrency > 1024:
+	case o.InputBytes > 1<<30 || max(o.DurationMs, o.MaxDurationMs) > uint64(24*time.Hour/time.Millisecond) || o.Concurrency > 1024:
 		return nil, errors.New("speech-openai: a limit is out of bounds")
 	case o.Wall < time.Millisecond || o.Wall > 24*time.Hour:
 		return nil, errors.New("speech-openai: the wall time is above 0 and at most a day")
@@ -106,7 +115,7 @@ func New(o Options) (*Driver, error) {
 		return nil, err
 	}
 	info := speech.Info()
-	d := &Driver{speech: speech, language: o.Language, wall: o.Wall, limits: &convertv1alpha1.Limits{
+	d := &Driver{speech: speech, language: o.Language, wall: o.Wall, longest: o.MaxDurationMs, limits: &convertv1alpha1.Limits{
 		InputBytes: o.InputBytes, DurationMs: o.DurationMs, TextBytes: o.TextBytes,
 		WallMs: uint64(o.Wall / time.Millisecond), Concurrency: o.Concurrency,
 	}}
@@ -164,6 +173,9 @@ func (j *job) Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, er
 	k, data, ok := kindOf(data)
 	if !ok || k.mediaType != j.src.GetMediaType() {
 		return nil, convert.Refuse(convert.ReasonKind)
+	}
+	if ms, known := duration(k.mediaType, data); known && ms > d.longest {
+		return nil, convert.Refuse(convert.ReasonBound)
 	}
 	language := d.language
 	if hints := j.src.GetLanguages(); len(hints) == 1 {
