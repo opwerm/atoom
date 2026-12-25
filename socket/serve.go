@@ -56,18 +56,42 @@ type Config struct {
 // It returns an error at once when cfg.ReadMaxBytes is negative or the socket cannot be made. Its signature is the Serve of the Host
 // of the key and store drivers: pass a closure around it.
 func Serve(ctx context.Context, cfg Config, path string, h http.Handler) error {
+	b, err := Listen(cfg)
+	if err != nil {
+		return err
+	}
+	return b.Serve(ctx, path, h)
+}
+
+// Listen makes the socket of cfg, with its group and mode, and does not serve it yet: [Bound.Serve] does, as [Serve] would. It returns
+// an error when cfg.ReadMaxBytes is negative or the socket cannot be made.
+func Listen(cfg Config) (*Bound, error) {
 	mode := cfg.Mode
 	if mode == 0 {
 		mode = 0o600
 	}
 	limit, err := readMaxBytes(cfg.ReadMaxBytes)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ln, err := listen(cfg.Socket, mode, cfg.GID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return &Bound{
+		addr: ln.Addr(),
+		serve: func(ctx context.Context, path string, h http.Handler) error {
+			return serveUnix(ctx, cfg, ln, limit, path, h)
+		},
+		close: func() error {
+			err := ln.Close()
+			_ = os.Remove(cfg.Socket)
+			return err
+		},
+	}, nil
+}
+
+func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, path string, h http.Handler) error {
 	mux := http.NewServeMux()
 	mux.Handle(path, h)
 	var protocols http.Protocols
