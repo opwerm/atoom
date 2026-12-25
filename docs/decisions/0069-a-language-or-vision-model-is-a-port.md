@@ -1,6 +1,6 @@
 # 0069. Asking a language or vision model is a port, `model`
 
-Status: accepted, 2026-12-25. Design only: nothing is built yet. The build comes after the PDF converter; extracting invoice fields comes later, with models at home only.
+Status: accepted, 2026-12-25. Built: the library, the conformance kit and [`model/openai`](../../model/openai/README.md). `model/bedrock` is not built. Extracting invoice fields comes later, with models at home only.
 
 ## Context
 
@@ -161,6 +161,18 @@ The kit brings **a stand-in HTTP server** that speaks both shapes. The driver un
 | hygiene | a marker word of the input in no refusal; no control characters in an answer; no redirect followed |
 
 What only a real model shows (real error shapes, limits and quality) is a small run by hand before a release.
+
+## What building added
+
+| Rule | Why |
+| --- | --- |
+| A task has at least one input, and a text input is not empty | there is nothing to ask without material |
+| `instructions.text` may be empty; `version` is at most 256 bytes and one line | the version goes into every answer and log |
+| A model that ends with no text is `unfit` | the text of an answer is never empty, and the host may try again |
+| An answer over `answer_bytes` is `bound` | it is over a limit |
+| For the OpenAI shape, 404 is `denied` like 401 and 403 | the service does not give this model: a person must act |
+| A JPEG with more than 64 scans is `bound` | a small progressive file can take very long to decode |
+| The colour profile is dropped with the metadata | it can name a device, and the decoder does not apply it |
 
 ## Choices made
 

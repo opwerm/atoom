@@ -46,6 +46,8 @@ Libraries that changed since v0.30.0:
 - **`programs/aws`, the program `atoom-aws`**: the drivers of KMS, DynamoDB, AppConfig, Parameter Store, S3 and SQS in one executable, each instance on a UNIX socket or a network listener of its own, with `assumeRole` per instance. Its `.deb` and `.rpm` ship the template unit `atoom-aws@.service`, installed disabled.
 - **`socket`**: `Listen` and `ListenTLS` bind apart from serving, `Config` and `TLSConfig` take a `Logger`, and `LambdaProgramMain` is the Lambda extension mode of a program with several listeners.
 - **The six AWS driver libraries** each have `Settings`, `Check` and `Open(aws.Config, ...)`, which a Go host may use too.
+- **`model`: a new port, one question to a language or vision model** ([record 0069](docs/decisions/0069-a-language-or-vision-model-is-a-port.md); `atoom.model.v1alpha1.ModelService`). Text and pictures go in; text, or JSON that fits a schema, comes out. New libraries `model` and `model/conformance` with `model-conformance`. See [the model port](model/docs/model-port.md).
+- **`model/openai`: the first driver of `model`**, for servers with the OpenAI shape (llama.cpp, vLLM). A new executable, package and image, `atoom-model-openai`. Tried against a llama.cpp server, not against vLLM. See [its page](model/openai/README.md).
 
 ### Fixed
 
@@ -71,7 +73,6 @@ Libraries that changed since v0.29.0:
 
 - **`convert`: a new port, a file in and its text out** ([record 0068](docs/decisions/0068-convert-is-a-port.md); `atoom.convert.v1alpha1.ConvertService`). New libraries `convert` (the stubs; `NewHandler`, `Gate`, `Clean` and `Cut` for a driver; `Send` and `Classify` for a host) and `convert/conformance` with `convert-conformance` and a driver for tests only. See [the convert port](convert/docs/convert-port.md).
 - **`convert/pdf`: the first driver of `convert`, PDF to text with PDFium** (run as WebAssembly, pure Go, Linux). A new executable, package and image, `atoom-convert-pdf`; it reads each file in a child process under memory, CPU, time and output limits. See [its page](convert/pdf/README.md).
-- **The design of `model`**, a port that asks a language or vision model ([record 0069](docs/decisions/0069-a-language-or-vision-model-is-a-port.md), with a draft contract). No library yet.
 - **`CheckPuk`** in `atoom.key.card.v1alpha1.CardService`: proves a PUK and leaves its value as it is. A wrong one spends a try; a right one gives the tries back (measured on firmware 5.8.0 with the factory PUK; other firmware and other PUKs are not measured) ([proving a PUK](key/yubikey/docs/card-service.md#proving-a-puk)). A host's rule sees the new verb.
 - **`key/yubikey`: the card calls in Go** (`Service.CardSetup`), with PIN, PUK and management key as byte slices of the caller and typed errors that say whether anything was sent ([the calls in Go](key/yubikey/docs/card-service.md#the-calls-in-go), [record 0070](docs/decisions/0070-the-card-service-proves-a-puk-and-is-a-go-interface.md)).
 - **`key/yubikey`: `Unlock`, `Lock` and `Status` in Go** (`Service.Unlocker`), with the PIN as a byte slice and the same typed errors ([Unlock in Go](key/yubikey/docs/card-service.md#unlock-in-go)).
