@@ -3,7 +3,8 @@
 // recording gives one piece for each segment the server heard, with its time. The text is a model's, so it can hold words that
 // were not said (engine.generated, Piece.no_speech).
 //
-// The driver parses nothing of the audio: it looks at the first bytes for the kind and sends the file. atoom.id/model holds the
+// The driver decodes nothing: it reads the structure at the start of a file for its kind, takes ID3 tags off an MP3 file and
+// sends it. atoom.id/model holds the
 // client (atoom.id/model/openai): the file goes to the server of the settings and nowhere else, no redirect is followed and no
 // proxy is taken from the environment. No text of a transcript and no byte of a recording is logged or put into an error.
 package speechopenai
@@ -34,7 +35,7 @@ import (
 
 // rules is the version of what the driver itself does to a request and to an answer. A change that can change an answer changes
 // it, and with it the build.
-const rules = "1"
+const rules = "2"
 
 // LanguageAuto is what the whisper.cpp server takes as "find the language yourself"; its own default is English.
 const LanguageAuto = "auto"
@@ -160,7 +161,7 @@ func (j *job) Close() error {
 // Convert sends the recording to the server.
 func (j *job) Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, error) {
 	d, data := j.d, j.Bytes()
-	k, ok := kindOf(data)
+	k, data, ok := kindOf(data)
 	if !ok || k.mediaType != j.src.GetMediaType() {
 		return nil, convert.Refuse(convert.ReasonKind)
 	}

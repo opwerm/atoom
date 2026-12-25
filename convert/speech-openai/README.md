@@ -6,7 +6,7 @@ The driver of the [convert port](../docs/convert-port.md) that writes down speec
 
 A recording gives one piece for each segment the server heard: its text, its time, the language, `confidence` (`exp(avg_logprob)`) and `no_speech` (`no_speech_prob`), as far as the server says. The whole-text field of the answer is not read. The text is a model's: it can hold words that were not said.
 
-The driver parses no audio. It looks at the first bytes, refuses anything that is not the kind the host named (`kind`), so that a playlist or a list of files never reaches a converter, and sends the file. It goes to the address of the settings and nowhere else: no redirect is followed and no proxy is taken from the environment. One request, no retry. No text of a transcript and no byte of a recording is logged or put into an error.
+The driver decodes no audio. It reads the structure at the start of a file (two audio frames of an MP3, the first page of Ogg, the chunks of WAV, the first block of FLAC, the `ftyp` box of MP4, the document type of WebM), takes the ID3 tags off an MP3 file, and refuses what is not of the kind the host named (`kind`). A server's converter picks its reader from the content, so a playlist or a list of files must never reach it, whatever stands in front of it. A file that passes is still only as safe as the server's readers: give the server no access to files or addresses it does not need. It goes to the address of the settings and nowhere else: no redirect is followed and no proxy is taken from the environment. One request, no retry. No text of a transcript and no byte of a recording is logged or put into an error.
 
 ```sh
 atoom-convert-speech-openai --socket /run/atoom/speech --address http://127.0.0.1:8081 \
@@ -38,7 +38,7 @@ It has no login: a network rule is its only wall. It does one recording after an
 | the server refuses the file (400, 415, 500) and then takes a known sample of silence | `broken` |
 | it refuses the file and the sample too | `engine`: the server cannot work, such as one without `--convert` for a voice message |
 | no more calls, a refused credential, too slow, too large | `quota`, `denied`, `slow`, `bound` |
-| the first bytes are not of the kind named | `kind` |
+| the start of the file is not that of the kind named | `kind` |
 
 The sample is Ogg Opus for a voice message, MP4 and WebM, and WAV for the others. A refusal of a call that reached the server has an `Attempt` detail; a speech server counts no tokens, so its `usage` is unset.
 
