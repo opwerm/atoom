@@ -38,6 +38,15 @@ Every statement is in [`sql.rs`](../src/sql.rs), one function per shape, so that
 
 The sum and the comparison are made by SQLite on the leader, inside the Raft entry; it is never a read and then a compare-and-set. A put sets `counter = 0`. A put, a delete of the item and the sweeper remove its rows of `<ns>_keys` with its index entries; the table (`CREATE TABLE IF NOT EXISTS`) appears when `serve` runs the schema, in a store made before it.
 
+## Restore
+
+`Restore` ([store port](../../docs/store-port.md#restore)) is served only with `--allow-restore` (`Driver::with_allow_restore`). The items that are not past their expiry go in one request, so one transaction and one Raft entry. For each of them, in this order:
+
+1. An insert of each index entry, and of the log row when the item is `logged`, only `WHERE NOT EXISTS` a row of the key in `<ns>_items`, live or expired.
+2. An insert of the item with its version, value, expiry, mark and counter, `ON CONFLICT DO NOTHING RETURNING version`. A returned row is `RESTORED`.
+
+The index entries come first because they ask the same question as the insert of the item, and after that insert the answer would always be "it is there". For the items that returned no row, one `linearizable` read compares what the store holds with the item: equal is `SAME`, anything else is `TAKEN`. It is made after the transaction, so an item that another writer deletes or changes in between is `TAKEN`; it was not written in either case.
+
 ## Read levels
 
 `Get` and `Query` read at rqlite's `weak` level when the request does not ask, which is what a read always was, and at `linearizable` when `linearizable: true`, where the leader confirms its leadership with a quorum before it answers. The driver never answers one level for the other: if rqlite cannot answer at the asked level, the call is `unavailable`. (Measured on 2026-10-30 on a three-node cluster: a local read on a follower missed a write acknowledged just before it, every time, and caught up within about 50 ms; linearizable and default reads were never stale.)

@@ -30,6 +30,7 @@ One table, on-demand billing, no secondary index, two binary key attributes.
 | `Query` by index | `Query` on the entry partition of (name, value) and `begins_with(sk, prefix)`, then `BatchGetItem` of the items they name | an entry whose item is gone, expired, or no longer declares it is skipped |
 | `Transact` | `BatchGetItem` of every key it touches, the conditions judged, then `TransactWriteItems` (or one `PutItem` or `DeleteItem`) | see below |
 | `Add` | `UpdateItem` with a condition on a live item; a guarded `PutItem` (or `TransactWriteItems`) to make one | see "Counters" |
+| `Restore` | for each item one `PutItem`, or one `TransactWriteItems` with its index entries, on the condition that the key is not there | only with `Options.AllowRestore`; see "Restore" |
 | `TailLog` | none | `unimplemented`; see "The change log" |
 | `Capabilities` | none | `store: dynamodb`, `tail_log: false`, `durability: strict`, `counter: true` (record 0012: DynamoDB acknowledges a write once it is stored in several availability zones) |
 
@@ -69,13 +70,19 @@ The keys are attributes of the item, so the item's size grows by about 100 bytes
 
 So the hot path, many adds to one counter, is one conditional write each, and only the add that makes a counter (the first of a period) costs a failed update, a read and a put.
 
+## Restore
+
+`Restore` ([store port](../../docs/store-port.md#restore)) is served only with `Options.AllowRestore`. The request is checked whole first, the size of each item included, because a write that DynamoDB refuses would leave the items before it written. Then the items are written **one after the other**: 100 items with their index entries do not fit in one DynamoDB transaction. Each item goes with its entries in one write, on the condition that the key is not in the table. When the condition fails, the driver reads the item with a strongly consistent `GetItem`: equal is `SAME`, anything else is `TAKEN`. An item that is past its expiry and that DynamoDB has not freed yet is still there, so it is `TAKEN` too. When the read finds nothing (the item was freed in between), the driver writes again, up to eight times, then `unavailable`/`engine`.
+
+A call that fails in the middle has restored the items before that point. Send the same request again: they are `SAME`. A lost answer is `unavailable`, as for a `Transact`.
+
 ## Reads and linearizability
 
 `Get` and `Query` pass `ConsistentRead` when the caller asks for a linearizable read, and a strongly consistent read sees every write acknowledged before it. A read that does not ask is eventually consistent, which the contract allows. Because index entries are items of the base table, **a query by index can be linearizable too**; a global secondary index could not, and the driver would have had to refuse the flag (`unavailable`) for every index query.
 
 ## The change log
 
-The driver keeps none. `Capabilities` says `tail_log: false`, `TailLog` answers `unimplemented`, `QueryResponse.log_head` and `log_epoch` are 0, and a put or a delete with `log: true` is refused with `unimplemented` (reason `log`, field `puts[i].log` or `deletes[i].log`) and writes nothing: a driver that accepted the flag and wrote no row would lose the change without a word. The kit skips the cases that need the log and runs `no_log_is_refused` instead.
+The driver keeps none. `Capabilities` says `tail_log: false`, `TailLog` answers `unimplemented`, `QueryResponse.log_head` and `log_epoch` are 0, and a put or a delete with `log: true` is refused with `unimplemented` (reason `log`, field `puts[i].log` or `deletes[i].log`), as is a restored item with `logged` (field `items[i].logged`), and writes nothing: a driver that accepted the flag and wrote no row would lose the change without a word. The kit skips the cases that need the log and runs `no_log_is_refused` instead.
 
 Why: the contract's log is ordered by a sequence, has an epoch, is trimmed by a floor, and writes the row in the transaction of the change; DynamoDB Streams has no global order (it is ordered per shard), keeps records for a bounded time, delivers the records of one transaction at different times, and records a time-to-live deletion as a service delete that a log would have to turn into a row. An in-table log (a counter item that every logged write raises, rows with a time to live) is possible and is the road to take if a consumer needs `TailLog` here; it would make every logged write contend on the counter. The road is taken when a consumer needs `TailLog` here ([research](research/dynamodb-as-an-item-store-2026-11-19.md)).
 
@@ -87,6 +94,7 @@ Why: the contract's log is ordered by a sequence, has an epoch, is trimmed by a 
 | Value of a put | 380 KiB | `invalid_argument` (`batch`), field `puts[i].value`; DynamoDB's item limit is 400 KB for the whole item |
 | Index name, index value | 255 bytes, 1,024 bytes | `invalid_argument` (`index`); a name holds no zero byte. They are part of a partition key, which holds at most 2,048 bytes |
 | Index entries of an item | the writes above | each one is a write of the transaction |
+| An item of a `Restore` | a value of 380 KiB, 99 index entries, 400 KiB for the whole item | `invalid_argument` (`batch`) for the whole request; nothing is written. An item with more index entries, from an engine that takes them, cannot be moved here |
 
 The conformance kit deletes what it wrote in chunks of 25 items for this reason.
 

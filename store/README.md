@@ -1,6 +1,6 @@
 # store
 
-The item port: a store of versioned items with expiry, indexes and a change log, as a ConnectRPC contract (`atoom.store.v1alpha1.ItemService`: `Capabilities`, `Get`, `Query`, `Transact`, `TailLog`, and the optional `Add`), its stubs in Go and Rust, its documentation, and a conformance kit.
+The item port: a store of versioned items with expiry, indexes and a change log, as a ConnectRPC contract (`atoom.store.v1alpha1.ItemService`: `Capabilities`, `Get`, `Query`, `Transact`, `Restore`, `TailLog`, and the optional `Add`), its stubs in Go and Rust, its documentation, and a conformance kit.
 
 | | Go | Rust |
 | --- | --- | --- |
@@ -9,7 +9,7 @@ The item port: a store of versioned items with expiry, indexes and a change log,
 | Scoped handler | [`store/scoped`](docs/store-port.md#a-scoped-handler): one tenant sees only the keys under its prefix, over any driver ([record 0043](../docs/decisions/0043-a-scoped-handler-of-the-item-port.md)); its test set is `store/scoped/scopedtest` | not needed yet |
 | Drivers | [`store/dynamodb`](dynamodb/README.md) (DynamoDB; a library that links into a Lambda function, and a thin main), [`store/postgres`](postgres/README.md) (PostgreSQL; a library and a thin main) | [`atoom-store-rqlite`](rqlite/README.md) (rqlite), [`atoom-store-memory`](memory/README.md) (memory) |
 
-The contract is [proto/atoom/store/v1alpha1/item.proto](proto/atoom/store/v1alpha1/item.proto). Its rules in prose are in [docs/store-port.md](docs/store-port.md). Where the code came from is in [provenance](../docs/provenance.md#store).
+The contract is [proto/atoom/store/v1alpha1/item.proto](proto/atoom/store/v1alpha1/item.proto). Its rules in prose are in [docs/store-port.md](docs/store-port.md). `Restore`, which writes items at the versions they had for a recovery or a move, is off in every driver until the host turns it on ([Restore](docs/store-port.md#restore)). Where the code came from is in [provenance](../docs/provenance.md#store).
 
 A Go consumer links a driver in process by mounting its `storev1alpha1connect` handler on an in-memory transport, or dials one that serves on a socket; a Rust consumer registers the driver's `router()` on its own server, or runs the thin main as a sidecar. The index entries an item carries are [common](../common/README.md)'s `IndexEntry`.
 

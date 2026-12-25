@@ -4,7 +4,7 @@ The cases of `item_suite`, in the order they run. Each one speaks the contract a
 
 | Case | What it holds a driver to |
 | --- | --- |
-| `capabilities` | the driver names its engine; one that does not serve the call is taken to offer every call |
+| `capabilities` | the driver names its engine; one that does not serve the call is taken to offer every call but `Restore` |
 | `durability` | the driver declares a durability of [record 0012](../../../docs/decisions/0012-store-durability.md), `strict` or `lossy`, and the one the run expects (`--durability`); a driver that declares none (one from before the field) is skipped unless the run expects none, and a value the record does not name fails |
 | `durability_survives_restart` | always skipped here, with the reason: the kit cannot crash an engine behind a socket. A driver's own test runs `durability_before_crash`, crashes and restarts its engine, and runs `durability_after_restart`, which finds every acknowledged write at its version and, for a driver that serves `Add`, the counter that five acknowledged adds left, at its version (the rqlite driver's test does) |
 | `item_round_trip` | a put is read back with its bytes, version 1 and its index entries |
@@ -40,9 +40,35 @@ The cases of `item_suite`, in the order they run. Each one speaks the contract a
 | `idempotency_key_is_checked` | a key with a space, a non-ASCII byte or more than 64 bytes is `invalid_argument/idempotency_key` and writes nothing; one of 64 is served |
 | `no_counter_is_refused` | for a driver that declares no counter: `Add` is `unimplemented` and writes nothing |
 | `no_idempotency_is_refused` | for a driver that serves counters and declares no `counter_idempotent`: an `Add` that names a key is `unimplemented/idempotency_key` and writes nothing |
+| `restore_declared` | with `--restore`, the driver must declare `restore`; skipped without the flag |
+| `restore_keeps_the_item` | a restored item is read back with its version, value, expiry, index entries and counter, by its key, in a listing and by its index, and the next change adds one to its version |
+| `restore_counter_goes_on` | an add to a restored counter goes on from it, and an idempotency key that was used before the restore adds again; needs `counter` |
+| `restore_touches_nothing_held` | an item that is there, live or past its expiry and not swept, is `TAKEN` and stays as it is, whatever version the request names |
+| `restore_twice_is_same` | half of a request, then the whole: `SAME` for the half that is there, `RESTORED` for the rest; then `SAME` for all. The order and the repeats of the index entries, and a part of a millisecond in the expiry, are no difference |
+| `restore_compares_the_whole_item` | an item that differs in one thing only (the version, the value, the expiry, an index entry, the counter, and the `logged` mark where the driver keeps a log) is `TAKEN` and not `SAME` |
+| `restore_of_an_expired_item` | an item past its expiry is `EXPIRED` and is not written |
+| `restore_is_checked_whole_first` | a request with one bad item, a key twice or more than 100 items is refused with its field path, and nothing of it is written |
+| `restore_logs_a_logged_item` | an item with `logged` leaves one put row, a `SAME` leaves none, and its removal is logged; needs `tail_log` |
+| `restore_logged_is_refused` | for a driver that declares no change log: an item with `logged` is `unimplemented/log` and nothing is written |
+| `restore_concurrent` | six callers send the same request at once: each item is `RESTORED` to one of them and `SAME` to the others, and is whole |
+| `no_restore_is_refused` | for a driver that does not declare `restore`: the call is `unimplemented` and writes nothing (the reason is not held, since a driver from before the call gives none) |
 | `cleanup` | what the suite wrote is removed, so a driver that cannot delete does not pass |
 
-A case that needs the change log (`log_order_and_from_sequence`, `sequence_expired`, `query_log_head`, `log_epoch`, `expired_delete_is_logged`, `transact_logs_atomically`) is **skipped** when `Capabilities` says `tail_log: false`, and a counter case (`counter_add_and_ceiling`, `counter_concurrent_adds`, `counter_expiry`, and the idempotent ones) when it says `counter: false` (the idempotent cases also when it says `counter_idempotent: false`), and the report says `SKIP` with the reason: the kit does not fail a driver for a call it did not declare and does not pass it for the call either. A run in which every case was skipped fails.
+A case that needs the change log (`log_order_and_from_sequence`, `sequence_expired`, `query_log_head`, `log_epoch`, `expired_delete_is_logged`, `transact_logs_atomically`) is **skipped** when `Capabilities` says `tail_log: false`, and a counter case (`counter_add_and_ceiling`, `counter_concurrent_adds`, `counter_expiry`, and the idempotent ones) when it says `counter: false` (the idempotent cases also when it says `counter_idempotent: false`), and a restore case when it says `restore: false`, and the report says `SKIP` with the reason: the kit does not fail a driver for a call it did not declare and does not pass it for the call either. A run in which every case was skipped fails.
+
+## The move between two drivers
+
+`store-conformance move --from SOCKET --to SOCKET` (`move_suite(from, to)`) carries a set of items from one driver to another with `Restore`, and back. Both drivers must serve `Restore`. The kit reads with `Query`.
+
+| Case | What it proves |
+| --- | --- |
+| `move_fill` | the first driver holds the set: versions above 1, expiries with and without a part of a second, values that are empty, of every byte and large (just under the 380 KiB of the DynamoDB driver), several index entries of one name, counters, one item past its expiry and, where both drivers keep a log, `logged` items |
+| `move_there` | every item is `RESTORED` and reads back equal, and a `logged` item leaves its put row |
+| `move_again_is_same` | the whole move once more writes nothing: every item is `SAME` |
+| `move_back` | the first driver is emptied of the set, and it comes back equal from the second |
+| `move_cleanup` | what the move wrote is removed from both |
+
+`tools/scripts/conformance-store.sh` runs it for each ordered pair of the engines it started.
 
 ## What the suite fixes beyond the proto comments
 
@@ -55,6 +81,7 @@ These are the choices the contract left open. Every engine makes them, and a con
 - A log has an epoch that a log made again does not keep.
 - `Add` with an idempotency key ([record 0044](../../../docs/decisions/0044-an-idempotency-key-on-add-and-count.md)) is added once per item and key: a repeat answers the first answer with `replayed`, judged before the ceiling and after the arguments; a refusal is not remembered; a put and an expiry forget the keys; an item keeps the newest N keys (declared as `counter_idempotent_keys`, 1 to 4096), never more than 2N, and forgets the oldest without refusing an add.
 - `Add` adds to a counter kept beside the value, in one conditional write: a `delta` of 1 or more, a `ceiling` of 0 or more, `resource_exhausted/ceiling` past it; an absent or expired item starts from 0 with the call's expiry, and a live one keeps its own.
+- `Restore` takes a version of 1 to 2^62, because the engines keep a version in a signed 64-bit integer and the item must go on changing after its restore. An item past its expiry is `EXPIRED`, whatever the engine holds. `SAME` compares the expiry in milliseconds and the index entries as a set, and does not look at the idempotency keys the engine holds.
 
 ## What the suite cannot test
 
@@ -62,7 +89,7 @@ It cannot reset a driver's log, so that a log made again has another epoch is th
 
 ## Running it
 
-Against a socket: `store-conformance --socket PATH [--durability strict|lossy|none]`. From Rust: `atoom_store_conformance::item_suite(atoom_socket::dial(path)).await` (or `item_suite_expecting(client, Claims { durability })`), then `report`. `tools/scripts/conformance-store.sh` passes `lossy` for the memory driver ([record 0017](../../../docs/decisions/0017-the-memory-store-is-lossy.md)) and `strict` for the DynamoDB and rqlite drivers. A driver in Go can run the binary as a test step; the contract is the same in every language.
+Against a socket: `store-conformance --socket PATH [--durability strict|lossy|none] [--counter-idempotent] [--restore]`. From Rust: `atoom_store_conformance::item_suite(atoom_socket::dial(path)).await` (or `item_suite_expecting(client, Claims { .. })`), then `report`. `tools/scripts/conformance-store.sh` passes `lossy` for the memory driver ([record 0017](../../../docs/decisions/0017-the-memory-store-is-lossy.md)) and `strict` for the DynamoDB, PostgreSQL and rqlite drivers. It starts the memory and DynamoDB drivers, one PostgreSQL schema and one rqlite namespace with `--allow-restore`, and the other schema and namespace without it, so both answers of a driver are held. A driver in Go can run the binary as a test step; the contract is the same in every language.
 
 ## The one retry
 
