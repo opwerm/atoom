@@ -96,7 +96,7 @@ func (c cardCalls) hold(ctx context.Context, verb string, secrets ...[]byte) (he
 func (c cardCalls) take(ctx context.Context, verb string) (sess *session, release func(), cerr *CardError) {
 	release, refused := c.s.enter(ctx, verb)
 	if refused != nil {
-		return nil, nil, with(refused, notSent())
+		return nil, nil, ended(ctx, with(refused, notSent()))
 	}
 	sess, refused = c.s.session(ctx, verb)
 	if refused != nil {
@@ -154,9 +154,17 @@ func (c cardCalls) renew(verb string) {
 // driver waits for the card whatever the caller does.
 func (c cardCalls) ready(ctx context.Context, verb string) *CardError {
 	if ctx.Err() != nil {
-		return c.deny(ctx, verb, connect.CodeCanceled, reasonCanceled, "")
+		return ended(ctx, c.deny(ctx, verb, connect.CodeCanceled, reasonCanceled, ""))
 	}
 	return nil
+}
+
+// ended keeps, on a refusal that says the caller went, why the caller's context ended: a cancel or a deadline.
+func ended(ctx context.Context, cerr *CardError) *CardError {
+	if cerr.Reason() == reasonCanceled {
+		cerr.cause = ctx.Err()
+	}
+	return cerr
 }
 
 // done logs a call that changed the card.
@@ -311,7 +319,9 @@ func (c cardCalls) run(ctx context.Context, r secretChange) *CardError {
 		out := answered(r.tries)
 		out.TriesLeft = c.triesAfter(sess, r.ref, pe.Retries)
 		if pe.Retries == 0 {
-			return with(c.s.refuse(ctx, r.verb, connect.CodeFailedPrecondition, r.blocked, r.currentF), out)
+			refused := with(c.s.refuse(ctx, r.verb, connect.CodeFailedPrecondition, r.blocked, r.currentF), out)
+			refused.uncompared = pe.NotCompared
+			return refused
 		}
 		return with(c.s.refuse(ctx, r.verb, connect.CodePermissionDenied, r.wrong, r.currentF), out)
 	case piv.SW(err) == piv.SWConditions || piv.SW(err) == piv.SWWrongData:

@@ -10,7 +10,7 @@ The card service takes PIN, PUK and management key in Protobuf messages. The buf
 
 ## Decision
 
-1. **A twelfth call, `CheckPuk`.** It is CHANGE REFERENCE DATA of the PUK with the value as the old and as the new one, since the card has no command that only checks. A right PUK gives all tries back, a wrong one spends one. The guard of the last try is that of `ChangePuk`. `ChangePuk` still refuses a new value that is the current one.
+1. **A twelfth call, `CheckPuk`.** It is CHANGE REFERENCE DATA of the PUK with the value as the old and as the new one, since the card has no command that only checks. A right PUK gives all tries back (so far only simulated, not yet measured on a real card), a wrong one spends one. The guard of the last try is that of `ChangePuk`. `ChangePuk` still refuses a new value that is the current one.
 2. **The calls in Go, `Service.CardSetup`.** One implementation serves it and the RPC handler; the handler decodes and encodes. No rule is on one path only.
 3. **Secrets are byte slices of the caller.** The driver never writes them or keeps them, copies them into locked memory, and wipes each copy it can. What it cannot wipe is listed on [the page](../../key/yubikey/docs/card-service.md#secrets).
 4. **Typed errors** that say the kind of refusal, whether the one command that can change the card was sent, whether a try may have been spent and whether the card may have changed. A failure between the hand-over of that command to the reader and its whole status word is "unknown".

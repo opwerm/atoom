@@ -27,7 +27,9 @@ The start needs what the key port needs: the card with the given serial, firmwar
 
 ## Proving a PUK
 
-A host that stopped half way through a change of the PUK does not know whether the old or the new one is on the card. It calls **`CheckPuk`** with the new one and then, when the card refused that, with the old one, once each.
+A host that stopped half way through a change of the PUK does not know whether the old or the new one is on the card. It calls **`CheckPuk`** with the new one and then, when the card refused that, with the old one, once each. **With one try left, do not spend it on a guess:** either value may be the wrong one, and the PUK is then blocked for good.
+
+That a right PUK gives all tries back is so far only simulated: **it is not yet measured on a real card.**
 
 The card has no command that only checks a PUK. `CheckPuk` is **CHANGE REFERENCE DATA of the PUK with the value as the old and as the new one**: a right PUK is "changed" to itself, and the card puts the PUK's counter back to its maximum. It takes any value that can be a PUK on a card, 6 to 8 octets that do not end in `FF`: the rules for a new value (printable, not the factory one) do not apply, since nothing new is set. It does not touch the PIN's counter, and a PIN that the driver holds stays.
 
@@ -76,14 +78,15 @@ err = setup.ChangePuk(ctx, current, next, false) // current, next: []byte of the
 
 | `errors.Is` | When |
 | --- | --- |
-| `ErrCardWrongSecret` | the card refused the PIN, the PUK or the management key; `TriesLeft()` for a PIN or a PUK |
-| `ErrCardBlocked` | no try left, found before anything was sent, or by the refusal of the last one (then also a wrong secret) |
+| `ErrCardWrongSecret` | the card compared the PIN, the PUK or the management key and refused it; `TriesLeft()` for a PIN or a PUK |
+| `ErrCardBlocked` | no try left: found before anything was sent; or the card answered `6983` to the value, which it then did not compare; or the refusal of the last try (then also a wrong secret) |
 | `ErrCardTooFewTries` | one try left, or the card does not say, and the last one was not allowed; nothing sent |
 | `ErrCardNoTouch` | a card that wants a touch refused the management key: nobody touched in time, or the key is wrong; `Waited()` |
 | `ErrCardValue` | a new value that the driver or the card does not take (reason `value`) |
 | `ErrCardGone` | reason `card` or `interface_busy` |
 | `ErrCardOutcomeUnknown` | the command was sent and no usable answer came |
-| `context.Canceled` | the caller's context ended before the command was sent |
+| `context.Canceled` | the caller cancelled its context before the command was sent |
+| `context.DeadlineExceeded` | the caller's deadline ran out before the command was sent; the reason is `canceled`, as for a cancel |
 
 `Reason()`, `Field()`, `Change()` and `Parts()` give the rest: the same words and values as the detail a remote caller gets.
 
@@ -94,7 +97,7 @@ err = setup.ChangePuk(ctx, current, next, false) // current, next: []byte of the
 - **`MayHaveSpentTry()`** says whether a try of the PIN or the PUK was spent or may have been; **`MayHaveChanged()`** whether something the card holds, not counting the counters, changed or may have.
 - **A context that ends** stops a call only before the command. Once it is sent the driver waits for the answer.
 
-**After `ErrCardOutcomeUnknown`** of a change, read the card back: for a new PUK `CheckPuk` with the new value and then with the old one; for a new PIN `Unlock` in the same order; for a management key `CheckManagementKey`; else `Describe` or `ReadCertificate`. `TestTheGoErrorOfACutAtEveryTransfer` cuts every changing call at every USB transfer.
+**After `ErrCardOutcomeUnknown`** of a change, read the card back: for a new PUK `CheckPuk` with the new value and then with the old one; for a new PIN `Unlock` in the same order; for a management key `CheckManagementKey`; else `Describe` or `ReadCertificate`. With one try left of a PIN or a PUK, do not spend it on a guess: either value may be the wrong one, and a PUK is then blocked for good. `TestTheGoErrorOfACutAtEveryTransfer` cuts every changing call at every USB transfer.
 
 ## What the handler reads
 

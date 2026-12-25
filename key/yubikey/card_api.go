@@ -177,8 +177,8 @@ const (
 
 // The kinds of a refusal that a host acts on: errors.Is(err, ErrCardOutcomeUnknown), and so on. One error can be of several.
 var (
-	// ErrCardWrongSecret: the card refused the PIN, the PUK or the management key that was sent. TriesLeft says what is left of a PIN
-	// or a PUK.
+	// ErrCardWrongSecret: the card compared the PIN, the PUK or the management key that was sent and refused it. TriesLeft says what
+	// is left of a PIN or a PUK. A card that answers "blocked" to a value compared nothing: that is ErrCardBlocked only.
 	ErrCardWrongSecret = errors.New("yubikey: the card refused the PIN, the PUK or the management key")
 	// ErrCardBlocked: no try of the PIN or the PUK is left, found before anything was sent or by the refusal of the last one.
 	ErrCardBlocked = errors.New("yubikey: the PIN or the PUK is blocked")
@@ -193,7 +193,8 @@ var (
 	// ErrCardGone: the card could not be reached: it is gone, the transport failed, or another process holds the reader.
 	ErrCardGone = errors.New("yubikey: the card cannot be reached")
 	// ErrCardOutcomeUnknown: the command was sent and no usable answer came: nobody knows whether the card changed. Read the card back:
-	// for a new PIN or PUK try the new value (CheckPuk, Unlock), then the old one.
+	// for a new PIN or PUK try the new value (CheckPuk, Unlock), then the old one. With one try left, do not spend it on a guess:
+	// either value may be the wrong one, and the PUK is then blocked for good.
 	ErrCardOutcomeUnknown = errors.New("yubikey: it is unknown whether the card changed")
 )
 
@@ -202,6 +203,10 @@ var (
 type CardError struct {
 	wire    *connect.Error
 	outcome *cardv1alpha1.CardOutcome
+	// cause is why the caller's context ended, on a refusal that says it did.
+	cause error
+	// uncompared: the card answered "blocked" to the value that was sent, so it did not compare it.
+	uncompared bool
 }
 
 func (e *CardError) Error() string {
@@ -268,7 +273,7 @@ func (e *CardError) Waited() time.Duration {
 }
 
 // Is matches the kinds of a refusal (ErrCardWrongSecret and the others), so that a host tells them apart without reading a text. A
-// refusal because the caller's context ended also matches context.Canceled.
+// refusal because the caller's context ended also matches what that context said: context.Canceled or context.DeadlineExceeded.
 func (e *CardError) Is(target error) bool {
 	reason := e.Reason()
 	switch target {
@@ -277,7 +282,7 @@ func (e *CardError) Is(target error) bool {
 		case reasonPIN, reasonPUK, reasonManagementKey:
 			return e.wire.Code() == connect.CodePermissionDenied
 		case reasonBlocked, reasonPUKBlocked:
-			return e.Sent() // the value was sent and the card answered that no try is left
+			return e.Sent() && !e.uncompared // the value was sent, compared, and was the last try
 		}
 	case ErrCardBlocked:
 		return reason == reasonBlocked || reason == reasonPUKBlocked
@@ -291,8 +296,8 @@ func (e *CardError) Is(target error) bool {
 		return reason == reasonCard || reason == reasonInterfaceBusy
 	case ErrCardOutcomeUnknown:
 		return e.Change() == CardUnknown
-	case context.Canceled:
-		return reason == reasonCanceled
+	case context.Canceled, context.DeadlineExceeded:
+		return errors.Is(e.cause, target)
 	}
 	return false
 }
