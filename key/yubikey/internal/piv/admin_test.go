@@ -2,6 +2,7 @@ package piv
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"testing"
 	"time"
@@ -121,6 +122,42 @@ func TestWhatIsKnownOfAChange(t *testing.T) {
 		err := New(&script{resp: resp}).ChangeReference(RefPUK, aPIN, aPUK, time.Second)
 		if pe := (*PINError)(nil); !errors.As(err, &pe) || pe.Retries != left {
 			t.Errorf("%X: %v", resp, err)
+		}
+	}
+}
+
+// begins is a card that begins its answer with 61xx and ends it, on GET RESPONSE, with a word.
+type begins struct {
+	sw    uint16
+	calls int
+}
+
+func (b *begins) Transmit([]byte, time.Duration) ([]byte, error) {
+	if b.calls++; b.calls == 1 {
+		return []byte{0x61, 0x10}, nil
+	}
+	return binary.BigEndian.AppendUint16(nil, b.sw), nil
+}
+
+// A card that began its answer to a changing command says nothing of the change with the word that breaks it off: also a word that refuses
+// a command, and a count of tries, leave it uncertain, and no caller reads the word as the answer to the command.
+func TestAWordAfterTheAnswerBeganIsUncertain(t *testing.T) {
+	for _, sw := range []uint16{0x6D00, 0x6985, 0x6700, 0x6A80, 0x6A84, 0x63C2, 0x6983, 0x6F00} {
+		for name, call := range map[string]func(*Card) error{
+			"GENERATE": func(c *Card) error {
+				_, err := c.Generate(0x9C, AlgECCP384, PINAlways, TouchAlways, time.Second)
+				return err
+			},
+			"DELETE KEY":            func(c *Card) error { return c.DeleteKey(0x9C, time.Second) },
+			"CHANGE REFERENCE DATA": func(c *Card) error { return c.ChangeReference(RefPIN, aPUK, aPIN, time.Second) },
+			"PUT DATA":              func(c *Card) error { return c.PutCertificate(0x9C, []byte{1}, time.Second) },
+		} {
+			err := call(New(&begins{sw: sw}))
+			var ue *UncertainError
+			var pe *PINError
+			if !errors.As(err, &ue) || errors.As(err, &pe) || SW(err) != 0 {
+				t.Errorf("%s, %04X: %v, want uncertain", name, sw, err)
+			}
 		}
 	}
 }
