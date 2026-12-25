@@ -12,7 +12,7 @@ import (
 // The wall at dial time: a client for a loopback endpoint connects nowhere else, whatever a name resolved to. 0.0.0.0 is not a
 // loopback address, and on this machine it still reaches the listener, so without the wall the request arrives.
 func TestALoopbackEndpointIsNotDialledElsewhere(t *testing.T) {
-	l, err := net.Listen("tcp", "0.0.0.0:0")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
