@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,12 +37,14 @@ var cases = []testCase{
 	{"text_over_the_limit_is_cut", textCut},
 	{"request_without_a_source_first", noSource},
 	{"request_with_two_sources", twoSources},
+	{"request_with_no_media_type", noMediaTypeAtAll},
 	{"request_with_fewer_bytes_than_size", fewerBytes},
 	{"request_with_more_bytes_than_size", moreBytes},
 	{"text_holds_no_control_characters", controls},
 	{"no_refusal_holds_a_word_of_the_file", noEcho},
 	{"a_call_cancelled_while_bytes_are_sent", cancelledSending},
 	{"a_call_cancelled_while_the_engine_runs", cancelledConverting},
+	{"a_stalled_upload_frees_its_place", stalledUpload},
 	{"many_calls_at_once_answer_or_say_busy", manyCalls},
 	{"a_good_file_works_after_every_bad_file", goodAfterBad},
 	{"a_large_answer_arrives_whole", largeAnswer},
@@ -151,7 +154,7 @@ func blank(r *run) {
 
 func emptyInput(r *run) {
 	_, err := r.raw(sourceMessage(r.source(0)))
-	r.refused("empty input", err, convert.ReasonKind, convert.ReasonBroken)
+	r.refused("empty input", err, convert.ReasonKind)
 }
 
 // noKind is a file of no kind a driver reads.
@@ -300,6 +303,14 @@ func twoSources(r *run) {
 	r.refused("a source between the chunks", err, convert.ReasonSchema)
 }
 
+func noMediaTypeAtAll(r *run) {
+	data := r.file("untyped").Data
+	s := r.source(len(data))
+	s.MediaType = ""
+	_, err := r.raw(sourceMessage(s), chunkMessage(data))
+	r.refused("a source with no media type", err, convert.ReasonSchema)
+}
+
 func fewerBytes(r *run) {
 	data := r.file("fewer").Data
 	_, err := r.raw(sourceMessage(r.source(len(data)+1)), chunkMessage(data))
@@ -317,15 +328,26 @@ func moreBytes(r *run) {
 }
 
 func controls(r *run) {
-	res := r.good("text with control characters", r.file("be\x00fo\x07re\x1b[31m \x7f\u0085af\fter\rwards").Data)
+	res := r.good("text with control characters", r.file("be\x00fo\x07re\x1b[31m \x7f\u0085af\fter\rwards \u202etxet\u202c \u2066in\u2069 \ufeffline\u2028para\u2029").Data)
 	for _, p := range res.GetPieces() {
 		for _, c := range p.GetText() {
-			if unicode.IsControl(c) && c != '\n' && c != '\t' {
+			if forbidden(c) {
 				r.errorf("the text holds the control character %U", c)
 				return
 			}
 		}
 	}
+}
+
+// forbidden reports whether no piece may hold c.
+func forbidden(c rune) bool {
+	switch {
+	case c == '\n' || c == '\t':
+		return false
+	case c >= '\u2028' && c <= '\u202e', c >= '\u2066' && c <= '\u2069', c == '\ufeff':
+		return true
+	}
+	return unicode.IsControl(c)
 }
 
 // holds reports whether anything of the error holds word.
@@ -404,11 +426,18 @@ func goodAfterBad(r *run) {
 }
 
 // places is how many calls a case keeps open or gives up to fill the driver's places.
-func (r *run) places() int { return max(1, int(min(r.caps.GetLimits().GetConcurrency(), 32))) }
+func (r *run) places() int { return max(1, int(min(r.caps.GetLimits().GetConcurrency(), maxPlaces))) }
 
-// open starts a call and sends its source and the first half of data.
-func (r *run) open(ctx context.Context, data []byte) *connect.ClientStreamForClient[convertv1alpha1.ConvertRequest, convertv1alpha1.ConvertResponse] {
+// maxPlaces is the most calls the kit keeps open: a driver with more places is not filled.
+const maxPlaces = 64
+
+// open starts a call and sends its source and the first half of data. A timeout that is not 0 is named to the driver by hand, so
+// that the client itself goes on waiting: ctx must have no deadline then.
+func (r *run) open(ctx context.Context, data []byte, timeout time.Duration) *connect.ClientStreamForClient[convertv1alpha1.ConvertRequest, convertv1alpha1.ConvertResponse] {
 	stream := r.c.Convert(ctx)
+	if timeout != 0 {
+		stream.RequestHeader().Set("Connect-Timeout-Ms", strconv.FormatInt(timeout.Milliseconds(), 10))
+	}
 	if stream.Send(sourceMessage(r.source(len(data)))) == nil {
 		_ = stream.Send(chunkMessage(data[:len(data)/2]))
 	}
@@ -426,14 +455,11 @@ func cancelledSending(r *run) {
 	data := r.file("given up").Data
 	for range r.places() + 1 {
 		ctx, cancel := r.callContext()
-		stream := r.open(ctx, data)
+		r.open(ctx, data, 0)
 		time.Sleep(settle)
-		cancel()
-		time.Sleep(settle) // the transport ends the stream before the request is closed below
-		if res, err := stream.CloseAndReceive(); err == nil {
-			r.errorf("a call cancelled after half of the bytes was answered: %d pieces", len(res.Msg.GetPieces()))
-		}
+		cancel() // the request is not closed: the cancellation releases the call
 	}
+	time.Sleep(settle)
 	r.works("after calls cancelled while bytes were sent")
 }
 
@@ -452,7 +478,7 @@ func cancelledConverting(r *run) {
 	delays := []time.Duration{0, 2 * time.Millisecond, 10 * time.Millisecond, 30 * time.Millisecond, settle}
 	for i := range max(len(delays), r.places()+1) {
 		ctx, cancel := r.callContext()
-		stream := r.open(ctx, data)
+		stream := r.open(ctx, data, 0)
 		_ = stream.Send(chunkMessage(data[len(data)/2:]))
 		// Whether the answer or the cancellation comes first is the driver's speed: both are right, and the next file must work.
 		stop := time.AfterFunc(delays[i%len(delays)], cancel)
@@ -465,9 +491,31 @@ func cancelledConverting(r *run) {
 	r.works("after calls cancelled while the engine ran")
 }
 
+const (
+	// stallTimeout is the timeout a host that stops sending has named; stallGrace is how soon after it a good file must work.
+	stallTimeout = 2 * time.Second
+	stallGrace   = 3 * time.Second
+)
+
+// stalledUpload holds a driver to freeing the places of hosts that froze: they send half of their files and nothing more, neither
+// cancel nor close, and name a timeout.
+func stalledUpload(r *run) {
+	data := r.file("stalled").Data
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.ctx))
+	defer cancel()
+	for range r.places() {
+		r.open(ctx, data, stallTimeout)
+	}
+	time.Sleep(stallTimeout)
+	wait := r.o.BusyWait
+	r.o.BusyWait = stallGrace
+	defer func() { r.o.BusyWait = wait }()
+	r.works("after the deadline of hosts that stopped sending")
+}
+
 func manyCalls(r *run) {
 	data := r.file("together").Data
-	answered := 0
+	answered, busy := 0, 0
 	var mu sync.Mutex
 	// judge holds one outcome to an answer or busy.
 	judge := func(res *convertv1alpha1.ConvertResponse, err error) {
@@ -479,6 +527,9 @@ func manyCalls(r *run) {
 		case err == nil:
 			r.errorf("an answer without the word of the file")
 		case isBusy(err) && connect.CodeOf(err) == connect.CodeResourceExhausted:
+			mu.Lock()
+			busy++
+			mu.Unlock()
 		default:
 			r.errorf("among many calls: %w", err)
 		}
@@ -488,7 +539,7 @@ func manyCalls(r *run) {
 	defer cancel()
 	var held []*connect.ClientStreamForClient[convertv1alpha1.ConvertRequest, convertv1alpha1.ConvertResponse]
 	for range r.places() {
-		held = append(held, r.open(ctx, data))
+		held = append(held, r.open(ctx, data, 0))
 	}
 	time.Sleep(settle)
 	var wg sync.WaitGroup
@@ -498,6 +549,10 @@ func manyCalls(r *run) {
 		})
 	}
 	wg.Wait()
+	// Every place is held, so none of the calls above had one.
+	if busy == 0 && uint32(len(held)) == r.caps.GetLimits().GetConcurrency() { //nolint:gosec // at most maxPlaces
+		r.errorf("with %d uploads held open, not one of the further calls was told busy", len(held))
+	}
 	for _, stream := range held {
 		_ = stream.Send(chunkMessage(data[len(data)/2:]))
 		res, err := stream.CloseAndReceive()

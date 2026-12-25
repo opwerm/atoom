@@ -18,6 +18,22 @@ A driver keeps nothing between calls. The host owns the queue, the try counts, t
 3. A message stays below the 4 MiB a server reads of one; `convert.ChunkBytes` is 1 MiB.
 4. A driver may refuse after the source, before the bytes: a media type it does not read (`kind`), an empty file (`kind`), a file over `input_bytes` (`bound`), no free place (`busy`). A source with no media type is `schema`.
 5. The driver starts its engine only when the request is closed, so a call that is cancelled while bytes are sent converts nothing. A cancelled call gets no answer and leaves the driver working.
+6. The upload is bounded in time ([below](#the-time-of-an-upload)): a host that stops sending loses its place.
+
+`convert.Send` looks at the context between two reads and gives up when it has ended. **One `Read` that blocks cannot be interrupted**: a host whose reader can block (a network file) gives the reader its own deadline. A reader that gives no byte and no error 100 times in a row is `io.ErrNoProgress`. A driver may refuse before it has all bytes; a success that comes then is an error of the call, since the reader was not read to its end.
+
+## The time of an upload
+
+The end of a call's context does not interrupt a read of the request, so a deadline alone does not free the place of a frozen host. **A driver serves itself through `convert.NewHandler`**, which sets a read deadline on the connection or stream (`http.ResponseController`):
+
+| Bound (`convert.Upload`) | Default | What it ends |
+| --- | --- | --- |
+| `Max` | 10 minutes | the whole request; a call that names a shorter timeout gets that one |
+| `Idle` | 30 seconds | one read that waits; behind `socket.Serve`, which hands on whole messages, one message must arrive within it |
+
+A passed bound is `deadline_exceeded` with no reason. The bounds hold while the request is read and never cut the conversion. They work over HTTP/1.1 and HTTP/2; over HTTP/1.1 the server also ends the call's context when a read fails, and the answer is the same.
+
+A host that sends a large file slowly (behind `socket.Serve`, less than one `ChunkBytes` message in `Idle`) sends smaller chunks, or the driver is started with a longer `Idle`.
 
 **The digest is the host's.** The contract has no digest. The host hashes while it sends, and cancels the call when the digest is not the one it expects. With the Go helper, give `Send` a reader that returns an error instead of `io.EOF` at its end: it reads to the end before it closes the request.
 
@@ -42,9 +58,10 @@ A refusal holds no text, name or byte of the file. Only the reason blames a file
 ## The text
 
 - Pieces come in the order of the file, each with its place: a `page`, a `time` span or a `section`. A place without text has no piece, and a piece's text is never empty.
-- The text is UTF-8 with no control character but line feed and tab.
+- The text is UTF-8 with no control character but line feed and tab, none of the characters that turn the direction of text (U+202A to U+202E, U+2066 to U+2069), no byte order mark (U+FEFF) and no line or paragraph separator (U+2028 and U+2029 become a line feed). `convert.Clean` does this. **Everything else stays**, among it the joiners U+200B to U+200D, which some scripts need, other invisible characters and look-alike letters: a host still treats the text as hostile.
 - `input_cut`: the file has more pages or minutes than were read. More pages than the limit is not a refusal.
-- `text_cut`: text of what was read was cut at `text_bytes`, on a character boundary.
+- `text_cut`: text of what was read was cut at `text_bytes`, on a character boundary. `text_bytes` counts, for each piece, the bytes of its text, its language and the unit of its section, **and 128 more** (`convert.PieceBytes`) for its place, marks and framing. So many tiny pieces cannot make a large answer.
+- An engine may repair a damaged file and return what it recovered. That is text, not a refusal, and it can be partial without a mark.
 - A 0 in `extent` means not known: a driver whose engine does not say how many pages a file has leaves `pages_total` 0.
 
 ## Build and limits
@@ -58,7 +75,7 @@ Limits are the driver's settings, set at its start; 0 means that a limit does no
 
 ## The size of the answer
 
-The answer is one message, and the client limits what it reads. A Go client has no limit by default; the Rust client of `connectrpc` has 4 MiB. **A host whose driver keeps more than 3 MiB of text raises its client's read limit** to at least twice `text_bytes` (`convert.ClientReadLimit`). A driver refuses to start with a `text_bytes` over 16 MiB.
+The answer is one message, and the client limits what it reads. A Go client has no limit by default; the Rust client of `connectrpc` has 4 MiB. `text_bytes` is always set, from 1 byte to 16 MiB (a driver refuses to start otherwise), and by the rule above an answer stays within twice `text_bytes` and 64 KiB more, binary and JSON. **A host whose driver keeps more than 1.9 MiB of text raises its client's read limit** to that (`convert.ClientReadLimit`, which is never below 4 MiB).
 
 ## Who made the text
 
@@ -103,14 +120,14 @@ res, err := gate.Do(ctx, stream, func(src *convertv1alpha1.Source) (convert.Job,
 
 The driver supplies:
 
-- the `Job`: where the bytes go, the engine, and the removal of what it holds. `Convert` returns the answer or `convert.Refuse(reason, "")`: `kind`, `encrypted`, `broken`, `slow`, `killed` or `engine`. Any other error reaches the host as `engine`, with nothing of its text.
+- the `Job`: where the bytes go, the engine, and the removal of what it holds. `Convert` returns the answer or `convert.Refuse(reason)`: `kind`, `encrypted`, `broken`, `slow`, `killed` or `engine`, and `bound` for a limit that shows only while the file is read. The gate keeps such a refusal only when the job returns it as it is, wrapped in nothing. Any other error, the refusal of another service too, reaches the host as `engine`, with nothing of its text or field path.
 - its own wall time and the other limits of the engine; it stops when the context ends.
 - `Capabilities`, with `build`, and the same engine and build on every answer.
 - the text: `convert.Clean` and `convert.Cut` make it fit.
-- its handler with `codec.HandlerOptions()`, so that a request that cannot be read is not echoed.
+- its handler from `convert.NewHandler(driver, convert.Upload{})`, which bounds the upload and does not echo a request that cannot be read.
 - its own isolation, when it reads hostile files ([record 0068](../../docs/decisions/0068-convert-is-a-port.md#isolation-of-a-driver-that-reads-hostile-files)), and its tests of `slow`, `killed` and `engine`, which the kit cannot order.
 
-A place is held from the source until the job is closed, so a slow upload holds one. The gate sets no time of its own on the upload: the caller's deadline ends it.
+A place is held from the source until the job is closed, so a slow upload holds one, at most as long as [the bounds of the upload](#the-time-of-an-upload) allow. The gate itself sets no time: the bounds are the handler's.
 
 ## Conformance
 

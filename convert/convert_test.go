@@ -59,7 +59,7 @@ func (e *echo) Convert(ctx context.Context, s *connect.ClientStream[convertv1alp
 
 func serve(t *testing.T, inputBytes uint64) (*echo, convertv1alpha1connect.ConvertServiceClient) {
 	t.Helper()
-	gate, err := convert.NewGate([]string{"text/x-echo"}, &convertv1alpha1.Limits{InputBytes: inputBytes, Concurrency: 1})
+	gate, err := convert.NewGate([]string{"text/x-echo"}, &convertv1alpha1.Limits{InputBytes: inputBytes, TextBytes: 1 << 20, Concurrency: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +140,10 @@ func TestSendCancelsOnAReaderThatFailsOrHasAnotherSize(t *testing.T) {
 			if got := e.converted.Load(); got != 1 {
 				t.Errorf("%d files were converted, want the last alone", got)
 			}
+			// The server may come to the cancelled call late, also after the next file: its job is closed all the same.
+			for end := time.Now().Add(5 * time.Second); e.opened.Load() != e.closed.Load() && time.Now().Before(end); {
+				time.Sleep(10 * time.Millisecond)
+			}
 			if e.opened.Load() != e.closed.Load() {
 				t.Errorf("%d jobs opened, %d closed", e.opened.Load(), e.closed.Load())
 			}
@@ -157,7 +161,7 @@ func TestSendSortsARefusalByItsReason(t *testing.T) {
 		convert.ReasonEncrypted: convert.Never, convert.ReasonSlow: convert.Retry, convert.ReasonKilled: convert.Retry,
 		convert.ReasonEngine: convert.Sick, "nonsense": convert.Sick,
 	} {
-		e.fail = convert.Refuse(reason, "")
+		e.fail = convert.Refuse(reason)
 		_, err = convert.Send(t.Context(), c, source(2), strings.NewReader("ok"))
 		if class, _ := convert.Classify(err); class != want {
 			t.Errorf("%s: class %d, want %d (%v)", reason, class, want, err)
@@ -174,7 +178,8 @@ func TestSendSortsARefusalByItsReason(t *testing.T) {
 func TestNewGateRefusesLimits(t *testing.T) {
 	types := []string{"a/b"}
 	for _, l := range []*convertv1alpha1.Limits{
-		{Concurrency: 1}, {InputBytes: 1}, {InputBytes: 1, Concurrency: 1, TextBytes: convert.MaxTextBytes + 1},
+		{Concurrency: 1, TextBytes: 1}, {InputBytes: 1, TextBytes: 1}, {InputBytes: 1, Concurrency: 1},
+		{InputBytes: 1, Concurrency: 1, TextBytes: convert.MaxTextBytes + 1},
 	} {
 		if _, err := convert.NewGate(types, l); err == nil {
 			t.Errorf("%v: not refused", l)
@@ -186,13 +191,23 @@ func TestNewGateRefusesLimits(t *testing.T) {
 }
 
 func TestCleanAndCut(t *testing.T) {
-	if got := convert.Clean("a\x00b\r\n\tc\x1b\x7f\u0085d\xff\fе"); got != "ab\n\tcdе" {
-		t.Errorf("Clean = %q", got)
+	for in, want := range map[string]string{
+		"a\x00b\r\n\tc\x1b\x7f\u0085d\xff\fе": "ab\n\tcdе",
+		// Direction controls and the byte order mark go; line and paragraph separators become a line feed.
+		"a\u202ab\u202ec\u2066d\u2069e\ufefff\u2028g\u2029h": "abcdef\ng\nh",
+		// The joiners and the direction marks stay: some scripts need them.
+		"a\u200bb\u200cc\u200dd\u200ee": "a\u200bb\u200cc\u200dd\u200ee",
+	} {
+		if got := convert.Clean(in); got != want {
+			t.Errorf("Clean(%+q) = %+q, want %+q", in, got, want)
+		}
 	}
 	pieces := func() []*convertv1alpha1.Piece {
 		return []*convertv1alpha1.Piece{{Text: "ab"}, {Text: ""}, {Text: "жжж"}, {Text: "cd"}}
 	}
-	for limit, want := range map[uint64]string{0: "ab|жжж|cd", 100: "ab|жжж|cd", 10: "ab|жжж|cd", 9: "ab|жжж|c", 5: "ab|ж", 3: "ab", 1: "a"} {
+	// The three pieces count 130, 134 and 130.
+	const all = 394
+	for limit, want := range map[uint64]string{1 << 20: "ab|жжж|cd", all: "ab|жжж|cd", all - 1: "ab|жжж|c", 260: "ab|ж", 130: "ab", 129: "a", 128: "", 20: "", 0: ""} {
 		kept, cut := convert.Cut(pieces(), limit)
 		var texts []string
 		for _, p := range kept {
@@ -201,11 +216,11 @@ func TestCleanAndCut(t *testing.T) {
 			}
 			texts = append(texts, p.GetText())
 		}
-		if got := strings.Join(texts, "|"); got != want || cut != (limit != 0 && limit < 10) {
+		if got := strings.Join(texts, "|"); got != want || cut != (limit < all) {
 			t.Errorf("limit %d: %q, cut %v", limit, got, cut)
 		}
 	}
-	for text, want := range map[uint64]int{0: 4 << 20, 1 << 20: 4 << 20, 3 << 20: 6 << 20, 16 << 20: 32 << 20} {
+	for text, want := range map[uint64]int{0: 4 << 20, 1 << 20: 4 << 20, 3 << 20: 6<<20 + 64<<10, 16 << 20: 32<<20 + 64<<10} {
 		if got := convert.ClientReadLimit(text); got != want {
 			t.Errorf("ClientReadLimit(%d) = %d, want %d", text, got, want)
 		}

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 
+	"connectrpc.com/connect"
+
 	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
 	"atoom.id/convert/gen/atoom/convert/v1alpha1/convertv1alpha1connect"
 )
@@ -19,12 +21,18 @@ const MaxTextBytes = 16 << 20
 // defaultReadBytes is the read limit of the clients that have one, such as the Rust client of connectrpc.
 const defaultReadBytes = 4 << 20
 
-// ClientReadLimit is the least read limit a client needs for the answers of a driver with these text_bytes: at least twice
-// text_bytes, for the framing and a JSON codec, and never below 4 MiB. A Go client has no limit unless it sets one
+// answerBytes is the room for what an answer holds besides its pieces: the extent, the engine and the build.
+const answerBytes = 64 << 10
+
+// ClientReadLimit is the least read limit a client needs for the answers of a driver with these text_bytes: twice text_bytes, for
+// the framing and a JSON codec, and 64 KiB more, and never below 4 MiB. A Go client has no limit unless it sets one
 // (connect.WithReadMaxBytes).
 func ClientReadLimit(textBytes uint64) int {
-	return int(max(defaultReadBytes, 2*min(textBytes, MaxTextBytes)))
+	return int(max(defaultReadBytes, 2*min(textBytes, MaxTextBytes)+answerBytes))
 }
+
+// maxEmptyReads is how often in a row a reader may give no byte and no error.
+const maxEmptyReads = 100
 
 // ErrSize says that the reader held fewer or more bytes than the source's size.
 var ErrSize = errors.New("convert: the file is not of the size it was said to be")
@@ -40,8 +48,11 @@ func (e *ReadError) Unwrap() error { return e.Err }
 // Send converts one file: the source, then the src.Size bytes of r in chunks. r is read to its end before the request is closed, so a
 // reader that hashes and returns an error at its end, instead of io.EOF, on a digest that is not the expected one cancels the call.
 //
-// An error of r, or a size that is not src.Size, cancels the call and comes back as a *[ReadError]. Every other error is the call's:
-// sort it with [Classify]. A deadline or a cancellation of ctx ends the call.
+// An error of r, or a size that is not src.Size, cancels the call and comes back as a *[ReadError]; so does a reader that keeps
+// giving no byte and no error (io.ErrNoProgress). Every other error is the call's: sort it with [Classify].
+//
+// A deadline or a cancellation of ctx ends the call: Send looks at ctx before each read. One Read that blocks cannot be interrupted,
+// and Send returns only when it does; a host whose reader can block gives it a deadline of its own, or closes it when ctx ends.
 func Send(ctx context.Context, client convertv1alpha1connect.ConvertServiceClient, src *convertv1alpha1.Source, r io.Reader) (*convertv1alpha1.ConvertResponse, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -54,6 +65,14 @@ func Send(ctx context.Context, client convertv1alpha1connect.ConvertServiceClien
 		}
 		return res.Msg, nil
 	}
+	// early takes the answer of a driver that answered before it had the whole file. A refusal is one; a success is none, because the
+	// reader was not read to its end.
+	early := func() (*convertv1alpha1.ConvertResponse, error) {
+		if _, err := finish(); err != nil {
+			return nil, err
+		}
+		return nil, connect.NewError(connect.CodeInternal, errors.New("convert: the driver answered before it had the whole file"))
+	}
 	// abandon gives the call up. It cancels and does not close the request: a close that came before the transport saw the
 	// cancellation would end the request cleanly, and the driver would convert a file the host does not trust. The cancellation
 	// releases the call.
@@ -63,17 +82,34 @@ func Send(ctx context.Context, client convertv1alpha1connect.ConvertServiceClien
 	}
 
 	if err := stream.Send(&convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Source{Source: src}}); err != nil {
-		return finish()
+		return early()
 	}
 	buf := make([]byte, min(uint64(ChunkBytes), max(src.GetSize(), 1)))
 	left := src.GetSize()
 	var readErr error
+	empty := 0
+	read := func(p []byte) (n int, err error) {
+		n, err = r.Read(p)
+		switch {
+		case n > 0 || err != nil:
+			empty = 0
+		default:
+			if empty++; empty >= maxEmptyReads {
+				err = io.ErrNoProgress
+			}
+		}
+		return n, err
+	}
 	for left > 0 && readErr == nil {
 		want := buf[:min(uint64(len(buf)), left)]
 		n := 0
 		for n < len(want) && readErr == nil {
+			if ctx.Err() != nil {
+				cancel()
+				return nil, gone(ctx)
+			}
 			var m int
-			m, readErr = r.Read(want[n:])
+			m, readErr = read(want[n:])
 			n += m
 		}
 		left -= uint64(n)
@@ -82,7 +118,7 @@ func Send(ctx context.Context, client convertv1alpha1connect.ConvertServiceClien
 		}
 		if n > 0 {
 			if err := stream.Send(&convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Chunk{Chunk: want[:n]}}); err != nil {
-				return finish()
+				return early()
 			}
 		}
 	}
@@ -92,8 +128,12 @@ func Send(ctx context.Context, client convertv1alpha1connect.ConvertServiceClien
 	// The end of the reader: nothing more, and no error of a reader that judges what it read.
 	var extra [1]byte
 	for readErr == nil {
+		if ctx.Err() != nil {
+			cancel()
+			return nil, gone(ctx)
+		}
 		var n int
-		n, readErr = r.Read(extra[:])
+		n, readErr = read(extra[:])
 		if n > 0 {
 			return abandon(ErrSize)
 		}

@@ -238,14 +238,16 @@ func (x *Engine) GetGenerated() bool {
 
 // Limits are the driver's settings. A value of 0 means that the limit does not apply to this driver.
 type Limits struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InputBytes    uint64                 `protobuf:"varint,1,opt,name=input_bytes,json=inputBytes,proto3" json:"input_bytes,omitempty"`    // the largest file
-	Pages         uint32                 `protobuf:"varint,2,opt,name=pages,proto3" json:"pages,omitempty"`                                // the pages that are read; more are left out and marked
-	DurationMs    uint64                 `protobuf:"varint,3,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`    // the audio that is read; more is left out and marked
-	TextBytes     uint64                 `protobuf:"varint,4,opt,name=text_bytes,json=textBytes,proto3" json:"text_bytes,omitempty"`       // the text that is kept; more is cut and marked. At most 16 MiB; see ConvertResponse
-	WallMs        uint64                 `protobuf:"varint,5,opt,name=wall_ms,json=wallMs,proto3" json:"wall_ms,omitempty"`                // the longest one file may take
-	Concurrency   uint32                 `protobuf:"varint,6,opt,name=concurrency,proto3" json:"concurrency,omitempty"`                    // the files read at once
-	MemoryBytes   uint64                 `protobuf:"varint,7,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"` // the address space of the engine
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	InputBytes uint64                 `protobuf:"varint,1,opt,name=input_bytes,json=inputBytes,proto3" json:"input_bytes,omitempty"` // the largest file
+	Pages      uint32                 `protobuf:"varint,2,opt,name=pages,proto3" json:"pages,omitempty"`                             // the pages that are read; more are left out and marked
+	DurationMs uint64                 `protobuf:"varint,3,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"` // the audio that is read; more is left out and marked
+	// The text that is kept; more is cut and marked. Always set, from 1 byte to 16 MiB: the 0 above does not apply. It counts, for
+	// each piece, the bytes of its text, its language and its section's unit, and 128 more; see ConvertResponse.
+	TextBytes     uint64 `protobuf:"varint,4,opt,name=text_bytes,json=textBytes,proto3" json:"text_bytes,omitempty"`
+	WallMs        uint64 `protobuf:"varint,5,opt,name=wall_ms,json=wallMs,proto3" json:"wall_ms,omitempty"`                // the longest one file may take
+	Concurrency   uint32 `protobuf:"varint,6,opt,name=concurrency,proto3" json:"concurrency,omitempty"`                    // the files read at once
+	MemoryBytes   uint64 `protobuf:"varint,7,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"` // the address space of the engine
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -473,7 +475,9 @@ func (x *Source) GetLanguages() []string {
 }
 
 // ConvertResponse is the text of one file. No pieces means: the file was read and there is nothing in it. It is one message: a
-// host of a driver with more than 3 MiB of text_bytes raises its client's read limit to at least twice text_bytes.
+// host of a driver with more than 3 MiB of text_bytes raises its client's read limit to at least twice text_bytes and 64 KiB more.
+// The pieces stay within twice text_bytes, binary and JSON: text_bytes counts, for each piece, the bytes of its text, its language
+// and its section's unit, and 128 more, so that many small pieces take their room. What it leaves out is cut and marked text_cut.
 type ConvertResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Pieces        []*Piece               `protobuf:"bytes,1,rep,name=pieces,proto3" json:"pieces,omitempty"` // in the order of the file; a place without text has no piece
@@ -542,8 +546,9 @@ func (x *ConvertResponse) GetBuild() string {
 	return ""
 }
 
-// Piece is one text and where it is. The text is UTF-8 with no control characters but line feed and tab. It comes from a file that
-// may be hostile: a host treats it as data.
+// Piece is one text and where it is. The text is UTF-8 with no control characters but line feed and tab, no character that turns the
+// direction of text (U+202A to U+202E, U+2066 to U+2069), no byte order mark and no line or paragraph separator (U+2028, U+2029). It
+// comes from a file that may be hostile: a host treats it as data.
 type Piece struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"` // never empty

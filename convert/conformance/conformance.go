@@ -54,6 +54,10 @@ type Options struct {
 	BusyWait time.Duration
 }
 
+// MinTextBytes is the smallest text_bytes the kit can judge a driver with: its files of known words need room for three pieces and
+// what each piece counts ([convert.PieceBytes]).
+const MinTextBytes = 1 << 10
+
 // Result is the outcome of one case. Skipped says why the case does not apply to this driver as it was started; a skip is not a pass.
 type Result struct {
 	Name    string
@@ -91,6 +95,9 @@ func Run(ctx context.Context, c Client, o Options) []Result {
 	caps, err := c.Capabilities(cctx, connect.NewRequest(&convertv1alpha1.CapabilitiesRequest{}))
 	if err != nil {
 		return []Result{{Name: cases[0].name, Err: fmt.Errorf("the call Capabilities: %w", err)}}
+	}
+	if n := caps.Msg.GetLimits().GetTextBytes(); n > 0 && n < MinTextBytes {
+		return []Result{{Name: cases[0].name, Err: fmt.Errorf("the kit needs a text_bytes of at least %d, the driver has %d", MinTextBytes, n)}}
 	}
 	var makers []Files
 	var missing []string
@@ -268,6 +275,15 @@ func chunkMessage(b []byte) *convertv1alpha1.ConvertRequest {
 	return &convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Chunk{Chunk: b}}
 }
 
+// codes are the codes the contract gives the reasons. The kit states them itself and takes nothing from a driver's helpers.
+var codes = map[string]connect.Code{
+	convert.ReasonBound: connect.CodeFailedPrecondition, convert.ReasonKind: connect.CodeFailedPrecondition,
+	convert.ReasonEncrypted: connect.CodeFailedPrecondition, convert.ReasonBroken: connect.CodeFailedPrecondition,
+	convert.ReasonSlow: connect.CodeDeadlineExceeded, convert.ReasonKilled: connect.CodeAborted,
+	convert.ReasonBusy: connect.CodeResourceExhausted, convert.ReasonEngine: connect.CodeUnavailable,
+	convert.ReasonSchema: connect.CodeInvalidArgument,
+}
+
 // refused holds a call to a refusal of one of the reasons, with the code the contract gives it.
 func (r *run) refused(what string, err error, reasons ...string) {
 	if err == nil {
@@ -277,7 +293,7 @@ func (r *run) refused(what string, err error, reasons ...string) {
 	got, _ := refusal.Reason(err)
 	for _, want := range reasons {
 		if got == want {
-			if code := convert.Refuse(want, "").Code(); connect.CodeOf(err) != code {
+			if code := codes[want]; connect.CodeOf(err) != code {
 				r.errorf("%s: reason %s with the code %s, want %s", what, got, connect.CodeOf(err), code)
 			}
 			return

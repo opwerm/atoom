@@ -16,7 +16,6 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
-	"atoom.id/common/codec"
 	"atoom.id/convert"
 	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
 	"atoom.id/convert/gen/atoom/convert/v1alpha1/convertv1alpha1connect"
@@ -56,7 +55,7 @@ func New(limits *convertv1alpha1.Limits) (*Driver, error) {
 
 // Handler returns the path and the handler of the service, for a server or socket.InProcess.
 func (d *Driver) Handler() (string, http.Handler) {
-	return convertv1alpha1connect.NewConvertServiceHandler(d, codec.HandlerOptions()...)
+	return convert.NewHandler(d, convert.Upload{})
 }
 
 // Capabilities says what the driver takes.
@@ -124,10 +123,10 @@ func (j *job) Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, er
 func parse(ctx context.Context, file string) (pages [][]string, err error) {
 	rest, ok := strings.CutPrefix(file, "plain1\n")
 	if !ok {
-		return nil, convert.Refuse(convert.ReasonKind, "")
+		return nil, convert.Refuse(convert.ReasonKind)
 	}
 	if strings.HasPrefix(rest, "locked\n") {
-		return nil, convert.Refuse(convert.ReasonEncrypted, "")
+		return nil, convert.Refuse(convert.ReasonEncrypted)
 	}
 	for n := 0; ; n++ {
 		if n%1024 == 0 && ctx.Err() != nil {
@@ -138,7 +137,7 @@ func parse(ctx context.Context, file string) (pages [][]string, err error) {
 		text, isText := strings.CutPrefix(line, "text ")
 		switch {
 		case !ok:
-			return nil, convert.Refuse(convert.ReasonBroken, "")
+			return nil, convert.Refuse(convert.ReasonBroken)
 		case line == "end" && rest == "":
 			return pages, nil
 		case line == "page":
@@ -146,7 +145,7 @@ func parse(ctx context.Context, file string) (pages [][]string, err error) {
 		case isText && len(pages) > 0:
 			pages[len(pages)-1] = append(pages[len(pages)-1], text)
 		default:
-			return nil, convert.Refuse(convert.ReasonBroken, "")
+			return nil, convert.Refuse(convert.ReasonBroken)
 		}
 	}
 }

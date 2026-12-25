@@ -31,14 +31,46 @@ var codes = map[string]connect.Code{
 	ReasonSchema:    connect.CodeInvalidArgument,
 }
 
-// Refuse makes the refusal of a reason, with its code. field is the path of the request field at fault, or "". Neither holds anything
-// of a file. A word that is not a reason of this port is a fault of the driver and becomes engine.
-func Refuse(reason, field string) *connect.Error {
-	code, ok := codes[reason]
-	if !ok {
-		reason, code, field = ReasonEngine, connect.CodeUnavailable, ""
+// jobReasons are the reasons a job may give: those that speak of the file or of the engine. bound is for a limit that shows only
+// while the file is read. busy and schema are the gate's.
+var jobReasons = map[string]bool{
+	ReasonKind: true, ReasonEncrypted: true, ReasonBroken: true, ReasonSlow: true, ReasonKilled: true, ReasonEngine: true,
+	ReasonBound: true,
+}
+
+// jobRefusal marks a refusal that [Refuse] made. The gate passes on such a refusal and no other: the refusal of another service that
+// a job ran into says nothing about the file.
+type jobRefusal string
+
+func (r jobRefusal) Error() string { return string(r) }
+
+// Refuse makes the refusal of a [Job]: kind, encrypted, broken, slow, killed, engine or bound. It names no field and holds nothing of
+// the file. Any other word becomes engine. The gate keeps it only when the job returns it as it is, wrapped in nothing.
+func Refuse(reason string) *connect.Error {
+	if !jobReasons[reason] {
+		reason = ReasonEngine
 	}
-	return refusal.New(code, reason, field)
+	made := refuse(reason, "")
+	marked := connect.NewError(made.Code(), jobRefusal(reason))
+	for _, d := range made.Details() {
+		marked.AddDetail(d)
+	}
+	return marked
+}
+
+// refuse makes a refusal of the port's own. field is the path of the request field at fault, or "".
+func refuse(reason, field string) *connect.Error {
+	return refusal.New(codes[reason], reason, field)
+}
+
+// refusalOfJob is the reason of an error that a job returned, when [Refuse] made it.
+func refusalOfJob(err error) (reason string, ok bool) {
+	made, ok := err.(*connect.Error) //nolint:errorlint // only what the job returned directly counts
+	if !ok {
+		return "", false
+	}
+	r, ok := made.Unwrap().(jobRefusal) //nolint:errorlint // as above
+	return string(r), ok
 }
 
 // Class is what a host does after a failed call.

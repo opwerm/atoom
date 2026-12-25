@@ -29,7 +29,7 @@ A consumer that makes files searchable needs their text. The first consumer has 
 
 The path form copies nothing, but it makes a shared volume part of the port. The cost of the copy over a socket is not measured. The host hashes while it sends, and cancels the call when the digest is not the one it expects. A cancelled call gives no answer and leaves the driver working.
 
-**The size of the answer.** The socket hosts limit a request message to 4 MiB; the answer is limited by the client. A Go client has no limit by default. The Rust client of `connectrpc` 0.9.1 has 4 MiB. So the answer stays one message, and **a host whose driver keeps more than 3 MiB of text raises its client's read limit** to at least twice `text_bytes` (room for the framing and for a JSON codec). The port's page says so, the driver refuses a `text_bytes` over 16 MiB, and the kit has a case. The other two ways: a cap of 3 MiB would cut long books; a server stream would make every host put the text together for a rare case.
+**The size of the answer.** The socket hosts limit a request message to 4 MiB; the answer is limited by the client. A Go client has no limit by default. The Rust client of `connectrpc` 0.9.1 has 4 MiB. So the answer stays one message, and **a host whose driver keeps much text raises its client's read limit** to at least twice `text_bytes` and 64 KiB more (room for the framing and for a JSON codec). So that this holds for many tiny pieces too, `text_bytes` counts 128 bytes for each piece besides its text, its language and the unit of its section. The port's page says so, `text_bytes` is always set, from 1 byte to 16 MiB, and the kit has a case. The other two ways: a cap of 3 MiB would cut long books; a server stream would make every host put the text together for a rare case.
 
 Out of scope: descriptions or vectors of photos and video are not this port.
 
@@ -134,9 +134,9 @@ A Go program that speaks the contract. It makes its own test files (no third-par
 | empty | a file with nothing in it gives no piece and no error |
 | never | empty input, another kind, a truncated file, random bytes after a good start, encrypted, one byte over the input limit |
 | marks | one page more than the limit: `input_cut`; text over the limit: `text_cut`, valid UTF-8 |
-| request | no source first; two sources; fewer or more bytes than `size`: all `schema` |
-| hygiene | no control characters in text; a marker word in a bad file appears in no refusal |
-| calls | a call cancelled while bytes are sent, and one cancelled while the engine runs, give no answer, and the next good file works; many calls at once give answers or `busy`, never a wrong refusal; after every bad file a good file still works |
+| request | no source first; two sources; a source with no media type; fewer or more bytes than `size`: all `schema` |
+| hygiene | no control characters, direction controls, byte order mark or line separators in text; a marker word in a bad file appears in no refusal |
+| calls | a call cancelled while bytes are sent, and one cancelled while the engine runs, give no answer, and the next good file works; a host that stops sending half way loses its place at its deadline; many calls at once give answers or `busy`, at least one `busy` when the uploads held open fill the places, never a wrong refusal; after every bad file a good file still works |
 | large answer | with `text_bytes` over 4 MiB and the client's limit raised, a text over 4 MiB arrives whole (run when the driver is started so) |
 
 `slow`, `killed` and `engine` cannot be ordered over a socket. A driver's own tests hold them, and the isolation tests above.
@@ -147,7 +147,11 @@ What the text above and the contract left open, chosen as small as possible:
 
 - A source with no media type is `schema`. A media type the driver does not declare is `kind`.
 - A file of 0 bytes is `kind` for every driver, so no driver reads an empty text file as an empty text.
-- A driver takes the file's place at the source, before its bytes, and says `busy` then. A slow upload so holds a place until the caller's deadline.
+- A driver takes the file's place at the source, before its bytes, and says `busy` then. A slow upload so holds a place, and the context's end does not interrupt the read of a frozen one: every driver serves itself behind a read deadline (`convert.NewHandler`), the shorter of the call's timeout and 10 minutes, and 30 seconds with nothing arriving. It does not cut the conversion.
+- A driver's refusal reaches the host only when the job made it for its own file and returned it as it is. The refusal of another service a driver asks is `engine`.
+- The text also loses the direction controls and the byte order mark, and line and paragraph separators become line feeds. The joiners stay.
+- An engine may repair a damaged file and return what it recovered; that is text, not a refusal, and can be partial without a mark. The kit's truncated file is one of which nothing can be recovered, and is refused.
+- The kit judges a driver with a `text_bytes` of at least 1024.
 - The kit's `input_cut` case covers the page limit. The time limit (`duration_ms`) has no case until the kit can make audio.
 - The kit's large answer case is a skip, not a failure, for a driver started with a smaller `text_bytes`; the suite is run a second time for it.
 

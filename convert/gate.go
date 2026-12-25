@@ -10,7 +10,6 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
-	"atoom.id/common/refusal"
 	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
 )
 
@@ -24,9 +23,9 @@ type Stream interface {
 // Job is one file in a driver's hands. The gate writes the bytes of the file to it, calls Convert when exactly the announced number of
 // them arrived, and then, whatever happened, calls Close, which drops what the job holds (a staged file, a buffer).
 //
-// Write gets the bytes in order and must not keep the slice. Convert returns the answer, or a refusal made with [Refuse]; it stops
-// when ctx ends. Any other error of Write or Convert, and any error of Close, is the driver's and not the file's: the host is told
-// engine, and nothing of the error.
+// Write gets the bytes in order and must not keep the slice. Convert returns the answer, or a refusal made with [Refuse], returned
+// as it is; it stops when ctx ends. Any other error of Write or Convert (a wrapped refusal too), and any error of Close, is the
+// driver's and not the file's: the host is told engine, and nothing of the error.
 type Job interface {
 	io.Writer
 	Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, error)
@@ -42,7 +41,7 @@ type Gate struct {
 }
 
 // NewGate makes the gate of a driver that reads mediaTypes under limits, and refuses limits that no driver may start with: no input
-// limit, no place for a file, or more than [MaxTextBytes] of text.
+// limit, no place for a file, or a text_bytes that is not 1 to [MaxTextBytes].
 func NewGate(mediaTypes []string, limits *convertv1alpha1.Limits) (*Gate, error) {
 	switch {
 	case len(mediaTypes) == 0:
@@ -51,8 +50,8 @@ func NewGate(mediaTypes []string, limits *convertv1alpha1.Limits) (*Gate, error)
 		return nil, errors.New("convert: no input limit")
 	case limits.GetConcurrency() == 0:
 		return nil, errors.New("convert: no place for a file (concurrency)")
-	case limits.GetTextBytes() > MaxTextBytes:
-		return nil, fmt.Errorf("convert: text_bytes %d is over %d", limits.GetTextBytes(), MaxTextBytes)
+	case limits.GetTextBytes() == 0, limits.GetTextBytes() > MaxTextBytes:
+		return nil, fmt.Errorf("convert: text_bytes %d is not 1 to %d", limits.GetTextBytes(), MaxTextBytes)
 	}
 	return &Gate{
 		mediaTypes: slices.Clone(mediaTypes),
@@ -70,30 +69,30 @@ func NewGate(mediaTypes []string, limits *convertv1alpha1.Limits) (*Gate, error)
 // nobody.
 func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1.Source) (Job, error)) (res *convertv1alpha1.ConvertResponse, err error) {
 	if !stream.Receive() {
-		return nil, streamEnd(ctx, stream, Refuse(ReasonSchema, "source"))
+		return nil, streamEnd(ctx, stream, refuse(ReasonSchema, "source"))
 	}
 	first, ok := stream.Msg().GetContent().(*convertv1alpha1.ConvertRequest_Source)
 	if !ok || first.Source == nil {
-		return nil, Refuse(ReasonSchema, "source")
+		return nil, refuse(ReasonSchema, "source")
 	}
 	src := proto.CloneOf(first.Source)
 	size := src.GetSize()
 	switch {
 	case src.GetMediaType() == "":
-		return nil, Refuse(ReasonSchema, "source.media_type")
+		return nil, refuse(ReasonSchema, "source.media_type")
 	case !slices.Contains(g.mediaTypes, src.GetMediaType()):
-		return nil, Refuse(ReasonKind, "source.media_type")
+		return nil, refuse(ReasonKind, "source.media_type")
 	case size == 0:
-		return nil, Refuse(ReasonKind, "source.size")
+		return nil, refuse(ReasonKind, "source.size")
 	case size > g.input:
-		return nil, Refuse(ReasonBound, "source.size")
+		return nil, refuse(ReasonBound, "source.size")
 	}
 
 	select {
 	case g.places <- struct{}{}:
 		defer func() { <-g.places }()
 	default:
-		return nil, Refuse(ReasonBusy, "")
+		return nil, refuse(ReasonBusy, "")
 	}
 
 	job, err := open(src)
@@ -102,7 +101,7 @@ func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1
 	}
 	defer func() {
 		if cerr := job.Close(); cerr != nil && err == nil {
-			res, err = nil, Refuse(ReasonEngine, "")
+			res, err = nil, refuse(ReasonEngine, "")
 		}
 	}()
 
@@ -110,10 +109,10 @@ func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1
 	for stream.Receive() {
 		chunk, ok := stream.Msg().GetContent().(*convertv1alpha1.ConvertRequest_Chunk)
 		if !ok {
-			return nil, Refuse(ReasonSchema, "content")
+			return nil, refuse(ReasonSchema, "content")
 		}
 		if uint64(len(chunk.Chunk)) > size-got {
-			return nil, Refuse(ReasonSchema, "chunk")
+			return nil, refuse(ReasonSchema, "chunk")
 		}
 		got += uint64(len(chunk.Chunk))
 		if _, werr := job.Write(chunk.Chunk); werr != nil {
@@ -124,7 +123,7 @@ func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1
 		return nil, serr
 	}
 	if got != size {
-		return nil, Refuse(ReasonSchema, "chunk")
+		return nil, refuse(ReasonSchema, "chunk")
 	}
 
 	res, err = job.Convert(ctx)
@@ -134,7 +133,7 @@ func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1
 	case err != nil:
 		return nil, driverError(ctx, err)
 	case res == nil:
-		return nil, Refuse(ReasonEngine, "")
+		return nil, refuse(ReasonEngine, "")
 	}
 	return res, nil
 }
@@ -142,6 +141,11 @@ func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1
 // streamEnd is the error of a stream that gave no more messages: that of a caller that is gone, the stream's own, or otherwise (the
 // clean end).
 func streamEnd(ctx context.Context, stream Stream, otherwise *connect.Error) error {
+	// An upload that passed a bound ([NewHandler]) is deadline_exceeded, also where the server then ends the context, as over
+	// HTTP/1.1, where a read that fails cancels it.
+	if err := stream.Err(); connect.CodeOf(err) == connect.CodeDeadlineExceeded {
+		return connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
+	}
 	if ctx.Err() != nil {
 		return gone(ctx)
 	}
@@ -162,14 +166,14 @@ func gone(ctx context.Context) error {
 	return connect.NewError(connect.CodeCanceled, context.Canceled)
 }
 
-// driverError keeps a refusal and nothing else of a driver's error, whose text may hold text of the file.
+// driverError keeps the reason of a refusal that the job made with [Refuse], and nothing else of a driver's error, whose text may
+// hold text of the file and whose refusal may be another service's.
 func driverError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return gone(ctx)
 	}
-	if reason, ok := refusal.Reason(err); ok {
-		field, _ := refusal.FieldPath(err)
-		return Refuse(reason, field)
+	if reason, ok := refusalOfJob(err); ok {
+		return refuse(reason, "")
 	}
-	return Refuse(ReasonEngine, "")
+	return refuse(ReasonEngine, "")
 }

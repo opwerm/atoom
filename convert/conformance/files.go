@@ -18,7 +18,8 @@ type Files interface {
 	Text(texts []string) (File, error)
 	// Blank makes a good file with nothing in it, such as a page with no text.
 	Blank() ([]byte, error)
-	// Truncated makes a good file and cuts it where no engine can make something of it.
+	// Truncated makes a good file and cuts it where nothing can be recovered: an engine that repairs what it can must find no text
+	// in it, so that the driver refuses it. (A file that an engine repairs is text, and not this file.)
 	Truncated(marker string) ([]byte, error)
 	// Garbled makes a file that starts as a good one does and goes on with bytes that mean nothing.
 	Garbled(marker string) ([]byte, error)

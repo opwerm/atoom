@@ -63,6 +63,45 @@ func TestThePlainDriverPasses(t *testing.T) {
 	}
 }
 
+// The kit judges the test driver rightly at the edges of the limits, too.
+func TestThePlainDriverPassesUnderOtherLimits(t *testing.T) {
+	for name, change := range map[string]func(*convertv1alpha1.Limits){
+		"a small input":  func(l *convertv1alpha1.Limits) { l.InputBytes = 4 << 10 },
+		"one page":       func(l *convertv1alpha1.Limits) { l.Pages = 1 },
+		"no page limit":  func(l *convertv1alpha1.Limits) { l.Pages = 0 },
+		"one place":      func(l *convertv1alpha1.Limits) { l.Concurrency = 1 },
+		"many places":    func(l *convertv1alpha1.Limits) { l.Concurrency = 100 },
+		"most text":      func(l *convertv1alpha1.Limits) { l.TextBytes = convert.MaxTextBytes },
+		"the least text": func(l *convertv1alpha1.Limits) { l.TextBytes = conformance.MinTextBytes },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			limits := plain.DefaultLimits()
+			change(limits)
+			if got := failures(t, limits, faults{}); len(got) != 0 {
+				t.Errorf("failed cases %q", got)
+			}
+		})
+	}
+}
+
+// Under the smallest text_bytes the kit needs, it says so and judges nothing.
+func TestTheKitSaysWhichTextBytesItNeeds(t *testing.T) {
+	limits := plain.DefaultLimits()
+	limits.TextBytes = 20
+	d, err := plain.New(limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, h := d.Handler()
+	c, stop := conformance.InProcess(path, h)
+	defer stop()
+	res := conformance.Run(t.Context(), c, options())
+	if len(res) != 1 || res[0].Err == nil || !strings.Contains(res[0].Err.Error(), "needs a text_bytes of at least 1024") {
+		t.Errorf("results: %+v", res)
+	}
+}
+
 // faults are what a deliberately wrong driver does, each between the test driver and its caller.
 type faults struct {
 	stream func(convert.Stream) convert.Stream
@@ -72,11 +111,23 @@ type faults struct {
 	drained func(context.Context) error
 	// before runs before a call; its error is the answer.
 	before func() error
+	// reports changes the limits Capabilities names, and not those the driver keeps.
+	reports func(*convertv1alpha1.Limits)
+	// unbounded serves the driver with no bounds of the upload.
+	unbounded bool
 }
 
 type wrong struct {
 	*plain.Driver
 	f faults
+}
+
+func (w wrong) Capabilities(ctx context.Context, req *connect.Request[convertv1alpha1.CapabilitiesRequest]) (*connect.Response[convertv1alpha1.CapabilitiesResponse], error) {
+	res, err := w.Driver.Capabilities(ctx, req)
+	if err == nil && w.f.reports != nil {
+		w.f.reports(res.Msg.Limits)
+	}
+	return res, err
 }
 
 func (w wrong) Convert(ctx context.Context, s *connect.ClientStream[convertv1alpha1.ConvertRequest]) (*connect.Response[convertv1alpha1.ConvertResponse], error) {
@@ -126,7 +177,10 @@ func failures(t *testing.T, limits *convertv1alpha1.Limits, f faults) (names []s
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, h := convertv1alpha1connect.NewConvertServiceHandler(wrong{d, f}, codec.HandlerOptions()...)
+	path, h := convert.NewHandler(wrong{d, f}, convert.Upload{})
+	if f.unbounded {
+		path, h = convertv1alpha1connect.NewConvertServiceHandler(wrong{d, f}, codec.HandlerOptions()...)
+	}
 	c, stop := conformance.InProcess(path, h)
 	defer stop()
 	for _, r := range conformance.Run(t.Context(), c, options()) {
@@ -138,38 +192,39 @@ func failures(t *testing.T, limits *convertv1alpha1.Limits, f faults) (names []s
 	return names
 }
 
-// replay is a stream of messages that were read before.
-type replay struct {
-	msgs []*convertv1alpha1.ConvertRequest
-	msg  *convertv1alpha1.ConvertRequest
-	err  error
+// short is a request that is watched for ending before its size.
+type short struct {
+	convert.Stream
+	size, got uint64
+	found     func()
 }
 
-func (r *replay) Receive() bool {
-	if len(r.msgs) == 0 {
-		return false
-	}
-	r.msg, r.msgs = r.msgs[0], r.msgs[1:]
-	return true
-}
-func (r *replay) Msg() *convertv1alpha1.ConvertRequest { return r.msg }
-func (r *replay) Err() error                           { return r.err }
-
-// forgiving takes a file that is shorter than it was said to be.
-func forgiving(s convert.Stream) convert.Stream {
-	r := &replay{}
-	var n uint64
-	for s.Receive() {
-		r.msgs = append(r.msgs, s.Msg())
-		n += uint64(len(s.Msg().GetChunk()))
-	}
-	r.err = s.Err()
-	if len(r.msgs) > 0 {
-		if src := r.msgs[0].GetSource(); src != nil && n > 0 && n < src.GetSize() {
-			src.Size = n
+func (s *short) Receive() bool {
+	if s.Stream.Receive() {
+		if src := s.Msg().GetSource(); src != nil {
+			s.size = src.GetSize()
 		}
+		s.got += uint64(len(s.Msg().GetChunk()))
+		return true
 	}
-	return r
+	if s.Err() == nil && s.got > 0 && s.got < s.size {
+		s.found()
+	}
+	return false
+}
+
+// forgiving takes a file that is shorter than it was said to be, and answers it.
+func forgiving() faults {
+	var cut atomic.Bool
+	return faults{
+		stream: func(s convert.Stream) convert.Stream { return &short{Stream: s, found: func() { cut.Store(true) }} },
+		answer: func(res *convertv1alpha1.ConvertResponse, err error) (*convertv1alpha1.ConvertResponse, error) {
+			if r, _ := refusal.Reason(err); r == convert.ReasonSchema && cut.Swap(false) {
+				return &convertv1alpha1.ConvertResponse{}, nil
+			}
+			return res, err
+		},
+	}
 }
 
 // kept is what a wrong driver keeps of the last request. It is locked: the kit calls at once.
@@ -200,7 +255,7 @@ func (k *kept) text() string {
 type spy struct {
 	convert.Stream
 	seen   *kept
-	broken func()
+	broken func(error)
 }
 
 func (s spy) Receive() bool {
@@ -209,7 +264,7 @@ func (s spy) Receive() bool {
 		s.seen.add(s.Msg().GetChunk())
 	}
 	if !ok && s.Err() != nil && s.broken != nil {
-		s.broken()
+		s.broken(s.Err())
 	}
 	return ok
 }
@@ -225,7 +280,7 @@ func quoting() faults {
 		answer: func(res *convertv1alpha1.ConvertResponse, err error) (*convertv1alpha1.ConvertResponse, error) {
 			// The reason and the code are right: only the field path says what the file holds.
 			if reason, _ := refusal.Reason(err); reason == convert.ReasonBroken || reason == convert.ReasonKind {
-				return nil, convert.Refuse(reason, seen.text())
+				return nil, refusal.New(connect.CodeFailedPrecondition, reason, seen.text())
 			}
 			return res, err
 		},
@@ -237,11 +292,16 @@ func stuckAfterCancel() faults {
 	var broken atomic.Bool
 	return faults{
 		stream: func(s convert.Stream) convert.Stream {
-			return spy{Stream: s, broken: func() { broken.Store(true) }}
+			return spy{Stream: s, broken: func(err error) {
+				// A host that froze is another case's: this driver breaks after a cancellation alone.
+				if connect.CodeOf(err) != connect.CodeDeadlineExceeded {
+					broken.Store(true)
+				}
+			}}
 		},
 		before: func() error {
 			if broken.Swap(false) {
-				return convert.Refuse(convert.ReasonEngine, "")
+				return convert.Refuse(convert.ReasonEngine)
 			}
 			return nil
 		},
@@ -261,7 +321,7 @@ func stuckInEngine() faults {
 		case <-time.After(150 * time.Millisecond):
 		}
 		if broken.Swap(false) {
-			return convert.Refuse(convert.ReasonEngine, "")
+			return convert.Refuse(convert.ReasonEngine)
 		}
 		return nil
 	}}
@@ -279,23 +339,70 @@ func response(change func(*convertv1alpha1.ConvertResponse)) faults {
 func reason(from, to string) faults {
 	return faults{answer: func(res *convertv1alpha1.ConvertResponse, err error) (*convertv1alpha1.ConvertResponse, error) {
 		if r, _ := refusal.Reason(err); r == from {
-			err = convert.Refuse(to, "")
+			err = convert.Refuse(to)
 		}
 		return res, err
 	}}
+}
+
+// retyped is a request whose source was changed on the way.
+type retyped struct {
+	convert.Stream
+	change func(*convertv1alpha1.Source)
+}
+
+func (s retyped) Receive() bool {
+	ok := s.Stream.Receive()
+	if src := s.Msg().GetSource(); ok && src != nil {
+		s.change(src)
+	}
+	return ok
+}
+
+// guessing takes a source with no media type.
+func guessing() faults {
+	return faults{stream: func(s convert.Stream) convert.Stream {
+		return retyped{s, func(src *convertv1alpha1.Source) {
+			if src.MediaType == "" {
+				src.MediaType = conformance.PlainMediaType
+			}
+		}}
+	}}
+}
+
+// emptyIsBroken calls an empty file broken.
+func emptyIsBroken() faults {
+	var empty atomic.Bool
+	return faults{
+		stream: func(s convert.Stream) convert.Stream {
+			return retyped{s, func(src *convertv1alpha1.Source) { empty.Store(src.GetSize() == 0) }}
+		},
+		answer: func(res *convertv1alpha1.ConvertResponse, err error) (*convertv1alpha1.ConvertResponse, error) {
+			if r, _ := refusal.Reason(err); r == convert.ReasonKind && empty.Load() {
+				err = convert.Refuse(convert.ReasonBroken)
+			}
+			return res, err
+		},
+	}
 }
 
 // Every wrong driver fails in the case that is meant for its fault, and in no other.
 func TestAWrongDriverFailsInItsCase(t *testing.T) {
 	large := plain.DefaultLimits()
 	large.TextBytes, large.Pages = 6<<20, 100
+	crowded := plain.DefaultLimits()
+	crowded.Concurrency = 1000
 	for name, tc := range map[string]struct {
 		limits *convertv1alpha1.Limits
 		faults faults
 		fails  string
 	}{
-		"accepts fewer bytes than size": {nil, faults{stream: forgiving}, "request_with_fewer_bytes_than_size"},
-		"quotes the file in a refusal":  {nil, quoting(), "no_refusal_holds_a_word_of_the_file"},
+		"is never busy":                    {crowded, faults{reports: func(l *convertv1alpha1.Limits) { l.Concurrency = 2 }}, "many_calls_at_once_answer_or_say_busy"},
+		"takes a source with no type":      {nil, guessing(), "request_with_no_media_type"},
+		"calls an empty file broken":       {nil, emptyIsBroken(), "never_empty_input"},
+		"waits for a frozen host for ever": {nil, faults{unbounded: true}, "a_stalled_upload_frees_its_place"},
+		"accepts fewer bytes than size":    {nil, forgiving(), "request_with_fewer_bytes_than_size"},
+		"quotes the file in a refusal":     {nil, quoting(), "no_refusal_holds_a_word_of_the_file"},
 		"reports another build": {nil, response(func(r *convertv1alpha1.ConvertResponse) { r.Build += "-other" }),
 			"answers_name_the_engine_and_the_build"},
 		"breaks after a cancelled upload": {nil, stuckAfterCancel(), "a_call_cancelled_while_bytes_are_sent"},

@@ -60,7 +60,9 @@ message Limits {
   uint64 input_bytes = 1;  // the largest file
   uint32 pages = 2;        // the pages that are read; more are left out and marked
   uint64 duration_ms = 3;  // the audio that is read; more is left out and marked
-  uint64 text_bytes = 4;   // the text that is kept; more is cut and marked. At most 16 MiB; see ConvertResponse
+  // The text that is kept; more is cut and marked. Always set, from 1 byte to 16 MiB: the 0 above does not apply. It counts, for
+  // each piece, the bytes of its text, its language and its section's unit, and 128 more; see ConvertResponse.
+  uint64 text_bytes = 4;
   uint64 wall_ms = 5;      // the longest one file may take
   uint32 concurrency = 6;  // the files read at once
   uint64 memory_bytes = 7; // the address space of the engine
@@ -81,7 +83,9 @@ message Source {
 }
 
 // ConvertResponse is the text of one file. No pieces means: the file was read and there is nothing in it. It is one message: a
-// host of a driver with more than 3 MiB of text_bytes raises its client's read limit to at least twice text_bytes.
+// host of a driver with more than 3 MiB of text_bytes raises its client's read limit to at least twice text_bytes and 64 KiB more.
+// The pieces stay within twice text_bytes, binary and JSON: text_bytes counts, for each piece, the bytes of its text, its language
+// and its section's unit, and 128 more, so that many small pieces take their room. What it leaves out is cut and marked text_cut.
 message ConvertResponse {
   repeated Piece pieces = 1;  // in the order of the file; a place without text has no piece
   Extent extent = 2;          // how much of the file was read
@@ -89,8 +93,9 @@ message ConvertResponse {
   string build = 4;           // the build that made this answer
 }
 
-// Piece is one text and where it is. The text is UTF-8 with no control characters but line feed and tab. It comes from a file that
-// may be hostile: a host treats it as data.
+// Piece is one text and where it is. The text is UTF-8 with no control characters but line feed and tab, no character that turns the
+// direction of text (U+202A to U+202E, U+2066 to U+2069), no byte order mark and no line or paragraph separator (U+2028, U+2029). It
+// comes from a file that may be hostile: a host treats it as data.
 message Piece {
   string text = 1;  // never empty
   oneof place {

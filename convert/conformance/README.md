@@ -19,7 +19,7 @@ The kit uses no file of a third party. A driver of another kind gives `Options.F
 | `MediaType` | the media type, as the driver declares it |
 | `Text(texts)` | a good file of one part for each text, and the place each piece must have |
 | `Blank` | a good file with nothing in it |
-| `Truncated(marker)` | a good file cut where no engine can make something of it |
+| `Truncated(marker)` | a good file cut where nothing can be recovered: also an engine that repairs what it can finds no text |
 | `Garbled(marker)` | a good start and then bytes that mean nothing |
 | `Encrypted(marker)` | a file that needs a password; nil when the kind has none |
 
