@@ -124,7 +124,7 @@ The block does not reach items of a kind that no declaration names any more, nor
 
 - Everything about real DynamoDB: DynamoDB Local shows neither its speed nor its cost nor how often a read is torn.
 - The speed of a restore on any driver.
-- For `Export`: the rqlite copy on a cluster of three nodes, on small boards, with a large store or a change of leader; how long any driver takes and how much memory it uses with a large store; what a long export costs a busy PostgreSQL; real DynamoDB. The kits use one node of each engine, at most 20,000 items or 20 MiB, and do not measure memory.
+- For `Export`: the rqlite copy on a cluster of three nodes, on small boards, with a large store or a change of leader; how long any driver takes and how much memory it uses with a large store; what a long export costs a busy PostgreSQL; real DynamoDB. The kits use one node of each engine, at most 20,000 items or 10 MiB, and do not measure memory.
 
 ## Roads not taken
 
