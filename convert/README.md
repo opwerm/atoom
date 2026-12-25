@@ -5,7 +5,7 @@ The convert port: a document goes in, its text comes out by page ([record 0068](
 | Module | What it is |
 | --- | --- |
 | `atoom.id/convert` | the port: the proto, the Go stubs (`gen/`), `Send` and `Classify` for a host, `Gate`, `Clean` and `Cut` for a driver |
-| `atoom.id/convert/conformance` | [the conformance kit](conformance/README.md), with `convert-conformance`, and a driver for tests only (`plain`) |
+| `atoom.id/convert/conformance` | [the conformance kit](conformance/README.md), with `convert-conformance`, and two drivers for tests only (`plain`, and `drawn`, which draws pages) |
 | `atoom.id/convert/pdf` | [the PDF driver](pdf/README.md): the library and its program `atoom-convert-pdf` |
 | `atoom.id/convert/scan-openai` | [the driver for pictures of text](scan-openai/README.md), with a vision model: the library and `atoom-convert-scan-openai` |
 The drivers for real files are [`convert/pdf`](pdf/README.md), PDF with PDFium, and [`convert/scan-openai`](scan-openai/README.md), pictures with a vision model. All are in Go. The rules are in [the port page](docs/convert-port.md). There is no Rust stub crate yet: a consumer in Rust generates its client from the proto.

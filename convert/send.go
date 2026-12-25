@@ -56,9 +56,23 @@ func (e *ReadError) Unwrap() error { return e.Err }
 func Send(ctx context.Context, client convertv1alpha1connect.ConvertServiceClient, src *convertv1alpha1.Source, r io.Reader) (*convertv1alpha1.ConvertResponse, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream := client.Convert(ctx)
+	return send(ctx, cancel, client.Convert(ctx),
+		&convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Source{Source: src}},
+		func(b []byte) *convertv1alpha1.ConvertRequest {
+			return &convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Chunk{Chunk: b}}
+		}, src.GetSize(), r)
+}
+
+// outgoing is the stream of a call that takes a file, as a client has it.
+type outgoing[Req, Res any] interface {
+	Send(*Req) error
+	CloseAndReceive() (*connect.Response[Res], error)
+}
+
+// send sends first and then the size bytes of r as chunks, under the rules of [Send]. cancel ends ctx, the context of the stream.
+func send[Req, Res any](ctx context.Context, cancel context.CancelFunc, stream outgoing[Req, Res], first *Req, chunk func([]byte) *Req, size uint64, r io.Reader) (*Res, error) {
 	// finish closes the request and takes the answer. A failed Send has no more to say than the answer does.
-	finish := func() (*convertv1alpha1.ConvertResponse, error) {
+	finish := func() (*Res, error) {
 		res, err := stream.CloseAndReceive()
 		if err != nil {
 			return nil, err
@@ -67,7 +81,7 @@ func Send(ctx context.Context, client convertv1alpha1connect.ConvertServiceClien
 	}
 	// early takes the answer of a driver that answered before it had the whole file. A refusal is one; a success is none, because the
 	// reader was not read to its end.
-	early := func() (*convertv1alpha1.ConvertResponse, error) {
+	early := func() (*Res, error) {
 		if _, err := finish(); err != nil {
 			return nil, err
 		}
@@ -76,16 +90,16 @@ func Send(ctx context.Context, client convertv1alpha1connect.ConvertServiceClien
 	// abandon gives the call up. It cancels and does not close the request: a close that came before the transport saw the
 	// cancellation would end the request cleanly, and the driver would convert a file the host does not trust. The cancellation
 	// releases the call.
-	abandon := func(err error) (*convertv1alpha1.ConvertResponse, error) {
+	abandon := func(err error) (*Res, error) {
 		cancel()
 		return nil, &ReadError{Err: err}
 	}
 
-	if err := stream.Send(&convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Source{Source: src}}); err != nil {
+	if err := stream.Send(first); err != nil {
 		return early()
 	}
-	buf := make([]byte, min(uint64(ChunkBytes), max(src.GetSize(), 1)))
-	left := src.GetSize()
+	buf := make([]byte, min(uint64(ChunkBytes), max(size, 1)))
+	left := size
 	var readErr error
 	empty := 0
 	read := func(p []byte) (n int, err error) {
@@ -117,7 +131,7 @@ func Send(ctx context.Context, client convertv1alpha1connect.ConvertServiceClien
 			return abandon(readErr)
 		}
 		if n > 0 {
-			if err := stream.Send(&convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Chunk{Chunk: want[:n]}}); err != nil {
+			if err := stream.Send(chunk(want[:n])); err != nil {
 				return early()
 			}
 		}

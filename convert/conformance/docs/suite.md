@@ -31,6 +31,31 @@ The rules the cases hold a driver to are on the [port's page](../../docs/convert
 | `a_large_answer_arrives_whole` | more than 4 MiB of text, the client's limit raised (only when `text_bytes` allows it) |
 | `a_file_is_not_sent_further_than_allowed` | a driver that leaves its machine refuses a source with no reach or a narrower one (`reach`); skipped for a driver that stays on its machine or does not say |
 
+## The cases of Draw
+
+For a driver whose `Capabilities` name `drawing` ([pages that are pictures](../../docs/convert-port.md#pages-that-are-pictures)), after the cases above. Its maker is a `Drawable`; a kind of page it cannot make is a `SKIP`.
+
+| Case | What it holds |
+| --- | --- |
+| `drawing_names_its_limits` | `image/png`; `max_side` 1 to 4096, `pages` 1 to 256, `bytes` 1 to 128 MiB, a `wall_ms` |
+| `pages_that_are_pictures_are_marked` | `picture_pages` and `picture_text_pages` exactly: a scan, a scan with a long text, a scan with a short one; text, an empty page, lines and a small picture in neither |
+| `a_long_file_is_converted_from_a_page` | `first_page` 0, 1, 2 and the last: the echo, the pages read and their numbers; beyond the file: `schema` |
+| `each_page_asked_is_drawn_once_in_order` | an answer covers a first part of the pages asked; a PNG of the side asked, its width and height; upright; the engine and build of `Capabilities`; within `drawing.bytes`; the default side within `max_side` |
+| `a_page_is_drawn_as_a_viewer_shows_it` | a page that turns its scan is upright; a stamp over a picture is drawn; white behind transparency |
+| `a_blank_page_is_named_and_not_sent` | an empty page and a white picture: `blank_pages` |
+| `a_picture_that_cannot_be_decoded_fails_its_page` | `failed_pages` with `picture`; the other pages are drawn |
+| `a_very_large_page_is_drawn_small` | a page of some metres is a picture of the side asked |
+| `a_picture_too_large_to_decode_ends_the_answer` | first asked: `bound`; after a good page: an answer that ends before it |
+| `a_draw_request_that_is_not_right` | no page, page 0, beyond the file, twice, not rising, too many, a side too long, a `first_page`, no media type, a wrong size, no source first, two sources: `schema` |
+| `never_a_draw_of_a_bad_file` | another kind, truncated, garbled, encrypted, empty, over the input limit: as for `Convert` |
+| `no_refusal_of_draw_holds_a_word_of_the_file` | as for `Convert` |
+| `a_draw_is_not_sent_further_than_allowed` | as for `Convert`; skipped for a driver that stays on its machine |
+| `a_draw_cancelled_while_bytes_are_sent` | with every place held, cancelled: the places are free again |
+| `a_stalled_draw_upload_frees_its_place` | as for `Convert` |
+| `many_draws_at_once_answer_or_say_busy` | answers or `busy` |
+
+Not held by these cases: `marks_cut` (more than 8,192 marked pages), and a `Draw` cancelled while the engine draws (the gate's handling of it is that of `Convert`).
+
 ## How the kit knows where a call is
 
 A kit sees a driver from outside, and a sleep proves nothing on a busy machine. The four cases from `a_call_cancelled_while_bytes_are_sent` to `many_calls_at_once_answer_or_say_busy` therefore use the one thing a driver shows: **with its places held it says `busy`**.

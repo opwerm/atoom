@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs the conformance kit of the convert port through a UNIX socket against its test driver (just conformance): once with the default
-# limits, and once with a text limit over 4 MiB so that the case of the large answer runs. The port has no released driver yet; a driver
-# adds a conformance.sh of its own.
+# Runs the conformance kit of the convert port through a UNIX socket against its test drivers (just conformance): the one without Draw
+# with the default limits, and once with a text limit over 4 MiB so that the case of the large answer runs; then the one that draws.
+# A driver adds a conformance.sh of its own.
 #
 #   convert/conformance/conformance.sh PATH-TO-convert-conformance
 set -euo pipefail
@@ -34,3 +34,5 @@ run() {
 }
 run
 run --text-bytes 6291456 --pages 100 --concurrency 1
+# The driver that draws, for the cases of Draw.
+run --draws

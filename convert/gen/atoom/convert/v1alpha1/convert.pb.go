@@ -152,7 +152,8 @@ type CapabilitiesResponse struct {
 	// Where the file goes. Unset: a driver of an earlier release, which reads no allowed_reach either; the host then knows from its
 	// own settings where that driver is.
 	Data          *DataFlow `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
-	Price         *Price    `protobuf:"bytes,6,opt,name=price,proto3" json:"price,omitempty"` // unset: not known, or no charge
+	Price         *Price    `protobuf:"bytes,6,opt,name=price,proto3" json:"price,omitempty"`     // unset: not known, or no charge
+	Drawing       *Drawing  `protobuf:"bytes,7,opt,name=drawing,proto3" json:"drawing,omitempty"` // unset: the driver draws no pages
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -229,6 +230,90 @@ func (x *CapabilitiesResponse) GetPrice() *Price {
 	return nil
 }
 
+func (x *CapabilitiesResponse) GetDrawing() *Drawing {
+	if x != nil {
+		return x.Drawing
+	}
+	return nil
+}
+
+// Drawing are the settings of Draw. All are set and above 0 in a driver that draws.
+type Drawing struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MediaTypes    []string               `protobuf:"bytes,1,rep,name=media_types,json=mediaTypes,proto3" json:"media_types,omitempty"` // of the pictures: "image/png"
+	MaxSide       uint32                 `protobuf:"varint,2,opt,name=max_side,json=maxSide,proto3" json:"max_side,omitempty"`         // the longest side a call may ask for, in pixels; at most 4096
+	Pages         uint32                 `protobuf:"varint,3,opt,name=pages,proto3" json:"pages,omitempty"`                            // the most pages one call may ask for; at most 256
+	Bytes         uint64                 `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`                            // the most picture bytes of one answer; at most 128 MiB
+	WallMs        uint64                 `protobuf:"varint,5,opt,name=wall_ms,json=wallMs,proto3" json:"wall_ms,omitempty"`            // the longest one call of Draw may take
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Drawing) Reset() {
+	*x = Drawing{}
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Drawing) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Drawing) ProtoMessage() {}
+
+func (x *Drawing) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Drawing.ProtoReflect.Descriptor instead.
+func (*Drawing) Descriptor() ([]byte, []int) {
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Drawing) GetMediaTypes() []string {
+	if x != nil {
+		return x.MediaTypes
+	}
+	return nil
+}
+
+func (x *Drawing) GetMaxSide() uint32 {
+	if x != nil {
+		return x.MaxSide
+	}
+	return 0
+}
+
+func (x *Drawing) GetPages() uint32 {
+	if x != nil {
+		return x.Pages
+	}
+	return 0
+}
+
+func (x *Drawing) GetBytes() uint64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *Drawing) GetWallMs() uint64 {
+	if x != nil {
+		return x.WallMs
+	}
+	return 0
+}
+
 // DataFlow says where the input goes, as the driver's settings state it.
 type DataFlow struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -241,7 +326,7 @@ type DataFlow struct {
 
 func (x *DataFlow) Reset() {
 	*x = DataFlow{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[2]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -253,7 +338,7 @@ func (x *DataFlow) String() string {
 func (*DataFlow) ProtoMessage() {}
 
 func (x *DataFlow) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[2]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -266,7 +351,7 @@ func (x *DataFlow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataFlow.ProtoReflect.Descriptor instead.
 func (*DataFlow) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{2}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *DataFlow) GetReach() Reach {
@@ -302,7 +387,7 @@ type Price struct {
 
 func (x *Price) Reset() {
 	*x = Price{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[3]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -314,7 +399,7 @@ func (x *Price) String() string {
 func (*Price) ProtoMessage() {}
 
 func (x *Price) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[3]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -327,7 +412,7 @@ func (x *Price) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Price.ProtoReflect.Descriptor instead.
 func (*Price) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{3}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Price) GetCurrency() string {
@@ -365,7 +450,7 @@ type Usage struct {
 
 func (x *Usage) Reset() {
 	*x = Usage{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[4]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -377,7 +462,7 @@ func (x *Usage) String() string {
 func (*Usage) ProtoMessage() {}
 
 func (x *Usage) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[4]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -390,7 +475,7 @@ func (x *Usage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Usage.ProtoReflect.Descriptor instead.
 func (*Usage) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{4}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Usage) GetInputTokens() uint64 {
@@ -442,7 +527,7 @@ type Attempt struct {
 
 func (x *Attempt) Reset() {
 	*x = Attempt{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[5]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -454,7 +539,7 @@ func (x *Attempt) String() string {
 func (*Attempt) ProtoMessage() {}
 
 func (x *Attempt) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[5]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -467,7 +552,7 @@ func (x *Attempt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Attempt.ProtoReflect.Descriptor instead.
 func (*Attempt) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{5}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Attempt) GetEngine() *Engine {
@@ -517,7 +602,7 @@ type Engine struct {
 
 func (x *Engine) Reset() {
 	*x = Engine{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[6]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -529,7 +614,7 @@ func (x *Engine) String() string {
 func (*Engine) ProtoMessage() {}
 
 func (x *Engine) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[6]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -542,7 +627,7 @@ func (x *Engine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Engine.ProtoReflect.Descriptor instead.
 func (*Engine) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{6}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Engine) GetName() string {
@@ -604,7 +689,7 @@ type Limits struct {
 
 func (x *Limits) Reset() {
 	*x = Limits{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[7]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -616,7 +701,7 @@ func (x *Limits) String() string {
 func (*Limits) ProtoMessage() {}
 
 func (x *Limits) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[7]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -629,7 +714,7 @@ func (x *Limits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Limits.ProtoReflect.Descriptor instead.
 func (*Limits) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{7}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Limits) GetInputBytes() uint64 {
@@ -687,7 +772,7 @@ type ConvertRequest struct {
 
 func (x *ConvertRequest) Reset() {
 	*x = ConvertRequest{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[8]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -699,7 +784,7 @@ func (x *ConvertRequest) String() string {
 func (*ConvertRequest) ProtoMessage() {}
 
 func (x *ConvertRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[8]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -712,7 +797,7 @@ func (x *ConvertRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConvertRequest.ProtoReflect.Descriptor instead.
 func (*ConvertRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{8}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ConvertRequest) GetContent() isConvertRequest_Content {
@@ -767,13 +852,16 @@ type Source struct {
 	AllowedReach Reach `protobuf:"varint,4,opt,name=allowed_reach,json=allowedReach,proto3,enum=atoom.convert.v1alpha1.Reach" json:"allowed_reach,omitempty"`
 	// Not empty: a hosted driver refuses with reach unless every region it states is in this list.
 	AllowedRegions []string `protobuf:"bytes,5,rep,name=allowed_regions,json=allowedRegions,proto3" json:"allowed_regions,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The first page to read, from 1, for a long file that is converted in parts; 0 is 1. A page beyond the file is schema. A driver
+	// that does not know the field starts at page 1, so a host checks Extent.first_page. It is not set in a DrawSource (schema).
+	FirstPage     uint32 `protobuf:"varint,6,opt,name=first_page,json=firstPage,proto3" json:"first_page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Source) Reset() {
 	*x = Source{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[9]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -785,7 +873,7 @@ func (x *Source) String() string {
 func (*Source) ProtoMessage() {}
 
 func (x *Source) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[9]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -798,7 +886,7 @@ func (x *Source) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Source.ProtoReflect.Descriptor instead.
 func (*Source) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{9}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Source) GetSize() uint64 {
@@ -836,24 +924,40 @@ func (x *Source) GetAllowedRegions() []string {
 	return nil
 }
 
+func (x *Source) GetFirstPage() uint32 {
+	if x != nil {
+		return x.FirstPage
+	}
+	return 0
+}
+
 // ConvertResponse is the text of one file. No pieces means: the file was read and there is nothing in it. It is one message: a
 // host of a driver with more than 3 MiB of text_bytes raises its client's read limit to at least twice text_bytes and 64 KiB more.
 // The pieces stay within twice text_bytes, binary and JSON: text_bytes counts, for each piece, the bytes of its text, its language
 // and its section's unit, and 128 more, so that many small pieces take their room. What it leaves out is cut and marked text_cut.
 type ConvertResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pieces        []*Piece               `protobuf:"bytes,1,rep,name=pieces,proto3" json:"pieces,omitempty"` // in the order of the file; a place without text has no piece
-	Extent        *Extent                `protobuf:"bytes,2,opt,name=extent,proto3" json:"extent,omitempty"` // how much of the file was read
-	Engine        *Engine                `protobuf:"bytes,3,opt,name=engine,proto3" json:"engine,omitempty"` // the engine that made this answer; the host keeps it with the text
-	Build         string                 `protobuf:"bytes,4,opt,name=build,proto3" json:"build,omitempty"`   // the build that made this answer
-	Usage         *Usage                 `protobuf:"bytes,5,opt,name=usage,proto3" json:"usage,omitempty"`   // of every question of this call together; unset: the driver counts nothing
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Pieces []*Piece               `protobuf:"bytes,1,rep,name=pieces,proto3" json:"pieces,omitempty"` // in the order of the file; a place without text has no piece
+	Extent *Extent                `protobuf:"bytes,2,opt,name=extent,proto3" json:"extent,omitempty"` // how much of the file was read
+	Engine *Engine                `protobuf:"bytes,3,opt,name=engine,proto3" json:"engine,omitempty"` // the engine that made this answer; the host keeps it with the text
+	Build  string                 `protobuf:"bytes,4,opt,name=build,proto3" json:"build,omitempty"`   // the build that made this answer
+	Usage  *Usage                 `protobuf:"bytes,5,opt,name=usage,proto3" json:"usage,omitempty"`   // of every question of this call together; unset: the driver counts nothing
+	// The next two are pages of those read, rising, that a host may have read as pictures (record 0075). Only a driver that draws
+	// pages sets them. Together they hold at most 8192 numbers; Extent.marks_cut says that more were left out.
+	//
+	// Pictures cover at least a quarter of the page and it has under 32 characters of text, white space not counted: the host draws
+	// it and has it read. What is then read is added to the text of this answer, never put in its place.
+	PicturePages []uint32 `protobuf:"varint,6,rep,packed,name=picture_pages,json=picturePages,proto3" json:"picture_pages,omitempty"`
+	// Pictures cover at least three quarters of the page and it has 32 characters or more, such as a text layer over a scan, whose
+	// quality the driver cannot judge: a host does not read it again by default.
+	PictureTextPages []uint32 `protobuf:"varint,7,rep,packed,name=picture_text_pages,json=pictureTextPages,proto3" json:"picture_text_pages,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ConvertResponse) Reset() {
 	*x = ConvertResponse{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[10]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -865,7 +969,7 @@ func (x *ConvertResponse) String() string {
 func (*ConvertResponse) ProtoMessage() {}
 
 func (x *ConvertResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[10]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -878,7 +982,7 @@ func (x *ConvertResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConvertResponse.ProtoReflect.Descriptor instead.
 func (*ConvertResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{10}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ConvertResponse) GetPieces() []*Piece {
@@ -916,6 +1020,375 @@ func (x *ConvertResponse) GetUsage() *Usage {
 	return nil
 }
 
+func (x *ConvertResponse) GetPicturePages() []uint32 {
+	if x != nil {
+		return x.PicturePages
+	}
+	return nil
+}
+
+func (x *ConvertResponse) GetPictureTextPages() []uint32 {
+	if x != nil {
+		return x.PictureTextPages
+	}
+	return nil
+}
+
+type DrawRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Content:
+	//
+	//	*DrawRequest_Source
+	//	*DrawRequest_Chunk
+	Content       isDrawRequest_Content `protobuf_oneof:"content"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DrawRequest) Reset() {
+	*x = DrawRequest{}
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DrawRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DrawRequest) ProtoMessage() {}
+
+func (x *DrawRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DrawRequest.ProtoReflect.Descriptor instead.
+func (*DrawRequest) Descriptor() ([]byte, []int) {
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *DrawRequest) GetContent() isDrawRequest_Content {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *DrawRequest) GetSource() *DrawSource {
+	if x != nil {
+		if x, ok := x.Content.(*DrawRequest_Source); ok {
+			return x.Source
+		}
+	}
+	return nil
+}
+
+func (x *DrawRequest) GetChunk() []byte {
+	if x != nil {
+		if x, ok := x.Content.(*DrawRequest_Chunk); ok {
+			return x.Chunk
+		}
+	}
+	return nil
+}
+
+type isDrawRequest_Content interface {
+	isDrawRequest_Content()
+}
+
+type DrawRequest_Source struct {
+	Source *DrawSource `protobuf:"bytes,1,opt,name=source,proto3,oneof"` // the first message, once
+}
+
+type DrawRequest_Chunk struct {
+	Chunk []byte `protobuf:"bytes,2,opt,name=chunk,proto3,oneof"` // the bytes of the file, as for Convert
+}
+
+func (*DrawRequest_Source) isDrawRequest_Content() {}
+
+func (*DrawRequest_Chunk) isDrawRequest_Content() {}
+
+// DrawSource is what Draw is asked.
+type DrawSource struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Source        *Source                `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`                   // the file, as for Convert, with no first_page
+	Pages         []uint32               `protobuf:"varint,2,rep,packed,name=pages,proto3" json:"pages,omitempty"`             // from 1, rising, at least one, at most Drawing.pages; a page beyond the file is schema
+	MaxSide       uint32                 `protobuf:"varint,3,opt,name=max_side,json=maxSide,proto3" json:"max_side,omitempty"` // the longer side of each picture in pixels, at most Drawing.max_side; 0: the driver's default
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DrawSource) Reset() {
+	*x = DrawSource{}
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DrawSource) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DrawSource) ProtoMessage() {}
+
+func (x *DrawSource) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DrawSource.ProtoReflect.Descriptor instead.
+func (*DrawSource) Descriptor() ([]byte, []int) {
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *DrawSource) GetSource() *Source {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *DrawSource) GetPages() []uint32 {
+	if x != nil {
+		return x.Pages
+	}
+	return nil
+}
+
+func (x *DrawSource) GetMaxSide() uint32 {
+	if x != nil {
+		return x.MaxSide
+	}
+	return 0
+}
+
+// DrawResponse covers a first part of the pages asked, in their order: each of them is in exactly one of pictures, blank_pages and
+// failed_pages. When the time, the memory or the bytes of an answer run out, the answer holds what is done and the host asks for
+// the rest; only when the first page asked cannot be done is the call refused (bound, slow, killed), and that is about this page.
+type DrawResponse struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Pictures []*PagePicture         `protobuf:"bytes,1,rep,name=pictures,proto3" json:"pictures,omitempty"`
+	// Pages drawn in one colour, whose pictures, if any, the driver could decode: nothing is sent to be read. A damaged picture can
+	// decode to one colour with no error, so a page of picture_pages that is here, or whose reading gives no text, is "not read,
+	// check", not "done".
+	BlankPages    []uint32      `protobuf:"varint,2,rep,packed,name=blank_pages,json=blankPages,proto3" json:"blank_pages,omitempty"`
+	FailedPages   []*FailedPage `protobuf:"bytes,3,rep,name=failed_pages,json=failedPages,proto3" json:"failed_pages,omitempty"`
+	Engine        *Engine       `protobuf:"bytes,4,opt,name=engine,proto3" json:"engine,omitempty"`
+	Build         string        `protobuf:"bytes,5,opt,name=build,proto3" json:"build,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DrawResponse) Reset() {
+	*x = DrawResponse{}
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DrawResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DrawResponse) ProtoMessage() {}
+
+func (x *DrawResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DrawResponse.ProtoReflect.Descriptor instead.
+func (*DrawResponse) Descriptor() ([]byte, []int) {
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *DrawResponse) GetPictures() []*PagePicture {
+	if x != nil {
+		return x.Pictures
+	}
+	return nil
+}
+
+func (x *DrawResponse) GetBlankPages() []uint32 {
+	if x != nil {
+		return x.BlankPages
+	}
+	return nil
+}
+
+func (x *DrawResponse) GetFailedPages() []*FailedPage {
+	if x != nil {
+		return x.FailedPages
+	}
+	return nil
+}
+
+func (x *DrawResponse) GetEngine() *Engine {
+	if x != nil {
+		return x.Engine
+	}
+	return nil
+}
+
+func (x *DrawResponse) GetBuild() string {
+	if x != nil {
+		return x.Build
+	}
+	return ""
+}
+
+// PagePicture is one page as a picture, upright, in grey on white, with what lies over its pictures: text, stamps and notes.
+type PagePicture struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Page          uint32                 `protobuf:"varint,1,opt,name=page,proto3" json:"page,omitempty"`
+	MediaType     string                 `protobuf:"bytes,2,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
+	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	Width         uint32                 `protobuf:"varint,4,opt,name=width,proto3" json:"width,omitempty"`
+	Height        uint32                 `protobuf:"varint,5,opt,name=height,proto3" json:"height,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PagePicture) Reset() {
+	*x = PagePicture{}
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PagePicture) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PagePicture) ProtoMessage() {}
+
+func (x *PagePicture) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PagePicture.ProtoReflect.Descriptor instead.
+func (*PagePicture) Descriptor() ([]byte, []int) {
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *PagePicture) GetPage() uint32 {
+	if x != nil {
+		return x.Page
+	}
+	return 0
+}
+
+func (x *PagePicture) GetMediaType() string {
+	if x != nil {
+		return x.MediaType
+	}
+	return ""
+}
+
+func (x *PagePicture) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *PagePicture) GetWidth() uint32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *PagePicture) GetHeight() uint32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+// FailedPage is a page that was not drawn and will not be with this build. It names nothing of the file.
+type FailedPage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Page          uint32                 `protobuf:"varint,1,opt,name=page,proto3" json:"page,omitempty"`
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"` // "page": the engine cannot load it; "picture": it cannot decode a picture of it
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FailedPage) Reset() {
+	*x = FailedPage{}
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FailedPage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FailedPage) ProtoMessage() {}
+
+func (x *FailedPage) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FailedPage.ProtoReflect.Descriptor instead.
+func (*FailedPage) Descriptor() ([]byte, []int) {
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *FailedPage) GetPage() uint32 {
+	if x != nil {
+		return x.Page
+	}
+	return 0
+}
+
+func (x *FailedPage) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 // Piece is one text and where it is. The text is UTF-8 with no control character but line feed and tab, and none of U+115F,
 // U+1160, U+2028 to U+202E, U+2060 to U+2064, U+2066 to U+206F, U+3164, U+FEFF, U+FFA0, U+1D173 to U+1D17A, U+E0000 to U+E007F
 // and U+E0100 to U+E01EF. Every other character can be in it, also others that show as nothing. It comes from a file that may be
@@ -938,7 +1411,7 @@ type Piece struct {
 
 func (x *Piece) Reset() {
 	*x = Piece{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[11]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -950,7 +1423,7 @@ func (x *Piece) String() string {
 func (*Piece) ProtoMessage() {}
 
 func (x *Piece) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[11]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -963,7 +1436,7 @@ func (x *Piece) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Piece.ProtoReflect.Descriptor instead.
 func (*Piece) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{11}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Piece) GetText() string {
@@ -1039,7 +1512,7 @@ type Section struct {
 
 func (x *Section) Reset() {
 	*x = Section{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[12]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1051,7 +1524,7 @@ func (x *Section) String() string {
 func (*Section) ProtoMessage() {}
 
 func (x *Section) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[12]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1064,7 +1537,7 @@ func (x *Section) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Section.ProtoReflect.Descriptor instead.
 func (*Section) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{12}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Section) GetUnit() string {
@@ -1091,14 +1564,18 @@ type Extent struct {
 	// The file holds, or may hold, text that is not in the answer and that no cut at a limit of the port explains: a part that the
 	// driver leaves unread on purpose, such as the value of a password field, or one whose reading it gave up, such as a form too
 	// large for its time. Each driver's page says which; a driver that never says so leaves it false.
-	TextUnread    bool `protobuf:"varint,7,opt,name=text_unread,json=textUnread,proto3" json:"text_unread,omitempty"`
+	TextUnread bool `protobuf:"varint,7,opt,name=text_unread,json=textUnread,proto3" json:"text_unread,omitempty"`
+	MarksCut   bool `protobuf:"varint,8,opt,name=marks_cut,json=marksCut,proto3" json:"marks_cut,omitempty"` // picture_pages and picture_text_pages leave pages out
+	// The first page that was read, from 1, as Source.first_page asked. 0: the driver does not know first_page and started at 1.
+	// With input_cut, the file goes on after the last page read; with text_cut, the last page that was read may be cut.
+	FirstPage     uint32 `protobuf:"varint,9,opt,name=first_page,json=firstPage,proto3" json:"first_page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Extent) Reset() {
 	*x = Extent{}
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[13]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1110,7 +1587,7 @@ func (x *Extent) String() string {
 func (*Extent) ProtoMessage() {}
 
 func (x *Extent) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[13]
+	mi := &file_atoom_convert_v1alpha1_convert_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1123,7 +1600,7 @@ func (x *Extent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Extent.ProtoReflect.Descriptor instead.
 func (*Extent) Descriptor() ([]byte, []int) {
-	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{13}
+	return file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Extent) GetPagesTotal() uint32 {
@@ -1161,12 +1638,26 @@ func (x *Extent) GetTextUnread() bool {
 	return false
 }
 
+func (x *Extent) GetMarksCut() bool {
+	if x != nil {
+		return x.MarksCut
+	}
+	return false
+}
+
+func (x *Extent) GetFirstPage() uint32 {
+	if x != nil {
+		return x.FirstPage
+	}
+	return 0
+}
+
 var File_atoom_convert_v1alpha1_convert_proto protoreflect.FileDescriptor
 
 const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\n" +
 	"$atoom/convert/v1alpha1/convert.proto\x12\x16atoom.convert.v1alpha1\"\x15\n" +
-	"\x13CapabilitiesRequest\"\xa8\x02\n" +
+	"\x13CapabilitiesRequest\"\xe3\x02\n" +
 	"\x14CapabilitiesResponse\x12\x1f\n" +
 	"\vmedia_types\x18\x01 \x03(\tR\n" +
 	"mediaTypes\x126\n" +
@@ -1174,7 +1665,15 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\x06limits\x18\x03 \x01(\v2\x1e.atoom.convert.v1alpha1.LimitsR\x06limits\x12\x14\n" +
 	"\x05build\x18\x04 \x01(\tR\x05build\x124\n" +
 	"\x04data\x18\x05 \x01(\v2 .atoom.convert.v1alpha1.DataFlowR\x04data\x123\n" +
-	"\x05price\x18\x06 \x01(\v2\x1d.atoom.convert.v1alpha1.PriceR\x05price\"{\n" +
+	"\x05price\x18\x06 \x01(\v2\x1d.atoom.convert.v1alpha1.PriceR\x05price\x129\n" +
+	"\adrawing\x18\a \x01(\v2\x1f.atoom.convert.v1alpha1.DrawingR\adrawing\"\x8a\x01\n" +
+	"\aDrawing\x12\x1f\n" +
+	"\vmedia_types\x18\x01 \x03(\tR\n" +
+	"mediaTypes\x12\x19\n" +
+	"\bmax_side\x18\x02 \x01(\rR\amaxSide\x12\x14\n" +
+	"\x05pages\x18\x03 \x01(\rR\x05pages\x12\x14\n" +
+	"\x05bytes\x18\x04 \x01(\x04R\x05bytes\x12\x17\n" +
+	"\awall_ms\x18\x05 \x01(\x04R\x06wallMs\"{\n" +
 	"\bDataFlow\x123\n" +
 	"\x05reach\x18\x01 \x01(\x0e2\x1d.atoom.convert.v1alpha1.ReachR\x05reach\x12 \n" +
 	"\vdestination\x18\x02 \x01(\tR\vdestination\x12\x18\n" +
@@ -1219,20 +1718,51 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\x0eConvertRequest\x128\n" +
 	"\x06source\x18\x01 \x01(\v2\x1e.atoom.convert.v1alpha1.SourceH\x00R\x06source\x12\x16\n" +
 	"\x05chunk\x18\x02 \x01(\fH\x00R\x05chunkB\t\n" +
-	"\acontent\"\xc6\x01\n" +
+	"\acontent\"\xe5\x01\n" +
 	"\x06Source\x12\x12\n" +
 	"\x04size\x18\x01 \x01(\x04R\x04size\x12\x1d\n" +
 	"\n" +
 	"media_type\x18\x02 \x01(\tR\tmediaType\x12\x1c\n" +
 	"\tlanguages\x18\x03 \x03(\tR\tlanguages\x12B\n" +
 	"\rallowed_reach\x18\x04 \x01(\x0e2\x1d.atoom.convert.v1alpha1.ReachR\fallowedReach\x12'\n" +
-	"\x0fallowed_regions\x18\x05 \x03(\tR\x0eallowedRegions\"\x83\x02\n" +
+	"\x0fallowed_regions\x18\x05 \x03(\tR\x0eallowedRegions\x12\x1d\n" +
+	"\n" +
+	"first_page\x18\x06 \x01(\rR\tfirstPage\"\xd6\x02\n" +
 	"\x0fConvertResponse\x125\n" +
 	"\x06pieces\x18\x01 \x03(\v2\x1d.atoom.convert.v1alpha1.PieceR\x06pieces\x126\n" +
 	"\x06extent\x18\x02 \x01(\v2\x1e.atoom.convert.v1alpha1.ExtentR\x06extent\x126\n" +
 	"\x06engine\x18\x03 \x01(\v2\x1e.atoom.convert.v1alpha1.EngineR\x06engine\x12\x14\n" +
 	"\x05build\x18\x04 \x01(\tR\x05build\x123\n" +
-	"\x05usage\x18\x05 \x01(\v2\x1d.atoom.convert.v1alpha1.UsageR\x05usage\"\xe4\x01\n" +
+	"\x05usage\x18\x05 \x01(\v2\x1d.atoom.convert.v1alpha1.UsageR\x05usage\x12#\n" +
+	"\rpicture_pages\x18\x06 \x03(\rR\fpicturePages\x12,\n" +
+	"\x12picture_text_pages\x18\a \x03(\rR\x10pictureTextPages\"n\n" +
+	"\vDrawRequest\x12<\n" +
+	"\x06source\x18\x01 \x01(\v2\".atoom.convert.v1alpha1.DrawSourceH\x00R\x06source\x12\x16\n" +
+	"\x05chunk\x18\x02 \x01(\fH\x00R\x05chunkB\t\n" +
+	"\acontent\"u\n" +
+	"\n" +
+	"DrawSource\x126\n" +
+	"\x06source\x18\x01 \x01(\v2\x1e.atoom.convert.v1alpha1.SourceR\x06source\x12\x14\n" +
+	"\x05pages\x18\x02 \x03(\rR\x05pages\x12\x19\n" +
+	"\bmax_side\x18\x03 \x01(\rR\amaxSide\"\x85\x02\n" +
+	"\fDrawResponse\x12?\n" +
+	"\bpictures\x18\x01 \x03(\v2#.atoom.convert.v1alpha1.PagePictureR\bpictures\x12\x1f\n" +
+	"\vblank_pages\x18\x02 \x03(\rR\n" +
+	"blankPages\x12E\n" +
+	"\ffailed_pages\x18\x03 \x03(\v2\".atoom.convert.v1alpha1.FailedPageR\vfailedPages\x126\n" +
+	"\x06engine\x18\x04 \x01(\v2\x1e.atoom.convert.v1alpha1.EngineR\x06engine\x12\x14\n" +
+	"\x05build\x18\x05 \x01(\tR\x05build\"\x82\x01\n" +
+	"\vPagePicture\x12\x12\n" +
+	"\x04page\x18\x01 \x01(\rR\x04page\x12\x1d\n" +
+	"\n" +
+	"media_type\x18\x02 \x01(\tR\tmediaType\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\x12\x14\n" +
+	"\x05width\x18\x04 \x01(\rR\x05width\x12\x16\n" +
+	"\x06height\x18\x05 \x01(\rR\x06height\"8\n" +
+	"\n" +
+	"FailedPage\x12\x12\n" +
+	"\x04page\x18\x01 \x01(\rR\x04page\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xe4\x01\n" +
 	"\x05Piece\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
 	"\x04page\x18\x02 \x01(\rH\x00R\x04page\x12;\n" +
@@ -1245,7 +1775,7 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\v_confidenceJ\x04\b\x03\x10\x04J\x04\b\a\x10\bR\x04timeR\tno_speech\"5\n" +
 	"\aSection\x12\x12\n" +
 	"\x04unit\x18\x01 \x01(\tR\x04unit\x12\x16\n" +
-	"\x06number\x18\x02 \x01(\rR\x06number\"\xc0\x01\n" +
+	"\x06number\x18\x02 \x01(\rR\x06number\"\xfc\x01\n" +
 	"\x06Extent\x12\x1f\n" +
 	"\vpages_total\x18\x01 \x01(\rR\n" +
 	"pagesTotal\x12\x1d\n" +
@@ -1254,15 +1784,19 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\tinput_cut\x18\x05 \x01(\bR\binputCut\x12\x19\n" +
 	"\btext_cut\x18\x06 \x01(\bR\atextCut\x12\x1f\n" +
 	"\vtext_unread\x18\a \x01(\bR\n" +
-	"textUnreadJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\btotal_msR\aread_ms*V\n" +
+	"textUnread\x12\x1b\n" +
+	"\tmarks_cut\x18\b \x01(\bR\bmarksCut\x12\x1d\n" +
+	"\n" +
+	"first_page\x18\t \x01(\rR\tfirstPageJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\btotal_msR\aread_ms*V\n" +
 	"\x05Reach\x12\x15\n" +
 	"\x11REACH_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rREACH_MACHINE\x10\x01\x12\x11\n" +
 	"\rREACH_NETWORK\x10\x02\x12\x10\n" +
-	"\fREACH_HOSTED\x10\x032\xd9\x01\n" +
+	"\fREACH_HOSTED\x10\x032\xae\x02\n" +
 	"\x0eConvertService\x12i\n" +
 	"\fCapabilities\x12+.atoom.convert.v1alpha1.CapabilitiesRequest\x1a,.atoom.convert.v1alpha1.CapabilitiesResponse\x12\\\n" +
-	"\aConvert\x12&.atoom.convert.v1alpha1.ConvertRequest\x1a'.atoom.convert.v1alpha1.ConvertResponse(\x01B\xe1\x01\n" +
+	"\aConvert\x12&.atoom.convert.v1alpha1.ConvertRequest\x1a'.atoom.convert.v1alpha1.ConvertResponse(\x01\x12S\n" +
+	"\x04Draw\x12#.atoom.convert.v1alpha1.DrawRequest\x1a$.atoom.convert.v1alpha1.DrawResponse(\x01B\xe1\x01\n" +
 	"\x1acom.atoom.convert.v1alpha1B\fConvertProtoP\x01Z;atoom.id/convert/gen/atoom/convert/v1alpha1;convertv1alpha1\xa2\x02\x03ACX\xaa\x02\x16Atoom.Convert.V1alpha1\xca\x02\x16Atoom\\Convert\\V1alpha1\xe2\x02\"Atoom\\Convert\\V1alpha1\\GPBMetadata\xea\x02\x18Atoom::Convert::V1alpha1b\x06proto3"
 
 var (
@@ -1278,48 +1812,62 @@ func file_atoom_convert_v1alpha1_convert_proto_rawDescGZIP() []byte {
 }
 
 var file_atoom_convert_v1alpha1_convert_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_atoom_convert_v1alpha1_convert_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_atoom_convert_v1alpha1_convert_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_atoom_convert_v1alpha1_convert_proto_goTypes = []any{
 	(Reach)(0),                   // 0: atoom.convert.v1alpha1.Reach
 	(*CapabilitiesRequest)(nil),  // 1: atoom.convert.v1alpha1.CapabilitiesRequest
 	(*CapabilitiesResponse)(nil), // 2: atoom.convert.v1alpha1.CapabilitiesResponse
-	(*DataFlow)(nil),             // 3: atoom.convert.v1alpha1.DataFlow
-	(*Price)(nil),                // 4: atoom.convert.v1alpha1.Price
-	(*Usage)(nil),                // 5: atoom.convert.v1alpha1.Usage
-	(*Attempt)(nil),              // 6: atoom.convert.v1alpha1.Attempt
-	(*Engine)(nil),               // 7: atoom.convert.v1alpha1.Engine
-	(*Limits)(nil),               // 8: atoom.convert.v1alpha1.Limits
-	(*ConvertRequest)(nil),       // 9: atoom.convert.v1alpha1.ConvertRequest
-	(*Source)(nil),               // 10: atoom.convert.v1alpha1.Source
-	(*ConvertResponse)(nil),      // 11: atoom.convert.v1alpha1.ConvertResponse
-	(*Piece)(nil),                // 12: atoom.convert.v1alpha1.Piece
-	(*Section)(nil),              // 13: atoom.convert.v1alpha1.Section
-	(*Extent)(nil),               // 14: atoom.convert.v1alpha1.Extent
+	(*Drawing)(nil),              // 3: atoom.convert.v1alpha1.Drawing
+	(*DataFlow)(nil),             // 4: atoom.convert.v1alpha1.DataFlow
+	(*Price)(nil),                // 5: atoom.convert.v1alpha1.Price
+	(*Usage)(nil),                // 6: atoom.convert.v1alpha1.Usage
+	(*Attempt)(nil),              // 7: atoom.convert.v1alpha1.Attempt
+	(*Engine)(nil),               // 8: atoom.convert.v1alpha1.Engine
+	(*Limits)(nil),               // 9: atoom.convert.v1alpha1.Limits
+	(*ConvertRequest)(nil),       // 10: atoom.convert.v1alpha1.ConvertRequest
+	(*Source)(nil),               // 11: atoom.convert.v1alpha1.Source
+	(*ConvertResponse)(nil),      // 12: atoom.convert.v1alpha1.ConvertResponse
+	(*DrawRequest)(nil),          // 13: atoom.convert.v1alpha1.DrawRequest
+	(*DrawSource)(nil),           // 14: atoom.convert.v1alpha1.DrawSource
+	(*DrawResponse)(nil),         // 15: atoom.convert.v1alpha1.DrawResponse
+	(*PagePicture)(nil),          // 16: atoom.convert.v1alpha1.PagePicture
+	(*FailedPage)(nil),           // 17: atoom.convert.v1alpha1.FailedPage
+	(*Piece)(nil),                // 18: atoom.convert.v1alpha1.Piece
+	(*Section)(nil),              // 19: atoom.convert.v1alpha1.Section
+	(*Extent)(nil),               // 20: atoom.convert.v1alpha1.Extent
 }
 var file_atoom_convert_v1alpha1_convert_proto_depIdxs = []int32{
-	7,  // 0: atoom.convert.v1alpha1.CapabilitiesResponse.engine:type_name -> atoom.convert.v1alpha1.Engine
-	8,  // 1: atoom.convert.v1alpha1.CapabilitiesResponse.limits:type_name -> atoom.convert.v1alpha1.Limits
-	3,  // 2: atoom.convert.v1alpha1.CapabilitiesResponse.data:type_name -> atoom.convert.v1alpha1.DataFlow
-	4,  // 3: atoom.convert.v1alpha1.CapabilitiesResponse.price:type_name -> atoom.convert.v1alpha1.Price
-	0,  // 4: atoom.convert.v1alpha1.DataFlow.reach:type_name -> atoom.convert.v1alpha1.Reach
-	7,  // 5: atoom.convert.v1alpha1.Attempt.engine:type_name -> atoom.convert.v1alpha1.Engine
-	5,  // 6: atoom.convert.v1alpha1.Attempt.usage:type_name -> atoom.convert.v1alpha1.Usage
-	10, // 7: atoom.convert.v1alpha1.ConvertRequest.source:type_name -> atoom.convert.v1alpha1.Source
-	0,  // 8: atoom.convert.v1alpha1.Source.allowed_reach:type_name -> atoom.convert.v1alpha1.Reach
-	12, // 9: atoom.convert.v1alpha1.ConvertResponse.pieces:type_name -> atoom.convert.v1alpha1.Piece
-	14, // 10: atoom.convert.v1alpha1.ConvertResponse.extent:type_name -> atoom.convert.v1alpha1.Extent
-	7,  // 11: atoom.convert.v1alpha1.ConvertResponse.engine:type_name -> atoom.convert.v1alpha1.Engine
-	5,  // 12: atoom.convert.v1alpha1.ConvertResponse.usage:type_name -> atoom.convert.v1alpha1.Usage
-	13, // 13: atoom.convert.v1alpha1.Piece.section:type_name -> atoom.convert.v1alpha1.Section
-	1,  // 14: atoom.convert.v1alpha1.ConvertService.Capabilities:input_type -> atoom.convert.v1alpha1.CapabilitiesRequest
-	9,  // 15: atoom.convert.v1alpha1.ConvertService.Convert:input_type -> atoom.convert.v1alpha1.ConvertRequest
-	2,  // 16: atoom.convert.v1alpha1.ConvertService.Capabilities:output_type -> atoom.convert.v1alpha1.CapabilitiesResponse
-	11, // 17: atoom.convert.v1alpha1.ConvertService.Convert:output_type -> atoom.convert.v1alpha1.ConvertResponse
-	16, // [16:18] is the sub-list for method output_type
-	14, // [14:16] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	8,  // 0: atoom.convert.v1alpha1.CapabilitiesResponse.engine:type_name -> atoom.convert.v1alpha1.Engine
+	9,  // 1: atoom.convert.v1alpha1.CapabilitiesResponse.limits:type_name -> atoom.convert.v1alpha1.Limits
+	4,  // 2: atoom.convert.v1alpha1.CapabilitiesResponse.data:type_name -> atoom.convert.v1alpha1.DataFlow
+	5,  // 3: atoom.convert.v1alpha1.CapabilitiesResponse.price:type_name -> atoom.convert.v1alpha1.Price
+	3,  // 4: atoom.convert.v1alpha1.CapabilitiesResponse.drawing:type_name -> atoom.convert.v1alpha1.Drawing
+	0,  // 5: atoom.convert.v1alpha1.DataFlow.reach:type_name -> atoom.convert.v1alpha1.Reach
+	8,  // 6: atoom.convert.v1alpha1.Attempt.engine:type_name -> atoom.convert.v1alpha1.Engine
+	6,  // 7: atoom.convert.v1alpha1.Attempt.usage:type_name -> atoom.convert.v1alpha1.Usage
+	11, // 8: atoom.convert.v1alpha1.ConvertRequest.source:type_name -> atoom.convert.v1alpha1.Source
+	0,  // 9: atoom.convert.v1alpha1.Source.allowed_reach:type_name -> atoom.convert.v1alpha1.Reach
+	18, // 10: atoom.convert.v1alpha1.ConvertResponse.pieces:type_name -> atoom.convert.v1alpha1.Piece
+	20, // 11: atoom.convert.v1alpha1.ConvertResponse.extent:type_name -> atoom.convert.v1alpha1.Extent
+	8,  // 12: atoom.convert.v1alpha1.ConvertResponse.engine:type_name -> atoom.convert.v1alpha1.Engine
+	6,  // 13: atoom.convert.v1alpha1.ConvertResponse.usage:type_name -> atoom.convert.v1alpha1.Usage
+	14, // 14: atoom.convert.v1alpha1.DrawRequest.source:type_name -> atoom.convert.v1alpha1.DrawSource
+	11, // 15: atoom.convert.v1alpha1.DrawSource.source:type_name -> atoom.convert.v1alpha1.Source
+	16, // 16: atoom.convert.v1alpha1.DrawResponse.pictures:type_name -> atoom.convert.v1alpha1.PagePicture
+	17, // 17: atoom.convert.v1alpha1.DrawResponse.failed_pages:type_name -> atoom.convert.v1alpha1.FailedPage
+	8,  // 18: atoom.convert.v1alpha1.DrawResponse.engine:type_name -> atoom.convert.v1alpha1.Engine
+	19, // 19: atoom.convert.v1alpha1.Piece.section:type_name -> atoom.convert.v1alpha1.Section
+	1,  // 20: atoom.convert.v1alpha1.ConvertService.Capabilities:input_type -> atoom.convert.v1alpha1.CapabilitiesRequest
+	10, // 21: atoom.convert.v1alpha1.ConvertService.Convert:input_type -> atoom.convert.v1alpha1.ConvertRequest
+	13, // 22: atoom.convert.v1alpha1.ConvertService.Draw:input_type -> atoom.convert.v1alpha1.DrawRequest
+	2,  // 23: atoom.convert.v1alpha1.ConvertService.Capabilities:output_type -> atoom.convert.v1alpha1.CapabilitiesResponse
+	12, // 24: atoom.convert.v1alpha1.ConvertService.Convert:output_type -> atoom.convert.v1alpha1.ConvertResponse
+	15, // 25: atoom.convert.v1alpha1.ConvertService.Draw:output_type -> atoom.convert.v1alpha1.DrawResponse
+	23, // [23:26] is the sub-list for method output_type
+	20, // [20:23] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_atoom_convert_v1alpha1_convert_proto_init() }
@@ -1327,13 +1875,17 @@ func file_atoom_convert_v1alpha1_convert_proto_init() {
 	if File_atoom_convert_v1alpha1_convert_proto != nil {
 		return
 	}
-	file_atoom_convert_v1alpha1_convert_proto_msgTypes[4].OneofWrappers = []any{}
 	file_atoom_convert_v1alpha1_convert_proto_msgTypes[5].OneofWrappers = []any{}
-	file_atoom_convert_v1alpha1_convert_proto_msgTypes[8].OneofWrappers = []any{
+	file_atoom_convert_v1alpha1_convert_proto_msgTypes[6].OneofWrappers = []any{}
+	file_atoom_convert_v1alpha1_convert_proto_msgTypes[9].OneofWrappers = []any{
 		(*ConvertRequest_Source)(nil),
 		(*ConvertRequest_Chunk)(nil),
 	}
-	file_atoom_convert_v1alpha1_convert_proto_msgTypes[11].OneofWrappers = []any{
+	file_atoom_convert_v1alpha1_convert_proto_msgTypes[12].OneofWrappers = []any{
+		(*DrawRequest_Source)(nil),
+		(*DrawRequest_Chunk)(nil),
+	}
+	file_atoom_convert_v1alpha1_convert_proto_msgTypes[17].OneofWrappers = []any{
 		(*Piece_Page)(nil),
 		(*Piece_Section)(nil),
 	}
@@ -1343,7 +1895,7 @@ func file_atoom_convert_v1alpha1_convert_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_convert_v1alpha1_convert_proto_rawDesc), len(file_atoom_convert_v1alpha1_convert_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   14,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

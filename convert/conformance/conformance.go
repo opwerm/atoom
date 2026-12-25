@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +42,8 @@ func InProcess(path string, h http.Handler) (Client, func()) {
 }
 
 func clientOptions() []connect.ClientOption {
-	return append(call.ClientOptions(), connect.WithReadMaxBytes(convert.ClientReadLimit(convert.MaxTextBytes)))
+	limit := max(convert.ClientReadLimit(convert.MaxTextBytes), convert.DrawReadLimit(convert.MaxDrawBytes))
+	return append(call.ClientOptions(), connect.WithReadMaxBytes(limit))
 }
 
 // Options are the settings of a run.
@@ -65,7 +67,7 @@ type Result struct {
 	Err     error
 }
 
-// Cases are the names of the cases, in their order.
+// Cases are the names of the cases every driver is held to, in their order; see [DrawCases] for a driver with drawing.
 func Cases() (names []string) {
 	for _, c := range cases {
 		names = append(names, c.name)
@@ -117,8 +119,12 @@ func Run(ctx context.Context, c Client, o Options) []Result {
 		return []Result{{Name: cases[0].name, Err: fmt.Errorf("the kit makes files of none of the declared media types %q", caps.Msg.GetMediaTypes())}}
 	}
 	var out []Result
+	all := cases
+	if caps.Msg.GetDrawing() != nil {
+		all = slices.Concat(cases, drawCases)
+	}
 	for _, f := range makers {
-		for _, tc := range cases {
+		for _, tc := range all {
 			r := &run{ctx: ctx, c: c, o: o, caps: caps.Msg, files: f, missing: missing}
 			res := r.do(tc)
 			if len(makers) > 1 {

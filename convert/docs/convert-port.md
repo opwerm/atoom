@@ -10,6 +10,7 @@ A driver keeps nothing between calls. The host owns the queue, the try counts, t
 | --- | --- |
 | `Capabilities` | the media types, the engine (name, version, model, service, instructions, generated), the limits in force, the `build` |
 | `Convert` | a client stream: one `source` (size, media type, language hints), then the bytes in `chunk` messages; one answer: pieces, extent, engine, build |
+| `Draw` | a client stream as `Convert`'s: the source with page numbers, then the bytes; one answer: a picture of each page. Only a driver that names `drawing` in `Capabilities` has it ([below](#pages-that-are-pictures)); another answers `unimplemented` |
 
 ## The stream
 
@@ -87,6 +88,43 @@ A driver that asks a model or a service puts `usage` on its answer and the price
 - An engine may repair a damaged file and return what it recovered. That is text, not a refusal, and it can be partial without a mark.
 - A 0 in `extent` means not known: a driver whose engine does not say how many pages a file has leaves `pages_total` 0.
 
+## Pages that are pictures
+
+A scanned page holds a picture and no text. A driver with `drawing` in `Capabilities` draws such pages, and **the host** has them read by a driver of pictures, such as [`convert/scan-openai`](../scan-openai/README.md). No driver calls another ([record 0075](../../docs/decisions/0075-pictures-of-pages.md)). **No released driver has `drawing` yet**: the contract, the gate and the kit are here first.
+
+### The loop of a host
+
+1. **`Convert` the file.** Keep its pieces. The answer names the pages that may need reading: `picture_pages` (pictures cover at least a quarter of the page and it has under 32 characters of text) and `picture_text_pages` (pictures cover at least three quarters and it has 32 or more: a text layer over a scan, or a background). By default a host has the first list read and not the second. `extent.marks_cut` says that the lists, at most 8,192 numbers together, left some out.
+2. **`Draw` the pages** (`convert.SendDraw`): the same file again, with the page numbers, rising, at most `drawing.pages`, and `max_side`, the longer side in pixels (0: the driver's default). `source.first_page` is not set.
+3. **Ask for the rest.** An answer covers a first part of the pages asked, at least one: each is in `pictures`, `blank_pages` or `failed_pages`. `convert.Remaining` is what to ask next.
+4. **Read each picture** with `Convert` of the scan driver: one page, one call, one place in the host's queue and money limit. Give it the `allowed_reach` and `allowed_regions` of the file: a picture of a page is the file's content.
+
+### What a host keeps
+
+For each page: its mark, the text of `Convert`, and the read text, **each with its `engine`, `build` and `text_cut`**, the usage and the tries.
+
+- **A read text is added to the text of `Convert`, never put in its place**: `Convert`'s first, then the read one. A marked page can hold a few characters of exact text, such as a number or a stamp, and a model can get much of a scan wrong.
+- The place of a read text is the page the host asked `Draw` for: a scan driver always says page 1.
+- **A marked page that comes back blank, or is read with no text, is "not read, check", not "done".** A driver cannot know that a picture is whole: a damaged one can be drawn as nothing with no error.
+- A page not drawn or not read says so beside the text of `Convert`.
+- After a new `build` of the scan driver, the marked pages may be read again. After a new `build` of the drawing driver, `Convert` again; a page already read is not read again for that alone.
+
+### The answer of `Draw`
+
+| In the answer | What it says |
+| --- | --- |
+| `pictures` | the page, grey on white, upright, as a viewer shows it, `image/png`; no script of the file ran |
+| `blank_pages` | the page came out in one colour, and the engine decoded what it holds |
+| `failed_pages` | `page`: the engine cannot load it; `picture`: it cannot decode a picture of it |
+
+When the driver's time, memory or bytes run out, the answer holds what is done and the host asks for the rest. Only when the **first** page asked cannot be done is the call refused (`bound`, `slow`, `killed`): that is about this page. A page beyond the file, a number twice, numbers that do not rise, more pages than `drawing.pages`, a side over `drawing.max_side` or a `first_page` is `schema`. Everything else of [the stream](#the-stream) and [the outcomes](#outcomes) is as for `Convert`, and the places are the same ones.
+
+`drawing.bytes` bounds the pictures of one answer. **A host raises its client's read limit for them** (`convert.DrawReadLimit`). Each call sends the whole file again.
+
+### A long file in parts
+
+`Convert` reads at most `limits.pages` pages from `source.first_page` (0 and 1: from the start; beyond the file: `schema`). `input_cut` says that the file goes on after the last page read: ask again from the next one, or, after `text_cut`, from the page that was cut. Pieces and marks carry the page numbers of the file. **Check that `extent.first_page` is what you asked**: a driver that does not know the field starts at page 1.
+
 ## Build and limits
 
 `build` changes with the engine, its version, its model and the driver's own rules, not with the limits. The host keeps `build` **and** the limits with every text and every refusal.
@@ -149,6 +187,8 @@ The driver supplies:
 - the text: `convert.Clean` and `convert.Cut` make it fit.
 - its handler from `convert.NewHandler(driver, convert.Upload{})`, which bounds the upload and does not echo a request that cannot be read.
 - its own isolation, when it reads hostile files ([record 0068](../../docs/decisions/0068-convert-is-a-port.md#isolation-of-a-driver-that-reads-hostile-files)), and its tests of `slow`, `killed` and `engine`, which the kit cannot order.
+
+A driver that draws pages adds `convert.WithDrawing(drawing)` to its gate, names the same `drawing` in `Capabilities`, and serves `Draw` with `gate.Draw`, whose `open` gets the pages asked. Its `DrawJob` returns the answer, a refusal, or `convert.RefusePages()` for a page beyond the file; `convert.RefuseFirstPage()` is the same for a `Job` with a `first_page` beyond it. `convert.CutMarks` keeps the marks within their bound.
 
 A place is held from the source until the job is closed, so a slow upload holds one, at most as long as [the bounds of the upload](#the-time-of-an-upload) allow. The gate itself sets no time: the bounds are the handler's.
 

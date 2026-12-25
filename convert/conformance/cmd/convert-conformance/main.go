@@ -45,7 +45,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	code := 0
-	for _, r := range conformance.Run(ctx, conformance.Dial(*path), conformance.Options{BusyWait: *busy, CallTimeout: *timeout}) {
+	for _, r := range conformance.Run(ctx, conformance.Dial(*path), conformance.Options{
+		Files:    []conformance.Files{conformance.Plain(), conformance.Drawn()},
+		BusyWait: *busy, CallTimeout: *timeout,
+	}) {
 		switch {
 		case r.Err != nil:
 			code = 1

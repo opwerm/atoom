@@ -54,10 +54,27 @@ var jobReasons = map[string]bool{
 // another service that a job ran into says nothing about the file.
 type jobRefusal struct {
 	reason  string
+	field   string // the request field at fault, for schema alone
 	attempt *convertv1alpha1.Attempt
 }
 
 func (r *jobRefusal) Error() string { return r.reason }
+
+// RefuseFirstPage is the refusal of a [Job] whose file has fewer pages than Source.first_page: schema. Only the job sees it.
+func RefuseFirstPage() *connect.Error { return refuseField("source.first_page") }
+
+// RefusePages is the refusal of a [DrawJob] that was asked for a page beyond its file: schema.
+func RefusePages() *connect.Error { return refuseField("source.pages") }
+
+// refuseField is a job's schema refusal: field is a fixed path of the request, so it holds nothing of the file.
+func refuseField(field string) *connect.Error {
+	made := refuse(ReasonSchema, field)
+	marked := connect.NewError(made.Code(), &jobRefusal{reason: ReasonSchema, field: field})
+	for _, d := range made.Details() {
+		marked.AddDetail(d)
+	}
+	return marked
+}
 
 // Refuse makes the refusal of a [Job]: kind, encrypted, broken, slow, killed, engine, bound, declined, quota or denied. It names no
 // field and holds nothing of the file. Any other word becomes engine. The gate keeps it only when the job returns it as it is,
@@ -83,17 +100,14 @@ func refuse(reason, field string) *connect.Error {
 	return refusal.New(codes[reason], reason, field)
 }
 
-// refusalOfJob is the reason of an error that a job returned, when [Refuse] made it.
-func refusalOfJob(err error) (reason string, attempt *convertv1alpha1.Attempt, ok bool) {
+// refusalOfJob is what a job's error says, when [Refuse] or one of its kin made it.
+func refusalOfJob(err error) (*jobRefusal, bool) {
 	made, ok := err.(*connect.Error) //nolint:errorlint // only what the job returned directly counts
 	if !ok {
-		return "", nil, false
+		return nil, false
 	}
 	r, ok := made.Unwrap().(*jobRefusal) //nolint:errorlint // as above
-	if !ok {
-		return "", nil, false
-	}
-	return r.reason, r.attempt, true
+	return r, ok
 }
 
 // AttemptOf is the Attempt detail of a refusal: present when the file left the driver for a model or a service. An unset usage means

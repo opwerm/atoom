@@ -39,6 +39,7 @@ type Gate struct {
 	mediaTypes []string
 	input      uint64
 	places     chan struct{}
+	drawing    *convertv1alpha1.Drawing // nil: the driver draws no pages
 }
 
 // NewGate makes the gate of a driver that reads mediaTypes under limits, and refuses limits that no driver may start with: no input
@@ -60,6 +61,11 @@ func NewGate(mediaTypes []string, limits *convertv1alpha1.Limits, opts ...GateOp
 	case limits.GetTextBytes() == 0, limits.GetTextBytes() > MaxTextBytes:
 		return nil, fmt.Errorf("convert: text_bytes %d is not 1 to %d", limits.GetTextBytes(), MaxTextBytes)
 	}
+	if g.drawing != nil {
+		if err := checkDrawing(g.drawing); err != nil {
+			return nil, err
+		}
+	}
 	g.mediaTypes, g.input = slices.Clone(mediaTypes), limits.GetInputBytes()
 	g.places = make(chan struct{}, limits.GetConcurrency())
 	return g, nil
@@ -76,18 +82,18 @@ func WithData(data *convertv1alpha1.DataFlow) GateOption {
 
 // reach holds a source to where the driver sends it. A driver that stays on its machine takes a source that names no reach, as the
 // hosts of earlier releases send.
-func (g *Gate) reach(src *convertv1alpha1.Source) *connect.Error {
+func (g *Gate) reach(src *convertv1alpha1.Source, field string) *connect.Error {
 	allowed, mine := src.GetAllowedReach(), g.data.GetReach()
 	switch {
 	case allowed < convertv1alpha1.Reach_REACH_UNSPECIFIED || allowed > convertv1alpha1.Reach_REACH_HOSTED:
-		return refuse(ReasonSchema, "source.allowed_reach")
+		return refuse(ReasonSchema, field+"allowed_reach")
 	case mine > convertv1alpha1.Reach_REACH_MACHINE && mine > allowed:
-		return refuse(ReasonReach, "source.allowed_reach")
+		return refuse(ReasonReach, field+"allowed_reach")
 	}
 	if regions := src.GetAllowedRegions(); mine == convertv1alpha1.Reach_REACH_HOSTED && len(regions) > 0 {
 		outside := func(r string) bool { return !slices.Contains(regions, r) }
 		if len(g.data.GetRegions()) == 0 || slices.ContainsFunc(g.data.GetRegions(), outside) {
-			return refuse(ReasonReach, "source.allowed_regions")
+			return refuse(ReasonReach, field+"allowed_regions")
 		}
 	}
 	return nil
@@ -100,7 +106,7 @@ func (g *Gate) reach(src *convertv1alpha1.Source) *connect.Error {
 //
 // A call that the caller gave up, or whose deadline passed, is answered canceled or deadline_exceeded with no reason: it blames
 // nobody.
-func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1.Source) (Job, error)) (res *convertv1alpha1.ConvertResponse, err error) {
+func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1.Source) (Job, error)) (*convertv1alpha1.ConvertResponse, error) {
 	if !stream.Receive() {
 		return nil, streamEnd(ctx, stream, refuse(ReasonSchema, "source"))
 	}
@@ -109,19 +115,50 @@ func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1
 		return nil, refuse(ReasonSchema, "source")
 	}
 	src := proto.CloneOf(first.Source)
-	if rerr := g.reach(src); rerr != nil {
+	chunk := func() ([]byte, bool) {
+		c, ok := stream.Msg().GetContent().(*convertv1alpha1.ConvertRequest_Chunk)
+		if !ok {
+			return nil, false
+		}
+		return c.Chunk, true
+	}
+	return receive(ctx, g, upload{stream, chunk, src, "source."}, func() (Job, error) { return open(src) }, Job.Convert)
+}
+
+// upload is a request of a file whose source has been read: what follows it.
+type upload struct {
+	stream interface {
+		Receive() bool
+		Err() error
+	}
+	chunk  func() ([]byte, bool) // the bytes of the message that was received, when it is a chunk
+	source *convertv1alpha1.Source
+	field  string // the path of the source in the request, with its dot
+}
+
+// staged is a job as far as the gate handles it before its work.
+type staged interface {
+	io.Writer
+	Close() error
+}
+
+// receive is what every call with a file has in common after its first message: the rules of the source, the place, the job, the
+// bytes and the work.
+func receive[J staged, R any](ctx context.Context, g *Gate, u upload, open func() (J, error), work func(J, context.Context) (*R, error)) (res *R, err error) {
+	src := u.source
+	if rerr := g.reach(src, u.field); rerr != nil {
 		return nil, rerr
 	}
 	size := src.GetSize()
 	switch {
 	case src.GetMediaType() == "":
-		return nil, refuse(ReasonSchema, "source.media_type")
+		return nil, refuse(ReasonSchema, u.field+"media_type")
 	case !slices.Contains(g.mediaTypes, src.GetMediaType()):
-		return nil, refuse(ReasonKind, "source.media_type")
+		return nil, refuse(ReasonKind, u.field+"media_type")
 	case size == 0:
-		return nil, refuse(ReasonKind, "source.size")
+		return nil, refuse(ReasonKind, u.field+"size")
 	case size > g.input:
-		return nil, refuse(ReasonBound, "source.size")
+		return nil, refuse(ReasonBound, u.field+"size")
 	}
 
 	select {
@@ -131,7 +168,7 @@ func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1
 		return nil, refuse(ReasonBusy, "")
 	}
 
-	job, err := open(src)
+	job, err := open()
 	if err != nil {
 		return nil, driverError(ctx, err)
 	}
@@ -142,27 +179,27 @@ func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1
 	}()
 
 	var got uint64
-	for stream.Receive() {
-		chunk, ok := stream.Msg().GetContent().(*convertv1alpha1.ConvertRequest_Chunk)
+	for u.stream.Receive() {
+		chunk, ok := u.chunk()
 		if !ok {
 			return nil, refuse(ReasonSchema, "content")
 		}
-		if uint64(len(chunk.Chunk)) > size-got {
+		if uint64(len(chunk)) > size-got {
 			return nil, refuse(ReasonSchema, "chunk")
 		}
-		got += uint64(len(chunk.Chunk))
-		if _, werr := job.Write(chunk.Chunk); werr != nil {
+		got += uint64(len(chunk))
+		if _, werr := job.Write(chunk); werr != nil {
 			return nil, driverError(ctx, werr)
 		}
 	}
-	if serr := streamEnd(ctx, stream, nil); serr != nil {
+	if serr := streamEnd(ctx, u.stream, nil); serr != nil {
 		return nil, serr
 	}
 	if got != size {
 		return nil, refuse(ReasonSchema, "chunk")
 	}
 
-	res, err = job.Convert(ctx)
+	res, err = work(job, ctx)
 	switch {
 	case ctx.Err() != nil:
 		return nil, gone(ctx)
@@ -176,7 +213,7 @@ func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1
 
 // streamEnd is the error of a stream that gave no more messages: that of a caller that is gone, the stream's own, or otherwise (the
 // clean end).
-func streamEnd(ctx context.Context, stream Stream, otherwise *connect.Error) error {
+func streamEnd(ctx context.Context, stream interface{ Err() error }, otherwise *connect.Error) error {
 	// An upload that passed a bound ([NewHandler]) is deadline_exceeded, also where the server then ends the context, as over
 	// HTTP/1.1, where a read that fails cancels it.
 	if err := stream.Err(); connect.CodeOf(err) == connect.CodeDeadlineExceeded {
@@ -208,10 +245,10 @@ func driverError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return gone(ctx)
 	}
-	if reason, attempt, ok := refusalOfJob(err); ok {
-		out := refuse(reason, "")
-		if attempt != nil {
-			if d, derr := connect.NewErrorDetail(attempt); derr == nil {
+	if r, ok := refusalOfJob(err); ok {
+		out := refuse(r.reason, r.field)
+		if r.attempt != nil {
+			if d, derr := connect.NewErrorDetail(r.attempt); derr == nil {
 				out.AddDetail(d)
 			}
 		}

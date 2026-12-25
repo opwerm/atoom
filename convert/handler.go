@@ -45,7 +45,7 @@ func NewHandler(svc convertv1alpha1connect.ConvertServiceHandler, upload Upload,
 	return path, LimitUpload(upload, h)
 }
 
-// LimitUpload is the middleware of [NewHandler]: it gives the request of Convert a read deadline on its connection or stream
+// LimitUpload is the middleware of [NewHandler]: it gives the request of Convert and of Draw a read deadline on its connection or stream
 // (http.ResponseController), so it needs a server that supports one, as net/http does over HTTP/1.1 and HTTP/2. A read that passes the
 // deadline ends the call with deadline_exceeded and no reason.
 func LimitUpload(u Upload, next http.Handler) http.Handler {
@@ -56,7 +56,8 @@ func LimitUpload(u Upload, next http.Handler) http.Handler {
 		u.Max = DefaultUploadMax
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, convertv1alpha1connect.ConvertServiceConvertProcedure) {
+		if !strings.HasSuffix(r.URL.Path, convertv1alpha1connect.ConvertServiceConvertProcedure) &&
+			!strings.HasSuffix(r.URL.Path, convertv1alpha1connect.ConvertServiceDrawProcedure) {
 			next.ServeHTTP(w, r)
 			return
 		}

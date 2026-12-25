@@ -1,7 +1,7 @@
-// Command plain serves the test driver of the convert port (package plain) on a UNIX socket, for the kit's run through a socket. It is
-// for tests only, and no release holds it.
+// Command plain serves the test driver of the convert port (package plain, or with --draws package drawn) on a UNIX socket, for the
+// kit's run through a socket. It is for tests only, and no release holds it.
 //
-//	plain serve --socket PATH [--input-bytes N] [--pages N] [--text-bytes N] [--concurrency N]
+//	plain serve --socket PATH [--draws] [--input-bytes N] [--pages N] [--text-bytes N] [--concurrency N]
 //	            [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
 package main
 
@@ -10,10 +10,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"atoom.id/convert/conformance/drawn"
 	"atoom.id/convert/conformance/plain"
 	"atoom.id/socket"
 )
@@ -37,6 +39,7 @@ func run(args []string, stderr io.Writer) int {
 	pages := fs.Uint("pages", uint(limits.Pages), "the pages that are read; 0 is all")
 	fs.Uint64Var(&limits.TextBytes, "text-bytes", limits.TextBytes, "the text that is kept")
 	concurrency := fs.Uint("concurrency", uint(limits.Concurrency), "the files read at once")
+	draws := fs.Bool("draws", false, "serve the test driver with Draw (package drawn) in its place")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -52,7 +55,12 @@ func run(args []string, stderr io.Writer) int {
 	if err != nil {
 		return fail(2, err)
 	}
-	d, err := plain.New(limits)
+	var d interface{ Handler() (string, http.Handler) }
+	if *draws {
+		d, err = drawn.New(limits, drawn.DefaultDrawing())
+	} else {
+		d, err = plain.New(limits)
+	}
 	if err != nil {
 		return fail(2, err)
 	}

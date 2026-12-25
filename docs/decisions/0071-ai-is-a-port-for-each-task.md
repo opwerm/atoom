@@ -197,7 +197,7 @@ People rated the photo text blind, on 29 photos with 4 models, **as one free tex
 | inside the scan driver, in a child of its own | one call for the host | a hostile parser next to a credential and a network |
 | a hosted service takes the PDF | nothing to build | hosted only, and more than one page needs object storage |
 
-**Likely way: the added call of the PDF driver**, with its own record. **Order: scans of pictures first, the drawing step second.**
+**Likely way: the added call of the PDF driver**, with its own record. **Order: scans of pictures first, the drawing step second.** The record of the drawing step is [0075](0075-pictures-of-pages.md): it takes this way.
 
 **Audio for Transcribe:** streaming (pro: no storage; contra: three formats, and the speed for long files is not measured) or a batch job through object storage (pro: all formats; contra: a copy at rest to delete). **Pick: streaming.**
 
