@@ -7,7 +7,9 @@
 # container, on two schemas, then its Go tests against the same server, the last of which kills the container and starts it again (the crash
 # test of strict); and the end-to-end test of the registry `driver` (record 0037), a host that binds this driver and the software key driver by
 # name over the sockets of their thin mains with no AWS setting. Each run holds the driver to the durability its documentation gives it (record 0012): lossy for the memory driver
-# (record 0017), strict for the DynamoDB, PostgreSQL and rqlite drivers.
+# (record 0017), strict for the DynamoDB, PostgreSQL and rqlite drivers. The memory and DynamoDB drivers, one PostgreSQL schema and one rqlite
+# namespace serve with --allow-restore; the other schema and namespace do not, so that the kit holds a driver to both. At the end the kit
+# moves a store from each engine that serves Restore to each other one and back (`store-conformance move`), so those engines run until then.
 #
 #   tools/scripts/conformance-store.sh
 #
@@ -22,9 +24,11 @@ bin=${CARGO_TARGET_DIR:-$PWD/target}/debug
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/atoom-conf.XXXXXX")
 pids=()
+containers=()
 cleanup() {
     for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
     for p in "${pids[@]}"; do wait "$p" 2>/dev/null || true; done
+    for c in "${containers[@]}"; do docker rm --force --volumes "$c" >/dev/null 2>&1 || true; done
     rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -67,18 +71,22 @@ pull_image() { # image same-image-elsewhere: puts the one that came into $pulled
     return 1
 }
 
-run_kit() { # name socket durability
-    echo "conformance-store: store-conformance against $1 (durability: $3)"
-    "$bin/store-conformance" --socket "$2" --durability "$3" --counter-idempotent
+# The engines that serve Restore, for the moves at the end: the name and the socket of each.
+movers=()
+
+run_kit() { # name socket durability [restore]
+    echo "conformance-store: store-conformance against $1 (durability: $3${4:+, restore})"
+    "$bin/store-conformance" --socket "$2" --durability "$3" --counter-idempotent ${4:+--restore}
+    if [ -n "${4:-}" ]; then movers+=("$1=$2"); fi
 }
 
 # The memory driver. Its sweeper runs once at the start and then not again during the run: a sweep that frees an item between its expiry
 # and the create over it starts the item's version at 1 again, which version_never_decreases allows only now and then, and a sweeper
 # on a short timer keeps the same phase against the kit's whole-second expiries on every run.
-"$bin/store-memory" --socket "$tmp/memory.sock" --sweep-interval 1h &
+"$bin/store-memory" --socket "$tmp/memory.sock" --sweep-interval 1h --allow-restore &
 pids+=($!)
 wait_for "the memory driver" test -S "$tmp/memory.sock"
-run_kit "store-memory" "$tmp/memory.sock" lossy
+run_kit "store-memory" "$tmp/memory.sock" lossy restore
 
 # The DynamoDB driver, against DynamoDB Local. The image is the multi-arch index of amazon/dynamodb-local 3.3.2, pinned by digest (it has
 # linux/amd64 and linux/arm64 manifests, so each native runner pulls its own); it runs in memory, with no data volume, on a random loopback
@@ -89,9 +97,8 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     ddb_name=atoom-dynamodb-local-$$
     pull_image "public.ecr.aws/aws-dynamodb-local/aws-dynamodb-local@$ddb_digest" "docker.io/amazon/dynamodb-local@$ddb_digest"
     ddb_image=$pulled
+    containers+=("$ddb_name")
     docker run --detach --rm --name "$ddb_name" --publish 127.0.0.1::8000 "$ddb_image" -jar DynamoDBLocal.jar -inMemory -port 8000 >/dev/null
-    ddb_cleanup() { docker rm --force "$ddb_name" >/dev/null 2>&1 || true; }
-    trap 'ddb_cleanup; cleanup' EXIT
     ddb_addr=$(docker port "$ddb_name" 8000/tcp | head -n 1)
     export ATOOM_DYNAMODB_ENDPOINT="http://${ddb_addr/0.0.0.0/127.0.0.1}"
     export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=us-east-1 AWS_ENDPOINT_URL_DYNAMODB=$ATOOM_DYNAMODB_ENDPOINT
@@ -99,16 +106,14 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     # The container is up when the thin main can make its table.
     ddb_ready() { "$tmp/store-dynamodb" create-table --table atoom-ready; }
     wait_for "DynamoDB Local" ddb_ready
-    "$tmp/store-dynamodb" serve --socket "$tmp/dynamodb.sock" --table atoom-conformance --create-table &
+    "$tmp/store-dynamodb" serve --socket "$tmp/dynamodb.sock" --table atoom-conformance --create-table --allow-restore &
     pids+=($!)
     wait_for "the DynamoDB driver" test -S "$tmp/dynamodb.sock"
     # The cases version_never_decreases and expiry are retried once on DynamoDB Local, which sweeps expired items in the background (issue #14); the kit
     # reads this variable, and it is set for this run and no other.
-    ATOOM_CONFORMANCE_DYNAMODB_LOCAL=1 run_kit "store-dynamodb (DynamoDB Local)" "$tmp/dynamodb.sock" strict
+    ATOOM_CONFORMANCE_DYNAMODB_LOCAL=1 run_kit "store-dynamodb (DynamoDB Local)" "$tmp/dynamodb.sock" strict restore
     echo "conformance-store: the Go tests of the DynamoDB driver against DynamoDB Local"
     (cd store/dynamodb && ATOOM_REQUIRE_DYNAMODB_LOCAL=1 go test -count=1 ./...)
-    ddb_cleanup
-    trap cleanup EXIT
 elif [ -n "${ATOOM_REQUIRE_DYNAMODB_LOCAL:-}" ]; then
     echo "::error::conformance-store: there is no container runtime and the run is required to use DynamoDB Local" >&2
     exit 1
@@ -126,24 +131,20 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     pull_image "public.ecr.aws/docker/library/postgres:$pg_version" "docker.io/library/postgres:$pg_version"
     pg_image=$pulled
     pg_port=$(free_port)
+    containers+=("$pg_name")
     docker run --detach --name "$pg_name" --env POSTGRES_PASSWORD=local --publish "127.0.0.1:$pg_port:5432" "$pg_image" >/dev/null
-    pg_pids=()
-    pg_cleanup() {
-        for p in "${pg_pids[@]}"; do kill "$p" 2>/dev/null || true; done
-        for p in "${pg_pids[@]}"; do wait "$p" 2>/dev/null || true; done
-        docker rm --force --volumes "$pg_name" >/dev/null 2>&1 || true
-    }
-    trap 'pg_cleanup; cleanup' EXIT
     export ATOOM_POSTGRES_DSN="postgres://postgres:local@127.0.0.1:$pg_port/postgres?sslmode=disable"
     (cd store/postgres && go build -o "$tmp/store-postgres" ./cmd/postgres)
     # The server is up when the thin main can make the tables of a store.
     pg_ready() { "$tmp/store-postgres" create-schema --dsn "$ATOOM_POSTGRES_DSN" --schema atoom_ready; }
     wait_for "PostgreSQL" pg_ready
     for schema in atoom_store_a atoom_store_b; do
-        "$tmp/store-postgres" serve --socket "$tmp/postgres-$schema.sock" --dsn "$ATOOM_POSTGRES_DSN" --schema "$schema" &
-        pg_pids+=($!)
+        restore=
+        if [ "$schema" = atoom_store_a ]; then restore=restore; fi
+        "$tmp/store-postgres" serve --socket "$tmp/postgres-$schema.sock" --dsn "$ATOOM_POSTGRES_DSN" --schema "$schema" ${restore:+--allow-restore} &
+        pids+=($!)
         wait_for "store-postgres ($schema)" test -S "$tmp/postgres-$schema.sock"
-        run_kit "store-postgres ($schema)" "$tmp/postgres-$schema.sock" strict
+        run_kit "store-postgres ($schema)" "$tmp/postgres-$schema.sock" strict "$restore"
     done
     echo "conformance-store: the Go tests of the PostgreSQL driver against PostgreSQL"
     (cd store/postgres && ATOOM_REQUIRE_POSTGRES=1 go test -count=1 ./...)
@@ -151,14 +152,26 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     (cd driver && ATOOM_REQUIRE_POSTGRES=1 go test -count=1 -run '^TestAHostStartsOnPostgreSQL' .)
     echo "conformance-store: the crash test of the PostgreSQL driver (the container is killed and started again)"
     (cd store/postgres && ATOOM_REQUIRE_POSTGRES=1 ATOOM_POSTGRES_CONTAINER=$pg_name go test -count=1 -run '^TestACrashKeepsEveryAcknowledgedWrite$' .)
-    pg_cleanup
-    trap cleanup EXIT
+    wait_for "PostgreSQL after the crash test" pg_ready
 elif [ -n "${ATOOM_REQUIRE_POSTGRES:-}" ]; then
     echo "::error::conformance-store: there is no container runtime and the run is required to use PostgreSQL" >&2
     exit 1
 else
     echo "conformance-store: SKIP: the PostgreSQL driver (no container runtime for PostgreSQL)"
 fi
+
+# The moves between the engines that serve Restore, each ordered pair of them, there and back. It is the last step, with or without rqlite.
+run_moves() {
+    local from to
+    for from in "${movers[@]}"; do
+        for to in "${movers[@]}"; do
+            if [ "$from" = "$to" ]; then continue; fi
+            echo "conformance-store: a store moved from ${from%%=*} to ${to%%=*} and back"
+            "$bin/store-conformance" move --from "${from#*=}" --to "${to#*=}"
+        done
+    done
+    echo "conformance-store: done"
+}
 
 # The rqlite driver.
 case "$(uname -m)" in
@@ -173,6 +186,7 @@ if [ "$(uname -s)" != Linux ] || [ ! -x "$rqlited" ]; then
         exit 1
     fi
     echo "conformance-store: SKIP: the rqlite driver (no rqlited for this machine; run just rqlite-fetch on Linux)"
+    run_moves
     exit 0
 fi
 
@@ -184,9 +198,11 @@ wait_for "rqlited (a leader)" curl --silent --fail "http://127.0.0.1:$http/ready
 # As for the memory driver, the leader's sweeper does not run again during the run, so it cannot free an item between its expiry and the
 # create over it in version_never_decreases.
 for ns in durable temp; do
-    "$bin/store-rqlite" serve --socket "$tmp/rqlite-$ns.sock" --rqlite-url "http://127.0.0.1:$http" --namespace "$ns" --sweep-interval 1h &
+    restore=
+    if [ "$ns" = durable ]; then restore=restore; fi
+    "$bin/store-rqlite" serve --socket "$tmp/rqlite-$ns.sock" --rqlite-url "http://127.0.0.1:$http" --namespace "$ns" --sweep-interval 1h ${restore:+--allow-restore} &
     pids+=($!)
     wait_for "store-rqlite ($ns)" test -S "$tmp/rqlite-$ns.sock"
-    run_kit "store-rqlite ($ns)" "$tmp/rqlite-$ns.sock" strict
+    run_kit "store-rqlite ($ns)" "$tmp/rqlite-$ns.sock" strict "$restore"
 done
-echo "conformance-store: done"
+run_moves
