@@ -5,10 +5,10 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.27.0
-	atoom.id/driver v0.27.0
-	atoom.id/socket v0.27.0
-	atoom.id/store v0.27.0
+	atoom.id/common v0.27.1
+	atoom.id/driver v0.27.1
+	atoom.id/socket v0.27.1
+	atoom.id/store v0.27.1
 	connectrpc.com/connect v1.21.1
 	github.com/aws/aws-sdk-go-v2 v1.48.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.20

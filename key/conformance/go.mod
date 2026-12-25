@@ -5,12 +5,12 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.27.0
-	atoom.id/key v0.27.0
+	atoom.id/common v0.27.1
+	atoom.id/key v0.27.1
 	connectrpc.com/connect v1.21.1
 )
 
 require (
-	atoom.id/strictjson v0.27.0 // indirect
+	atoom.id/strictjson v0.27.1 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )

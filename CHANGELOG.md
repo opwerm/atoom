@@ -5,7 +5,42 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.27.1 - 2026-12-25
+
+One version for the whole repository: every library is tagged 0.27.1, changed or not.
+
+Libraries that changed since v0.27.0:
+- `blob/conformance`
+- `blob/s3`
+- `blocks/seal`
+- `blocks/state`
+- `blocks/token`
+- `common`
+- `destination/conformance`
+- `directory`
+- `directory/conformance`
+- `index/conformance`
+- `key/awskms`
+- `key/conformance`
+- `key/software`
+- `key/yubikey`
+- `key/yubikeypiv`
+- `socket`
+- `source/appconfig`
+- `source/conformance`
+- `source/file`
+- `source/ssm`
+- `store`
+- `store/conformance`
+- `store/dynamodb`
+- `store/memory`
+- `store/postgres`
+- `transport/conformance`
+- `transport/nats`
+- `transport/sqs`
+
+A fix for programs that log errors: a server no longer repeats an unreadable value of a JSON request, such as a PIN, in its error. The
+contracts do not change. A driver outside atoom that repeats such a value now fails its conformance kit.
 
 ### Changed
 
