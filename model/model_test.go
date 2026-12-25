@@ -74,6 +74,8 @@ func TestAnswer(t *testing.T) {
 		{schema(`{"const":2}`), "2.0", false, 10, "2.0", ""},
 		{schema(`{"enum":["<a>"]}`), ` "<a>" `, false, 10, `"<a>"`, ""},
 		{schema(`{"type":"string"}`), `"x"`, true, 10, "", "cut"},
+		{schema(`{"type":"integer"}`), "1" + strings.Repeat(" ", 59), false, 10, "1", ""},
+		{schema(`{"type":"integer"}`), "1" + strings.Repeat(" ", 60), false, 10, "", "bound"},
 		{schema(`{"type":["string","null"]}`), `null`, false, 10, "null", ""},
 		{schema(`{"type":"array","items":{"type":"number"}}`), "[1, 2]", false, 10, "[1,2]", ""},
 		{schema(`{"type":"array","items":{"type":"number"}}`), `[1,"2"]`, false, 10, "", "unfit"},
