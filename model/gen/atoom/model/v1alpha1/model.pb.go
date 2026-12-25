@@ -945,7 +945,9 @@ func (x *Picture) GetMediaType() string {
 type GenerateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Free text, or one JSON value that the driver has checked against answer_schema. It holds no control character but line feed
-	// and tab and none that turns the direction of text. It may repeat words of a hostile input: a host treats it as data.
+	// and tab, none that turns the direction of text (U+202A to U+202E, U+2066 to U+2069) and no tag character (U+E0000 to
+	// U+E007F). The direction marks U+200E, U+200F and U+061C may stay. It may repeat words of a hostile input: a host treats it
+	// as data.
 	Text   string  `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	Cut    bool    `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"` // the token limit ended the text; never set with answer_schema
 	Engine *Engine `protobuf:"bytes,3,opt,name=engine,proto3" json:"engine,omitempty"`
