@@ -114,6 +114,7 @@ type guard struct {
 	allow     Allow
 	own       uint32
 	onRefused func(Refused)
+	log       *slog.Logger
 }
 
 // check returns nil when the caller of ctx may call procedure, and the refusal otherwise. It looks at the transport only: ctx carries
@@ -131,7 +132,7 @@ func (g guard) check(ctx context.Context, procedure string) *connect.Error {
 		}
 	}
 	// The path is what the caller sent, so it is not logged.
-	slog.Info("call refused", "reason", reason, "known", ok, "uid", p.UID, "pid", p.PID)
+	g.log.Info("call refused", "reason", reason, "known", ok, "uid", p.UID, "pid", p.PID)
 	if g.onRefused != nil {
 		g.onRefused(Refused{Reason: reason, Peer: p, Known: ok, Procedure: procedure, Caller: Caller{Kind: CallerUnix, Peer: p}})
 	}

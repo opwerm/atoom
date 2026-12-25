@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -43,6 +44,17 @@ type Config struct {
 	// is answered resource_exhausted. 0 means [DefaultReadMaxBytes] (4 MiB, as the Rust server); a block whose messages are larger
 	// raises it. A negative value is refused at the start. A handler built with connect.WithReadMaxBytes keeps its own lower limit.
 	ReadMaxBytes int64
+	// Logger is where the guard logs a refusal; nil is slog.Default(). A program that serves several sockets gives each one a logger
+	// that names it (slog.Default().With("instance", name)), so that a refusal says whose it is.
+	Logger *slog.Logger
+}
+
+// logger is l, or the default logger when l is nil.
+func logger(l *slog.Logger) *slog.Logger {
+	if l == nil {
+		return slog.Default()
+	}
+	return l
 }
 
 // Serve listens on cfg.Socket, serves h at path (HTTP/1.1 and HTTP/2 without TLS) and returns when ctx ends, after a graceful
@@ -97,7 +109,7 @@ func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, pa
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
-	g := guard{allow: cfg.Allow, own: uint32(os.Geteuid()), onRefused: cfg.OnRefused} //nolint:gosec // a uid is non-negative
+	g := guard{allow: cfg.Allow, own: uint32(os.Geteuid()), onRefused: cfg.OnRefused, log: logger(cfg.Logger)} //nolint:gosec // a uid is non-negative
 	srv := &http.Server{
 		Handler:           g.middleware(newDenyHandlers(), limitBody(limit, defaultDeadline(cfg.DefaultDeadline, call.Inherit(mux)))),
 		Protocols:         &protocols,
