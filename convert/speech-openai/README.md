@@ -2,7 +2,7 @@
 
 The driver of the [convert port](../docs/convert-port.md) that writes down speech, voice messages first, with a Whisper model on a server with the OpenAI shape (`POST /v1/audio/transcriptions`). The library is `atoom.id/convert/speech-openai`, the program `atoom-convert-speech-openai`.
 
-**It has not been run against a real Whisper server.** It was tried against a stand-in only. The rules come from [record 0068](../../docs/decisions/0068-convert-is-a-port.md) and from reading the source of the whisper.cpp server.
+It has been tried with the whisper.cpp server 1.9.6 on a processor, with `large-v3-turbo` (q5_0) and voice detection, on a few short and five-minute recordings; the tests run against a stand-in. No quality or speed is promised. The rules come from [record 0068](../../docs/decisions/0068-convert-is-a-port.md) and from reading the source of that server.
 
 A recording gives one piece for each segment the server heard: its text, its time, the language, `confidence` (`exp(avg_logprob)`) and `no_speech` (`no_speech_prob`), as far as the server says. The whole-text field of the answer is not read. The text is a model's: it can hold words that were not said.
 
@@ -10,7 +10,7 @@ The driver decodes no audio. It reads the structure at the start of a file (two 
 
 ```sh
 atoom-convert-speech-openai --socket /run/atoom/speech --address http://127.0.0.1:8081 \
-  --model large-v3-turbo --engine-name whisper.cpp --engine-version 1.8.2 --service local --reach machine
+  --model large-v3-turbo --engine-name whisper.cpp --engine-version 1.9.6 --service local --reach machine
 ```
 
 ## The server
@@ -35,12 +35,14 @@ It has no login: a network rule is its only wall. It does one recording after an
 | nothing heard | no piece |
 | longer than `--duration-ms` | the segments that start within it, with `input_cut`. The server still works through the whole file |
 | more text than `--text-bytes` | cut, with `text_cut` |
-| the server refuses the file (400, 415, 500) and then takes a known sample of silence | `broken` |
-| it refuses the file and the sample too | `engine`: the server cannot work, such as one without `--convert` for a voice message |
+| the server cannot read it (400, 415) and then takes a sample of the same container | `broken` |
+| the server fails on it (500) and then takes the sample | `killed`: a limited number of tries. The whisper.cpp server with `--convert` answers so for a damaged file |
+| it refuses or fails on the file and on the sample | `engine`: the server cannot work, such as one without `--convert` for a voice message |
+| 400, 415 or 500 for a container the driver has no sample of (FLAC, MP4, WebM) | `killed` |
 | no more calls, a refused credential, too slow, too large | `quota`, `denied`, `slow`, `bound` |
 | the start of the file is not that of the kind named | `kind` |
 
-The sample is Ogg Opus for a voice message, MP4 and WebM, and WAV for the others. A refusal of a call that reached the server has an `Attempt` detail; a speech server counts no tokens, so its `usage` is unset.
+The sample is half a second of silence in the same container as the file (WAV, Ogg Opus, MP3), sent with the same language. A refusal of a call that reached the server has an `Attempt` detail; `sample_read` in it says whether the server took the sample, and is unset when none was sent. A speech server counts no tokens, so its `usage` is unset. A recording of a second or so is heard poorly, and its language can be taken for another.
 
 ## Settings
 

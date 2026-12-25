@@ -62,6 +62,9 @@ func read(data []byte) (string, bool) {
 	if bytes.HasPrefix(data, []byte("OggS")) && bytes.Contains(data, []byte("OpusHead")) {
 		return "", true
 	}
+	if bytes.HasPrefix(data, []byte("\xff\xfb\x90\xc4")) { // the sample of MP3
+		return "", true
+	}
 	var start int
 	var size uint32
 	switch {
@@ -103,13 +106,23 @@ func (f files) Text(texts []string) (conformance.File, error) {
 
 func (f files) Blank() ([]byte, error) { return File(string(f), ""), nil }
 
+// sampled says that the driver has a sample of silence of the container, so that it can tell a damaged file from a sick server.
+// Of the others a damaged file of the kit is one whose start is damaged, which the driver refuses as of another kind.
+func (f files) sampled() bool { return f == "audio/wav" || f == "audio/ogg" || f == "audio/mpeg" }
+
 func (f files) Truncated(marker string) ([]byte, error) {
 	whole := File(string(f), marker+strings.Repeat(" ", 100))
+	if !f.sampled() {
+		return whole[:6], nil
+	}
 	return whole[:len(whole)-50], nil
 }
 
 func (f files) Garbled(marker string) ([]byte, error) {
 	start := File(string(f), marker)[:head(string(f))]
+	if !f.sampled() {
+		start = start[:6]
+	}
 	return append(append(start, marker...), bytes.Repeat([]byte{0x9c, 0x01, 0x00, 0xf0}, 64)...), nil
 }
 
@@ -183,8 +196,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func answer(w http.ResponseWriter, r *http.Request, text string) {
 	behaviour, rest, _ := strings.Cut(text, " ")
 	switch behaviour {
-	case "!429", "!401", "!503", "!500":
-		w.WriteHeader(map[string]int{"!429": 429, "!401": 401, "!503": 503, "!500": 500}[behaviour])
+	case "!429", "!401", "!503", "!500", "!400", "!415":
+		w.WriteHeader(map[string]int{"!429": 429, "!401": 401, "!503": 503, "!500": 500, "!400": 400, "!415": 415}[behaviour])
 		_, _ = io.WriteString(w, `{"error":"`+rest+`"}`)
 		return
 	case "!garbage":

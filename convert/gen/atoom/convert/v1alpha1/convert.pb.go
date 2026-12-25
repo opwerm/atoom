@@ -431,11 +431,14 @@ func (x *Usage) GetCurrency() string {
 // Attempt is the second detail of a refusal of a call whose file left the driver for a model or a service. A host counts it against
 // its money limit also when usage is unset: that means not known.
 type Attempt struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Engine        *Engine                `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
-	Build         string                 `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
-	Usage         *Usage                 `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
-	RetryAfterMs  *uint64                `protobuf:"varint,4,opt,name=retry_after_ms,json=retryAfterMs,proto3,oneof" json:"retry_after_ms,omitempty"` // with quota, when the service says
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Engine       *Engine                `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
+	Build        string                 `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
+	Usage        *Usage                 `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
+	RetryAfterMs *uint64                `protobuf:"varint,4,opt,name=retry_after_ms,json=retryAfterMs,proto3,oneof" json:"retry_after_ms,omitempty"` // with quota, when the service says
+	// A driver that sends a known sample after a failure, to tell the file from a server that cannot work: whether the server took
+	// it. Unset: no sample was sent.
+	SampleRead    *bool `protobuf:"varint,5,opt,name=sample_read,json=sampleRead,proto3,oneof" json:"sample_read,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -496,6 +499,13 @@ func (x *Attempt) GetRetryAfterMs() uint64 {
 		return *x.RetryAfterMs
 	}
 	return 0
+}
+
+func (x *Attempt) GetSampleRead() bool {
+	if x != nil && x.SampleRead != nil {
+		return *x.SampleRead
+	}
+	return false
 }
 
 // Engine is the program or the model that reads the file.
@@ -1285,13 +1295,16 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\r_input_tokensB\x10\n" +
 	"\x0e_output_tokensB\x13\n" +
 	"\x11_reasoning_tokensB\x0e\n" +
-	"\f_cost_micros\"\xca\x01\n" +
+	"\f_cost_micros\"\x80\x02\n" +
 	"\aAttempt\x126\n" +
 	"\x06engine\x18\x01 \x01(\v2\x1e.atoom.convert.v1alpha1.EngineR\x06engine\x12\x14\n" +
 	"\x05build\x18\x02 \x01(\tR\x05build\x123\n" +
 	"\x05usage\x18\x03 \x01(\v2\x1d.atoom.convert.v1alpha1.UsageR\x05usage\x12)\n" +
-	"\x0eretry_after_ms\x18\x04 \x01(\x04H\x00R\fretryAfterMs\x88\x01\x01B\x11\n" +
-	"\x0f_retry_after_ms\"\xa8\x01\n" +
+	"\x0eretry_after_ms\x18\x04 \x01(\x04H\x00R\fretryAfterMs\x88\x01\x01\x12$\n" +
+	"\vsample_read\x18\x05 \x01(\bH\x01R\n" +
+	"sampleRead\x88\x01\x01B\x11\n" +
+	"\x0f_retry_after_msB\x0e\n" +
+	"\f_sample_read\"\xa8\x01\n" +
 	"\x06Engine\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x14\n" +

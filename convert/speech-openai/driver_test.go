@@ -151,7 +151,9 @@ func TestEndings(t *testing.T) {
 		"too many requests": {"!429 " + secret, "quota"},
 		"no credential":     {"!401 " + secret, "denied"},
 		"not ready":         {"!503 " + secret, "engine"},
-		"fails on the file": {"!500 " + secret, "broken"},
+		"fails on the file": {"!500 " + secret, "killed"},
+		"cannot read it":    {"!400 " + secret, "broken"},
+		"takes no such":     {"!415 " + secret, "broken"},
 		"no answer":         {"!garbage " + secret, "engine"},
 		"sends elsewhere":   {"!redirect " + secret, "engine"},
 		"silent":            {"!stall " + secret, "slow"},
@@ -245,5 +247,40 @@ func TestNoPlaylistBehindAStartThatLooksLikeARecording(t *testing.T) {
 	}
 	if got := stand.Seen()[0]; got.Size != len(frames) {
 		t.Errorf("the server got %d bytes of %d", got.Size, len(frames))
+	}
+}
+
+// "broken" is said only when the server has just read a sample of the same container with the same language, and the attempt
+// tells whether it did.
+func TestTheSampleThatTellsTheFileFromTheServer(t *testing.T) {
+	stand := &speechtest.Server{}
+	c := serve(t, options(t, stand, &logged{}))
+	for _, call := range []struct {
+		mediaType, text, reason string
+		requests                int
+		read                    bool
+	}{
+		{"audio/wav", "!400 x", "broken", 2, true},
+		{"audio/ogg", "!400 x", "broken", 2, true},
+		{"audio/mpeg", "!400 x", "broken", 2, true},
+		{"audio/mpeg", "!500 x", "killed", 2, true},
+		{"audio/mp4", "!400 x", "killed", 1, false},
+		{"audio/webm", "!500 x", "killed", 1, false},
+		{"audio/flac", "!415 x", "killed", 1, false},
+	} {
+		before := len(stand.Seen())
+		_, err := send(t, c, call.mediaType, speechtest.File(call.mediaType, call.text), "ru")
+		_, reason := convert.Classify(err)
+		a, _ := convert.AttemptOf(err)
+		seen := stand.Seen()[before:]
+		if reason != call.reason || len(seen) != call.requests || a.GetSampleRead() != call.read || (a.SampleRead != nil) != call.read {
+			t.Errorf("%s %s: %q, %d requests, attempt %v", call.mediaType, call.text, reason, len(seen), a)
+			continue
+		}
+		if call.requests == 2 {
+			if seen[1].Language != "ru" || seen[1].Name != seen[0].Name {
+				t.Errorf("%s: the sample was %+v", call.mediaType, seen[1])
+			}
+		}
 	}
 }
