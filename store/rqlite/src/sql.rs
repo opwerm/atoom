@@ -1139,6 +1139,15 @@ mod tests {
             all.push(n.held_is(&restored("k", expiry)));
         }
         all.push(n.held_entries("k", 2));
+        let id = "00000000000000aa";
+        for prefixes in [vec![], vec![b"a/".to_vec(), b"b/".to_vec()]] {
+            all.extend(n.export_begin(id, &prefixes, 1, 2));
+        }
+        all.push(n.export_page(id, "k", 10, 100));
+        all.push(n.export_renew(id, 1, 2));
+        all.extend(n.export_drop(id));
+        all.push(n.export_abandoned(1));
+        all.extend(n.export_drop_abandoned(id, 1));
         all.extend(n.sweep_expired(1, 5));
         all.extend(n.trim_log(1));
         assert!(all.len() > 20, "the sweep saw {} statements", all.len());
@@ -1175,6 +1184,14 @@ mod tests {
             "restore_item",
             "held_is",
             "held_entries",
+            "export_id",
+            "export_tables",
+            "export_begin",
+            "export_page",
+            "export_renew",
+            "export_drop",
+            "export_abandoned",
+            "export_drop_abandoned",
             "sweep_expired",
             "trim_log",
         ];
