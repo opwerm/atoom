@@ -1,0 +1,65 @@
+# An example, not run on a cluster: the keys in a pod of their own, with a ServiceAccount of their own, reached on the network listener
+# (record 0027). The callers are named by their ServiceAccount; TLS certificate and key come from a Secret that you make (cert-manager,
+# for one). A key that decrypts or agrees hardens the process, which needs memory that cannot be swapped out: a node with no swap.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: atoom-keys
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: atoom-keys
+data:
+  aws.json: |
+    {"drivers": [
+      {"name": "keys", "driver": "key-awskms", "region": "eu-west-1",
+       "listen": {"address": ":8443", "tlsCert": "/tls/tls.crt", "tlsKey": "/tls/tls.key",
+                  "tokenIssuer": "https://issuer.example", "tokenAudience": "atoom-keys", "allow": ["sa:example-ns/example-app"]},
+       "settings": {"purposes": "/etc/atoom/purposes.json"}}
+    ]}
+  purposes.json: |
+    {"purposes": [{"name": "example-sign", "algorithm": "ES256", "operations": ["sign"]}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atoom-keys
+spec:
+  selector:
+    matchLabels: {app: atoom-keys}
+  template:
+    metadata:
+      labels: {app: atoom-keys}
+    spec:
+      serviceAccountName: atoom-keys
+      containers:
+        - name: atoom-aws
+          image: ghcr.io/opwerm/atoom-aws:0.31.0
+          args: ["serve", "--config", "/etc/atoom/aws.json"]
+          ports:
+            - {containerPort: 8443}
+          readinessProbe:
+            exec:
+              command: ["/usr/bin/atoom-aws", "ready", "--config", "/etc/atoom/aws.json"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/atoom, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: atoom-keys}
+        - name: tls
+          secret: {secretName: atoom-keys-tls}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atoom-keys
+spec:
+  selector: {app: atoom-keys}
+  ports:
+    - {port: 8443, targetPort: 8443}

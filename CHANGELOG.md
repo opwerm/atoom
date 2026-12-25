@@ -7,6 +7,43 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+Libraries that changed since v0.30.0:
+- `programs/aws` (new)
+- `socket`
+- `key/awskms`
+- `store/dynamodb`
+- `source/appconfig`
+- `source/ssm`
+- `blob/s3`
+- `transport/sqs`
+- `key/pivattest`
+- `key/yubikey`
+
+### Breaking
+
+- **The six AWS executables are gone; `atoom-aws` replaces them** ([record 0072](docs/decisions/0072-the-aws-drivers-are-one-program.md)). `atoom-key-awskms`, `atoom-store-dynamodb`, `atoom-source-appconfig`, `atoom-source-ssm`, `atoom-blob-s3` and `atoom-transport-sqs` (tarballs, packages, images and Lambda zips) are not released any more, and their `cmd/` directories are removed. The libraries stay as they are.
+
+  **To move**, write a configuration with one entry for each program that ran, and run `atoom-aws serve --config FILE` in its place ([the settings](programs/aws/README.md)):
+
+  | Before | After |
+  | --- | --- |
+  | the executable | an entry with `"driver": "<port>-<driver>"`, for example `"key-awskms"` |
+  | `--socket PATH` | `"socket": "PATH"` |
+  | `--allow-uid`, `--allow-any-uid`, `--socket-gid`, `--socket-mode` | `allowUids`, `allowAnyUid`, `socketGid`, `socketMode` of the entry |
+  | the driver's flags (`--table`, `--bucket`, `--queue-url`, ...) | `settings`, in camel case (`table`, `bucket`, `queueUrl`, ...); `--profile`, `--parameter`, `--pointer` are `profiles`, `parameters`, `pointers` |
+  | `AWS_REGION`, `AWS_ENDPOINT_URL_<SERVICE>` | they work as before; `region` and `endpoint` of the entry set them for one instance |
+  | `dynamodb create-table`, `dynamodb check` | `atoom-aws create-table --config FILE --instance NAME`, `atoom-aws probe` |
+  | `appconfig check --name N`, `ssm check --name N` | `atoom-aws probe --config FILE --instance NAME --name N` |
+  | `ATOOM_KEY_AWSKMS_ARGS` and its like, as a Lambda extension | `ATOOM_AWS_ARGS=["--config","/var/task/atoom-aws.json"]`, with `extensions/atoom-aws`; the socket paths are the file's, no longer `/tmp/atoom/<id>.sock` by default |
+
+  A key driver beside another driver in one process needs `"keysWithOtherDrivers": true`.
+
+### Added
+
+- **`programs/aws`, the program `atoom-aws`**: the drivers of KMS, DynamoDB, AppConfig, Parameter Store, S3 and SQS in one executable, each instance on a UNIX socket or a network listener of its own, with `assumeRole` per instance. Its `.deb` and `.rpm` ship the template unit `atoom-aws@.service`, installed disabled.
+- **`socket`**: `Listen` and `ListenTLS` bind apart from serving, `Config` and `TLSConfig` take a `Logger`, and `LambdaProgramMain` is the Lambda extension mode of a program with several listeners.
+- **The six AWS driver libraries** each have `Settings`, `Check` and `Open(aws.Config, ...)`, which a Go host may use too.
+
 ### Fixed
 
 - **`pivtest`:** the tripwire no longer reports a later piece of a chained `PUT DATA` that happens to begin with `5C` (about 1 certificate write in 256). Such a piece is reported only when it begins as a `PUT DATA` of its own to a forbidden object; the first piece and the joined command are read as before.

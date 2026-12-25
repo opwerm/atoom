@@ -18,7 +18,7 @@ How the [transport port](../../docs/transport-port.md) maps to an Amazon SQS FIF
 
 A FIFO queue hands out no message of a group while one of that group is in flight. With one group, the consumer has at most one receive (ten messages) unacknowledged: the next comes once it acknowledges. A consumer acknowledges what it is done with as it goes, on a timer, not when a batch is full. The transport port allows this window, and the kit acknowledges as it takes where it emits on an open stream.
 
-A long poll that the end of a stream cuts off may go on in SQS and take a message for nobody. The next receive uses the same attempt id and gets that message, but alone: messages emitted after it wait behind it in the window until it is acknowledged. Nothing is lost; the order holds. `ShortPoll` (the thin main's `--wait-time 0s`) leaves no poll behind, at the price of a call every quarter of a second while the queue is empty; the conformance run uses it, since the kit emits right after it drops a stream.
+A long poll that the end of a stream cuts off may go on in SQS and take a message for nobody. The next receive uses the same attempt id and gets that message, but alone: messages emitted after it wait behind it in the window until it is acknowledged. Nothing is lost; the order holds. `ShortPoll` (the setting `"waitTime": "0s"`) leaves no poll behind, at the price of a call every quarter of a second while the queue is empty; the conformance run uses it, since the kit emits right after it drops a stream.
 
 ## At least once, and one message
 

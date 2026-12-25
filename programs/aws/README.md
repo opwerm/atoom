@@ -81,6 +81,52 @@ when permissions or callers differ in trust. A key driver beside any other drive
 ([record 0055](../../docs/decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)): where the memory cannot be kept out
 of swap, nothing starts, and the unit or pod needs an unlimited `RLIMIT_MEMLOCK` or `CAP_IPC_LOCK` on a host with swap.
 
+## On your own server
+
+The `.deb` and `.rpm` install a template unit, `atoom-aws@.service`, and enable and start nothing ([packages](../../docs/packages.md#the-package-of-atoom-aws), with an Ansible example). One process runs for each enabled instance:
+
+```sh
+cp /usr/share/doc/atoom-aws/examples/data.json /etc/atoom/aws/data.json   # then edit; no secret goes in, and it must be readable by all
+atoom-aws check --config /etc/atoom/aws/data.json
+systemctl enable --now atoom-aws@data
+atoom-aws ready --config /etc/atoom/aws/data.json
+```
+
+The unit has `DynamicUser=yes`, a runtime directory `/run/atoom/aws-NAME` for the sockets, `Restart=on-failure`, `LimitMEMLOCK=infinity` (a key instance) and the usual sandboxing. Without `/etc/atoom/aws/NAME.json` the instance is skipped.
+
+**The login to AWS.** On an EC2 instance with a role nothing is needed: the SDK reads it. Every instance then has the same role, so give the role only the right to assume others and set `assumeRole` per instance, or accept that the units do not separate rights. Elsewhere, give each instance its own credentials through systemd, readable by that unit alone:
+
+```ini
+# /etc/systemd/system/atoom-aws@data.service.d/credentials.conf
+[Service]
+LoadCredential=aws:/etc/atoom/aws-data.credentials
+Environment=AWS_SHARED_CREDENTIALS_FILE=/run/credentials/%n/aws
+```
+
+The file is in the form of `~/.aws/credentials`, owned by root, mode 0600. To keep no long-lived key on the host, point `AWS_CONFIG_FILE` at a file with a `credential_process` (IAM Roles Anywhere) and pass its certificate and key through `LoadCredential` the same way. A secret goes in no unit, no `Environment=` and no settings file.
+
+**Callers.** The unit's user is made at start, so the default guard admits no other program. Name the callers in the settings (`"socketGid": 2000, "allowUids": [1001]`) and put the unit into that group with a drop-in (`SupplementaryGroups=atoom-data`), so that it may give the socket to it.
+
+## On Kubernetes
+
+[The sidecar](docs/examples/kubernetes-sidecar.yaml) is the normal shape: the image in the caller's pod, the sockets on an `emptyDir`, the settings in a ConfigMap. The AWS role belongs to the ServiceAccount, so to the whole pod. [Keys in a pod of their own](docs/examples/kubernetes-keys.yaml) have their own ServiceAccount and are reached on the network listener. Both are examples and were not run on a cluster.
+
+## As a Lambda extension
+
+The release's zip holds `extensions/atoom-aws`. Put it in a layer, ship the settings in the function's package and set `ATOOM_AWS_ARGS`:
+
+```text
+ATOOM_AWS_ARGS=["--config","/var/task/atoom-aws.json"]
+```
+
+```json
+{"drivers": [
+  {"name": "items", "driver": "store-dynamodb", "socket": "/tmp/atoom/items.sock", "settings": {"table": "example-items"}}
+]}
+```
+
+The sockets are below `/tmp`, and the extension registers once all of them are bound. One layer serves every function: each has its own settings and **its own role**. The extension runs as the function does, so `assumeRole` inside one function is no boundary against the function's code; several functions with several roles are. Not tried on real Lambda.
+
 ## Add a driver
 
 One library and one entry:

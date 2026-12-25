@@ -6,8 +6,8 @@ The DynamoDB driver of atoom: the [store port](../README.md) over one DynamoDB t
 | --- | --- |
 | Go module | `atoom.id/store/dynamodb` (requires the port, the common types and the AWS SDK for Go v2; no other driver) |
 | Library | package `dynamodb`: `New(Options)` takes a DynamoDB client (`API`; `*dynamodb.Client` is one) and a table name and returns a `Service`; `Service.Handler()` is the Connect handler to mount in-process or on a server; `Run(ctx, opts, host)` serves it on a server the host provides; `EnsureTable` and `CheckTable` make and check the table |
-| Thin main | `cmd/dynamodb`: `dynamodb serve --socket PATH --table NAME [--create-table] [--allow-restore]` (a socket of mode 0600 that admits this process's uid; `--allow-restore`, or `Options.AllowRestore` in the library, turns on [`Restore`](../docs/store-port.md#restore), which is off by default), `dynamodb create-table`, `dynamodb check`, `dynamodb version` |
-| Guard flags | `--allow-uid UID` (repeatable; without it only this process's uid may call), `--allow-any-uid`, `--socket-gid GID`, `--socket-mode MODE`: the [socket guard](../../docs/socket-guard.md) |
+| Program | [`atoom-aws`](../../programs/aws/README.md), an instance with `"driver": "store-dynamodb"`; settings `table`, `createTable`, `allowRestore`; `atoom-aws create-table` and `atoom-aws probe` |
+| Who may call | the instance members `allowUids` (without it only the uid of the process may call), `allowAnyUid`, `socketGid`, `socketMode`: the [socket guard](../../docs/socket-guard.md), or `listen` for the network listener |
 | Documentation | [docs/layout.md](docs/layout.md) (the table, how each call maps, the limits), [docs/research](docs/research) |
 | Where it came from | [provenance](../../docs/provenance.md#store-dynamodb) |
 
@@ -28,7 +28,7 @@ mux.Handle(svc.Handler())
 client := storev1alpha1connect.NewItemServiceClient(inMemoryHTTPClient(mux), "http://store")
 ```
 
-The role needs `dynamodb:GetItem`, `BatchGetItem`, `Query`, `PutItem`, `UpdateItem` (for `Add`), `DeleteItem` and `TransactWriteItems` (which needs the item-level actions it carries) on the table, and nothing on any index: there is none. The table is made by the deployment (Terraform, CloudFormation) in the shape of [docs/layout.md](docs/layout.md), "The table", or by `dynamodb create-table` / `EnsureTable` for a test or a first start; the driver never makes a table by itself.
+The role needs `dynamodb:GetItem`, `BatchGetItem`, `Query`, `PutItem`, `UpdateItem` (for `Add`), `DeleteItem` and `TransactWriteItems` (which needs the item-level actions it carries) on the table, and nothing on any index: there is none. The table is made by the deployment (Terraform, CloudFormation) in the shape of [docs/layout.md](docs/layout.md), "The table", or by `atoom-aws create-table` / `EnsureTable` for a test or a first start; the driver never makes a table by itself.
 
 ## What it keeps
 
@@ -43,7 +43,7 @@ The role needs `dynamodb:GetItem`, `BatchGetItem`, `Query`, `PutItem`, `UpdateIt
 
 ## Tests
 
-`just conformance` runs the store kit (`store-conformance`) against this driver's thin main, through its socket, with DynamoDB Local in a container (the multi-arch image, pinned by digest, one container at a time, removed at the end), and then the Go tests of this module against the same container. On a machine with no container runtime (the macOS CI runners) both are skipped and say so, and `go test` runs the tests that need no table: the rules, the encoding of an item, and the answers of a write whose answer is lost or whose transaction is still in progress, against a small fake of DynamoDB's protocol behind the real SDK client and its retryer (`ambiguous_test.go`). `ATOOM_REQUIRE_DYNAMODB_LOCAL=1` makes a missing runtime a failure; CI sets it on Linux. No AWS account and no network call to AWS are used. On DynamoDB Local the cases `version_never_decreases` and `expiry` of the kit are retried once (its background sweep of expired items can free a row between two steps; issue [#14](https://github.com/truvity/atoom/issues/14)), and the run prints `RETRIED <case>: ...` when it does; see the [kit's suite page](../conformance/docs/suite.md).
+`just conformance` runs the store kit (`store-conformance`) against this driver as `atoom-aws` serves it, through its socket, with DynamoDB Local in a container (the multi-arch image, pinned by digest, one container at a time, removed at the end), and then the Go tests of this module against the same container. On a machine with no container runtime (the macOS CI runners) both are skipped and say so, and `go test` runs the tests that need no table: the rules, the encoding of an item, and the answers of a write whose answer is lost or whose transaction is still in progress, against a small fake of DynamoDB's protocol behind the real SDK client and its retryer (`ambiguous_test.go`). `ATOOM_REQUIRE_DYNAMODB_LOCAL=1` makes a missing runtime a failure; CI sets it on Linux. No AWS account and no network call to AWS are used. On DynamoDB Local the cases `version_never_decreases` and `expiry` of the kit are retried once (its background sweep of expired items can free a row between two steps; issue [#14](https://github.com/truvity/atoom/issues/14)), and the run prints `RETRIED <case>: ...` when it does; see the [kit's suite page](../conformance/docs/suite.md).
 
 ## Binding by name
 
