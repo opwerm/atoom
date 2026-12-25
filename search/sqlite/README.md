@@ -18,6 +18,6 @@ mux.Handle(d.WriteHandler())
 - **The file** is made with the mode 0600. SQLite keeps `-wal` and `-shm` files beside it. Every word, id and value is in it in clear.
 - **One write at a time**, and `Readers` queries beside it. A query sees the state before a write or after it. The connections that read cannot write.
 - **A write that was answered is on the disk** (`synchronous = full`).
-- **The disk of the temporary files:** lists of a query stay in memory. `Erase` writes a copy of the living data to a temporary file without a name, in the directory of `SQLITE_TMPDIR`, or `/var/tmp`.
+- **The disk of the temporary files:** lists of a query stay in memory. `Erase` writes a copy of the living data, every word, id and value in clear, to a temporary file in the first of `SQLITE_TMPDIR`, `TMPDIR`, `/var/tmp`, `/usr/tmp` and `/tmp` that can be written. Give `SQLITE_TMPDIR` a directory on a disk that is protected like the one of the file ([docs/erase.md](docs/erase.md)).
 
 What `Erase` does is in [docs/erase.md](docs/erase.md), and measurements are in [docs/measurements.md](docs/measurements.md).
