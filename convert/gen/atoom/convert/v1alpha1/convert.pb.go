@@ -1191,13 +1191,16 @@ func (x *Section) GetNumber() uint32 {
 
 // Extent says how much there was and how much was read. A value of 0 means not known or not of this kind.
 type Extent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PagesTotal    uint32                 `protobuf:"varint,1,opt,name=pages_total,json=pagesTotal,proto3" json:"pages_total,omitempty"` // the pages of the file; 0 = not known, as when the engine does not say
-	PagesRead     uint32                 `protobuf:"varint,2,opt,name=pages_read,json=pagesRead,proto3" json:"pages_read,omitempty"`    // the pages that were read, those without text included
-	TotalMs       uint64                 `protobuf:"varint,3,opt,name=total_ms,json=totalMs,proto3" json:"total_ms,omitempty"`          // the length of the recording
-	ReadMs        uint64                 `protobuf:"varint,4,opt,name=read_ms,json=readMs,proto3" json:"read_ms,omitempty"`             // the part that was read
-	InputCut      bool                   `protobuf:"varint,5,opt,name=input_cut,json=inputCut,proto3" json:"input_cut,omitempty"`       // the file has more than was read: "only the first pages or minutes were read"
-	TextCut       bool                   `protobuf:"varint,6,opt,name=text_cut,json=textCut,proto3" json:"text_cut,omitempty"`          // text of what was read was cut at the text limit
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	PagesTotal uint32                 `protobuf:"varint,1,opt,name=pages_total,json=pagesTotal,proto3" json:"pages_total,omitempty"` // the pages of the file; 0 = not known, as when the engine does not say
+	PagesRead  uint32                 `protobuf:"varint,2,opt,name=pages_read,json=pagesRead,proto3" json:"pages_read,omitempty"`    // the pages that were read, those without text included
+	TotalMs    uint64                 `protobuf:"varint,3,opt,name=total_ms,json=totalMs,proto3" json:"total_ms,omitempty"`          // the length of the recording
+	ReadMs     uint64                 `protobuf:"varint,4,opt,name=read_ms,json=readMs,proto3" json:"read_ms,omitempty"`             // the part that was read
+	InputCut   bool                   `protobuf:"varint,5,opt,name=input_cut,json=inputCut,proto3" json:"input_cut,omitempty"`       // the file has more than was read: "only the first pages or minutes were read"
+	TextCut    bool                   `protobuf:"varint,6,opt,name=text_cut,json=textCut,proto3" json:"text_cut,omitempty"`          // text of what was read was cut at the text limit
+	// The file holds, or may hold, text that the driver does not read on purpose, such as the value of a password field. No
+	// limit changes this. Each driver's page says what it leaves unread; a driver that never says so leaves it false.
+	TextUnread    bool `protobuf:"varint,7,opt,name=text_unread,json=textUnread,proto3" json:"text_unread,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1270,6 +1273,13 @@ func (x *Extent) GetInputCut() bool {
 func (x *Extent) GetTextCut() bool {
 	if x != nil {
 		return x.TextCut
+	}
+	return false
+}
+
+func (x *Extent) GetTextUnread() bool {
+	if x != nil {
+		return x.TextUnread
 	}
 	return false
 }
@@ -1372,7 +1382,7 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\x06end_ms\x18\x02 \x01(\x04R\x05endMs\"5\n" +
 	"\aSection\x12\x12\n" +
 	"\x04unit\x18\x01 \x01(\tR\x04unit\x12\x16\n" +
-	"\x06number\x18\x02 \x01(\rR\x06number\"\xb4\x01\n" +
+	"\x06number\x18\x02 \x01(\rR\x06number\"\xd5\x01\n" +
 	"\x06Extent\x12\x1f\n" +
 	"\vpages_total\x18\x01 \x01(\rR\n" +
 	"pagesTotal\x12\x1d\n" +
@@ -1381,7 +1391,9 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"\btotal_ms\x18\x03 \x01(\x04R\atotalMs\x12\x17\n" +
 	"\aread_ms\x18\x04 \x01(\x04R\x06readMs\x12\x1b\n" +
 	"\tinput_cut\x18\x05 \x01(\bR\binputCut\x12\x19\n" +
-	"\btext_cut\x18\x06 \x01(\bR\atextCut*V\n" +
+	"\btext_cut\x18\x06 \x01(\bR\atextCut\x12\x1f\n" +
+	"\vtext_unread\x18\a \x01(\bR\n" +
+	"textUnread*V\n" +
 	"\x05Reach\x12\x15\n" +
 	"\x11REACH_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rREACH_MACHINE\x10\x01\x12\x11\n" +
