@@ -96,6 +96,7 @@ func settings(args []string, stderr io.Writer) (speechopenai.Options, atoomsocke
 	fs.StringVar(&o.Language, "language", speechopenai.LanguageAuto, "sent when the host names no one language: auto (whisper.cpp), a code, or empty to send none")
 	fs.Uint64Var(&o.InputBytes, "input-bytes", speechopenai.DefaultInputBytes, "the largest file")
 	fs.Uint64Var(&o.DurationMs, "duration-ms", speechopenai.DefaultDurationMs, "the part of a recording that is kept")
+	fs.Uint64Var(&o.MaxDurationMs, "max-duration-ms", 0, "the longest recording that is sent, as its WAV, FLAC or Ogg header says; 0 is 2 hours, or --duration-ms when that is more")
 	fs.Uint64Var(&o.TextBytes, "text-bytes", speechopenai.DefaultTextBytes, "the text that is kept; more is cut and marked")
 	fs.DurationVar(&o.Wall, "wall", speechopenai.DefaultWall, "the longest one recording may take")
 	concurrency := fs.Uint("concurrency", 1, "recordings at once")

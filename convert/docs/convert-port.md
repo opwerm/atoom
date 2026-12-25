@@ -48,7 +48,7 @@ A host that sends a large file slowly (behind `socket.Serve`, less than one `Chu
 | `slow` | `deadline_exceeded` | tries a limited number of times |
 | `killed` | `aborted` | tries a limited number of times |
 | `busy` | `resource_exhausted` | tries later; not counted |
-| `engine` | `unavailable` | waits; never counted against the file |
+| `engine` | `unavailable` | waits; not the file's fault, but limited for each file ([below](#a-limit-for-each-file)) |
 | `schema` | `invalid_argument` | a bug of the host |
 | `reach` | `failed_precondition` | a bug of the host or of the wiring: the driver sends further than the call allows |
 | `declined` | `failed_precondition` | the model or a filter would not answer; never with this build |
@@ -59,7 +59,11 @@ The last four came with drivers that ask a model or a service ([record 0071](../
 
 A refusal holds no text, name or byte of the file. Only the reason blames a file: the code alone does not. An error with no reason (a cut connection, the caller's own deadline) blames nobody; a host still limits how often one file may end so, with a higher limit, because a file can take a driver down. `convert.Classify` sorts an error so.
 
-`broken` is only a normal error exit of the engine. An engine that ends by a signal the driver did not send for a limit is `killed`.
+`broken` is only a normal error exit of the engine. An engine that ends by a signal the driver did not send for a limit is `killed`. A driver that asks a server says `broken` only when the server says that it cannot read the file and has just read a known sample of the same container; `Attempt.sample_read` says whether it took the sample.
+
+### A limit for each file
+
+**A host limits how often one file may end in `engine` or in `slow`**, with a higher limit than for `killed`, and then sets the file aside and tells a person. A file can be what makes a server fail or take long, such as a long recording whose header hides its length, and a host that waits without a limit sends it for ever, and pays for each try where the server charges.
 
 ## Where the file goes
 

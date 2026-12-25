@@ -284,3 +284,22 @@ func TestTheSampleThatTellsTheFileFromTheServer(t *testing.T) {
 		}
 	}
 }
+
+// A recording whose header says it is longer than the driver takes is not sent.
+func TestARecordingThatSaysItIsTooLong(t *testing.T) {
+	stand := &speechtest.Server{}
+	o := options(t, stand, &logged{})
+	o.DurationMs, o.MaxDurationMs = 1000, 2000
+	c := serve(t, o)
+	wav := func(seconds int) []byte { return speechtest.File("audio/wav", strings.Repeat("a", 32000*seconds)) }
+	_, err := send(t, c, "audio/wav", wav(3))
+	if _, reason := convert.Classify(err); reason != "bound" || len(stand.Seen()) != 0 {
+		t.Fatalf("%v, %d requests", err, len(stand.Seen()))
+	}
+	if _, sent := convert.AttemptOf(err); sent {
+		t.Error("an attempt, though nothing was sent")
+	}
+	if _, err := send(t, c, "audio/wav", wav(2)); err != nil {
+		t.Fatal(err)
+	}
+}
