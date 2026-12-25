@@ -33,6 +33,7 @@ use (
 	./search
 	./search/conformance
 	./search/engine
+	./search/postgres
 	./search/sqlite
 	./search/words
 	./socket
@@ -105,6 +106,8 @@ replace atoom.id/search v0.26.0 => ./search
 replace atoom.id/search/conformance v0.26.0 => ./search/conformance
 
 replace atoom.id/search/engine v0.26.0 => ./search/engine
+
+replace atoom.id/search/postgres v0.26.0 => ./search/postgres
 
 replace atoom.id/search/sqlite v0.26.0 => ./search/sqlite
 
