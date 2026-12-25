@@ -27,6 +27,7 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 | `search/sqlite` | `atoom-search-sqlite` | `atoom-driver-search-sqlite` | `atoom-search-sqlite` | linux, darwin | no: Lambda has no lasting local disk |
 | `search/postgres` | `atoom-search-postgres` | `atoom-driver-search-postgres` | `atoom-search-postgres` | linux, darwin | no: as `store/postgres` |
 | `destination/dir` | `atoom-destination-dir` | `atoom-driver-destination-dir` | `atoom-destination-dir` | linux | no: Lambda has no lasting local disk |
+| `convert/pdf` | `atoom-convert-pdf` | `atoom-driver-convert-pdf` | `atoom-convert-pdf` | linux | no: not tried; a child needs `memfd` and `/proc` |
 | `blocks/token` (a block) | `atoom-block-token` | `atoom-block-token` | `atoom-block-token` | linux, darwin | no: a Go function links the block instead |
 | `blocks/state` (a block) | `atoom-block-state` | `atoom-block-state` | `atoom-block-state` | linux | no: a Rust host links the crate, and a Lambda function reaches its state through a host of its own |
 
@@ -76,7 +77,7 @@ The packages come out as `atoom-driver-<id>_<version>-1_<amd64|arm64>.deb` and `
 
 ## The packages
 
-- The executable in `/usr/bin`, the README of the driver and [the socket guard](socket-guard.md) in `/usr/share/doc/<package>/`, the licence in `copyright` (deb) or `/usr/share/licenses/<package>/` (rpm). Nothing else.
+- The executable in `/usr/bin`, the README of the driver and [the socket guard](socket-guard.md) in `/usr/share/doc/<package>/`, the licence in `copyright` (deb) or `/usr/share/licenses/<package>/` (rpm). A driver whose directory has a `THIRD_PARTY_NOTICES` file (an executable that holds other people's programs, such as `convert/pdf`) also has it in `/usr/share/doc/<package>/` and in its tarball. Nothing else.
 - **No systemd unit, no user, no directory of state, no configuration, no maintainer script.** How a driver is run, as which user, with which callers and where its state lives, is the deployment's, and so the consumer's. A package that created a user or a unit would take that decision from the consumer, and two consumers want different ones. The flags are in each driver's README and in [the socket guard](socket-guard.md); the checks of the release refuse a package that holds a file outside `/usr/bin` and `/usr/share/{doc,licenses}` or has a script.
 - A unit of a consumer starts it like this (the card driver adds `--admin-socket`, see its README):
 

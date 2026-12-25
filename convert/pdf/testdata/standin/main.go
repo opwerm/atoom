@@ -1,0 +1,259 @@
+// Command standin is a child of the PDF driver for its tests alone: it compiles PDFium and reads files as the real child does, but
+// a file that names a way to misbehave ("stand-in:spin") gets that instead. It sets the child's own limits first.
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net/netip"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+
+	"atoom.id/convert/pdf"
+	"atoom.id/convert/pdf/internal/child"
+	"atoom.id/convert/pdf/internal/wire"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+// sink keeps what allocate takes.
+var sink [][]byte
+
+// hosts are the hosts that the stand-in can be on, by the first argument: what the kernel there does not let a process do, as
+// some container runtimes and old kernels do not.
+var hosts = map[string][]uint32{
+	"no-landlock": {unix.SYS_LANDLOCK_CREATE_RULESET},
+	"no-seccomp":  {unix.SYS_SECCOMP},
+	"neither":     {unix.SYS_LANDLOCK_CREATE_RULESET, unix.SYS_SECCOMP},
+}
+
+// without makes the kernel answer this process as one that does not have the calls: a seccomp filter on every thread.
+func without(calls []uint32) error {
+	filter := []unix.SockFilter{{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 0}} // the number of the call
+	for _, n := range calls {
+		filter = append(filter,
+			unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: n, Jt: 0, Jf: 1},
+			unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)})
+	}
+	filter = append(filter, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW})
+	program := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]} //nolint:gosec // a few
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return err
+	}
+	_, _, errno := syscall.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC,
+		uintptr(unsafe.Pointer(&program))) //nolint:gosec // the call's argument
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+// fork makes a process that leaves the process group for a session of its own, and says what worked.
+func fork() []string {
+	// The raw call, as a child that is taken over would make it: the new process does nothing but these two calls.
+	pid, _, errno := syscall.RawSyscall6(syscall.SYS_CLONE, uintptr(syscall.SIGCHLD), 0, 0, 0, 0, 0)
+	if errno != 0 {
+		return nil
+	}
+	if pid == 0 {
+		_, _, errno = syscall.RawSyscall(syscall.SYS_SETSID, 0, 0, 0)
+		_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT_GROUP, uintptr(errno), 0, 0)
+	}
+	var status syscall.WaitStatus
+	if _, err := syscall.Wait4(int(pid), &status, 0, nil); err == nil && status.ExitStatus() == 0 { //nolint:gosec // a process number
+		return []string{"forked", "left-the-group"}
+	}
+	return []string{"forked"}
+}
+
+// reach is what of the world outside the child could be reached.
+func reach(socket, udp, file string) (found []string) {
+	found = fork()
+	if fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0); err == nil {
+		if syscall.Connect(fd, &syscall.SockaddrUnix{Name: socket}) == nil {
+			found = append(found, "connected-to-a-socket")
+		}
+		_ = syscall.Close(fd)
+	}
+	if to, err := netip.ParseAddrPort(udp); err == nil {
+		if fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0); err == nil {
+			if syscall.Sendto(fd, []byte("out"), 0, &syscall.SockaddrInet4{Port: int(to.Port()), Addr: to.Addr().As4()}) == nil {
+				found = append(found, "sent-udp")
+			}
+			_ = syscall.Close(fd)
+		}
+	}
+	if os.Chmod(file, 0o777) == nil { //nolint:gosec // the test's own file
+		found = append(found, "changed-a-mode")
+	}
+	return found
+}
+
+func run(args []string) int {
+	// "slow" and a path: the compiling of PDFium takes 5 s longer while there is a file at the path.
+	if args[0] == "slow" {
+		if _, err := os.Stat(args[1]); err == nil && args[2] == "atoom-pdf-prepare" {
+			time.Sleep(5 * time.Second)
+		}
+		args = args[2:]
+	}
+	if calls, ok := hosts[args[0]]; ok {
+		if err := without(calls); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "seccomp:", err)
+			return wire.ExitSetup
+		}
+		args = args[1:]
+	}
+	mode := ""
+	var words []string
+	if args[0] == "atoom-pdf-child" {
+		head := make([]byte, 1024)
+		n, _ := syscall.Pread(child.FileFD, head, 0)
+		if _, after, ok := bytes.Cut(head[:max(n, 0)], []byte("stand-in:")); ok {
+			words = strings.Fields(string(after) + " x")
+			mode = words[0]
+		}
+	}
+	if mode == "" {
+		status, _ := pdf.RunChild(args)
+		return status
+	}
+	cfg, err := child.Parse(args[1:])
+	if err != nil || child.Confine(cfg.Bounds) != nil {
+		return wire.ExitSetup
+	}
+	ready := func() { _ = wire.Write(os.Stdout, wire.Record{Kind: wire.Ready}) }
+	header := func() {
+		ready()
+		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Header, A: 1})
+	}
+	say := func(text string) {
+		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Page, A: 1, B: uint32(len(text)), Text: []byte(text)}) //nolint:gosec // short
+	}
+	end := func() int {
+		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.End, A: 1})
+		return wire.ExitOK
+	}
+	switch mode {
+	case "spin":
+		// Waits, using no CPU: only the wall time ends it.
+		time.Sleep(time.Hour)
+	case "busy":
+		for x := 0; ; x++ {
+			_ = x
+		}
+	case "allocate":
+		header()
+		for i := 1; i <= 4096; i++ {
+			b := make([]byte, 16<<20)
+			for j := 0; j < len(b); j += 4096 {
+				b[j] = 1
+			}
+			sink = append(sink, b)
+			_, _ = fmt.Fprintf(os.Stderr, "%d\n", i*16)
+		}
+		return end()
+	case "forever":
+		// Writes a page without end.
+		header()
+		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Page, A: 1, B: 1<<32 - 1})
+		block := []byte(strings.Repeat("endless ", 8<<10))
+		for {
+			if _, err := os.Stdout.Write(block); err != nil {
+				return 1
+			}
+		}
+	case "segfault":
+		_ = syscall.Kill(os.Getpid(), syscall.SIGSEGV)
+		time.Sleep(time.Hour)
+	case "panic":
+		panic("stand-in")
+	case "exit1":
+		return 1
+	case "setup":
+		return wire.ExitSetup
+	case "lie":
+		// Says it is ready, and then that it could not be made ready, with words for the log.
+		ready()
+		_, _ = fmt.Fprintln(os.Stderr, "the secret words of the file")
+		return wire.ExitSetup
+	case "half":
+		header()
+		return wire.ExitOK
+	case "garbage":
+		_, _ = io.WriteString(os.Stdout, "this is no record at all")
+		return wire.ExitOK
+	case "outside":
+		// A page that the file does not have.
+		header()
+		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Page, A: 2, B: 1, Text: []byte("x")})
+		return end()
+	case "environment":
+		header()
+		say(fmt.Sprintf("variables:%d", len(os.Environ())))
+		return end()
+	case "look":
+		// What a child that is taken over could do, once it has confined itself.
+		// The words after the mode: a UNIX socket to connect to, a UDP address to send to and a file to change the mode of.
+		if _, err := child.Lock(cfg.Cache); err != nil || len(words) < 4 {
+			return wire.ExitSetup
+		}
+		header()
+		found := []string{"looked"}
+		found = append(found, reach(words[1], words[2], words[3])...)
+		if f, err := os.Create("/tmp/atoom-pdf-standin-" + fmt.Sprint(os.Getpid())); err == nil {
+			_ = f.Close()
+			_ = os.Remove(f.Name())
+			found = append(found, "made-a-file")
+		}
+		if _, err := os.ReadFile("/etc/hostname"); err == nil {
+			found = append(found, "read-a-file")
+		}
+		if err := exec.Command("/bin/true").Run(); err == nil {
+			found = append(found, "ran-a-program")
+		}
+		if _, err := os.ReadDir(fmt.Sprintf("/proc/%d/fd", os.Getppid())); err == nil {
+			found = append(found, "listed-the-driver's-files")
+		}
+		if err := syscall.Kill(os.Getppid(), 0); err == nil {
+			found = append(found, "could-signal-the-driver")
+		}
+		say(strings.Join(found, " "))
+		return end()
+	case "linger":
+		// Says all it has to say and takes its time to leave, as a child on a loaded machine does.
+		header()
+		say("lingered")
+		code := end()
+		time.Sleep(300 * time.Millisecond)
+		return code
+	case "family":
+		// Starts a process of its own that would live on, says its number and waits to be killed.
+		header()
+		null, err := os.Open(os.DevNull)
+		if err != nil {
+			return wire.ExitSetup
+		}
+		sleep := exec.Command("/bin/sleep", "600")
+		sleep.Env = []string{}
+		sleep.Stdin, sleep.Stdout, sleep.Stderr = null, os.Stdout, null
+		if err := sleep.Start(); err != nil {
+			return wire.ExitSetup
+		}
+		say(fmt.Sprint(sleep.Process.Pid))
+		return end()
+	}
+	return 1
+}

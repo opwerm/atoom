@@ -32,6 +32,7 @@ Each port page says what the port abstracts, its contract and what its kit prove
 - [index](../index/docs/index-port.md): a search index of an append-only log.
 - [search](../search/docs/search-port.md): full-text search over documents that change, with fields, filters and counts.
 - [destination](../destination/docs/destination-port.md): where a published document goes.
+- [convert](../convert/docs/convert-port.md): a file in, its text out.
 
 ## Libraries
 
@@ -74,6 +75,7 @@ Each driver has a README and a docs folder.
 | search | sqlite | [README](../search/sqlite/README.md) | [docs](../search/sqlite/docs/) |
 | search | postgres | [README](../search/postgres/README.md) | [docs](../search/postgres/docs/) |
 | destination | dir | [README](../destination/dir/README.md) | [docs](../destination/dir/docs/) |
+| convert | pdf | [README](../convert/pdf/README.md) | none |
 
 ## Shared libraries
 
