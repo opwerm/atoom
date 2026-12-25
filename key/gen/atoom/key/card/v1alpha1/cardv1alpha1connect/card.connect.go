@@ -57,6 +57,9 @@ const (
 	CardServiceCheckManagementKeyProcedure = "/atoom.key.card.v1alpha1.CardService/CheckManagementKey"
 	// CardServiceMakeKeyProcedure is the fully-qualified name of the CardService's MakeKey RPC.
 	CardServiceMakeKeyProcedure = "/atoom.key.card.v1alpha1.CardService/MakeKey"
+	// CardServiceReadUnacceptedAttestationProcedure is the fully-qualified name of the CardService's
+	// ReadUnacceptedAttestation RPC.
+	CardServiceReadUnacceptedAttestationProcedure = "/atoom.key.card.v1alpha1.CardService/ReadUnacceptedAttestation"
 	// CardServiceDeleteKeyProcedure is the fully-qualified name of the CardService's DeleteKey RPC.
 	CardServiceDeleteKeyProcedure = "/atoom.key.card.v1alpha1.CardService/DeleteKey"
 	// CardServiceWriteCertificateProcedure is the fully-qualified name of the CardService's
@@ -83,6 +86,11 @@ type CardServiceClient interface {
 	CheckManagementKey(context.Context, *connect.Request[v1alpha1.CheckManagementKeyRequest]) (*connect.Response[v1alpha1.CheckManagementKeyResponse], error)
 	// MakeKey makes the key of a declared purpose in its empty slot, with the declared policies. The attestation is KeyStoreService.Attest.
 	MakeKey(context.Context, *connect.Request[v1alpha1.MakeKeyRequest]) (*connect.Response[v1alpha1.MakeKeyResponse], error)
+	// ReadUnacceptedAttestation reads the attestation of a key that the driver does not serve, in the slot of a declared purpose, and says
+	// which part of the driver's check failed. It is for a host that judges such a key by a rule of its own, for example with a newer list
+	// of the maker's certificates. NOTHING in the answer is accepted by the driver. It changes nothing on the card, needs no secret, and
+	// the key stays not served whatever the host concludes.
+	ReadUnacceptedAttestation(context.Context, *connect.Request[v1alpha1.ReadUnacceptedAttestationRequest]) (*connect.Response[v1alpha1.ReadUnacceptedAttestationResponse], error)
 	// DeleteKey deletes the key of a slot, when it is the key the caller expects there.
 	DeleteKey(context.Context, *connect.Request[v1alpha1.DeleteKeyRequest]) (*connect.Response[v1alpha1.DeleteKeyResponse], error)
 	// WriteCertificate writes, or removes, the certificate object of a key slot.
@@ -144,6 +152,12 @@ func NewCardServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(cardServiceMethods.ByName("MakeKey")),
 			connect.WithClientOptions(opts...),
 		),
+		readUnacceptedAttestation: connect.NewClient[v1alpha1.ReadUnacceptedAttestationRequest, v1alpha1.ReadUnacceptedAttestationResponse](
+			httpClient,
+			baseURL+CardServiceReadUnacceptedAttestationProcedure,
+			connect.WithSchema(cardServiceMethods.ByName("ReadUnacceptedAttestation")),
+			connect.WithClientOptions(opts...),
+		),
 		deleteKey: connect.NewClient[v1alpha1.DeleteKeyRequest, v1alpha1.DeleteKeyResponse](
 			httpClient,
 			baseURL+CardServiceDeleteKeyProcedure,
@@ -167,16 +181,17 @@ func NewCardServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 
 // cardServiceClient implements CardServiceClient.
 type cardServiceClient struct {
-	describe           *connect.Client[v1alpha1.DescribeRequest, v1alpha1.DescribeResponse]
-	changePin          *connect.Client[v1alpha1.ChangePinRequest, v1alpha1.ChangePinResponse]
-	changePuk          *connect.Client[v1alpha1.ChangePukRequest, v1alpha1.ChangePukResponse]
-	unblockPin         *connect.Client[v1alpha1.UnblockPinRequest, v1alpha1.UnblockPinResponse]
-	setManagementKey   *connect.Client[v1alpha1.SetManagementKeyRequest, v1alpha1.SetManagementKeyResponse]
-	checkManagementKey *connect.Client[v1alpha1.CheckManagementKeyRequest, v1alpha1.CheckManagementKeyResponse]
-	makeKey            *connect.Client[v1alpha1.MakeKeyRequest, v1alpha1.MakeKeyResponse]
-	deleteKey          *connect.Client[v1alpha1.DeleteKeyRequest, v1alpha1.DeleteKeyResponse]
-	writeCertificate   *connect.Client[v1alpha1.WriteCertificateRequest, v1alpha1.WriteCertificateResponse]
-	readCertificate    *connect.Client[v1alpha1.ReadCertificateRequest, v1alpha1.ReadCertificateResponse]
+	describe                  *connect.Client[v1alpha1.DescribeRequest, v1alpha1.DescribeResponse]
+	changePin                 *connect.Client[v1alpha1.ChangePinRequest, v1alpha1.ChangePinResponse]
+	changePuk                 *connect.Client[v1alpha1.ChangePukRequest, v1alpha1.ChangePukResponse]
+	unblockPin                *connect.Client[v1alpha1.UnblockPinRequest, v1alpha1.UnblockPinResponse]
+	setManagementKey          *connect.Client[v1alpha1.SetManagementKeyRequest, v1alpha1.SetManagementKeyResponse]
+	checkManagementKey        *connect.Client[v1alpha1.CheckManagementKeyRequest, v1alpha1.CheckManagementKeyResponse]
+	makeKey                   *connect.Client[v1alpha1.MakeKeyRequest, v1alpha1.MakeKeyResponse]
+	readUnacceptedAttestation *connect.Client[v1alpha1.ReadUnacceptedAttestationRequest, v1alpha1.ReadUnacceptedAttestationResponse]
+	deleteKey                 *connect.Client[v1alpha1.DeleteKeyRequest, v1alpha1.DeleteKeyResponse]
+	writeCertificate          *connect.Client[v1alpha1.WriteCertificateRequest, v1alpha1.WriteCertificateResponse]
+	readCertificate           *connect.Client[v1alpha1.ReadCertificateRequest, v1alpha1.ReadCertificateResponse]
 }
 
 // Describe calls atoom.key.card.v1alpha1.CardService.Describe.
@@ -214,6 +229,11 @@ func (c *cardServiceClient) MakeKey(ctx context.Context, req *connect.Request[v1
 	return c.makeKey.CallUnary(ctx, req)
 }
 
+// ReadUnacceptedAttestation calls atoom.key.card.v1alpha1.CardService.ReadUnacceptedAttestation.
+func (c *cardServiceClient) ReadUnacceptedAttestation(ctx context.Context, req *connect.Request[v1alpha1.ReadUnacceptedAttestationRequest]) (*connect.Response[v1alpha1.ReadUnacceptedAttestationResponse], error) {
+	return c.readUnacceptedAttestation.CallUnary(ctx, req)
+}
+
 // DeleteKey calls atoom.key.card.v1alpha1.CardService.DeleteKey.
 func (c *cardServiceClient) DeleteKey(ctx context.Context, req *connect.Request[v1alpha1.DeleteKeyRequest]) (*connect.Response[v1alpha1.DeleteKeyResponse], error) {
 	return c.deleteKey.CallUnary(ctx, req)
@@ -245,6 +265,11 @@ type CardServiceHandler interface {
 	CheckManagementKey(context.Context, *connect.Request[v1alpha1.CheckManagementKeyRequest]) (*connect.Response[v1alpha1.CheckManagementKeyResponse], error)
 	// MakeKey makes the key of a declared purpose in its empty slot, with the declared policies. The attestation is KeyStoreService.Attest.
 	MakeKey(context.Context, *connect.Request[v1alpha1.MakeKeyRequest]) (*connect.Response[v1alpha1.MakeKeyResponse], error)
+	// ReadUnacceptedAttestation reads the attestation of a key that the driver does not serve, in the slot of a declared purpose, and says
+	// which part of the driver's check failed. It is for a host that judges such a key by a rule of its own, for example with a newer list
+	// of the maker's certificates. NOTHING in the answer is accepted by the driver. It changes nothing on the card, needs no secret, and
+	// the key stays not served whatever the host concludes.
+	ReadUnacceptedAttestation(context.Context, *connect.Request[v1alpha1.ReadUnacceptedAttestationRequest]) (*connect.Response[v1alpha1.ReadUnacceptedAttestationResponse], error)
 	// DeleteKey deletes the key of a slot, when it is the key the caller expects there.
 	DeleteKey(context.Context, *connect.Request[v1alpha1.DeleteKeyRequest]) (*connect.Response[v1alpha1.DeleteKeyResponse], error)
 	// WriteCertificate writes, or removes, the certificate object of a key slot.
@@ -302,6 +327,12 @@ func NewCardServiceHandler(svc CardServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(cardServiceMethods.ByName("MakeKey")),
 		connect.WithHandlerOptions(opts...),
 	)
+	cardServiceReadUnacceptedAttestationHandler := connect.NewUnaryHandler(
+		CardServiceReadUnacceptedAttestationProcedure,
+		svc.ReadUnacceptedAttestation,
+		connect.WithSchema(cardServiceMethods.ByName("ReadUnacceptedAttestation")),
+		connect.WithHandlerOptions(opts...),
+	)
 	cardServiceDeleteKeyHandler := connect.NewUnaryHandler(
 		CardServiceDeleteKeyProcedure,
 		svc.DeleteKey,
@@ -336,6 +367,8 @@ func NewCardServiceHandler(svc CardServiceHandler, opts ...connect.HandlerOption
 			cardServiceCheckManagementKeyHandler.ServeHTTP(w, r)
 		case CardServiceMakeKeyProcedure:
 			cardServiceMakeKeyHandler.ServeHTTP(w, r)
+		case CardServiceReadUnacceptedAttestationProcedure:
+			cardServiceReadUnacceptedAttestationHandler.ServeHTTP(w, r)
 		case CardServiceDeleteKeyProcedure:
 			cardServiceDeleteKeyHandler.ServeHTTP(w, r)
 		case CardServiceWriteCertificateProcedure:
@@ -377,6 +410,10 @@ func (UnimplementedCardServiceHandler) CheckManagementKey(context.Context, *conn
 
 func (UnimplementedCardServiceHandler) MakeKey(context.Context, *connect.Request[v1alpha1.MakeKeyRequest]) (*connect.Response[v1alpha1.MakeKeyResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.key.card.v1alpha1.CardService.MakeKey is not implemented"))
+}
+
+func (UnimplementedCardServiceHandler) ReadUnacceptedAttestation(context.Context, *connect.Request[v1alpha1.ReadUnacceptedAttestationRequest]) (*connect.Response[v1alpha1.ReadUnacceptedAttestationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.key.card.v1alpha1.CardService.ReadUnacceptedAttestation is not implemented"))
 }
 
 func (UnimplementedCardServiceHandler) DeleteKey(context.Context, *connect.Request[v1alpha1.DeleteKeyRequest]) (*connect.Response[v1alpha1.DeleteKeyResponse], error) {
