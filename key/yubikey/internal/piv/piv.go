@@ -48,6 +48,9 @@ const (
 type StatusError struct {
 	SW      uint16
 	Command string
+	// more says that the word answered GET RESPONSE: the card had begun its answer to the command with 61xx, so the word says nothing
+	// of whether the command was carried out.
+	more bool
 }
 
 func (e *StatusError) Error() string {
@@ -168,7 +171,7 @@ func (c *Card) send(ins, p1, p2 byte, data []byte, le bool, budget time.Duration
 	if err != nil {
 		return nil, true, err
 	}
-	for {
+	for more := false; ; more = true {
 		sw, body := split(resp)
 		if len(out)+len(body) > MaxResponse {
 			return nil, true, ErrMalformed
@@ -176,7 +179,7 @@ func (c *Card) send(ins, p1, p2 byte, data []byte, le bool, budget time.Duration
 		out = append(out, body...)
 		if sw>>8 != swMore {
 			if sw != SWOK {
-				return nil, true, &StatusError{SW: sw, Command: name}
+				return nil, true, &StatusError{SW: sw, Command: name, more: more}
 			}
 			return out, true, nil
 		}
