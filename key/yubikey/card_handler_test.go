@@ -118,6 +118,37 @@ func TestTheCardServiceTakesBinaryProtobufOnly(t *testing.T) {
 	}
 }
 
+// A PIN field of a wrong JSON type: the answer does not hold the value. The control shows that the body is one whose value a
+// handler of the generated code, built with no options, puts in its answer.
+func TestTheCardServiceDoesNotRepeatAPINOfAWrongType(t *testing.T) {
+	const pin = "918273645"
+	body := []byte(`{"currentPin":` + pin + `,"newPin":"eHh4eHh4"}`)
+
+	path, h := cardv1alpha1connect.NewCardServiceHandler(cardv1alpha1connect.UnimplementedCardServiceHandler{})
+	mux := http.NewServeMux()
+	mux.Handle(path, h)
+	control := httptest.NewTLSServer(mux)
+	t.Cleanup(control.Close)
+	if answer := post(t, control, "application/json", body); !strings.Contains(answer, pin) {
+		t.Fatalf("the control does not quote the value, so the test proves nothing: %s", answer)
+	}
+
+	srv, c, asked := cardServer(t)
+	before := len(c.card.Log())
+	for _, contentType := range []string{"application/json", "application/json; charset=utf-8"} {
+		answer := post(t, srv, contentType, body)
+		if strings.Contains(answer, pin) {
+			t.Errorf("%s: the answer holds the PIN: %s", contentType, answer)
+		}
+		if !strings.Contains(answer, `"code":"invalid_argument"`) {
+			t.Errorf("%s: %s", contentType, answer)
+		}
+	}
+	if *asked != 0 || len(c.card.Log()) != before {
+		t.Errorf("the rule was asked %d times, or the card was used", *asked)
+	}
+}
+
 // A request is read to 16 KiB at most. A host may set a lower limit and no higher one, and a compressed request is not inflated.
 func TestTheCardServiceReadsARequestToALimit(t *testing.T) {
 	big := &cardv1alpha1.ChangePinRequest{CurrentPin: bytes.Repeat([]byte{'1'}, 16<<10), NewPin: []byte(testPIN)}
