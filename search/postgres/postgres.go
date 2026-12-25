@@ -64,12 +64,13 @@ func Open(ctx context.Context, o Options) (*Driver, error) {
 	if err != nil {
 		return nil, err
 	}
-	db := &database{schema: o.PGSchema}
+	dialect := engine.Postgres()
+	db := &database{schema: o.PGSchema, tables: dialect.Tables(o.Schema)}
 	if err := db.connect(ctx, o.Settings); err != nil {
 		db.close()
 		return nil, err
 	}
-	s, err := engine.Open(ctx, engine.Options{Database: db, Dialect: engine.Postgres(), Words: w, Log: o.Log})
+	s, err := engine.Open(ctx, engine.Options{Database: db, Dialect: dialect, Words: w, Log: o.Log})
 	if err != nil {
 		db.close()
 		return nil, err
@@ -81,7 +82,9 @@ func Open(ctx context.Context, o Options) (*Driver, error) {
 func (d *Driver) Close() { d.db.close() }
 
 type database struct {
-	schema         string
+	schema string
+	// tables are those of the search, the one of the build first: the schema may hold others.
+	tables         []string
 	version        int
 	writer, reader *pgxpool.Pool
 }
@@ -258,15 +261,7 @@ func (d *database) Erase(ctx context.Context) error {
 	if err := c.QueryRow(ctx, `select pg_current_xact_id()::xid`).Scan(&now); err != nil {
 		return err
 	}
-	rows, err := c.Query(ctx, `select relname::text from pg_class where relnamespace = (select oid from pg_namespace where nspname = $1) and relkind = 'r' order by relname <> 'build', relname`, d.schema)
-	if err != nil {
-		return err
-	}
-	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	for _, table := range tables { // build is first: it has one row, and shows at no cost whether an older transaction is in the way
+	for _, table := range d.tables { // build is first: it has one row, and shows at no cost whether an older transaction is in the way
 		if err := d.rewrite(ctx, c.Conn(), table, now); err != nil {
 			return err
 		}
