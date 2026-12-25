@@ -152,7 +152,7 @@ The sockets are below `/tmp`, and the extension registers once all of them are b
 
 ## Tried on real AWS
 
-On 2026-12-25, and passed: `assumeRole` for each instance with its own session name in CloudTrail; one instance refused by IAM while the others went on; calls still answered after 16 minutes, past a renewal of credentials; KMS sign, encrypt, decrypt and data keys on a machine; the conformance kits for S3, SQS, Parameter Store, AppConfig and DynamoDB; on Lambda (arm64, `provided.al2023`), the extension in front of a table and a bucket. Not tried: EKS, installing on arm64, and Lambda with decrypting keys beyond the refusal above. The measurements are in [record 0072](../../docs/decisions/0072-the-aws-drivers-are-one-program.md#5-lambda-one-layer-one-role-per-function).
+On 2026-12-25, and passed: `assumeRole` for each instance with its own session name in CloudTrail; one instance refused by IAM while the others went on; calls still answered after 16 minutes, past a renewal of credentials; KMS sign, encrypt, decrypt and data keys on a machine; the conformance kits for S3, SQS, Parameter Store, AppConfig and DynamoDB; on Lambda (arm64, `provided.al2023`), the extension in front of a table and a bucket. Not tried: EKS, installing on arm64, Lambda with decrypting keys beyond the refusal above, and a signature on Lambda (an extension with a signing key only started there; no call was made to it). The measurements are in [record 0072](../../docs/decisions/0072-the-aws-drivers-are-one-program.md#5-lambda-one-layer-one-role-per-function).
 
 ## Add a driver
 
