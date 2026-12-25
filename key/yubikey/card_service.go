@@ -19,8 +19,9 @@ import (
 
 // CardOptions turns on the card service (record 0066, docs/card-service.md) and says who may use it.
 type CardOptions struct {
-	// Allow is the host's rule: it is asked first in every call, before the request is read and before the card, and an error refuses the
-	// call. Required: there is no default. The driver logs that a call was refused and never the text of the error.
+	// Allow is the host's rule: it is asked first in every call, before the fields of the request are looked at and before the card, and an
+	// error refuses the call. A request that the handler does not read (not binary Protobuf, compressed, too large) is refused before it.
+	// Required: there is no default. The driver logs that a call was refused and never the text of the error.
 	Allow func(context.Context, CardCall) error
 	// StartWithRefusedKeys starts the driver although a declared slot holds a key that it does not adopt (an imported one, one with other
 	// policies, one of another card): the purpose is left absent and the journal says why, as in a later session. It is for the host
@@ -77,14 +78,42 @@ const (
 	partCertificate = cardv1alpha1.CardPart_CARD_PART_CERTIFICATE
 )
 
+// cardReadLimit is the most octets of one request of the card service: the largest, a certificate with its management key, takes about a
+// fifth of it. envelopeHeader is what gRPC and gRPC-Web put before the message in the body.
+const (
+	cardReadLimit  = 16 << 10
+	envelopeHeader = 5
+)
+
+// cardContentTypes are the content types of a unary call with a binary Protobuf message: Connect, gRPC and gRPC-Web.
+var cardContentTypes = []string{"application/proto", "application/grpc", "application/grpc+proto", "application/grpc-web", "application/grpc-web+proto"}
+
+// errEncoding is the answer to a request in any other encoding. Its text is fixed: nothing of the request is in it.
+var errEncoding = errors.New("yubikey: the card service takes binary Protobuf messages only (Connect, gRPC or gRPC-Web with proto)")
+
 // CardHandler returns the Connect handler of the card service, or ErrCardOff. A host mounts it apart from the key-store service, where
 // only who sets up cards reaches it, and never on an address that others reach: the requests carry a PIN, a PUK and a management key.
+//
+// It takes binary Protobuf messages only, uncompressed, and reads at most 16 KiB of a request, whatever opts say; a host may set a lower
+// limit with connect.WithReadMaxBytes. A JSON request is refused before its body is read: a decoder of JSON repeats in its error what
+// it could not read, which here is a secret.
 func (s *Service) CardHandler(opts ...connect.HandlerOption) (string, http.Handler, error) {
 	if s.admin == nil {
 		return "", nil, ErrCardOff
 	}
-	path, h := cardv1alpha1connect.NewCardServiceHandler(cardService{s: s}, opts...)
-	return path, h, nil
+	binaryOnly := func(ctx context.Context, spec connect.Spec, _ connect.Peer, header http.Header) (context.Context, error) {
+		if !slices.Contains(cardContentTypes, header.Get("Content-Type")) {
+			s.log().Warn("refused: a request that is not binary Protobuf", "procedure", spec.Procedure)
+			return nil, connect.NewError(connect.CodeInvalidArgument, errEncoding)
+		}
+		return ctx, nil
+	}
+	all := append([]connect.HandlerOption{connect.WithReadMaxBytes(cardReadLimit)}, opts...)
+	// After the host's options, so that none of them undoes these. Without compression the body is the message, so that the bound on the
+	// body below is one on the message too, also for a host that set a higher limit, or none.
+	all = append(all, connect.WithCompression("gzip", nil, nil), connect.WithRequestGate(binaryOnly))
+	path, h := cardv1alpha1connect.NewCardServiceHandler(cardService{s: s}, all...)
+	return path, http.MaxBytesHandler(h, cardReadLimit+envelopeHeader), nil
 }
 
 // cardService implements the card service over a Service.
