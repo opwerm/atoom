@@ -1,0 +1,3 @@
+# Proto modules that were removed on purpose, read by tools/scripts/proto-breaking.sh. Only a v1alpha1 contract may be removed.
+# <module path> <last release that held it> <record number>
+model/proto v0.30.0 0071
