@@ -8,7 +8,10 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, ensure};
 use atoom_socket::{Client, Transport};
-use atoom_store::atoom::store::v1alpha1::{CapabilitiesRequest, ItemGetRequest, ItemServiceClient};
+use buffa::Message;
+use atoom_store::atoom::store::v1alpha1::{
+    CapabilitiesRequest, ItemGetRequest, ItemServiceClient, QueryRequest,
+};
 use connectrpc::ConnectError;
 use connectrpc::error::ErrorCode;
 
@@ -71,6 +74,21 @@ pub(super) async fn suite(store: &Client) -> Vec<Case> {
             run_case("restore_takes_the_expiry", Box::pin(expiries(store))).await,
             run_case("restore_of_a_counter", Box::pin(counters(store))).await,
             run_case("restore_of_a_lease", Box::pin(leases(store))).await,
+            run_case(
+                "restore_of_a_lease_twice_at_once",
+                Box::pin(lease_twice_at_once(store)),
+            )
+            .await,
+            run_case(
+                "restore_moves_a_released_lease",
+                Box::pin(moves_a_released_lease(store)),
+            )
+            .await,
+            run_case(
+                "restore_too_large_for_the_store",
+                Box::pin(too_large(store)),
+            )
+            .await,
             run_case("restore_of_own_ids", Box::pin(own_ids(store))).await,
             run_case("restore_is_watched", Box::pin(watched(store))).await,
             run_case("restore_moves_a_tenant", Box::pin(moves_a_tenant(store))).await,
@@ -446,6 +464,121 @@ async fn leases(store: &Client) -> anyhow::Result<()> {
         "the lease of the next holder was touched"
     );
     Ok(())
+}
+
+/// A client that repeats a restore while its first call still runs: the call that the store answers last is the one that began first,
+/// and it says SAME, though the lease it finds ended after it began.
+async fn lease_twice_at_once(store: &Client) -> anyhow::Result<()> {
+    let (binding, rig) = rig(store);
+    let h = Host::start_with(
+        store,
+        Setup {
+            binding: Some(binding),
+            ..Setup::default()
+        },
+    )
+    .await?;
+    let w = h.writer();
+    let items = || vec![item("", "lease", "twice", 9, b"")];
+    let (arrived, go) = rig.park_restore();
+    let first = restore(&w, items(), AUTH);
+    let second = async {
+        arrived.notified().await;
+        h.advance(Duration::from_secs(1));
+        let r = restore(&w, items(), AUTH).await;
+        go.notify_one();
+        r
+    };
+    let (first, second) = futures::future::join(first, second).await;
+    let (first, second) = (first?, second?);
+    ensure!(
+        first == [SAME] && second == [RESTORED],
+        "the first call {first:?}, the second {second:?}, want SAME and RESTORED"
+    );
+    Ok(())
+}
+
+/// A move keeps fencing tokens growing when it reads lease items at the store port: a released lease is not in `List`, the port still
+/// has it, and a restore of what the port shows, with an empty value, gives the next holder a higher token.
+async fn moves_a_released_lease(store: &Client) -> anyhow::Result<()> {
+    let from = Host::start(store).await?;
+    let to = Host::start(store).await?;
+    let (f, t) = (from.writer(), to.writer());
+    let lease = || addr("", "lease", "moved");
+    let mut token = 0;
+    for _ in 0..2 {
+        let made = write(&f, vec![op(WireVerb::CREATE, lease(), b"holder", 0)], "").await?;
+        let held = made.items.first().context("no item")?.version;
+        let released = write(&f, vec![op(WireVerb::DELETE, lease(), b"", held)], "").await;
+        released.context("the release")?;
+        token = held;
+    }
+    ensure!(
+        list(&f, listing("lease", "")).await?.items.is_empty(),
+        "a released lease is listed"
+    );
+    let kept = ItemServiceClient::new(from.store.transport(), from.store.config())
+        .query(QueryRequest {
+            prefix: format!("{}/-/lease/", from.scope).into_bytes(),
+            linearizable: true,
+            ..QueryRequest::default()
+        })
+        .await
+        .context("the query at the port")?
+        .into_owned();
+    let [kept] = kept.items.as_slice() else {
+        anyhow::bail!("the port has {} lease items, want 1", kept.items.len());
+    };
+    ensure!(
+        kept.version > token,
+        "the released lease is at version {}, its token was {token}",
+        kept.version
+    );
+    gives(
+        &t,
+        vec![item("", "lease", "moved", kept.version, b"")],
+        &[RESTORED],
+    )
+    .await?;
+    let next = write(&t, vec![op(WireVerb::CREATE, lease(), b"next", 0)], "").await?;
+    let next = next.items.first().context("no item")?.version;
+    ensure!(next > token, "the next token is {next}, the old one {token}");
+    Ok(())
+}
+
+/// A request that the block can take and the store driver cannot read, since it is over the size of a message, is a refusal of the
+/// batch: the same request again would never pass, so it is not `unavailable`.
+async fn too_large(store: &Client) -> anyhow::Result<()> {
+    let h = Host::start(store).await?;
+    let w = h.writer();
+    // As many items as a call takes, each a little short of its share of a message: the store's keys, which hold the scope, are
+    // longer than the addresses, and put the block's request to the driver over the limit.
+    let items = |len: usize| -> Vec<Item> {
+        (0..BATCH_MAX)
+            .map(|i| item(ACME, "wrap", &format!("big-{i}"), 1, &vec![0; len]))
+            .collect()
+    };
+    let size = |len: usize| {
+        let request = RestoreRequest {
+            items: items(len),
+            authorization: AUTH.as_bytes().to_vec(),
+            ..RestoreRequest::default()
+        };
+        request.encode_to_vec().len()
+    };
+    let limit = atoom_socket::DEFAULT_READ_MAX_BYTES;
+    let len = (limit - size(0)) / BATCH_MAX - 16;
+    ensure!(
+        size(len) < limit,
+        "the block's own request is over the limit"
+    );
+    refused(
+        restore(&w, items(len), AUTH).await,
+        ErrorCode::InvalidArgument,
+        "batch",
+        "items",
+    )?;
+    absent(&w, ACME, "wrap", "big-0").await
 }
 
 /// The whole request is checked first: one bad item refuses it with its field path, and the good item beside it is not written.
