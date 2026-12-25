@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"atoom.id/common/codec"
 	"atoom.id/model"
 )
 
@@ -30,7 +31,7 @@ func read(_ context.Context, stream *connect.ClientStream[wrapperspb.StringValue
 }
 
 func handler(upload model.Upload, opts ...connect.HandlerOption) http.Handler {
-	return model.LimitUpload(upload, procedure, connect.NewClientStreamHandler(procedure, read, model.HandlerOptions(opts...)...))
+	return model.LimitUpload(upload, procedure, connect.NewClientStreamHandler(procedure, read, codec.HandlerOptions(append([]connect.HandlerOption{connect.WithReadMaxBytes(model.ReadMaxBytes)}, opts...)...)...))
 }
 
 func client(server *httptest.Server, opts ...connect.ClientOption) *connect.Client[wrapperspb.StringValue, wrapperspb.StringValue] {
