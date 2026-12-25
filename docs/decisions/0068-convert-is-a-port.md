@@ -8,7 +8,7 @@ A consumer that makes files searchable needs their text. The first consumer has 
 
 ## Decision
 
-`convert` is a port, `atoom.convert.v1alpha1.ConvertService`. The [draft contract](../../convert/proto/atoom/convert/v1alpha1/convert.proto) is part of this record. It knows no product and no archive ([0021](0021-drivers-know-no-deployment-shapes.md)). The first driver is `convert/pdf`, in Go, taken over from the first consumer's helper.
+`convert` is a port, `atoom.convert.v1alpha1.ConvertService`. The [draft contract](../../convert/proto/atoom/convert/v1alpha1/convert.proto) is part of this record. It knows no product and no archive ([0021](0021-drivers-know-no-deployment-shapes.md)). The first driver is `convert/pdf`, in Go, taken over from the first consumer's helper. The text below describes it with Poppler; the engine is a choice for the owner.
 
 ### The calls
 
@@ -25,7 +25,11 @@ A consumer that makes files searchable needs their text. The first consumer has 
 | driver on another machine | yes | yes | no |
 | what the driver can see | one file | one file | a directory that the host must fill and both must mount |
 
-The path form copies nothing, but it makes a shared volume part of the port. The cost of the copy over a socket is not measured.
+The path form copies nothing, but it makes a shared volume part of the port. The cost of the copy over a socket is not measured. The host hashes while it sends, and cancels the call when the digest is not the one it expects. A cancelled call gives no answer and leaves the driver working.
+
+**The size of the answer.** The socket hosts limit a request message to 4 MiB; the answer is limited by the client. A Go client has no limit by default. The Rust client of `connectrpc` 0.9.1 has 4 MiB. So the answer stays one message, and **a host whose driver keeps more than 3 MiB of text raises its client's read limit** to at least twice `text_bytes` (room for the framing and for a JSON codec). The port's page says so, the driver refuses a `text_bytes` over 16 MiB, and the kit has a case. The other two ways: a cap of 3 MiB would cut long books; a server stream would make every host put the text together for a rare case.
+
+Out of scope: descriptions or vectors of photos and video are not this port.
 
 ### Outcomes, kept apart
 
@@ -35,13 +39,16 @@ The path form copies nothing, but it makes a shared volume part of the port. The
 | read, nothing in it (often a scan) | an answer with no piece | keeps the empty text; it is the list for a later OCR step |
 | never with this build | `failed_precondition`: `bound` (too large), `kind` (not of this kind), `encrypted`, `broken` | stops; keeps the reason and the build |
 | too slow | `deadline_exceeded`: `slow` | tries a limited number of times (three is what the first consumer does) |
+| the engine was killed, and nothing says why | `aborted`: `killed` | tries a limited number of times, as for `slow` |
 | no free place | `resource_exhausted`: `busy` | tries later; not counted |
 | the driver is sick | `unavailable`: `engine` | waits; never counted against the file |
 | the request is wrong | `invalid_argument`: `schema` | a bug of the host |
 
 A refusal never holds text of the file. Only the reason blames a file. An error with no detail (a cut connection, the caller's own deadline) blames nobody; a host still limits how often one file may end so, with a higher limit, because a file can take a driver down. More pages than the limit is not a refusal: the first ones are read and `input_cut` is set.
 
-"Never" means never with this engine and these limits. A host that keeps the `build` with every text and every refusal knows which to make again. That is the rebuild.
+`broken` is only a normal error exit of the engine. A child that ends by a signal the driver did not send for a limit (a crash, the kernel's memory kill) is `killed`.
+
+**The rebuild.** `build` covers the engine, its version, its model and the driver's own rules, not the limits: those are in `Capabilities`. A host keeps both with every text and every refusal. After the `build` changes, it may make everything again. After a limit goes up, it redoes only the files with `input_cut`, `text_cut`, `bound`, `slow` or `killed`: no other result can change.
 
 ### The host owns the queue, the retries and the text
 
@@ -61,11 +68,11 @@ The host sets them when it starts the driver. A host with two needs runs two ins
 | files at once | 2 | 1 |
 | memory of the container, at least | 1 GiB | 1.5 GiB |
 
-The memory of the container must be at least *files at once* × (address space + input) + 64 MiB, because the file lies in memory too. With less, the kernel kills a child and a good file looks broken. The driver cannot check this, so its page must say it.
+The memory of the container must be at least *files at once* × (address space + input) + 64 MiB, because the file lies in memory too. With less, the kernel kills a child and a good file ends as `killed`. The driver cannot check this, so its page must say it.
 
 ### Isolation of a driver that reads hostile files
 
-**The driver does** what the finished helper and its worker do today, and takes the staged file over from the worker: it parses nothing itself but the first bytes (`%PDF-`); writes the file under a name of its own, mode 0600, and removes it after the call; starts itself again to set the limits (CPU, address space, one process, file size 0, 64 open files, no core dump) and then execs `pdftotext` in a new process group with an empty environment, so there is no moment without limits; kills the group at the wall time or at the output limit; reads a self-test PDF at start and after an unexplained kill (if that passes, the file is `broken`; if not, the answer is `engine` until it passes again); removes invalid UTF-8 and control characters and cuts on a character boundary; logs outcome, size and time, and no text, name or digest.
+**The driver does** what the finished helper and its worker do today, and takes the staged file over from the worker: it parses nothing itself but the first bytes (`%PDF-`); writes the file under a name of its own, mode 0600, and removes it after the call; starts itself again to set the limits (CPU, address space, one process, file size 0, 64 open files, no core dump) and then execs `pdftotext` in a new process group with an empty environment, so there is no moment without limits; kills the group at the wall time or at the output limit; reads a self-test PDF at start and after an unexplained kill (if that passes, the answer is `killed`; if not, it is `engine` until the self-test passes again); removes invalid UTF-8 and control characters and cuts on a character boundary; logs outcome, size and time, and no text, name or digest.
 
 **The container must give:** an image of its own; a user that is not root; a read-only root; one writable scratch in memory with a size limit; no capabilities and no new privileges; the default seccomp profile; a limit of memory and processes; no credential and no service-account token; no network, in or out, beyond the socket to the host, proven by a test and not only written down. A host must not link this driver into a process that holds credentials.
 
@@ -121,19 +128,19 @@ A Go program that speaks the contract. It makes its own test files (no third-par
 | marks | one page more than the limit: `input_cut`; text over the limit: `text_cut`, valid UTF-8 |
 | request | no source first; two sources; fewer or more bytes than `size`: all `schema` |
 | hygiene | no control characters in text; a marker word in a bad file appears in no refusal |
-| calls | a cancelled call leaves the driver working; many calls at once give answers or `busy`, never a wrong refusal; after every bad file a good file still works |
+| calls | a call cancelled while bytes are sent, and one cancelled while the engine runs, give no answer, and the next good file works; many calls at once give answers or `busy`, never a wrong refusal; after every bad file a good file still works |
+| large answer | with `text_bytes` over 4 MiB and the client's limit raised, a text over 4 MiB arrives whole (run when the driver is started so) |
 
-`slow` and `engine` cannot be ordered over a socket. A driver's own tests hold them, and the isolation tests above.
+`slow`, `killed` and `engine` cannot be ordered over a socket. A driver's own tests hold them, and the isolation tests above.
 
 ## Choices for the owner
 
 | Question | Proposed | Pro | Contra |
 | --- | --- | --- | --- |
 | Does atoom publish an image with Poppler? | No: the binary and a recipe | atoom ships only its MIT code; no duty to offer GPL source | each host builds an image |
-| Which PDF engine first? | Poppler, as built | finished and reviewed; `-layout` | GPL; C++ on hostile input |
+| Which PDF engine first? (A) Poppler as built, (B) PDFium at once, (C) a short comparison of Poppler and PDFium (as WebAssembly, in a Go program with no cgo) before the driver is built | C | the choice is measured; the first consumer has a working helper, so nobody waits | the driver comes later |
 | How does the file reach the driver? | As a stream | works across machines; no shared volume | one copy of each file |
-| Are "never" results tried again after a change of build? | Yes, the host may | a newer engine or a higher limit fixes old files | rebuild work |
-| Mail limits and book limits? | Two instances | simple contract | one more container |
+| Are "never" results tried again after a change of build? | Yes, the host may | a newer engine fixes old files | rebuild work |
 
 ## Consequences
 
@@ -144,7 +151,8 @@ A Go program that speaks the contract. It makes its own test files (no third-par
 ## What is not known or not measured
 
 - How often `-layout` splits a phrase over columns.
-- The number of pages: `pdftotext` alone does not give it. `pdfinfo` under the same limits would; it is not built.
+- The number of pages: `pdftotext` alone does not give it, so `pages_total` is 0 (not known). No second program runs on a hostile file only for that number.
+- Whether the engine, out of its address space, ends with a normal error exit. Such a file would be `broken`, and a higher memory limit would not bring it back.
 - The books limits, and large files under them. PDFium against Poppler.
 - The cost of streaming over the socket, and a call of many minutes over it. No port of atoom has a client stream yet.
 - Speech on recordings of real life (noise, several speakers, mixed languages), an hour in one request, and the largest upload of the server. The HTTP shape does not report the server's version, so `version` and `model` are the host's settings.
@@ -158,4 +166,4 @@ A Go program that speaks the contract. It makes its own test files (no third-par
 | A queue inside the port | the driver would then hold a host's data and its rules |
 | One driver process for all kinds | the parsers of one kind would share a process, its image and its rights with all others |
 | Outcomes as a status field in the answer | atoom's ports refuse with `Refusal`; a status field is easy to read as success |
-| A server stream of pieces | the answer is small; a cut stream would be half a text |
+| A server stream of pieces | only the longest books pass 4 MiB, and there the client raises one limit; with a stream every host puts the text together and must treat a cut stream as no answer |

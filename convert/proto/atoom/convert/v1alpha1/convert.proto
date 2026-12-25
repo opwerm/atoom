@@ -6,11 +6,12 @@
 // the file. The reason says whose fault it is, and only the reason does: an error without a detail says nothing about the file.
 //
 //   reason     code                 meaning
-//   bound      failed_precondition  the file is larger than a limit: never with this build
+//   bound      failed_precondition  the file is larger than a limit: again only after the limit goes up
 //   kind       failed_precondition  not a file of a kind this driver reads: never with this build
 //   encrypted  failed_precondition  it needs a password: never with this build
-//   broken     failed_precondition  the engine cannot read it: never with this build
+//   broken     failed_precondition  the engine ended with a normal error exit: never with this build
 //   slow       deadline_exceeded    it took longer than the driver's limit: the host may try again, a limited number of times
+//   killed     aborted              the engine was killed and nothing says why: a limited number of times, as slow
 //   busy       resource_exhausted   the driver has no free place: not the file's fault
 //   engine     unavailable          the driver or its engine cannot work: never the file's fault
 //   schema     invalid_argument     the request is wrong: the host's fault
@@ -33,8 +34,9 @@ message CapabilitiesResponse {
   repeated string media_types = 1;  // the kinds the driver reads, such as "application/pdf"
   Engine engine = 2;                // what does the work
   Limits limits = 3;                // the limits in force
-  // Changes when an answer could change: the engine, its version, its model, a limit or the driver's own rules. The host keeps it
-  // with every text and every refusal, and may convert again when it differs.
+  // Changes with the engine, its version, its model and the driver's own rules, not with the limits. The host keeps it and the
+  // limits with every text and every refusal. It may convert again when build differs; after a limit goes up, only the files with
+  // input_cut, text_cut, bound, slow or killed.
   string build = 4;
 }
 
@@ -50,9 +52,10 @@ message Limits {
   uint64 input_bytes = 1;  // the largest file
   uint32 pages = 2;        // the pages that are read; more are left out and marked
   uint64 duration_ms = 3;  // the audio that is read; more is left out and marked
-  uint64 text_bytes = 4;   // the text that is kept; more is cut and marked
+  uint64 text_bytes = 4;   // the text that is kept; more is cut and marked. At most 16 MiB; see ConvertResponse
   uint64 wall_ms = 5;      // the longest one file may take
   uint32 concurrency = 6;  // the files read at once
+  uint64 memory_bytes = 7; // the address space of the engine
 }
 
 message ConvertRequest {
@@ -69,7 +72,8 @@ message Source {
   repeated string languages = 3;  // BCP 47 hints for a driver that reads pictures or speech; may be empty
 }
 
-// ConvertResponse is the text of one file. No pieces means: the file was read and there is nothing in it.
+// ConvertResponse is the text of one file. No pieces means: the file was read and there is nothing in it. It is one message: a
+// host of a driver with more than 3 MiB of text_bytes raises its client's read limit to at least twice text_bytes.
 message ConvertResponse {
   repeated Piece pieces = 1;  // in the order of the file; a place without text has no piece
   Extent extent = 2;          // how much of the file was read
@@ -103,7 +107,7 @@ message Section {
 
 // Extent says how much there was and how much was read. A value of 0 means not known or not of this kind.
 message Extent {
-  uint32 pages_total = 1;  // the pages of the file
+  uint32 pages_total = 1;  // the pages of the file; 0 = not known, as when the engine does not say
   uint32 pages_read = 2;   // the pages that were read, those without text included
   uint64 total_ms = 3;     // the length of the recording
   uint64 read_ms = 4;      // the part that was read
