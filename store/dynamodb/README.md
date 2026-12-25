@@ -11,7 +11,7 @@ The DynamoDB driver of atoom: the [store port](../README.md) over one DynamoDB t
 | Documentation | [docs/layout.md](docs/layout.md) (the table, how each call maps, the limits), [docs/research](docs/research) |
 | Where it came from | [provenance](../../docs/provenance.md#store-dynamodb) |
 
-It serves `Get`, `Query` (by key prefix and by index entry), `Transact` (conditions, puts, deletes), `Add` and, when its host turns it on, `Restore`. It does **not** keep the change log: `Capabilities` says `tail_log: false`, `TailLog` answers `unimplemented`, and a put or a delete that asks for a log row, or a restored item that was written with one, is refused (`unimplemented`, reason `log`) and writes nothing ([docs/layout.md](docs/layout.md), "The change log"). The conformance kit skips the cases that need the log and runs the rest.
+It serves `Get`, `Query` (by key prefix and by index entry), `Transact` (conditions, puts, deletes), `Add` and, when its host turns it on, `Restore`, and [`Export`](../docs/store-port.md#export) at the guarantee `INTERVAL` only: no read of a whole table is one point in time unless nobody writes. It does **not** keep the change log: `Capabilities` says `tail_log: false`, `TailLog` answers `unimplemented`, and a put or a delete that asks for a log row, or a restored item that was written with one, is refused (`unimplemented`, reason `log`) and writes nothing ([docs/layout.md](docs/layout.md), "The change log"). The conformance kit skips the cases that need the log and runs the rest.
 
 ## In process (a Lambda function)
 
