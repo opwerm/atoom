@@ -58,7 +58,9 @@ func TestConformance(t *testing.T) {
 	rp, r := d.ReadHandler()
 	c, stop := conformance.InProcess(wp, w, rp, r)
 	defer stop()
-	for _, r := range conformance.Run(t.Context(), c, conformance.Options{}) {
+	// Fewer random queries than the kit's own number: SQLite in Go is some 25 times slower under the race detector, and with all of them the
+	// tests of this package take longer than the ten minutes that go test gives them. conformance.sh runs them all.
+	for _, r := range conformance.Run(t.Context(), c, conformance.Options{Queries: 150}) {
 		t.Run(r.Name, func(t *testing.T) {
 			t.Log(r.Note)
 			if r.Err != nil || r.Skipped != "" {
