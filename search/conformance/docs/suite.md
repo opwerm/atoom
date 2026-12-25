@@ -24,7 +24,9 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `a_query_with_nothing_to_look_for` | a blank text asks the filters only; signs only or `-word` only is refused; 64 words are the most |
 | `signs_in_a_query_mean_nothing_to_the_database` | more than 40 texts with FTS5, tsquery and SQL signs, alone, hidden and in quotes; the same as ids, tenants, scopes and values |
 | `a_long_part_is_cut` | at 4,000 words, 255 repeats of a word and 500,000 bytes, each at its edge; 65,536 places at most |
+| `a_word_that_is_there_a_thousand_times` | 1,201 times in one part: phrases near its end, no phrase that is not there, counts of documents |
 | `word_forms_and_languages` | a hint, no hint and a hint of another language; the languages of a query; pairs of forms both ways |
+| `an_exact_part_is_found_as_written` | names and addresses: no other form finds or hides them, a beginning and a phrase do; marks in such a part |
 | `filters_on_fields` | one value and many, ranges, time, `none`, documents without the field |
 | `filters_on_groups` | all conditions hold for one element; `none` of a group |
 | `what_is_not_declared_is_refused` | fields, members, types and sizes of filters and facets, with their paths |

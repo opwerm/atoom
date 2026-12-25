@@ -53,6 +53,17 @@ func (w *Words) parse(text string, languages []string) (words.Expr, error) {
 
 var errTooMany = errors.New("search: too many words")
 
+// tokens gives the words of a text that is a part of some name.
+func (w *Words) tokens(text, hint, part string) []words.Token {
+	all := w.words.Tokens(text, hint)
+	if w.schema.ExactPart(part) {
+		for i := range all {
+			all[i].Forms = nil
+		}
+	}
+	return all
+}
+
 // place is a part, or one of the pieces it was cut into.
 type place struct {
 	name     string
@@ -63,7 +74,7 @@ type place struct {
 // cut makes the places of a part (docs/search-port.md, "Documents, parts and places"). It is the cut of the words library and one more, by
 // bytes, which PostgreSQL needs.
 func (w *Words) cut(p *searchv1alpha1.Part) (out []place) {
-	all := w.words.Tokens(p.GetText(), p.GetLanguage())
+	all := w.tokens(p.GetText(), p.GetLanguage(), p.GetName())
 	var exact map[string]int
 	var forms map[string]bool
 	size, begin := 0, 0

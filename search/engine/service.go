@@ -169,7 +169,7 @@ func (s *Service) Mark(_ context.Context, r *connect.Request[searchv1alpha1.Mark
 	if err != nil && !errors.Is(err, words.ErrNoWord) {
 		return nil, search.Refuse("query")
 	}
-	return connect.NewResponse(&searchv1alpha1.MarkResponse{Spans: mark(e, s.words.words.Tokens(r.Msg.GetText(), r.Msg.GetLanguage()))}), nil
+	return connect.NewResponse(&searchv1alpha1.MarkResponse{Spans: mark(e, s.words.tokens(r.Msg.GetText(), r.Msg.GetLanguage(), r.Msg.GetPart()))}), nil
 }
 
 func number(v any) int64 { n, _ := v.(int64); return n }

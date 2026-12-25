@@ -16,5 +16,6 @@
       {"name": "address", "type": "FIELD_TYPE_TEXT", "facet": true}
     ]}
   ],
-  "languages": ["en", "nl", "ru"]
+  "languages": ["en", "nl", "ru"],
+  "exact_parts": ["from"]
 }

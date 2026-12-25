@@ -176,10 +176,21 @@ func setFields(to, from map[string]*searchv1alpha1.FieldValue) {
 	}
 }
 
+// text gives the words of a part of some name: without other forms when the part is declared exact.
+func (m *Model) text(text, hint, part string) (out []words.Token) {
+	for _, w := range m.words.Tokens(text, hint) {
+		if m.schema.ExactPart(part) {
+			w.Forms = nil
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
 // places cuts one part.
 func (m *Model) places(p *searchv1alpha1.Part) (out []place) {
 	at := &searchv1alpha1.Place{Name: p.GetName(), Position: p.GetPosition()}
-	all := m.words.Tokens(p.GetText(), p.GetLanguage())
+	all := m.text(p.GetText(), p.GetLanguage(), p.GetName())
 	begin, bytes, seen := 0, 0, map[string]int{}
 	for i, w := range all {
 		size := func() int {
@@ -458,7 +469,7 @@ func (m *Model) Mark(_ context.Context, r *connect.Request[searchv1alpha1.MarkRe
 	if err != nil && !errors.Is(err, words.ErrNoWord) {
 		return nil, search.Refuse("query")
 	}
-	text := m.words.Tokens(r.Msg.GetText(), r.Msg.GetLanguage())
+	text := m.text(r.Msg.GetText(), r.Msg.GetLanguage(), r.Msg.GetPart())
 	found := make([]bool, len(text))
 	for i := range text {
 		for _, t := range slices.Concat(e.All...) {
