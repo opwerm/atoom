@@ -49,7 +49,8 @@ spec:
           securityContext:
             runAsUser: 1000
           volumeMounts:
-            - {name: sockets, mountPath: /run/atoom}
+            # Read-only: the app connects to the socket, and cannot replace it.
+            - {name: sockets, mountPath: /run/atoom, readOnly: true}
       volumes:
         - name: config
           configMap: {name: atoom-aws}
