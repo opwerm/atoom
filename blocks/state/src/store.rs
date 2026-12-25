@@ -314,6 +314,11 @@ impl Store {
                 let r = atoom_common::refusal::detail(&e);
                 Err(match (e.code, r) {
                     (ErrorCode::Unimplemented, _) => RestoreError::Unsupported,
+                    // The request is over the size of a message the driver reads: the same one would never pass.
+                    (ErrorCode::ResourceExhausted, _) => RestoreError::Refused {
+                        reason: "batch".to_owned(),
+                        path: "items".to_owned(),
+                    },
                     (ErrorCode::InvalidArgument, Some(r)) => RestoreError::Refused {
                         reason: r.reason,
                         path: r.field_path,

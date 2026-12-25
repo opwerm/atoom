@@ -1856,7 +1856,8 @@ impl StateBlock {
                             .get(key.clone(), true)
                             .await
                             .map_err(|_| blame(t.kind, engine_down()))?;
-                        if held.is_some_and(|h| lease::ended_at(&h, item.version, now)) {
+                        // The clock is read again: another call, begun after this one, may have written the lease with a later end.
+                        if held.is_some_and(|h| lease::ended_at(&h, item.version, self.now())) {
                             RestoreOutcome::RESTORE_OUTCOME_SAME
                         } else {
                             RestoreOutcome::RESTORE_OUTCOME_TAKEN
