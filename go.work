@@ -14,6 +14,8 @@ use (
 	./convert
 	./convert/conformance
 	./convert/pdf
+	./describe
+	./describe/conformance
 	./destination
 	./directory
 	./directory/conformance
@@ -73,6 +75,10 @@ replace atoom.id/convert v0.30.0 => ./convert
 replace atoom.id/convert/conformance v0.30.0 => ./convert/conformance
 
 replace atoom.id/convert/pdf v0.30.0 => ./convert/pdf
+
+replace atoom.id/describe v0.30.0 => ./describe
+
+replace atoom.id/describe/conformance v0.30.0 => ./describe/conformance
 
 replace atoom.id/destination v0.30.0 => ./destination
 
