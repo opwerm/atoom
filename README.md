@@ -49,7 +49,7 @@ The repository moved here from `truvity/atoom`, with the same commits and tags (
 | [index](index/README.md) | a search index of an append-only log | [sqlite](index/sqlite/README.md) |
 | [search](search/README.md) | documents that change, found by their words and fields | [sqlite](search/sqlite/README.md), [postgres](search/postgres/README.md) ([record 0067](docs/decisions/0067-search-is-a-port-of-its-own-beside-index.md)) |
 | [destination](destination/README.md) | where a published document goes | [dir](destination/dir/README.md) |
-| [convert](convert/README.md) | a file in, its text out ([record 0068](docs/decisions/0068-convert-is-a-port.md)) | [pdf](convert/pdf/README.md), [scan-openai](convert/scan-openai/README.md) |
+| [convert](convert/README.md) | a file in, its text out ([record 0068](docs/decisions/0068-convert-is-a-port.md)) | [pdf](convert/pdf/README.md), [scan-openai](convert/scan-openai/README.md), [speech-openai](convert/speech-openai/README.md) |
 | [describe](describe/README.md) | a picture in, a description for search out ([record 0071](docs/decisions/0071-ai-is-a-port-for-each-task.md)) | [openai](describe/openai/README.md) |
 | [directory](directory/README.md) | a company directory, read only | [google](directory/google/README.md), [entra](directory/entra/README.md), [memory](directory/memory/README.md) ([record 0062](docs/decisions/0062-the-directory-is-a-connectrpc-port.md)) |
 

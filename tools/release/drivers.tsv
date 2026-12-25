@@ -39,6 +39,7 @@ search-postgres	go	search/postgres	./cmd/postgres	portable	linux,darwin	-	-	-	-	
 destination-dir	rust	destination/dir	atoom-destination-dir:destination-dir	portable	linux	-	-	-	-	-	The dir driver of the destination port: a local directory served on a UNIX socket
 convert-pdf	go	convert/pdf	./cmd/pdf	portable	linux	-	-	-	-	-	The PDF driver of the convert port: the text of the pages of a PDF, read with PDFium, served on a UNIX socket
 convert-scan-openai	go	convert/scan-openai	./cmd/scan-openai	portable	linux,darwin	-	-	-	-	-	The driver of the convert port that reads the text of a picture with a vision model on a server with the OpenAI shape (llama.cpp, vLLM), served on a UNIX socket
+convert-speech-openai	go	convert/speech-openai	./cmd/speech-openai	portable	linux,darwin	-	-	-	-	-	The driver of the convert port that writes down speech with a Whisper model on a server with the OpenAI shape, served on a UNIX socket
 describe-openai	go	describe/openai	./cmd/openai	portable	linux,darwin	-	-	-	-	-	The driver of the describe port for a model server with the OpenAI shape (llama.cpp, vLLM): a description of a picture, served on a UNIX socket
 block-token	go	blocks/token	./cmd/token	portable	linux,darwin	-	-	-	-	-	The token block: compact JWS signed by purpose through the seal block, its key set and verification, served on a UNIX socket
 block-state	rust	blocks/state	atoom-blocks-state:block-state	portable	linux	-	-	-	-	-	The state block: items of declared kinds over store drivers, config and secrets over source drivers, served on a UNIX socket
