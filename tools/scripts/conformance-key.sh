@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the conformance kit of the key port (the binary key-conformance) against the AWS KMS driver as it is released: through a socket of
 # atoom-aws, over the KMS fake of the driver's tests (key/awskms/internal/kmsfake) run as a process, over h2c and over HTTP/1.1. The
-# other key drivers run the kit in their own tests.
+# other key drivers run the kit in their own tests. The kit runs on Linux only: see below.
 #
 #   tools/scripts/conformance-key.sh
 set -euo pipefail
@@ -39,6 +39,19 @@ cat >"$tmp/atoom-aws.json" <<JSON
 {"drivers": [{"name": "kit", "driver": "key-awskms", "socket": "$tmp/kms.sock", "endpoint": "$(cat "$tmp/kms.url")",
   "settings": {"purposes": "$tmp/purposes.json", "createKeys": true, "aliasPrefix": "ci/kit"}}]}
 JSON
+# The kit's declaration has a purpose that agrees, so the process hardens itself before it serves (record 0055), and that is Linux only: on
+# another system it must refuse to start. There is no switch that lets it run unhardened, so that refusal is all there is to see here.
+if [ "$(uname -s)" != Linux ]; then
+    status=0
+    AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=conformance AWS_SECRET_ACCESS_KEY=conformance \
+        "$tmp/atoom-aws" serve --config "$tmp/atoom-aws.json" 2>"$tmp/refused" || status=$?
+    if [ "$status" != 1 ] || ! grep -q 'hardening is Linux only' "$tmp/refused"; then
+        echo "::error::conformance-key: a declaration that agrees was not refused on $(uname -s) (status $status): $(cat "$tmp/refused")" >&2
+        exit 1
+    fi
+    echo "conformance-key: SKIP: the kit is not run: its declaration has a purpose that agrees, which atoom-aws serves only hardened, on Linux (record 0055); it refused to start here, as it must"
+    exit 0
+fi
 # The credentials are placeholders that the fake does not check.
 AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=conformance AWS_SECRET_ACCESS_KEY=conformance \
     "$tmp/atoom-aws" serve --config "$tmp/atoom-aws.json" &

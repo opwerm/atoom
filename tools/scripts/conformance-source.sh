@@ -68,8 +68,8 @@ wait_for "the credential driver" test -S "$tmp/credential.sock"
 echo "conformance-source: source-conformance against source-credential"
 "$bin/source-conformance" --socket "$tmp/credential.sock" --present upstream-workforce --bytes "$tmp/bytes"
 
-# The AppConfig driver, over the fake data plane of its tests on a loopback port. The instance's endpoint names it
-# variable; the credentials are placeholders that the fake does not check.
+# The AppConfig driver, over the fake data plane of its tests on a loopback port. The instance's endpoint names it; the
+# credentials are placeholders that the fake does not check.
 (cd programs/aws && CGO_ENABLED=0 go build -o "$tmp/atoom-aws" ./cmd/aws)
 (cd source/appconfig && go build -o "$tmp/appconfigfake" ./internal/appconfigfake/cmd/appconfigfake)
 # The configuration of atoom-aws for one source instance: source_config FILE SOCKET DRIVER SETTINGS ENDPOINT
