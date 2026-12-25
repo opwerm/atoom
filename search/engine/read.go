@@ -92,9 +92,9 @@ func (s *Service) where(q *sql, of *searchv1alpha1.Query, words bool) {
 		if f.GetNone() {
 			q.add(`not `)
 		}
-		table := group(d)
+		table := group(s.schema, d)
 		if several {
-			table = many(d)
+			table = many(s.schema, d)
 		}
 		each := words || f.GetNone()
 		if each {
@@ -346,13 +346,13 @@ func (s *Service) facets(r *searchv1alpha1.FacetsRequest, ask words.Expr, limit 
 	for k, f := range r.GetFields() {
 		d := s.schema.Field(f.GetField())
 		single, several, _ := kind(d)
-		v, from, count := `v.v`, `r cross join `+many(d)+` v where v.doc = r.n`, `count(*)`
+		v, from, count := `v.v`, `r cross join `+many(s.schema, d)+` v where v.doc = r.n`, `count(*)`
 		switch {
 		case single:
 			v, from = `r.`+column(d), `r where r.`+column(d)+` is not null`
 		case !several:
 			v = `v.` + member(f.GetMember())
-			from, count = `r cross join `+group(d)+` v where v.doc = r.n and `+v+` is not null`, `count(distinct r.n)`
+			from, count = `r cross join `+group(s.schema, d)+` v where v.doc = r.n and `+v+` is not null`, `count(distinct r.n)`
 			d = search.Member(d, f.GetMember())
 		}
 		s, n := v, `cast(null as `+i+`)`
