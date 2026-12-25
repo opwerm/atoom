@@ -85,6 +85,8 @@ jobs:
                 programs/* | tools/scripts/systemd-atoom-aws.sh) run=true ;;
                 key/awskms/internal/kmsfake/* | source/ssm/internal/ssmfake/*) run=true ;;
                 deploy/release/* | tools/release/* | tools/lambdazip/*) run=true ;;
+                # The checks of the units that a package ships, and the systemd job below.
+                tools/units/*) run=true ;;
                 docs/packages.md | docs/socket-guard.md | LICENSE) run=true ;;
                 .github/workflows/ci.yaml | .github/workflows/candidate.yaml | .github/workflows/release.yaml) run=true ;;
               esac
