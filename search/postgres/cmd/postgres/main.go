@@ -94,7 +94,10 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	d, err := open(ctx, postgres.Options{Settings: s, PGSchema: *schema, Schema: h.Schema, Words: h.Words}, stderr)
+	d, err := open(ctx, postgres.Options{Settings: s, PGSchema: *schema, Schema: h.Schema, WordLists: h.WordLists}, stderr)
+	if errors.Is(err, engine.ErrWords) {
+		return fail(2, err)
+	}
 	if errors.Is(err, engine.ErrBuild) {
 		return fail(3, err)
 	}
@@ -114,7 +117,7 @@ func open(ctx context.Context, o postgres.Options, stderr io.Writer) (*postgres.
 		try, cancel := context.WithTimeout(ctx, time.Until(end)+time.Second)
 		d, err := postgres.Open(try, o)
 		cancel()
-		if err == nil || errors.Is(err, engine.ErrBuild) || time.Now().After(end) {
+		if err == nil || errors.Is(err, engine.ErrWords) || errors.Is(err, engine.ErrBuild) || time.Now().After(end) {
 			return d, err
 		}
 		_, _ = fmt.Fprintln(stderr, "postgres: the server is not ready; trying again:", err)

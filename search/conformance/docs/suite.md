@@ -17,10 +17,10 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `nothing_of_another_tenant_or_scope_is_told` | 1,200 combinations of grants, texts and filters: no hit, count, facet value or further page tells of another tenant; a page token does not carry its grant; a write stays in its scope |
 | `words_are_folded` | case, accents, `ß`, `ł`, final sigma, `ё` and `й`, compatibility forms, signs inside a word, a word of 3,000 bytes |
 | `a_phrase_is_as_written_and_in_order` | no other forms and no other order; no phrase over two parts; quotes that do not close |
-| `the_beginning_of_a_word` | `договор*`; three letters at least; nothing in the middle; no meaning inside a phrase or a word |
-| `or_joins_two_things` | two neighbours; `OR` in capitals; `OR` beside nothing or beside `-word` |
+| `the_beginning_of_a_word` | `договор*`; fewer than three letters are refused; nothing in the middle; no meaning inside a phrase or a word |
+| `or_joins_two_things` | two neighbours; `OR` in capitals; `OR` at the start, at the end and beside `-word`; a word of several parts after it is a phrase |
 | `all_words_are_in_one_place` | words of two parts do not meet; the first place and the number of places |
-| `a_minus_hides_the_whole_document` | a word in another part, over the cut, in another form; phrases and beginnings; what `X` finds is what `-X` hides |
+| `a_minus_hides_the_whole_document` | a word in another part, over the cut, in another form; phrases, beginnings, and words of several parts |
 | `a_query_with_nothing_to_look_for` | a blank text asks the filters only; signs only or `-word` only is refused; 64 words are the most |
 | `signs_in_a_query_mean_nothing_to_the_database` | more than 40 texts with FTS5, tsquery and SQL signs, alone, hidden and in quotes; the same as ids, tenants, scopes and values |
 | `a_long_part_is_cut` | at 4,000 words, 255 repeats of a word and 500,000 bytes, each at its edge; 65,536 places at most |
@@ -31,8 +31,10 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `facets_count_documents` | documents, not values or elements; order, ties and limits; the count under a filter and a text |
 | `pages_hold_every_document_once` | many documents of one time and one id in two scopes, on pages of 1 to 200 |
 | `a_page_token_is_for_its_query` | refused with another query, and cut or longer; another page size is the same query |
-| `marks_are_in_the_text_as_sent` | byte offsets in the text as sent; phrases; overlaps are one; `-word` marks nothing |
+| `marks_are_in_the_text_as_sent` | byte offsets in the text as sent; each word of a phrase, once; `-word` marks nothing |
 | `erase_changes_no_answer` | `Erase` serves or is `unimplemented`, as `Capabilities` says; the answers are the same after it |
 | `the_same_answers_as_the_model` | 1,500 documents with changes and 600 random queries, their facets and marks |
+
+`conformance.RunEveryLanguage` is one more check, for a driver started under another declaration (`conformance.EveryLanguage()`, 23 languages): the largest query, grant and filters, and the cut by bytes, where they weigh most. A driver's tests call it.
 
 What the suite cannot see through the contract, each driver tests on its own: that `Erase` leaves no word in the files, that a restart keeps what was answered, and that a build of another declaration is refused.

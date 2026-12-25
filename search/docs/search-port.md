@@ -21,7 +21,7 @@ Two services, which a host puts on two sockets, so that a driver serves the read
 - **A document** has an id, a tenant, a time, declared fields, and parts. Its id is unique in its **scope**, the host's partition key.
 - **A part** is one text and where it is: a name and a number, such as `page` 12 or `second` 221. Words reach parts only. A subject or a file name that words must reach is a part.
 - **A place is what words are matched in.** A part is one place. A part that is longer than the cut is several places, all with the name and the number of the part; a part without a word is none.
-- **The cut:** a place ends before the word that would be its 4,001st, or the 256th that is written the same, or that would take the words of the place over 500,000 bytes (each word as written, and each different base form once). The databases cannot hold more in one row and still give the same answers. Two words on two sides of a cut are not found together, nor is a phrase across it. A page of a book is far below the cut; a table with 300 equal cells is above it. A host that has long texts cuts them where it makes sense.
+- **The cut:** a place ends before the word that would be its 4,001st, or the 256th that is written the same, or that would take the place over 500,000 bytes (each word as written, and each different base form once, each with 10 bytes more for what a database keeps with it). The databases cannot hold more in one row and still give the same answers. Two words on two sides of a cut are not found together, nor is a phrase across it. A page of a book is far below the cut; a table with 300 equal cells is above it. A host that has long texts cuts them where it makes sense.
 
 ## The declaration
 
@@ -44,7 +44,7 @@ The host declares its fields and its languages when it starts the driver (`atoom
 
 - **Fields:** at most 32; a name of `[a-z][a-z0-9_]{0,31}`, not `scope`, `id`, `tenant`, `time_ms`, `fields`, `parts` or `text`, none twice. A type: text (at most 1024 bytes, no NUL, compared as it is), int (a signed 64-bit integer; a time is one, in milliseconds), or group. `many`: several values, at most 1,000, each once. `facet`: counted by `Facets`.
 - **A group** is a list of elements whose members belong together, such as a folder and the flags a mail has in it: from 1 to 8 members, text or int, one value each. A filter on a group asks for **one element** that satisfies every condition.
-- **Languages:** from 1 to 32 tags that the words library knows. `word_lists` is the digest of its word lists, or empty for the rules alone.
+- **Languages:** from 1 to 32 tags that the words library knows ([23 today](../words/README.md)). `word_lists` is the SHA-384 of the `manifest.json` of a release of word lists, or empty for the rules alone. The driver is given the directory of that release, and refuses another one or a file that was changed.
 - **A declaration is part of the build.** A driver keeps a digest of the declaration, of the words library and of its own tables with its data (`Capabilities.build`), and refuses data of another build at its start. The way is a new build beside the running one (below), not a migration.
 - The checks are `search.ParseDeclaration` and `search.NewSchema`, held to the vectors in `search/testdata/declarations`.
 
@@ -71,24 +71,26 @@ The host declares its fields and its languages when it starts the driver (`atoom
 | `word` | the word in any form of the query's languages |
 | `"a phrase"` | these words as written, in this order, with nothing between them |
 | `begin*` | a word that begins so, as written |
-| `a OR b` | either; it binds closer than the space: `a OR b c` is "a or b, and c" |
-| `-word`, `-"a phrase"`, `-begin*` | hides every document that the same thing without the minus finds |
+| `a OR b` | either; it binds closer than the space: `c a OR b` is "c, and a or b" |
+| `-word`, `-"a phrase"`, `-begin*` | hides every document that has this in one of its places |
 
 - **All that is asked must hold in one place**, so that a hit can say where it is.
 - **`-word` holds for the whole document:** the word in another part hides it too, and so does another form of it.
 - **"As written" is without case and accents**, and never another form of the word.
-- **The star** takes at least 3 letters or digits before it. With fewer, inside a word or inside a phrase it means nothing: `co*` is the word `co`, and `"invoice* paid"` is the phrase `invoice paid`.
-- **Words are runs of letters, digits and marks.** Everything else is a separator: `e-mail` asks for `e` and `mail` in one place, and `-e-mail` hides a document that has both in one place. `e-mai*` asks for `e` and for a word that begins with `mai`.
-- **`OR`** in capitals joins the two things on its sides. At the start, at the end or beside a minus it means nothing.
-- A quote opens a phrase at the start of a word, after a minus or not; a phrase without its second quote ends with the text.
+- **The star** ends a word, and takes at least 3 letters or digits before it: a query with `co*` is refused. Inside a word or a phrase it means nothing: `"invoice* paid"` is the phrase `invoice paid`.
+- **Words are runs of letters, digits and marks.** Everything else is a separator. `e-mail` asks for `e` and `mail` in one place, and `e-mai*` for `e` and a word that begins with `mai`. Where one thing is asked for, after a minus and after `OR`, such a word is the phrase of its parts: `-e-mail` hides "e mail" and not a document that has `e` here and `mail` there; a star there means nothing.
+- **`OR`** in capitals joins the thing after it to the last thing before it that is not hidden. At the end or before a minus it means nothing. At the start it is a word. `e-mail OR post` asks for `e`, and for `mail` or `post`.
+- A quote opens a phrase, also inside a word; a phrase without its second quote ends with the text.
 - **At most 1,024 bytes and 64 words.** A text that is empty or white space asks for the filters alone; one that has no word to look for (`???`, or only `-word`) is refused.
 - No sign of the text is ever a sign for the database: a driver writes its own query from the words.
 
 ## Languages
 
-The language work is done before the database, in a words library (`search.Words`), so that every database gives the same answers. The library splits a text into words, folds them, and gives each its base forms, which carry their language (`nl:kopen`): a Spanish "que" is not an English word. `Part.language` is a hint for a text that is too short to tell. `Query.languages` names the languages the words of a query may be in; empty is every declared one.
+The language work is done before the database, in [a words library](../words/README.md), so that every database gives the same answers. It splits a text into words, folds them, tells the language of each stretch, and gives each word keys by which its other forms meet it. A key carries its language (`nl:kopen`), so a Spanish "que" is not an English word.
 
-The library in this repository, [`search/words`](../words/README.md), is its first form: English, Dutch and Russian by stemming rules, no word lists, and a text without a hint is taken to be in every declared language.
+- **`Part.language`** is a hint for a text that is too short to tell.
+- **`Query.languages`** names the languages the words of a query may be in; empty is every declared one. **Name them when you know them:** a query is too short to tell its language, so a word is looked for in each. With 23 languages declared that is dozens of keys a word: slower, and it meets more words of other languages.
+- **The word lists** find `gekocht` for `kopen`, where rules cannot. They are a release of their own, with their own licences, and not in this repository. Without lists the library works by stemming rules alone, and a text without a hint is taken to be in every declared language.
 
 ## Removing for good
 

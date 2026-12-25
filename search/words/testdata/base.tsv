@@ -1,0 +1,27 @@
+# a language, a folded word, its base words in the small release, or - for a word the list does not know
+en	children	child
+en	child	child
+en	went	go
+en	saw	saw see
+en	died	die
+en	dying	die
+en	met	meet
+en	meeting	meet meeting
+en	colour	color
+en	contracts	contract
+en	contra	-
+en	contractsx	-
+en	kinderen	-
+nl	kinderen	kind
+nl	kocht	kopen
+nl	gekocht	kopen
+nl	gestuurd	sturen
+nl	was	zijn
+nl	huisje	huis
+nl	k	-
+ru	дети	ребенок
+ru	шел	идти
+ru	йод	йод
+ru	люди	человек
+ru	его	он
+ru	house	-

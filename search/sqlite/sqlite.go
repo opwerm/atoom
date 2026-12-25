@@ -26,9 +26,9 @@ type Options struct {
 	// Path is the database file. It is made with the mode 0600; its directory must be there. SQLite keeps two files beside it, with -wal
 	// and -shm after its name.
 	Path string
-	// Schema is the host's declaration, and Words the words library, opened with the same languages and word lists.
-	Schema *search.Schema
-	Words  search.Words
+	// Schema is the host's declaration, and WordLists the directory of the word lists it names; empty when it names none.
+	Schema    *search.Schema
+	WordLists string
 	// Readers is how many queries run at once; 0 is 4.
 	Readers int
 	// Log gets the codes of SQLite's errors. Nil is slog.Default.
@@ -43,11 +43,15 @@ type Driver struct {
 
 // Open opens the file, or makes it. A file of another build is refused with engine.ErrBuild and not changed.
 func Open(ctx context.Context, o Options) (*Driver, error) {
+	w, err := engine.OpenWords(o.Schema, o.WordLists)
+	if err != nil {
+		return nil, err
+	}
 	db, err := open(o.Path, o.Readers)
 	if err != nil {
 		return nil, err
 	}
-	s, err := engine.Open(ctx, engine.Options{Database: db, Dialect: engine.SQLite(), Schema: o.Schema, Words: o.Words, Log: o.Log})
+	s, err := engine.Open(ctx, engine.Options{Database: db, Dialect: engine.SQLite(), Words: w, Log: o.Log})
 	if err != nil {
 		_ = db.close()
 		return nil, err

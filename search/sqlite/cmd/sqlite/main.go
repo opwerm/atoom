@@ -71,7 +71,10 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	d, err := sqlite.Open(ctx, sqlite.Options{Path: *path, Schema: h.Schema, Words: h.Words, Readers: *readers})
+	d, err := sqlite.Open(ctx, sqlite.Options{Path: *path, Schema: h.Schema, WordLists: h.WordLists, Readers: *readers})
+	if errors.Is(err, engine.ErrWords) {
+		return fail(2, err)
+	}
 	if errors.Is(err, engine.ErrBuild) {
 		return fail(3, err)
 	}
