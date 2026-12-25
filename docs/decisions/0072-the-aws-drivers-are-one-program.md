@@ -115,7 +115,7 @@ The package enables and starts nothing, ships no preset and puts no settings fil
 - the conformance kits for S3, SQS, Parameter Store, AppConfig and DynamoDB (AppConfig with a role that also covers the names the kit makes up; DynamoDB with the kit sending throttled writes again);
 - on Lambda, the extension in front of a table and a bucket, with `assumeRole` in one instance.
 
-**Not tried:** EKS; installing on arm64 (the Lambda zip apart); Lambda with a key that decrypts, past the refusal above.
+**Not tried:** EKS; installing on arm64 (the Lambda zip apart); Lambda with a key that decrypts, past the refusal above, and a signature on Lambda: an extension with a signing key only started there, and no call was made to it.
 
 ### 6. Kubernetes: a sidecar, and keys in a pod of their own
 
