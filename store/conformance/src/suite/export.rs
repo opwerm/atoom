@@ -645,10 +645,12 @@ impl Suite {
         let case = "export-many";
         let key = |i: usize| self.key(case, &format!("{i:05}"));
         let ids: Vec<usize> = (0..MANY).collect();
+        // The case is about the export: an engine that throttles this load (DynamoDB, a new on-demand table) answers some writes
+        // `unavailable`, and each such write, unconditional, is sent again.
         futures::stream::iter(ids.chunks(25))
             .map(|some| {
-                let puts = some.iter().map(|i| put(&key(*i), b"v")).collect();
-                self.transact(vec![], puts, vec![])
+                let puts: Vec<_> = some.iter().map(|i| put(&key(*i), b"v")).collect();
+                resent(move || self.transact(vec![], puts.clone(), vec![]))
             })
             .buffer_unordered(8)
             .try_collect::<Vec<_>>()
@@ -659,13 +661,79 @@ impl Suite {
         ordered(&got)?;
         futures::stream::iter(ids.chunks(25))
             .map(|some| {
-                let deletes = some.iter().map(|i| del(&key(*i))).collect();
-                self.transact(vec![], vec![], deletes)
+                let deletes: Vec<_> = some.iter().map(|i| del(&key(*i))).collect();
+                resent(move || self.transact(vec![], vec![], deletes.clone()))
             })
             .buffer_unordered(8)
             .try_collect::<Vec<_>>()
             .await
             .context("the removals")?;
         Ok(())
+    }
+}
+
+/// How many times [`resent`] sends one write: with its waits, some 36 seconds of them.
+const SENDS: u32 = 12;
+
+/// Sends a write again while it is answered `unavailable`, after a wait that doubles from 200 ms up to 5 s. Only for a write that may
+/// be applied twice: no condition, and nothing that reads the version it made.
+async fn resent<T, F>(mut send: impl FnMut() -> F) -> Result<T, ConnectError>
+where
+    F: Future<Output = Result<T, ConnectError>>,
+{
+    let mut wait = Duration::from_millis(200);
+    for _ in 1..SENDS {
+        match send().await {
+            Err(e) if e.code == ErrorCode::Unavailable => {
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(Duration::from_secs(5));
+            }
+            answer => return answer,
+        }
+    }
+    send().await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use connectrpc::ConnectError;
+    use connectrpc::error::ErrorCode;
+
+    use super::resent;
+
+    fn answered(code: ErrorCode) -> ConnectError {
+        ConnectError::new(code, "engine")
+    }
+
+    #[tokio::test]
+    async fn a_write_answered_unavailable_is_sent_again() {
+        let sends = Cell::new(0);
+        let got = resent(|| {
+            sends.set(sends.get() + 1);
+            let n = sends.get();
+            async move {
+                if n < 3 {
+                    Err(answered(ErrorCode::Unavailable))
+                } else {
+                    Ok(n)
+                }
+            }
+        })
+        .await;
+        assert_eq!(got.ok(), Some(3));
+    }
+
+    #[tokio::test]
+    async fn any_other_refusal_is_not() {
+        let sends = Cell::new(0);
+        let got: Result<(), _> = resent(|| {
+            sends.set(sends.get() + 1);
+            async { Err(answered(ErrorCode::InvalidArgument)) }
+        })
+        .await;
+        assert!(got.is_err());
+        assert_eq!(sends.get(), 1);
     }
 }
