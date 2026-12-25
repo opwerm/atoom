@@ -71,10 +71,11 @@ func TestTheHostsRuleDecidesEveryVerb(t *testing.T) {
 		func() error { return r.deleteKey("9c", []byte{1}, hostKey) },
 		func() error { return r.writeCertificate(&cardv1alpha1.WriteCertificateRequest{Slot: "9d"}) },
 		func() error { _, err := r.readCertificate("9c"); return err },
+		func() error { _, err := r.unaccepted("9c"); return err },
 	}
 	want := []CardCall{{Verb: "Describe"}, {Verb: "ChangePin", LastTry: true}, {Verb: "ChangePuk"}, {Verb: "UnblockPin"}, {Verb: "SetManagementKey"},
 		{Verb: "CheckManagementKey"}, {Verb: "MakeKey", Purpose: "root"}, {Verb: "DeleteKey", Slot: "9c"}, {Verb: "WriteCertificate", Slot: "9d"},
-		{Verb: "ReadCertificate", Slot: "9c"}}
+		{Verb: "ReadCertificate", Slot: "9c"}, {Verb: "ReadUnacceptedAttestation", Slot: "9c"}}
 	for i, call := range calls {
 		err := call()
 		if len(asked) != i+1 {

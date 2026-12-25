@@ -323,6 +323,13 @@ func verdict(err error) bool {
 // metadata. The key served is the key of the attestation. A slot with no key is piv.ErrNoKey; a key whose metadata or attestation the card
 // did not give is an *unreadError.
 func (s *Service) adopt(sess *session, signer []byte, e entry) (*slotKey, error) {
+	var der []byte
+	return s.adoptSeeing(sess, signer, e, &der)
+}
+
+// adoptSeeing is adopt, and leaves in der the attestation certificate that the card gave, also of a key that is refused: nil when the check
+// stopped before the card was asked for one, or the card gave none.
+func (s *Service) adoptSeeing(sess *session, signer []byte, e entry, seen *[]byte) (*slotKey, error) {
 	meta, err := sess.card.SlotMetadata(e.slot, s.budget)
 	if err != nil {
 		if errors.Is(err, piv.ErrNoKey) || verdict(err) {
@@ -343,10 +350,11 @@ func (s *Service) adopt(sess *session, signer []byte, e entry) (*slotKey, error)
 	der, err := sess.card.Attest(e.slot, s.budget)
 	switch {
 	case err != nil && verdict(err):
-		return nil, refused("attestation: the card made none: " + err.Error())
+		return nil, refused("certificate: the card made no attestation: " + err.Error())
 	case err != nil:
 		return nil, &unreadError{fmt.Errorf("attestation: %w", err)}
 	}
+	*seen = der
 	ev, err := s.d.verifier.VerifyDER(der, signer)
 	if err != nil {
 		s.log().Warn("attestation refused", "slot", e.slotName(), "error", err.Error())
