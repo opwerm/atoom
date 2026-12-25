@@ -9,7 +9,13 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Added
 
+- **`key/yubikey`: the card service** (record 0066; `atoom.key.card.v1alpha1.CardService`), the calls that set up the PIV part of a YubiKey: describe the card, change the PIN and the PUK, unblock the PIN, set and check the management key, make the key of a declared purpose, delete one key, write and read the certificate object of a slot (also of a slot with no key yet), and read the attestation of a key that the driver does not accept, with the part of the check that failed. `Close` releases the USB interface before it returns. Off unless the host sets `Options.Card` with a rule that decides each call. Tested on the simulated card, and by hand on a real one with firmware 5.8.0. See [the card service](key/yubikey/docs/card-service.md).
+- **`key/pivattest/pivtest`:** the simulated card knows RESET RETRY COUNTER, PUT DATA and DELETE KEY, and `Card.Forbidden` also records a write of an object that is not the certificate of a key slot, a deletion of the attestation key, and the selection of an application of the vendor's own. A PIN or a PUK may have up to 255 tries (15 before); `63Cx` then counts to 15.
 - **`blob/s3`: run by hand against S3 itself**, on a plain bucket and on one with Object Lock: the kit passes on both ([what was tested](blob/s3/docs/s3.md#not-tested-here)). The test against a real server now takes `AWS_REGION` and `AWS_SESSION_TOKEN`.
+
+### Changed
+
+- **`key/yubikey`:** the card checks every `Unlock`, also while the PIN is verified, so a wrong PIN is refused. Before a held PIN is sent the counter is read, and with one try left or none the PIN is wiped and not sent (`pin_retries`, `pin_blocked`). A key whose attestation the card did not give is refused with `attestation_unread` and read again at its next use.
 
 ## v0.27.1 - 2026-12-25
 
