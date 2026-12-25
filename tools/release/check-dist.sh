@@ -7,7 +7,7 @@
 # EXACTLY these files, no more and no fewer: for every driver and architecture a .deb and an .rpm, for every driver, operating system and
 # architecture a tarball with its SPDX SBOM, for every driver whose lambda column says extension a Lambda extension zip for arm64 with its
 # SPDX SBOM (record 0038), a .sha256 beside every tarball, package and zip, SHA256SUMS and metadata.json. Every sum is true; every tarball
-# holds the executable, LICENSE and README.md and nothing else; every zip holds extensions/atoom-<id> alone, mode 0755, the executable of
+# holds the executable, LICENSE and README.md (and THIRD_PARTY_NOTICES where the driver has one) and nothing else; every zip holds extensions/atoom-<id> alone, mode 0755, the executable of
 # the linux/arm64 tarball byte for byte (tools/release/check-lambda-zip.sh), and its name is the tarball's with .zip, so that the two
 # never take one name; every package names itself, its version and its architecture as the table says, depends on what the table says
 # and has no maintainer script; every SBOM is SPDX JSON. ATOOM_DRIVERS and ATOOM_ARCHES narrow the
@@ -82,7 +82,9 @@ for id in $(driver_ids); do
     for arch in $(release_arches); do
         for o in ${os//,/ }; do
             t=$dir_/$(tarball_name "$id" "$version" "$o" "$arch")
-            [ "$(tar -tzf "$t" | LC_ALL=C sort | tr '\n' ' ')" = "LICENSE README.md $bin " ] || bad "$(basename "$t") does not hold exactly $bin, LICENSE and README.md"
+            holds=("$bin" LICENSE README.md)
+            [ ! -f "$dir/THIRD_PARTY_NOTICES" ] || holds+=(THIRD_PARTY_NOTICES)
+            [ "$(tar -tzf "$t" | LC_ALL=C sort | tr '\n' ' ')" = "$(printf '%s\n' "${holds[@]}" | LC_ALL=C sort | tr '\n' ' ')" ] || bad "$(basename "$t") does not hold exactly ${holds[*]}"
             jq -e '.spdxVersion | startswith("SPDX-")' "$t.sbom.spdx.json" >/dev/null 2>&1 || bad "$(basename "$t").sbom.spdx.json is not an SPDX document"
         done
         deb=$dir_/${pkg}_${version}-1_${arch}.deb

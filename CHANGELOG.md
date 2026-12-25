@@ -5,6 +5,13 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Added
+
+- **`convert`: a new port, a file in and its text out** ([record 0068](docs/decisions/0068-convert-is-a-port.md); `atoom.convert.v1alpha1.ConvertService`). New libraries `convert` (the stubs; `NewHandler`, `Gate`, `Clean` and `Cut` for a driver; `Send` and `Classify` for a host) and `convert/conformance` with `convert-conformance` and a driver for tests only. See [the convert port](convert/docs/convert-port.md).
+- **`convert/pdf`: the first driver of `convert`, PDF to text with PDFium** (run as WebAssembly, pure Go, Linux). A new executable, package and image, `atoom-convert-pdf`; it reads each file in a child process under memory, CPU, time and output limits. See [its page](convert/pdf/README.md).
+
 ## v0.29.0 - 2026-12-25
 
 One version for the whole repository: every library is tagged 0.29.0, changed or not.

@@ -7,6 +7,7 @@ modules:
   - path: blocks/state/proto
   - path: blocks/token/proto
   - path: common/proto
+  - path: convert/proto
   - path: destination/proto
   - path: directory/proto
   - path: index/proto
