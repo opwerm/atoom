@@ -90,11 +90,20 @@ func TestRealCardService(t *testing.T) {
 		t.Errorf("MEASURED: DELETE KEY of the empty slot 95 with no management key authenticated: %v, want 6982", err)
 	}
 
+	t.Log("4a: TOUCH the card (WriteCertificate, a placeholder in the empty slot)")
+	back.certificate = true
+	placeholder := []byte("placeholder before the key")
+	if err := r.writeCertificate(&cardv1alpha1.WriteCertificateRequest{Slot: "95", Certificate: placeholder, ManagementKey: bytes.Clone(hostKey)}); err != nil {
+		t.Fatal(err)
+	}
 	t.Log("4: TOUCH the card (MakeKey)")
 	back.key = true
 	k, err := r.makeKey("root", hostKey)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, err := r.readCertificate("95"); err != nil || !bytes.Equal(got, placeholder) {
+		t.Errorf("MEASURED: the placeholder after MakeKey: %q %v", got, err)
 	}
 	at, err := r.key.Attest(context.Background(), connect.NewRequest(&keyv1alpha1.AttestRequest{Purpose: "root"}))
 	if err != nil {
@@ -111,8 +120,7 @@ func TestRealCardService(t *testing.T) {
 
 	cert := bytes.Repeat([]byte("placeholder "), 300)[:piv.MaxCertificate]
 	t.Log("5: TOUCH the card (WriteCertificate, the largest)")
-	back.certificate = true
-	if err := r.writeCertificate(&cardv1alpha1.WriteCertificateRequest{Slot: "95", Certificate: cert, ManagementKey: bytes.Clone(hostKey)}); err != nil {
+	if err := r.writeCertificate(&cardv1alpha1.WriteCertificateRequest{Slot: "95", Certificate: cert, Replace: true, ManagementKey: bytes.Clone(hostKey)}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := r.readCertificate("95"); err != nil || !bytes.Equal(got, cert) {
