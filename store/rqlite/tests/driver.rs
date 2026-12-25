@@ -613,11 +613,21 @@ async fn an_export_leaves_no_copy_behind() {
     let client = dial(&served.socket);
     let rpc = ItemServiceClient::new(client.transport(), client.config());
     // More than the buffers between the driver and a caller hold, so that the export is still running when the stream is dropped.
+    // Bytes that do not compress, or the connection would hold all of it.
+    let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+    let noise: Vec<u8> = (0..(100 << 10))
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x.to_le_bytes()[0]
+        })
+        .collect();
     for i in 0..100 {
         rpc.transact(TransactRequest {
             puts: vec![Put {
                 key: format!("big/{i:03}").into_bytes(),
-                value: vec![b'v'; 100 << 10],
+                value: noise.clone(),
                 ..Put::default()
             }],
             ..TransactRequest::default()
