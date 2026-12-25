@@ -66,6 +66,7 @@ func Run(t *testing.T, newStore func(t *testing.T) storev1alpha1connect.ItemServ
 		{"the_change_log_is_filtered_to_the_scope", changeLog, func(c *storev1alpha1.CapabilitiesResponse) bool { return c.GetTailLog() }},
 		{"a_restore_is_refused_until_the_host_turns_it_on_for_the_scope", restoreOff, nil},
 		{"a_restore_stays_in_its_scope", restore, func(c *storev1alpha1.CapabilitiesResponse) bool { return c.GetRestore() }},
+		{"an_export_is_refused_until_the_host_turns_it_on_for_the_scope", exportOff, nil},
 		{"an_export_holds_the_scope_and_names_no_other_key", exportScope, func(c *storev1alpha1.CapabilitiesResponse) bool {
 			return c.GetExport() != storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_UNSPECIFIED
 		}},
@@ -736,8 +737,33 @@ func exported(c storev1alpha1connect.ItemServiceClient, prefixes ...string) ([]s
 	}
 }
 
-// exportScope: an export holds the scope's items and no other, under the keys the tenant knows.
+func offersExport(t *testing.T, c storev1alpha1connect.ItemServiceClient) bool {
+	t.Helper()
+	res, err := c.Capabilities(context.Background(), connect.NewRequest(&storev1alpha1.CapabilitiesRequest{}))
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
+	}
+	return res.Msg.GetExport() != storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_UNSPECIFIED
+}
+
+// exportOff: whatever the driver serves, a tenant's handler neither says it exports nor does.
+func exportOff(t *testing.T, e *env) {
+	if offersExport(t, e.a) {
+		t.Fatal("a scope declares export that its host did not turn on")
+	}
+	mustPut(t, e.a, put("k", "a"))
+	keys, err := exported(e.a)
+	if reason(err) != "unimplemented/export" || len(keys) != 0 {
+		t.Fatalf("an export in a scope: %s, keys %v", reason(err), keys)
+	}
+}
+
+// exportScope: turned on for a scope, an export holds the scope's items and no other, under the keys the tenant knows.
 func exportScope(t *testing.T, e *env) {
+	on := mount(t, e.raw, e.pa, scoped.AllowExport())
+	if !offersExport(t, on) {
+		t.Fatal("a scope whose host turned export on does not declare it")
+	}
 	mustPut(t, e.a, put("k1", "a", [2]string{"owner", "x"}), put("k2", "a"), put("p/3", "a"))
 	mustPut(t, e.b, put("k1", "b"), put("other", "b"))
 	for _, c := range []struct {
@@ -750,13 +776,13 @@ func exportScope(t *testing.T, e *env) {
 		// A key is flat: these are only bytes of the tenant's own keys.
 		{[]string{"../", e.pb, e.nameB}, []string{}},
 	} {
-		got, err := exported(e.a, c.prefixes...)
+		got, err := exported(on, c.prefixes...)
 		if err != nil {
 			t.Fatalf("export %q: %v", c.prefixes, err)
 		}
 		equal(t, fmt.Sprintf("export %q", c.prefixes), got, c.want)
 	}
-	if _, err := exported(e.a, "k", ""); reason(err) != "invalid_argument/address" {
+	if _, err := exported(on, "k", ""); reason(err) != "invalid_argument/address" {
 		t.Fatalf("an empty prefix: %s", reason(err))
 	}
 }
