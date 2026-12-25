@@ -132,7 +132,7 @@ Limits: picture bytes and pixels, the side sent, description and `text_seen` byt
 | | short free text, given to the model as material | names and places improve the answer | a description may then say what the picture does not show | **this** |
 | | structured fields | checkable | we would guess the fields | |
 | video | the host sends chosen frames, one call each | works now | no sense of what happens | **now** |
-| | an added call for several frames | a description of the scene | needs a model that takes them | **a known later step**: the first consumer, with about 3,300 videos, wants it |
+| | an added call for several frames | a description of the scene | needs a model that takes them | **a known later step**: the first consumer wants it |
 
 `text_seen` is a model's reading, not a transcript. Who wants the text of a scan uses `convert`.
 
@@ -181,13 +181,13 @@ People rated the photo text blind, on 29 photos with 4 models, **as one free tex
 
 | Driver | How | Own points |
 | --- | --- | --- |
-| `scan-openai` | a picture to a vision model; one piece, page 1 | `generated` true; cut by tokens sets `text_cut`. A small model cut 28 of 50 test scans and took about 67 s each |
+| `scan-openai` | a picture to a vision model; one piece, page 1 | `generated` true; cut by tokens sets `text_cut`. A small model can reach its token limit on many scans |
 | `scan-bedrock` | the same, a hosted model | filters decline some pictures |
 | `scan-textract` | the hosted reader of text | `generated` false. One call takes JPEG, PNG, or a PDF or TIFF of one page, up to 10 MB; more pages need object storage ([limits](https://docs.aws.amazon.com/textract/latest/dg/limits-document.html)). Its [language page](https://docs.aws.amazon.com/textract/latest/dg/supported-languages.html) lists Dutch and Russian, its limits page only Latin characters: measure first |
 | `speech-openai` | Whisper behind an HTTP server, as 0068 describes | voice detection in the server, or silence gives invented text |
 | `speech-transcribe` | the hosted service, as a stream | takes FLAC, Ogg Opus and PCM ([formats](https://docs.aws.amazon.com/transcribe/latest/dg/how-input.html)), Dutch and Russian among its [languages](https://docs.aws.amazon.com/transcribe/latest/dg/supported-languages.html). Its page says content may be kept to improve the service |
 
-**Scanned PDFs** need their pages drawn first. It is needed: the first consumer measured that 381 of 1,577 PDFs (24 %) have only pictures on their first pages. The PDF parser of 0068 runs with no network and no credential, and the scan drivers have both.
+**Scanned PDFs** need their pages drawn first. It is needed: many of the first consumer's PDFs have only pictures on their pages. The PDF parser of 0068 runs with no network and no credential, and the scan drivers have both.
 
 | Way to draw pages | Pro | Contra |
 | --- | --- | --- |

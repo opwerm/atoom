@@ -53,4 +53,4 @@ The socket flags are those of [the socket guard](../../docs/socket-guard.md).
 
 ## Speed and quality
 
-A first consumer's trial of a small model on a processor cut 28 of 50 test scans at its token limit and took about 67 seconds each. This driver was tried with a stand-in server only. No quality was measured.
+The llama.cpp server on a processor, with a model of 0.8 B parameters and two generated pages, one Dutch and one Russian: the text came back exact, apart from blank lines. Real scans are harder: a small model can reach its token limit on many of them, which the answer shows as `text_cut`. No quality was measured.
