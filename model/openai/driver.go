@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -108,14 +109,17 @@ func client(e endpoint) *http.Client {
 	}
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
-	t := &http.Transport{
-		Proxy: nil, DisableKeepAlives: true, DisableCompression: true, Protocols: &protocols,
-		DialContext: dialer.DialContext, TLSHandshakeTimeout: 30 * time.Second, MaxResponseHeaderBytes: 64 << 10,
-	}
+	dial := dialFunc(dialer.DialContext)
 	if e.socket != "" {
-		t.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", e.socket)
 		}
+	}
+	// No connection is read before the request is written to it ([listenAfter]).
+	t := &http.Transport{
+		Proxy: nil, DisableKeepAlives: true, DisableCompression: true, Protocols: &protocols,
+		DialContext: held(dial), DialTLSContext: heldTLS(dial, &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: e.roots}),
+		MaxResponseHeaderBytes: 64 << 10,
 	}
 	return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
