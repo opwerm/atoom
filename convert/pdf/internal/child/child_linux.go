@@ -238,7 +238,7 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer) int {
 		}
 		pages++
 		cut = more
-		text = convert.Clean(text)
+		text = convert.Clean(unhyphen(text))
 		if strings.TrimSpace(text) == "" {
 			continue
 		}

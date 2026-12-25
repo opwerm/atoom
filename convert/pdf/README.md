@@ -20,6 +20,8 @@ atoom-convert-pdf --version
 
 PDFium gives the text in the order that the file stores it. A file that stores its text out of order gives text out of order.
 
+**A soft hyphen** (U+00AD) is taken out, so that a search finds the word; one at the end of a line joins the two halves. Ordinary hyphens stay, except that PDFium itself takes a hyphen at the end of a line for a word that was broken, and leaves it out.
+
 **A page that fails** while others work is left out, with no mark. The file is `broken` when no page can be read, or when the first 100 pages all fail.
 
 **Letters of a font that is not in the file** can be lost. PDFium then measures with a font of its own. In our test files, a piece of text that was drawn alone was left out when that font had no shape for its codes and the file gave no widths: a single Cyrillic letter in a font with no `/Encoding`, for example. The same letters drawn together with others, or with `/Encoding /WinAnsiEncoding`, were read. There is no mark.
