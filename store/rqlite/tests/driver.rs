@@ -15,7 +15,8 @@ use std::time::Duration;
 use atoom_common::refusal::reason as refusal_reason;
 use atoom_socket::{ServerConfig, dial};
 use atoom_store::atoom::store::v1alpha1::{
-    Durability, ItemServiceClient, Put, TailLogRequest, TransactRequest,
+    Durability, ExportGuarantee, ExportRequest, ItemServiceClient, Put, TailLogRequest,
+    TransactRequest,
 };
 use atoom_store_rqlite::Driver;
 use atoom_store_rqlite::client::{Level, Param, Rq, Stmt};
@@ -277,6 +278,7 @@ async fn the_driver_passes_the_item_suite_on_both_ports() {
             durability: Some(Durability::DURABILITY_STRICT),
             counter_idempotent: true,
             restore,
+            export: Some(ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT),
         };
         let cases =
             atoom_store_conformance::item_suite_expecting(dial(&served.socket), expect).await;
@@ -552,6 +554,130 @@ async fn the_sweeper_frees_expired_items_and_trims_the_log_but_never_a_lease() {
         (6, b"sweep/after".as_slice())
     );
     assert!(tail(6).await.unwrap().is_none(), "nothing after the head");
+    served.stop().await;
+}
+
+/// The tables and the meta rows that exports of a namespace hold.
+async fn left_by_exports(node: &Node) -> Vec<String> {
+    let rq = Rq::new(&node.url, None).unwrap();
+    let out = rq
+        .query(
+            Level::Linearizable,
+            &[
+                Stmt::new(
+                    "SELECT name FROM sqlite_master WHERE name LIKE 'durable~_export~_%' ESCAPE '~'",
+                    vec![],
+                ),
+                Stmt::new(
+                    "SELECT name FROM durable_meta WHERE name LIKE 'export:%'",
+                    vec![],
+                ),
+            ],
+        )
+        .await
+        .unwrap();
+    (0..2)
+        .flat_map(|i| atoom_store_rqlite::client::rows(&out, i).unwrap())
+        .map(|r| r[0].to_string())
+        .collect()
+}
+
+/// Waits for the exports to leave nothing, and fails when they do not.
+async fn nothing_left_by_exports(node: &Node) {
+    for _ in 0..100 {
+        if left_by_exports(node).await.is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(left_by_exports(node).await, Vec::<String>::new());
+}
+
+/// The first message of an export of the whole store, or its refusal; the stream is dropped with it.
+async fn export_opens(socket: &Path) -> Result<(), connectrpc::ConnectError> {
+    let client = dial(socket);
+    let rpc = ItemServiceClient::new(client.transport(), client.config());
+    let mut stream = rpc.export(ExportRequest::default()).await?;
+    stream.message().await.map(|m| assert!(m.is_some()))
+}
+
+/// An export leaves no table behind: not when its caller goes away in the middle, not when it runs too long, and not when its driver
+/// died, whose copy the next start drops. While a copy is held, a second export is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_export_leaves_no_copy_behind() {
+    let Some(bin) = rqlited() else { return };
+    let node = start_node(&bin, None).await;
+    let d = driver(&node, "durable");
+    d.ensure_schema().await.unwrap();
+    let served = serve(&d).await;
+    let client = dial(&served.socket);
+    let rpc = ItemServiceClient::new(client.transport(), client.config());
+    // More than the buffers between the driver and a caller hold, so that the export is still running when the stream is dropped.
+    for i in 0..100 {
+        rpc.transact(TransactRequest {
+            puts: vec![Put {
+                key: format!("big/{i:03}").into_bytes(),
+                value: vec![b'v'; 100 << 10],
+                ..Put::default()
+            }],
+            ..TransactRequest::default()
+        })
+        .await
+        .unwrap();
+    }
+    let mut stream = rpc.export(ExportRequest::default()).await.unwrap();
+    stream.message().await.unwrap().unwrap();
+    assert_eq!(
+        left_by_exports(&node).await.len(),
+        4,
+        "a running export holds two tables, an index and a row"
+    );
+    drop(stream);
+    nothing_left_by_exports(&node).await;
+
+    // The copy of a driver that is still running: held, so another export is refused and a start leaves it.
+    let ns = Ns::new("durable").unwrap();
+    let rq = Rq::new(&node.url, None).unwrap();
+    let now = atoom_store_conformance::rules::now_ms();
+    let held = ns.export_begin("00000000000000aa", &[], now, now + 60_000);
+    let out = rq.request(&held, true).await.unwrap();
+    assert!(
+        atoom_store_rqlite::client::first_failure(&out).is_none(),
+        "{out:?}"
+    );
+    let refused = export_opens(&served.socket).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::ResourceExhausted);
+    d.ensure_schema().await.unwrap();
+    assert_eq!(left_by_exports(&node).await.len(), 4);
+    // Its time passes, as when its driver died: the next start drops it.
+    let past = vec![Stmt::new(
+        "UPDATE durable_meta SET value = ? WHERE name = 'export:00000000000000aa'",
+        vec![Param::Int(now - 1)],
+    )];
+    rq.request(&past, false).await.unwrap();
+    d.ensure_schema().await.unwrap();
+    assert_eq!(left_by_exports(&node).await, Vec::<String>::new());
+    export_opens(&served.socket).await.unwrap();
+    // The driver drops the copy of a stream that its caller left on its own time, and holds the one export until then.
+    nothing_left_by_exports(&node).await;
+    served.stop().await;
+
+    // Past its longest duration an export ends with a refusal, and its copy goes.
+    let short = driver(&node, "durable").with_export_max_duration(Duration::ZERO);
+    let served = serve(&short).await;
+    let client = dial(&served.socket);
+    let rpc = ItemServiceClient::new(client.transport(), client.config());
+    let mut stream = rpc.export(ExportRequest::default()).await.unwrap();
+    let ended = loop {
+        match stream.message().await {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("an export that ran too long ended as a whole one"),
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(ended.code, ErrorCode::DeadlineExceeded);
+    assert_eq!(refusal_reason(&ended).as_deref(), Some("duration"));
+    assert_eq!(left_by_exports(&node).await, Vec::<String>::new());
     served.stop().await;
 }
 
