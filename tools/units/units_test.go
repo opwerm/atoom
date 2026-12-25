@@ -159,6 +159,21 @@ func check(root string) (units, hardenedUnits, problems []string, err error) {
 // programUnit is the unit that the package of atoom-aws ships; its program hardens.
 const programUnit = "programs/aws/systemd/atoom-aws@.service"
 
+// Each instance of the program's template unit has a user of its own. What this does under a
+// systemd is tools/scripts/systemd-atoom-aws.sh.
+func TestTheProgramUnitSeparatesItsInstances(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, programUnit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	for _, want := range []string{"DynamicUser=yes", "User=atoom-aws-%i"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("%s has no line %q", programUnit, want)
+		}
+	}
+}
+
 // cardUnit is the example unit of the card driver, whose main hardens: the real-tree test fails unless the check classed it as hardened.
 const cardUnit = "key/yubikeypiv/docs/examples/atoom-key-yubikeypiv.service"
 

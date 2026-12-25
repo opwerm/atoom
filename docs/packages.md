@@ -102,7 +102,7 @@ The package enables and starts nothing and ships no preset. The unit, the login 
 
 ### With Ansible
 
-An example, not a role: install, write the settings, enable the instance and wait for it. `check` calls nothing and takes any path, so it serves as `validate:`; a file that the settings name (a key instance's `purposes`) must be on the host first.
+An example, not a role: install, write the settings, enable the instance and wait for it. `check` calls nothing and takes any path, so it serves as `validate:` (the name of an instance, at most 21 lower-case letters, digits and `-`, it judges only for a file in `/etc/atoom/aws/`); a file that the settings name (a key instance's `purposes`) must be on the host first.
 
 ```yaml
 - hosts: app

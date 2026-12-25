@@ -1,7 +1,8 @@
 # atoom-aws, one process for each enabled instance (record 0072, section 4). The instance NAME reads /etc/atoom/aws/NAME.json and
 # nothing else of the host, so `systemctl enable --now atoom-aws@keys` runs what keys.json lists. The package installs this unit and
 # enables and starts nothing; without its settings file an instance is skipped, not failed. A host changes it with a drop-in
-# (/etc/systemd/system/atoom-aws@NAME.service.d/*.conf): its AWS login, and the group of its callers. See
+# (/etc/systemd/system/atoom-aws@NAME.service.d/*.conf): its AWS login, and the group of its callers. NAME is at most 21
+# lower-case letters, digits and `-`: the unit's user is atoom-aws-NAME, and systemd takes a user name of 31 characters at most. See
 # /usr/share/doc/atoom-aws/README.md. No secret goes into this unit, a drop-in's Environment= or the settings file.
 [Unit]
 Description=atoom AWS drivers (%i)
@@ -22,7 +23,10 @@ Restart=on-failure
 RestartSec=10
 # Status 2 is a refused configuration: a restart cannot mend it.
 RestartPreventExitStatus=2
+# A user per instance. Without User=, DynamicUser= would name the user after the unit's prefix, and every instance would run as
+# one user: one could open another's socket and read its credentials.
 DynamicUser=yes
+User=atoom-aws-%i
 # The sockets go below /run/atoom/aws-NAME. A caller other than this process is admitted by the settings (allowUids, socketGid), and
 # for socketGid the drop-in adds the group: SupplementaryGroups=<group>.
 RuntimeDirectory=atoom/aws-%i
