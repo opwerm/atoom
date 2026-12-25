@@ -5,11 +5,15 @@ The key-port driver over the PIV application of one YubiKey, reached over direct
 | | |
 | --- | --- |
 | Go module | `atoom.id/key/yubikey` |
-| Packages | `yubikey` (this page) and `yubikey/internal/piv` (the PIV commands over a reader) |
-| API | `New(Options)`, `Service.Handler`, `Service.UnlockHandler`, `Service.Present`, `Service.Close`; `Problems`, `ErrSerial`, `FirmwareFloor`, `StoreName`. The card service: `Service.CardHandler`, `CardOptions`, `CardCall`, `ErrCardOff`, `ErrCardRule`. The same calls in Go: `Service.CardSetup`, `CardSetup`, `CardError` and `ErrCardWrongSecret` and its siblings |
+| Packages | `yubikey` (this page), `yubikey/internal/piv` (the PIV commands over a reader) and `yubikey/yubikeytest` (test support, below) |
+| API | `New(Options)`, `Service.Handler`, `Service.UnlockHandler`, `Service.Present`, `Service.Close`; `Problems`, `ErrSerial`, `FirmwareFloor`, `StoreName`. The card service: `Service.CardHandler`, `CardOptions`, `CardCall`, `ErrCardOff`, `ErrCardRule`. The same calls in Go: `Service.CardSetup`, `CardSetup`, `CardError` and `ErrCardWrongSecret` and its siblings. The unlock service in Go: `Service.Unlocker`, `Unlocker`, `PINHold`, `PINStatus` |
 | Platforms | Linux (amd64 and arm64): the card is found in sysfs and opened through usbfs, and the PIN is held in locked memory. On any other system it builds, and `New` fails: the USB layer answers `ErrNotSupported` |
 | Status | B17 ([plan](../../docs/plan.md)): a library with no thin main yet. The card service ([record 0066](../../docs/decisions/0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md)) passed its hand test on a real card (firmware 5.8.0). Not yet: RSA, the PIN release (`unimplemented`), closing a card |
 | Where it came from | [provenance](../../docs/provenance.md#key-yubikey) |
+
+## Testing a program that uses it
+
+`yubikeytest` gives a real `Service` over a simulated card in a simulated reader, for tests in this and in other modules. A test chooses where the card is pulled out (before a command, or after the card carried it out and before the answer), answers a command with a status word, has nobody touch, puts the card back, and reads the card afterwards (tries left, factory values, whether a value matches). Every constructor takes `testing.TB`; `Options` of the driver has no way to a simulated bus. The card is a model: what it assumes is listed in the doc of `pivtest`. [A worked example](yubikeytest/example_test.go).
 
 ## What it does
 

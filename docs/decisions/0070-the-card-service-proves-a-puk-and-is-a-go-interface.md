@@ -15,6 +15,9 @@ The card service takes PIN, PUK and management key in Protobuf messages. The buf
 3. **Secrets are byte slices of the caller.** The driver never writes them or keeps them, copies them into locked memory, and wipes each copy it can. What it cannot wipe is listed on [the page](../../key/yubikey/docs/card-service.md#secrets).
 4. **Typed errors** that say the kind of refusal, whether the one command that can change the card was sent, whether a try may have been spent and whether the card may have changed. A failure between the hand-over of that command to the reader and its whole status word is "unknown".
 
+5. **Unlock in Go is an interface of its own, `Service.Unlocker`,** and not part of `CardSetup`. Unlock belongs to the key port and works with the card service off, while `CardSetup` exists only with it; and a host gives the two to different places. It has the same errors, and the same rule about where it is reachable as `UnlockHandler`.
+6. **A test package, `key/yubikey/yubikeytest`,** gives the real driver over a simulated card to other modules. The driver gets the simulated bus through an internal package, so that no program can.
+
 ## Consequences
 
 - The contract grows by one call. A host's rule sees the verb `CheckPuk`: a rule that allows verbs by name does not allow it until it says so.
@@ -31,3 +34,5 @@ The card service takes PIN, PUK and management key in Protobuf messages. The buf
 | `CheckPuk` answers right or wrong as a result, as `CheckManagementKey` does | a wrong PUK costs a try; it is refused as every other wrong PUK is, with the tries left |
 | `UnblockPin` as the check of a PUK | it needs a blocked PIN and sets a new one |
 | A Go interface beside the handler with its own steps | a rule would exist twice |
+| `Unlock` as methods of `CardSetup` | a host with the card service off would have no Unlock in Go |
+| An option of `yubikey.Options` for the bus | a program could use it by mistake |
