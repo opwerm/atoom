@@ -5,6 +5,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -169,6 +170,15 @@ func (*database) Code(err error) string {
 	return fmt.Sprintf("%T", err)
 }
 
+func settings(ctx context.Context, c *sql.Conn, pragmas ...string) error {
+	for _, p := range pragmas {
+		if _, err := c.ExecContext(ctx, `pragma `+p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Erase implements engine.Database (docs/erase.md).
 func (d *database) Erase(ctx context.Context) error {
 	d.mu.Lock()
@@ -178,6 +188,16 @@ func (d *database) Erase(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = c.Close() }()
+	// VACUUM makes a copy of the whole file before it writes it back. That copy goes into a temporary file, of which SQLite keeps only a
+	// little in memory; the connection gets its settings back, also when the caller's context has ended.
+	defer func() {
+		if err := settings(context.WithoutCancel(ctx), c, "temp_store = memory", "cache_size = -65536"); err != nil {
+			_ = c.Raw(func(any) error { return driver.ErrBadConn }) // not to be used again
+		}
+	}()
+	if err := settings(ctx, c, "temp_store = file", "cache_size = -8192"); err != nil {
+		return err
+	}
 	// A contentless index marks a removed row and keeps its words until its segments are merged: this merges them all.
 	if _, err := c.ExecContext(ctx, `insert into words(words) values ('optimize')`); err != nil {
 		return err
