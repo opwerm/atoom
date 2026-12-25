@@ -25,6 +25,7 @@ Libraries that changed since v0.30.0:
 - `socket`
 - `source/appconfig`
 - `source/ssm`
+- `store/conformance`
 - `store/dynamodb`
 - `transcribe` (new)
 - `transcribe/conformance` (new)
@@ -73,7 +74,7 @@ Libraries that changed since v0.30.0:
 - **`convert/pdf`:** soft hyphens are taken out of the text, and one at the end of a line joins the two halves of its word.
   The driver's `build` changes (`rules/2`): a host may convert its PDF files again.
 - **`pivtest`:** the tripwire no longer reports a later piece of a chained `PUT DATA` that happens to begin with `5C` (about 1 certificate write in 256). Such a piece is reported only when it begins as a `PUT DATA` of its own to a forbidden object; the first piece and the joined command are read as before.
-
+- **`store/conformance`:** `export_of_many_batches` sends a write of its load again when it is answered `unavailable`, so that an engine that throttles the load, as DynamoDB does on a new on-demand table, is not failed for it.
 ### Changed
 
 - **`key/yubikey/yubikeytest`:** the simulated card's attestation certificate states a path length of 0 by default, as a real card's does; before, it stated none. A test that wants another shape gives `Options.F9` (`attesttest.F9Options{}` is the old one).

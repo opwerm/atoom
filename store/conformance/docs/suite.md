@@ -59,7 +59,7 @@ The cases of `item_suite`, in the order they run. Each one speaks the contract a
 | `export_is_one_point_in_time` | a writer runs from before the export is asked for until it is read, and in one transaction moves an amount between the first and the last item of an export of two prefixes, with an index entry that holds the amount, and moves a token by a delete under one prefix and a create under the other. In every round the amounts add up, each index entry is as its item and there is one token. 10 MiB that do not compress stand between the two items. It catches a driver that reads its pages, its prefixes or its index entries in transactions apart, as far as a write falls between them. For a driver that declares `SNAPSHOT` only |
 | `export_caller_goes_away` | a stream dropped after its first batch, three times, leaves the driver free for the next export |
 | `export_two_at_once` | beside an export that is being read, a second is whole or `resource_exhausted`; the first stays whole |
-| `export_of_many_batches` | 20,000 small items come whole, in order, in batches that a `Restore` takes |
+| `export_of_many_batches` | 20,000 small items come whole, in order, in batches that a `Restore` takes. The items are written and removed in transactions of 25, eight at once; one that is answered `unavailable`, as by an engine that throttles the load, is sent again, up to twelve times with a growing wait |
 | `no_export_is_refused` | for a driver that declares no export: the call is `unimplemented` |
 | `cleanup` | what the suite wrote is removed, so a driver that cannot delete does not pass |
 

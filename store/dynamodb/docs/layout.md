@@ -104,6 +104,8 @@ Every item is in one partition key (`pk = 0x01`) with its key as the sort key, s
 
 The capacity units of a login component's operations, what one partition key carries by arithmetic, the local load test and the plan of a run on AWS are in [research/dynamodb-load-2026-12-22.md](research/dynamodb-load-2026-12-22.md). The rate at which DynamoDB throttles this layout has not been measured.
 
+**What a throttle looks like.** It has been seen once (2026-12-25): the store kit's load of 20,000 small items, in transactions of 25, eight at once, on an on-demand table made minutes before. A transaction costs two write units for each item of up to 1 KB, so the load is 40,000 write units, all on the items' partition key: at the documented 1,000 a second, 40 seconds at least. The AWS SDK makes four attempts at a throttled request, waiting up to 1, 2 and 4 seconds between them; when all four are throttled the driver answers `unavailable` (`engine`), and its log has the `ThrottlingException`. The driver does not add attempts of its own: how long a call may wait is the caller's choice, and a caller sends again with a growing wait. A host sets the number of attempts on the client it passes to `New`; for `atoom-aws` the SDK reads it from `AWS_MAX_ATTEMPTS`, for every instance of the process.
+
 An index entry is in the partition of its (name, value): an index value that many items share is one partition key, the same remark.
 
 ## Time to live
