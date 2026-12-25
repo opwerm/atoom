@@ -1,5 +1,5 @@
 // Command ssmfake serves the fake Parameter Store of the driver's tests on a loopback port, for the conformance run of the source port
-// (tools/scripts/conformance-source.sh): the thin main of the driver is pointed at it with AWS_ENDPOINT_URL_SSM. It is a test program, not a
+// (tools/scripts/conformance-source.sh): atoom-aws is pointed at it with AWS_ENDPOINT_URL_SSM. It is a test program, not a
 // driver, and it is not released.
 //
 //	ssmfake --url-file PATH --put NAME=FILE... [--type String|StringList|SecureString]

@@ -1,5 +1,5 @@
 // Command appconfigfake serves the fake AppConfig data plane of the driver's tests on a loopback port, for the conformance run of the source
-// port (tools/scripts/conformance-source.sh): the thin main of the driver is pointed at it with AWS_ENDPOINT_URL_APPCONFIGDATA. It is a
+// port (tools/scripts/conformance-source.sh): atoom-aws is pointed at it with AWS_ENDPOINT_URL_APPCONFIGDATA. It is a
 // test program, not a driver, and it is not released.
 //
 //	appconfigfake --url-file PATH --application APP --environment ENV --deploy PROFILE=FILE...

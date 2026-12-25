@@ -1,7 +1,7 @@
 // Package ssm is the AWS Systems Manager Parameter Store driver of the source port of atoom, atoom.source.v1alpha1.SourceService, in Go:
 // the secret source contract (and the source of small values) over the parameters of one account and region. The Go module is
 // atoom.id/source/ssm. A Go program, a Lambda function for one, links it and mounts its handler in its own process; the
-// thin main (cmd/ssm) serves it on a UNIX socket.
+// program atoom-aws (programs/aws) serves it on a socket.
 //
 //   - A value is asked for by a kebab-case name (upstream-workforce, site). The name is the last segment of a parameter below the path the
 //     host gives ([Options.Path], /example/devel gives /example/devel/<name>), or a top-level parameter of that name when there is no path,
@@ -14,7 +14,7 @@
 //   - Capabilities says NONE: Parameter Store has no change notification that reaches a running process. A host that wants a newer value
 //     reads again on its own clock. Watch is unimplemented.
 //
-// It is a library and a thin main. The library is the Connect handler and the logic behind it: [New] takes a Parameter Store client ([API];
+// The library is the Connect handler and the logic behind it: [New] takes a Parameter Store client ([API];
 // *ssm.Client of the AWS SDK is one) and returns a [Service] that a program mounts in-process (docs/in-process.md of socket), on a server of
 // its own ([Service.Handler]), or on a server that the host provides ([Run]).
 package ssm

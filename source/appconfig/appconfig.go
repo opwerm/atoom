@@ -1,6 +1,6 @@
 // Package appconfig is the AWS AppConfig driver of the source port of atoom, atoom.source.v1alpha1.SourceService, in Go: the config source
 // contract over the configurations that AppConfig deploys. The Go module is atoom.id/source/appconfig. A Go program, a
-// Lambda function for one, links it and mounts its handler in its own process; the thin main (cmd/appconfig) serves it on a UNIX socket.
+// Lambda function for one, links it and mounts its handler in its own process; the program atoom-aws (programs/aws) serves it on a socket.
 //
 //   - A document is asked for by a kebab-case name (site, policy-bundle). The name is the identifier of a configuration profile (its name or
 //     id) in the application and environment the host gives, unless [Options.Profiles] maps it to another identifier. The driver returns the
@@ -11,7 +11,7 @@
 //     of the last answer, never sooner than AppConfig's poll interval. Between two polls a read is answered from what the last poll brought.
 //   - Capabilities says POLL: every read says in poll_after when a new poll will be made. Watch is unimplemented.
 //
-// It is a library and a thin main. The library is the Connect handler and the logic behind it: [New] takes an AppConfig data client
+// The library is the Connect handler and the logic behind it: [New] takes an AppConfig data client
 // ([API]; *appconfigdata.Client is one) and returns a [Service] that a program mounts in-process (docs/in-process.md of socket), on a server
 // of its own ([Service.Handler]), or on a server that the host provides ([Run]).
 package appconfig

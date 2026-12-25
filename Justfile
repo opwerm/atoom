@@ -201,7 +201,7 @@ gen-check: gen
 # `conformance-index` and `conformance-destination` for the audit ports, `conformance-seal` for the seal block, `conformance-token` for the token block, `conformance-state` for the state block. The Go kits (key, search) run through the loop below: a driver directory
 # that has a conformance.sh gets the path of the kit binary, serves its own thin main and runs the kit against it. A driver that needs hardware
 # (key/yubikeypiv, a real card) runs the same kit in-process over a fake card in its own tests instead.
-conformance: conformance-store conformance-source conformance-blob conformance-transport conformance-index conformance-destination conformance-seal conformance-token conformance-state
+conformance: conformance-key conformance-store conformance-source conformance-blob conformance-transport conformance-index conformance-destination conformance-seal conformance-token conformance-state
     #!/usr/bin/env bash
     set -euo pipefail
     kits=$(git ls-files -- '*/conformance/go.mod' | sed 's#/go.mod$##')
@@ -247,6 +247,12 @@ conformance-source: rust-toolchain
 [private]
 conformance-blob: rust-toolchain
     tools/scripts/conformance-blob.sh
+
+# The key-port kit against the AWS KMS driver as atoom-aws serves it, over the KMS fake of its tests run as a process
+# (tools/scripts/conformance-key.sh).
+[private]
+conformance-key:
+    tools/scripts/conformance-key.sh
 
 # The kit of the seal block over the memory drivers of its ports, key/software and store/memory, each through the socket of its thin main;
 # the block is hosted in the process of the kit and called in-process (tools/scripts/conformance-seal.sh).

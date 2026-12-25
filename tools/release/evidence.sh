@@ -33,8 +33,9 @@ case "$cmd" in
         arch=${1:?}; version=${2:?}; commit=${3:?}; out=${4:?}
         ids=$(ids_of_kind driver | jq -R . | jq -s .)
         blocks=$(ids_of_kind block | jq -R . | jq -s .)
-        jq -n --arg arch "$arch" --arg version "$version" --arg commit "$commit" --argjson ids "$ids" --argjson blocks "$blocks" --argjson systems "$systems" \
-            '{arch: $arch, version: $version, commit: $commit, drivers: $ids, blocks: $blocks, systems: $systems, images: true}' >"$out"
+        programs=$(ids_of_kind program | jq -R . | jq -s .)
+        jq -n --arg arch "$arch" --arg version "$version" --arg commit "$commit" --argjson ids "$ids" --argjson blocks "$blocks" --argjson programs "$programs" --argjson systems "$systems" \
+            '{arch: $arch, version: $version, commit: $commit, drivers: $ids, blocks: $blocks, programs: $programs, systems: $systems, images: true}' >"$out"
         ;;
     merge)
         dir=${1:?}; version=${2:?}; commit=${3:?}; rehearsal=${4:?}
@@ -56,9 +57,10 @@ case "$cmd" in
         [ -z "$diff" ] || refuse "the files are not the ones that were smoked: $diff"
         want=$(ids_of_kind driver | jq -R . | jq -s -c .)
         wantb=$(ids_of_kind block | jq -R . | jq -s -c .)
+        wantp=$(ids_of_kind program | jq -R . | jq -s -c .)
         for arch in $(release_arches); do
-            ok=$(jq --arg arch "$arch" --argjson want "$want" --argjson wantb "$wantb" --argjson systems "$systems" --arg version "$version" --arg commit "$commit" \
-                '.smoke[$arch] as $s | $s != null and $s.version == $version and $s.commit == $commit and $s.drivers == $want and $s.blocks == $wantb and $s.systems == $systems and $s.images == true' "$ev")
+            ok=$(jq --arg arch "$arch" --argjson want "$want" --argjson wantb "$wantb" --argjson wantp "$wantp" --argjson systems "$systems" --arg version "$version" --arg commit "$commit" \
+                '.smoke[$arch] as $s | $s != null and $s.version == $version and $s.commit == $commit and $s.drivers == $want and $s.blocks == $wantb and $s.programs == $wantp and $s.systems == $systems and $s.images == true' "$ev")
             [ "$ok" = true ] || refuse "there is no complete smoke of $arch (every driver, every block, every system, the images) for this version and commit"
         done
         echo "evidence: the files of $dir are the bytes that were smoked for $version at $commit ($(jq '.files | length' "$ev") files)"

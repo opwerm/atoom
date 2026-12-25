@@ -1,10 +1,10 @@
 // Package dynamodb is the DynamoDB driver of the item port of atoom, atoom.store.v1alpha1.ItemService: versioned items with an expiry and
 // declared indexes, kept in one DynamoDB table. The Go module is atoom.id/store/dynamodb.
 //
-// It is a library and a thin main. The library is the Connect handler and the logic behind it: New takes a DynamoDB client and the name of
+// The library is the Connect handler and the logic behind it: New takes a DynamoDB client and the name of
 // a table and returns a Service that a program mounts in-process (a Lambda function links it in and calls it on an in-memory transport;
-// there are no sidecars there), on a server of its own (Handler), or on a server that the host provides (Run). The main (cmd/dynamodb)
-// serves the library on a UNIX socket and nothing more.
+// there are no sidecars there), on a server of its own (Handler), or on a server that the host provides (Run). The program atoom-aws
+// (programs/aws) serves it on a socket.
 //
 // What it maps (docs/layout.md has the table and the reasons). An item is one DynamoDB item whose sort key is the item's key; a version is
 // a number the driver checks and raises in a condition; the expiry is a number the driver compares at read time and DynamoDB's time to

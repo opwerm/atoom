@@ -57,4 +57,8 @@ else
     echo "candidate-mutants: the table has no block, so no block can be left out" >&2
     exit 1
 fi
+if [ "$(jq --arg a "$arch" '.smoke[$a].programs | length' "$work/real.json")" -gt 0 ]; then
+    jq --arg a "$arch" '.smoke[$a].programs = []' "$work/real.json" >"$work/noprograms.json"
+    must_refuse "a program left out of the smoke of $arch" "$dir" "$work/noprograms.json" "$commit"
+fi
 echo "candidate-mutants: every change was refused"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The table of the drivers and blocks (tools/release/drivers.tsv) for the scripts that build, package and check the release. Sourced, never
-# run. A row is of one of two kinds: a driver (the thin main of a driver of a port) or a block (the thin main of a block, record 0020).
+# The table of the drivers, blocks and programs (tools/release/drivers.tsv) for the scripts that build, package and check the release.
+# Sourced, never run. A row is of one of three kinds: a driver (the thin main of a driver of a port), a block (the thin main of a block,
+# record 0020) or a program (one executable over several drivers, record 0072).
 # shellcheck shell=bash
 
 # The root of the repository, whatever the directory the script runs in.
@@ -16,12 +17,19 @@ driver_rows() {
 # (tools/release/test-candidate.sh); a release never sets it.
 release_table() { echo "${ATOOM_RELEASE_TABLE:-$(atoom_root)/tools/release/drivers.tsv}"; }
 
-# kind_of ID: block for the thin main of a block (the id block-<name>), driver for every other row.
-kind_of() { case "$1" in block-*) echo block ;; *) echo driver ;; esac; }
+# kind_of ID: block for the thin main of a block (the id block-<name>), driver for the id <port>-<driver>, program for an id with no dash.
+kind_of() { case "$1" in block-*) echo block ;; *-*) echo driver ;; *) echo program ;; esac; }
 
-# id_for DIR: the id a row of the directory DIR must have: block-<name> for a block (blocks/<name>), and for a driver the directory with its
-# slashes turned into dashes (store/rqlite is store-rqlite).
-id_for() { case "$1" in blocks/*/*) echo "" ;; blocks/*) echo "block-${1#blocks/}" ;; *) echo "${1//\//-}" ;; esac; }
+# id_for DIR: the id a row of the directory DIR must have: block-<name> for a block (blocks/<name>), <name> for a program
+# (programs/<name>, a name with no dash), and for a driver the directory with its slashes turned into dashes (store/rqlite is store-rqlite).
+id_for() {
+    case "$1" in
+        blocks/*/* | programs/*/* | programs/*-*) echo "" ;;
+        blocks/*) echo "block-${1#blocks/}" ;;
+        programs/*) echo "${1#programs/}" ;;
+        *) echo "${1//\//-}" ;;
+    esac
+}
 
 # ids_of_kind KIND: the ids of driver_ids of that kind, one per line.
 ids_of_kind() {
@@ -56,8 +64,8 @@ read_driver() {
 
 # The names of one driver, as docs/packages.md has them.
 binary_name() { echo "atoom-$1"; }          # the executable in the tarball, the package and the image: /usr/bin/atoom-<id>
-package_name() {                            # the .deb and the .rpm: atoom-driver-<id> for a driver, atoom-<id> (atoom-block-<name>) for a block
-    case "$(kind_of "$1")" in block) echo "atoom-$1" ;; *) echo "atoom-driver-$1" ;; esac
+package_name() {                            # the .deb and the .rpm: atoom-driver-<id> for a driver, atoom-<id> for a block and a program
+    case "$(kind_of "$1")" in driver) echo "atoom-driver-$1" ;; *) echo "atoom-$1" ;; esac
 }
 image_name() { echo "atoom-$1"; }           # ghcr.io/opwerm/atoom-<id>
 tarball_name() { echo "atoom-$1_$2_$3_$4.tar.gz"; } # id version os arch

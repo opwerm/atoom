@@ -70,28 +70,35 @@ echo "conformance-source: source-conformance against source-credential"
 
 # The AppConfig driver, over the fake data plane of its tests on a loopback port. The thin main reaches it through the SDK's endpoint
 # variable; the credentials are placeholders that the fake does not check.
-(cd source/appconfig && CGO_ENABLED=0 go build -o "$tmp/source-appconfig" ./cmd/appconfig && go build -o "$tmp/appconfigfake" ./internal/appconfigfake/cmd/appconfigfake)
+(cd programs/aws && CGO_ENABLED=0 go build -o "$tmp/atoom-aws" ./cmd/aws)
+(cd source/appconfig && go build -o "$tmp/appconfigfake" ./internal/appconfigfake/cmd/appconfigfake)
+# The configuration of atoom-aws for one source instance: source_config FILE SOCKET DRIVER SETTINGS
+source_config() {
+    printf '{"drivers":[{"name":"kit","driver":"%s","socket":"%s","settings":%s}]}\n' "$3" "$2" "$4" >"$1"
+}
 "$tmp/appconfigfake" --url-file "$tmp/appconfig.url" --application conformance --environment conformance --deploy "boundary=$tmp/bytes" &
 pids+=($!)
 wait_for "the fake AppConfig" test -s "$tmp/appconfig.url"
+source_config "$tmp/appconfig.json" "$tmp/appconfig.sock" source-appconfig '{"application":"conformance","environment":"conformance"}'
 AWS_ENDPOINT_URL_APPCONFIGDATA=$(cat "$tmp/appconfig.url") AWS_ACCESS_KEY_ID=placeholder AWS_SECRET_ACCESS_KEY=placeholder AWS_REGION=us-east-1 \
-    "$tmp/source-appconfig" serve --socket "$tmp/appconfig.sock" --application conformance --environment conformance &
+    "$tmp/atoom-aws" serve --config "$tmp/appconfig.json" &
 pids+=($!)
 wait_for "the AppConfig driver" test -S "$tmp/appconfig.sock"
-echo "conformance-source: source-conformance against source/appconfig (cmd/appconfig, over the fake data plane)"
+echo "conformance-source: source-conformance against source/appconfig (atoom-aws, over the fake data plane)"
 "$bin/source-conformance" --socket "$tmp/appconfig.sock" --present boundary --bytes "$tmp/bytes"
 
 # The Parameter Store driver, over the fake Parameter Store of its tests on a loopback port, holding the bytes as a SecureString below a
 # path. The thin main reaches it through the SDK's endpoint variable; the credentials are placeholders that the fake does not check.
-(cd source/ssm && CGO_ENABLED=0 go build -o "$tmp/source-ssm" ./cmd/ssm && go build -o "$tmp/ssmfake" ./internal/ssmfake/cmd/ssmfake)
+(cd source/ssm && go build -o "$tmp/ssmfake" ./internal/ssmfake/cmd/ssmfake)
 "$tmp/ssmfake" --url-file "$tmp/ssm.url" --type SecureString --put "/conformance/boundary=$tmp/bytes" &
 pids+=($!)
 wait_for "the fake Parameter Store" test -s "$tmp/ssm.url"
+source_config "$tmp/ssm.json" "$tmp/ssm.sock" source-ssm '{"path":"/conformance"}'
 AWS_ENDPOINT_URL_SSM=$(cat "$tmp/ssm.url") AWS_ACCESS_KEY_ID=placeholder AWS_SECRET_ACCESS_KEY=placeholder AWS_REGION=us-east-1 \
-    "$tmp/source-ssm" serve --socket "$tmp/ssm.sock" --path /conformance &
+    "$tmp/atoom-aws" serve --config "$tmp/ssm.json" &
 pids+=($!)
 wait_for "the Parameter Store driver" test -S "$tmp/ssm.sock"
-echo "conformance-source: source-conformance against source/ssm (cmd/ssm, over the fake Parameter Store)"
+echo "conformance-source: source-conformance against source/ssm (atoom-aws, over the fake Parameter Store)"
 "$bin/source-conformance" --socket "$tmp/ssm.sock" --present boundary --bytes "$tmp/bytes"
 
 echo "conformance-source: done"

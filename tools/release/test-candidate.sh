@@ -159,7 +159,9 @@ expect "publish: such an error stops the uploads" "f1 f2 f3|f4 f5 f6" "$(uploads
     expect "the id of a driver's directory" "store-rqlite" "$(id_for store/rqlite)"
     expect "the id of a block's directory" "block-token" "$(id_for blocks/token)"
     expect "a directory below a block is no row" "" "$(id_for blocks/token/cmd)"
-    expect "the kinds of the table" "$(driver_ids | wc -l)" "$(( $(ids_of_kind driver | wc -l) + $(ids_of_kind block | wc -l) ))"
+    expect "the kinds of the table" "$(driver_ids | wc -l)" "$(( $(ids_of_kind driver | wc -l) + $(ids_of_kind block | wc -l) + $(ids_of_kind program | wc -l) ))"
+    expect "a program's kind and names" "program atoom-aws atoom-aws" "$(kind_of aws) $(package_name aws) $(binary_name aws)"
+    expect "the id of a program's directory" "aws" "$(id_for programs/aws)"
     if [ "$(ids_of_kind block | wc -l)" -ge 1 ]; then ok "the table has a block"; else no "the table has no block"; fi
     [ "$fails" -eq 0 ]
 ) || fails=$((fails + 1))
@@ -182,13 +184,13 @@ if check_table "$tmp/t-deep.tsv"; then no "check-table: a block row below blocks
 (
     # shellcheck source=tools/release/drivers.sh
     . "$here/drivers.sh"
-    expect "a zip's name: the tarball's with .zip" "atoom-key-awskms_0.15.0_linux_arm64.zip" "$(lambda_zip_name key-awskms 0.15.0 arm64)"
-    expect "the entry of a zip" "extensions/atoom-key-awskms" "$(lambda_entry key-awskms)"
+    expect "a zip's name: the tarball's with .zip" "atoom-aws_0.15.0_linux_arm64.zip" "$(lambda_zip_name aws 0.15.0 arm64)"
+    expect "the entry of a zip" "extensions/atoom-aws" "$(lambda_entry aws)"
     expect "zips are arm64 only" "arm64" "$(ATOOM_ARCHES='amd64 arm64' lambda_arches)"
     expect "no zip in a trial on amd64" "" "$(ATOOM_ARCHES=amd64 lambda_arches)"
     with=$(for i in $(ATOOM_DRIVERS='' driver_ids); do read_driver "$i"; [ "$lambda" != extension ] || echo "$i"; done | tr '\n' ' ')
     # The Lambda column of docs/packages.md.
-    expect "the rows with a Lambda extension" "key-software key-awskms store-dynamodb store-memory source-file source-appconfig source-ssm blob-s3 transport-nats " "$with"
+    expect "the rows with a Lambda extension" "key-software aws store-memory source-file transport-nats " "$with"
     [ "$fails" -eq 0 ]
 ) || fails=$((fails + 1))
 awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "key-yubikeypiv" { $7 = "extension" } { print }' "$table" >"$tmp/t-native-lambda.tsv"

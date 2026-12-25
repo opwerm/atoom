@@ -3,7 +3,7 @@ package sqs_test
 // The tests of this file run the driver through the real AWS SDK client against ElasticMQ, a queue server that speaks SQS's protocol, in a
 // container (tools/scripts/conformance-transport.sh starts one and sets ATOOM_SQS_ENDPOINT). Without the variable they skip and say so;
 // ATOOM_REQUIRE_ELASTICMQ=1 turns the skip into a failure (CI sets it on Linux). A skip is not a pass: the conformance kit of the transport
-// port runs against the thin main over the same container, and these tests hold the driver to what only SQS does (receipt handles that a
+// port runs against atoom-aws over the same container, and these tests hold the driver to what only SQS does (receipt handles that a
 // new receive replaces, the deduplication of a FIFO queue, a visibility timeout that passes, a restart of the driver).
 
 import (

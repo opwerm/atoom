@@ -2,7 +2,7 @@ package sqs_test
 
 // The tests of this file run the driver over an in-process fake of an SQS FIFO queue (internal/sqsfake), through its Connect handler on an
 // in-memory transport, as a Go host links it: on every platform, with no container. local_test.go runs the driver through the real AWS SDK
-// client against ElasticMQ, and the conformance kit runs against the thin main over ElasticMQ (tools/scripts/conformance-transport.sh).
+// client against ElasticMQ, and the conformance kit runs against atoom-aws over ElasticMQ (tools/scripts/conformance-transport.sh).
 
 import (
 	"context"

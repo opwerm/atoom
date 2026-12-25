@@ -85,12 +85,14 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     export ATOOM_SQS_ENDPOINT="http://${emq_addr/0.0.0.0/127.0.0.1}"
     emq_queue() { curl --silent --fail "$ATOOM_SQS_ENDPOINT/?Action=CreateQueue&QueueName=conformance.fifo&Attribute.1.Name=FifoQueue&Attribute.1.Value=true&Attribute.2.Name=VisibilityTimeout&Attribute.2.Value=30" >/dev/null; }
     wait_for "ElasticMQ" emq_queue
-    (cd transport/sqs && CGO_ENABLED=0 go build -o "$tmp/transport-sqs" ./cmd/sqs)
+    (cd programs/aws && CGO_ENABLED=0 go build -o "$tmp/atoom-aws" ./cmd/aws)
+    printf '{"drivers":[{"name":"kit","driver":"transport-sqs","socket":"%s","settings":{"queueUrl":"%s","waitTime":"0s"}}]}\n' \
+        "$tmp/sqs.sock" "$ATOOM_SQS_ENDPOINT/000000000000/conformance.fifo" >"$tmp/sqs.json"
     AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=us-east-1 AWS_ENDPOINT_URL_SQS=$ATOOM_SQS_ENDPOINT \
-        "$tmp/transport-sqs" serve --socket "$tmp/sqs.sock" --queue-url "$ATOOM_SQS_ENDPOINT/000000000000/conformance.fifo" --wait-time 0s &
+        "$tmp/atoom-aws" serve --config "$tmp/sqs.json" &
     pids+=($!)
     wait_for "the SQS driver" test -S "$tmp/sqs.sock"
-    echo "conformance-transport: transport-conformance against transport/sqs (cmd/sqs, over ElasticMQ)"
+    echo "conformance-transport: transport-conformance against transport/sqs (atoom-aws, over ElasticMQ)"
     "$bin/transport-conformance" --emit-socket "$tmp/sqs.sock" --receive-socket "$tmp/sqs.sock"
     echo "conformance-transport: the Go tests of the SQS driver against ElasticMQ"
     (cd transport/sqs && ATOOM_REQUIRE_ELASTICMQ=1 go test -count=1 ./...)
