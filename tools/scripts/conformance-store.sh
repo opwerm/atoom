@@ -48,16 +48,17 @@ free_port() { # a loopback port that nothing listens on now
     done
 }
 
-pull_image() { # image: pulled before docker run, three tries, because a public registry refuses an anonymous runner now and then
-    local i
-    for i in 1 2 3; do
+pull_image() { # image: pulled before docker run, seven tries over four minutes, because a public registry refuses an anonymous runner now and then
+    local i=0 pause
+    for pause in 10 20 30 40 60 80 0; do
+        i=$((i + 1))
         if docker pull --quiet "$1" >/dev/null; then return 0; fi
-        if [ "$i" -lt 3 ]; then
-            echo "conformance-store: the pull of $1 failed (try $i of 3); trying again in $((i * 10)) seconds" >&2
-            sleep $((i * 10))
+        if [ "$pause" -gt 0 ]; then
+            echo "conformance-store: the pull of $1 failed (try $i of 7); trying again in $pause seconds" >&2
+            sleep "$pause"
         fi
     done
-    echo "::error::conformance-store: the pull of $1 failed three times" >&2
+    echo "::error::conformance-store: the pull of $1 failed seven times" >&2
     return 1
 }
 
