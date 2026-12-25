@@ -32,6 +32,10 @@ type Dialect struct {
 	// the number of the document times 131,072, plus 0 for the names and 1 plus the number of the text otherwise. near is then the
 	// condition on c, with joins added to its table. In near and joins, {p} is the name of the list that stands fills.
 	stands, joins, near string
+	// candidates, when not empty, selects the rows that answer one ?, the question of the query, with all that the conditions read of a
+	// row. It is then run once, into the list found: stands reads that list, so that it looks only at the documents of the candidates,
+	// and the rows of found are those that the conditions are put to.
+	candidates string
 	// documents reads the document d of each row of the list m, by its number and in no other way: a planner that knows nothing of the words
 	// may think that reading every document is cheaper.
 	documents string
@@ -147,7 +151,12 @@ func Postgres() *Dialect {
 		doc:  `c.doc`, first: `c.ord`, table: `part c`, match: `c.words @@ cast(cast(? as text) as tsquery)`,
 		holds: `c.words @@ cast(cast(? as text) as tsquery)`,
 		// The list is joined, not asked for each candidate: a join keeps one cost whatever the planner guesses of the size of the list.
-		stands:    `select distinct doc * 131072 + txt + 1 from part where words @@ cast(cast(? as text) as tsquery)`,
+		// The places of each document that answers the query are read once, by its number (offset 0: never by the word index, which would
+		// look for the phrase again for each document), and those where the phrase stands are listed. All places of the phrase would be
+		// many times as many for common words.
+		candidates: `select doc, ord, txt, words from part where words @@ cast(cast(? as text) as tsquery)`,
+		stands: `select distinct d.doc * 131072 + x.txt + 1 from (select distinct doc from found) d
+			cross join lateral (select q.txt, q.words from part q where q.doc = d.doc offset 0) x where x.words @@ cast(cast(? as text) as tsquery)`,
 		joins:     ` left join {p} {p}_names on {p}_names.k = c.doc * 131072 left join {p} {p}_text on {p}_text.k = c.doc * 131072 + c.txt + 1`,
 		near:      `{p}_names.k is not null or {p}_text.k is not null`,
 		documents: `m cross join lateral (select * from doc x where x.n = m.doc offset 0) d where `,
