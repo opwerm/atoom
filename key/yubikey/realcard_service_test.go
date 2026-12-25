@@ -12,6 +12,7 @@ import (
 
 	cardv1alpha1 "atoom.id/key/gen/atoom/key/card/v1alpha1"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
+	"atoom.id/key/pivattest/pivtest"
 	"atoom.id/key/purpose"
 	"atoom.id/key/yubikey/internal/piv"
 )
@@ -160,6 +161,70 @@ func TestRealCardService(t *testing.T) {
 	if err := r.doUnlock(testPIN, holdOperation); err != nil {
 		t.Errorf("the PIN of UnblockPin: %v", err)
 	}
+}
+
+// TestRealCardPukTries measures on a REAL card in factory state whether UnblockPin gives the used tries of the PUK back. The standard
+// leaves it open. It needs no touch and no management key, and it uses no key slot. It spends one try of the PUK and blocks the PIN once.
+// It ends with the factory PIN and PUK and all tries. When the test itself is stopped, the card may hold the PIN testPIN, or a blocked PIN
+// that the factory PUK unblocks. NEVER run it with a card that holds anything of value.
+func TestRealCardPukTries(t *testing.T) {
+	o := realCard(t)
+	if os.Getenv("ATOOM_YUBIKEY_PUK_TRIES") != "1" {
+		t.Skip("ATOOM_YUBIKEY_PUK_TRIES=1 is not set: this test changes the PIN of the card and spends a try of its PUK")
+	}
+	o.Purposes = []purpose.Declaration{decl("root", ES384, "95", purpose.PolicyAlways, purpose.PolicyAlways)}
+	o.Card = &CardOptions{Allow: allowAll}
+	measurePukTries(t, serveReal(t, o))
+}
+
+func measurePukTries(t *testing.T, r running) {
+	d := r.describe(t)
+	t.Logf("firmware %s, PIN %v, PUK %v", d.GetFirmware(), d.GetPin(), d.GetPuk())
+	yes := cardv1alpha1.Answer_ANSWER_YES
+	if d.GetPin().GetFactory() != yes || d.GetPuk().GetFactory() != yes || d.GetPin().GetTriesLeft() != 3 || d.GetPuk().GetTriesLeft() != 3 {
+		t.Fatal("the PIN and the PUK are not in factory state with three tries: nothing was changed")
+	}
+	back := &restore{t: t, r: r}
+	t.Cleanup(back.run)
+
+	back.pin = true
+	if err := r.changePin(factoryPIN, testPIN, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.changePuk("wrong-00", testPUK, false); err == nil {
+		back.puk = true
+		t.Fatal("a wrong PUK was taken")
+	}
+	if n := r.describe(t).GetPuk().GetTriesLeft(); n != 2 {
+		t.Fatalf("the PUK after one wrong value: %d tries, want 2", n)
+	}
+	for i := range 3 {
+		if err := r.changePin("wrong-0", "abcdef", i == 2); err == nil {
+			t.Fatal("a wrong PIN was taken")
+		}
+	}
+	if err := r.unblockPin(factoryPUK, testPIN, false); err != nil {
+		t.Fatal(err)
+	}
+	p := r.describe(t)
+	if p.GetPin().GetTriesLeft() != 3 {
+		t.Errorf("after UnblockPin: %v", p.GetPin())
+	}
+	t.Logf("MEASURED: tries of the PUK before UnblockPin 2, after %d", p.GetPuk().GetTriesLeft())
+	// The right PUK gives all its tries back, whatever UnblockPin did.
+	if n := p.GetPuk().GetTriesLeft(); n != 3 {
+		if err := r.changePuk(factoryPUK, testPUK, false); err != nil {
+			t.Fatal(err)
+		}
+		back.puk = true
+	}
+}
+
+// The same steps on the simulated card, so that a mistake in them is found before a person stands at a real one.
+func TestPukTriesOnTheSimulatedCard(t *testing.T) {
+	w := newWorld(t)
+	w.addCard(pivtest.Options{}, attestAs{})
+	measurePukTries(t, w.run(cardOptions()))
 }
 
 // restore puts the factory values back. The card service sets none of them (a new value is never a factory one, and a management key
