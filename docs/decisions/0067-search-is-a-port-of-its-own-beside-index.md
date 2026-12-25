@@ -103,7 +103,7 @@ The rule is one more read of the word index: the set of documents that hold the 
 - **The language is found for each paragraph.** `Part.language` is a hint for a paragraph that is too short to tell. A query names the languages its words may be in, or takes every declared one.
 - **A base word carries its language** (`nl:kopen`), so that a Spanish "que" is not an English word. With five lists on at once and no language known, up to 25 of 100 common words were joined to a wrong word.
 - **Which languages there are is data, not contract.** The aim is 23, with English, Russian and Dutch first. A language counts as supported when the kit's pairs for it pass.
-- **The word lists are not in this repository.** Most are CC BY-SA, which is not on the allow list of licences, and 23 of them are about 50 MB. A driver takes a directory and checks it against the digest in the declaration. Without lists it works by the rules alone.
+- **The word lists are not in this repository.** Most are CC BY-SA, which is not on the allow list of licences, and 23 of them are about 50 MB. They are published at [opwerm/wordlists](https://github.com/opwerm/wordlists), release v0.1.0. A driver takes a directory and checks it against the digest in the declaration. Without lists it works by the rules alone.
 
 ### Fields
 
@@ -227,7 +227,7 @@ Decided on 2026-12-24: **A for all five.**
 - **A. In a repository and a release of their own, named by a digest.** Pros: atoom stays MIT with no exception; a list is updated without a release of atoom. Cons: one more thing for a host to install.
 - **B. In atoom.** Pros: nothing to install. Cons: a share-alike licence in an MIT repository, and about 50 MB.
 - **C. No lists.** Pros: nothing to keep. Cons: 27 of 50 hard pairs in place of 48.
-- **Chosen: A.**
+- **Chosen: A.** The lists are published at [opwerm/wordlists](https://github.com/opwerm/wordlists), release v0.1.0.
 
 **5. What a purge promises.**
 
