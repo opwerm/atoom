@@ -58,6 +58,7 @@ func (s *Service) Capabilities(context.Context, *connect.Request[storev1alpha1.C
 	return connect.NewResponse(&storev1alpha1.CapabilitiesResponse{
 		Store: "dynamodb", TailLog: false, Durability: storev1alpha1.Durability_DURABILITY_STRICT, Counter: true, CounterIdempotent: true,
 		CounterIdempotentKeys: uint32(s.idemKeys), //nolint:gosec // 1 to MaxIdempotencyKeys
+		Restore:               s.restore,
 	}), nil
 }
 

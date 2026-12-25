@@ -21,6 +21,8 @@ type EntrySettings struct {
 	Table string `json:"table"`
 	// Region is the AWS region; empty is the SDK's default configuration (the environment, the shared files, the instance).
 	Region string `json:"region"`
+	// AllowRestore is Options.AllowRestore: the call Restore is off without it.
+	AllowRestore bool `json:"allowRestore"`
 }
 
 // Entry is the driver as a registry binds it (package driver, record 0037), in process: it makes the DynamoDB client from the SDK's
@@ -44,7 +46,7 @@ func Entry() driver.Entry[storev1alpha1connect.ItemServiceClient] {
 			if err != nil {
 				return nil, nil, err
 			}
-			svc, err := New(Options{DynamoDB: awsdynamodb.NewFromConfig(cfg), Table: s.Table})
+			svc, err := New(Options{DynamoDB: awsdynamodb.NewFromConfig(cfg), Table: s.Table, AllowRestore: s.AllowRestore})
 			if err != nil {
 				return nil, nil, driver.SettingsError("%v", err)
 			}

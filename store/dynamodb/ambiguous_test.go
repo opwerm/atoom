@@ -120,7 +120,7 @@ func number(t *testing.T, raw json.RawMessage, name string) string {
 }
 
 // fakeDriver serves the driver over a client of the real SDK that talks to the fake, and returns the fake and a client of the driver.
-func fakeDriver(t *testing.T, handle func(op string, in map[string]json.RawMessage) reply) (*ddbFake, storev1alpha1connect.ItemServiceClient) {
+func fakeDriver(t *testing.T, handle func(op string, in map[string]json.RawMessage) reply, opts ...func(*dynamodb.Options)) (*ddbFake, storev1alpha1connect.ItemServiceClient) {
 	t.Helper()
 	f := &ddbFake{handle: handle, calls: map[string]int{}}
 	srv := httptest.NewServer(f)
@@ -138,7 +138,11 @@ func fakeDriver(t *testing.T, handle func(op string, in map[string]json.RawMessa
 			o.RateLimiter = ratelimit.None
 		}),
 	})
-	svc, err := dynamodb.New(dynamodb.Options{DynamoDB: api, Table: fakeTable, Logger: slog.New(slog.DiscardHandler)})
+	o := dynamodb.Options{DynamoDB: api, Table: fakeTable, Logger: slog.New(slog.DiscardHandler)}
+	for _, f := range opts {
+		f(&o)
+	}
+	svc, err := dynamodb.New(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,6 +206,90 @@ func TestASingleWriteWhoseAnswerIsLostIsUnavailableNotRefused(t *testing.T) {
 				t.Fatalf("%s was sent %d times; a write whose answer may be lost is sent once", tc.op, n)
 			}
 		})
+	}
+}
+
+func allowRestore(o *dynamodb.Options) { o.AllowRestore = true }
+
+func restoreOne(c storev1alpha1connect.ItemServiceClient) ([]storev1alpha1.RestoreOutcome, error) {
+	res, err := c.Restore(context.Background(), connect.NewRequest(&storev1alpha1.RestoreRequest{
+		Items: []*storev1alpha1.StoredItem{{Item: &storev1alpha1.DriverItem{Key: []byte("a/1"), Version: 5}}},
+	}))
+	if err != nil {
+		return nil, err
+	}
+	return res.Msg.GetOutcomes(), nil
+}
+
+func wantOutcome(t *testing.T, got []storev1alpha1.RestoreOutcome, err error, want storev1alpha1.RestoreOutcome) {
+	t.Helper()
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("the outcomes are %v, %v; want one %v", got, err, want)
+	}
+}
+
+// Without Options.AllowRestore the driver refuses the call and sends nothing to DynamoDB.
+func TestRestoreIsOffByDefault(t *testing.T) {
+	_, c := fakeDriver(t, func(op string, _ map[string]json.RawMessage) reply {
+		t.Errorf("unexpected %s", op)
+		return failure(http.StatusBadRequest, "ValidationException", nil)
+	})
+	_, err := restoreOne(c)
+	wantRefusal(t, err, connect.CodeUnimplemented, "restore")
+	caps, err := c.Capabilities(context.Background(), connect.NewRequest(&storev1alpha1.CapabilitiesRequest{}))
+	if err != nil || caps.Msg.GetRestore() {
+		t.Fatalf("the capabilities are %v, %v; want restore false", caps, err)
+	}
+}
+
+// A Restore whose answer was lost is unavailable, and the same call again finds the item it wrote: SAME.
+func TestARestoreWhoseAnswerIsLostIsUnavailableThenSame(t *testing.T) {
+	var held json.RawMessage
+	f, c := fakeDriver(t, func(op string, in map[string]json.RawMessage) reply {
+		switch op {
+		case "PutItem":
+			if held != nil {
+				return failure(http.StatusBadRequest, "ConditionalCheckFailedException", nil)
+			}
+			held = in["Item"]
+			return lostAnswer()
+		case "GetItem":
+			return ok(map[string]any{"Item": held})
+		}
+		t.Errorf("unexpected %s", op)
+		return failure(http.StatusBadRequest, "ValidationException", nil)
+	}, allowRestore)
+	_, err := restoreOne(c)
+	wantRefusal(t, err, connect.CodeUnavailable, "engine")
+	if n := f.count("PutItem"); n != 1 {
+		t.Fatalf("PutItem was sent %d times; a write whose answer may be lost is sent once", n)
+	}
+	got, err := restoreOne(c)
+	wantOutcome(t, got, err, storev1alpha1.RestoreOutcome_RESTORE_OUTCOME_SAME)
+}
+
+// DynamoDB frees an expired item between the refused write and the read of it: the driver writes again, and does not answer TAKEN for a
+// key that holds nothing.
+func TestARestoreOverAnItemThatIsFreedMeanwhileWritesAgain(t *testing.T) {
+	refused := false
+	f, c := fakeDriver(t, func(op string, _ map[string]json.RawMessage) reply {
+		switch op {
+		case "PutItem":
+			if !refused {
+				refused = true
+				return failure(http.StatusBadRequest, "ConditionalCheckFailedException", nil)
+			}
+			return ok(map[string]any{})
+		case "GetItem":
+			return ok(map[string]any{})
+		}
+		t.Errorf("unexpected %s", op)
+		return failure(http.StatusBadRequest, "ValidationException", nil)
+	}, allowRestore)
+	got, err := restoreOne(c)
+	wantOutcome(t, got, err, storev1alpha1.RestoreOutcome_RESTORE_OUTCOME_RESTORED)
+	if n := f.count("PutItem"); n != 2 {
+		t.Fatalf("PutItem was sent %d times, want 2", n)
 	}
 }
 
