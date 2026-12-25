@@ -24,6 +24,7 @@ type changing struct {
 	options pivtest.Options
 	ready   func(t *testing.T, w *world, c *fakeCard, r running) // brings the card to the state before the call
 	touches int                                                  // how many touches the call takes
+	noPIN   bool                                                 // the state of the call leaves the driver locked
 	call    func(r running) error
 	sends   byte // the INS of the command that changes the card
 	parts   []cardv1alpha1.CardPart
@@ -54,7 +55,8 @@ func changingCalls() []changing {
 			parts: []cardv1alpha1.CardPart{partPIN, partPINTries}},
 		{name: "ChangePuk", call: func(r running) error { return r.changePuk(factoryPUK, testPUK, false) }, sends: 0x24,
 			parts: []cardv1alpha1.CardPart{partPUK, partPUKTries}},
-		{name: "UnblockPin", ready: func(t *testing.T, _ *world, _ *fakeCard, r running) {
+		// The wrong PINs that block the card here are refused changes, and those wipe the held PIN.
+		{name: "UnblockPin", noPIN: true, ready: func(t *testing.T, _ *world, _ *fakeCard, r running) {
 			t.Helper()
 			for range 3 {
 				if r.changePin("wrong-0", testPIN, true) == nil {
@@ -109,8 +111,8 @@ func TestTheCardIsPulledOutAtEveryAPDUOfEveryChangingCall(t *testing.T) {
 				if call.ready != nil {
 					call.ready(t, w, c, r)
 				}
-				if r.status(t).GetLocked() {
-					t.Fatal("the driver holds no PIN before the call")
+				if r.status(t).GetLocked() != call.noPIN {
+					t.Fatalf("before the call the driver is locked: %t", !call.noPIN)
 				}
 				return w, c, r
 			}

@@ -332,6 +332,10 @@ func (c cardService) run(ctx context.Context, r secretChange) *connect.Error {
 	}
 	err = r.send(sess.card, held[0].view(), held[1].view(), c.s.touchB)
 	defer c.renew(r.verb)
+	if err != nil && r.ref == piv.RefPIN {
+		// The held PIN is right: sending it later would reset the card's counter, and a caller could guess the PIN here without end.
+		c.s.lockLocked("the card refused a change of the PIN")
+	}
 	var pe *piv.PINError
 	switch {
 	case err == nil:

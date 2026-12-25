@@ -68,7 +68,8 @@ func (u unlock) Status(ctx context.Context, _ *connect.Request[keyv1alpha1.Statu
 // the PIN policy always and is wiped after it; PIN_HOLD_SESSION holds it for the session of the card, which is refused while a declared
 // key has the PIN policy always and the touch policy never. A key with the PIN policy once is served by the PIN for the session, as
 // before. The PIN is put in locked memory first (a PIN the driver cannot keep is not sent), then tried once: a PIN the card refuses is
-// wiped and never tried again, and a card with one try left, or none, is not sent a PIN.
+// wiped and never tried again, and a card with one try left, or none, is not sent a PIN. Every Unlock is checked by the card, also when
+// the PIN is verified already: the verification is ended first, so that the counter can be read and no unchecked PIN is ever held.
 func (u unlock) Unlock(ctx context.Context, req *connect.Request[keyv1alpha1.UnlockRequest]) (*connect.Response[keyv1alpha1.UnlockResponse], error) {
 	s := u.s
 	pin := req.Msg.GetPin()
@@ -99,18 +100,13 @@ func (u unlock) Unlock(ctx context.Context, req *connect.Request[keyv1alpha1.Unl
 	if cerr != nil {
 		return nil, cerr
 	}
-	retries, verified, err := sess.card.PINStatus(s.budget)
-	if err == nil && verified && !sess.verified {
-		// Verified, and not by this driver: end it, then read the counter.
-		if err = sess.card.EndVerification(s.budget); err == nil {
-			retries, verified, err = sess.card.PINStatus(s.budget)
-		}
-	}
+	retries, verified, err := s.pinCounter(sess)
 	switch {
 	case err != nil:
 		return nil, s.cardFailed(ctx, "Unlock", err)
 	case verified:
-		// This driver verified it in this session: the card is not asked again; the PIN is held anew as the call says.
+		// The card says "verified" right after it was told to forget it: the counter cannot be read, so no PIN is sent.
+		return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonRetries, "pin")
 	case retries == 0:
 		return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonBlocked, "pin")
 	case retries == 1:
@@ -121,21 +117,19 @@ func (u unlock) Unlock(ctx context.Context, req *connect.Request[keyv1alpha1.Unl
 		s.log().Error("unlock refused: the PIN cannot be held in locked memory", "error", err.Error())
 		return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonMemory, "")
 	}
-	if !verified {
-		if err := sess.card.Verify(pin, s.budget); err != nil {
-			s.pin.wipe()
-			var pe *piv.PINError
-			if errors.As(err, &pe) {
-				if pe.Retries == 0 {
-					return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonBlocked, "pin")
-				}
-				s.log().Warn("unlock refused: the card did not accept the PIN", "retries", pe.Retries)
-				return nil, s.refuse(ctx, "Unlock", connect.CodePermissionDenied, reasonPIN, "pin")
+	if err := sess.card.Verify(pin, s.budget); err != nil {
+		s.pin.wipe()
+		var pe *piv.PINError
+		if errors.As(err, &pe) {
+			if pe.Retries == 0 {
+				return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonBlocked, "pin")
 			}
-			return nil, s.cardFailed(ctx, "Unlock", err)
+			s.log().Warn("unlock refused: the card did not accept the PIN", "retries", pe.Retries)
+			return nil, s.refuse(ctx, "Unlock", connect.CodePermissionDenied, reasonPIN, "pin")
 		}
-		sess.verified = true
+		return nil, s.cardFailed(ctx, "Unlock", err)
 	}
+	sess.verified = true
 	s.hold, s.used = hold, s.d.now()
 	if hold == keyv1alpha1.PinHold_PIN_HOLD_SESSION {
 		s.armIdle()
