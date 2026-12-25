@@ -6,10 +6,9 @@ import (
 	"connectrpc.com/connect"
 
 	"atoom.id/common/refusal"
-	modelv1alpha1 "atoom.id/model/gen/atoom/model/v1alpha1"
 )
 
-// The reasons of a refusal of this port, the closed list of the contract.
+// The reasons of a refusal of an AI task, a closed list.
 const (
 	ReasonBound    = "bound"    // over a limit
 	ReasonKind     = "kind"     // a picture of a kind that is not taken
@@ -51,7 +50,7 @@ var jobReasons = map[string]bool{
 // jobRefusal marks a refusal that [Refuse] made. The gate passes on such a refusal and no other.
 type jobRefusal struct {
 	reason  string
-	attempt *modelv1alpha1.Attempt
+	attempt *Attempt
 }
 
 func (r *jobRefusal) Error() string { return r.reason }
@@ -59,29 +58,19 @@ func (r *jobRefusal) Error() string { return r.reason }
 // Refuse makes the refusal of a driver's call: bound, cut, declined, unfit, slow, quota, denied or engine; any other word becomes
 // engine. attempt is set when the request left the driver for the model, and nil when it did not. It holds nothing of the request or
 // the answer. The gate keeps it only when the call returns it as it is, wrapped in nothing.
-func Refuse(reason string, attempt *modelv1alpha1.Attempt) *connect.Error {
+func Refuse(reason string, attempt *Attempt) *connect.Error {
 	if !jobReasons[reason] {
 		reason = ReasonEngine
 	}
 	made := connect.NewError(codes[reason], &jobRefusal{reason: reason, attempt: attempt})
-	for _, d := range build(reason, "", attempt).Details() {
+	for _, d := range refuse(reason, "").Details() {
 		made.AddDetail(d)
 	}
 	return made
 }
 
-// refuse makes a refusal of the gate's own. field is the path of the request field at fault, or "".
-func refuse(reason, field string) *connect.Error { return build(reason, field, nil) }
-
-func build(reason, field string, attempt *modelv1alpha1.Attempt) *connect.Error {
-	err := refusal.New(codes[reason], reason, field)
-	if attempt != nil {
-		if d, derr := connect.NewErrorDetail(attempt); derr == nil {
-			err.AddDetail(d)
-		}
-	}
-	return err
-}
+// refuse makes a refusal with no attempt. field is the field at fault, or "".
+func refuse(reason, field string) *connect.Error { return refusal.New(codes[reason], reason, field) }
 
 func refusalOfJob(err error) (*jobRefusal, bool) {
 	made, ok := err.(*connect.Error) //nolint:errorlint // only what the call returned directly counts
@@ -92,39 +81,30 @@ func refusalOfJob(err error) (*jobRefusal, bool) {
 	return r, ok
 }
 
-// AttemptOf is the Attempt detail of a refusal: the request left the driver for the model, and the service may bill it. An unset
-// usage means not known, not zero.
-func AttemptOf(err error) (*modelv1alpha1.Attempt, bool) {
-	var cerr *connect.Error
-	if !errors.As(err, &cerr) {
+// AttemptOf is the attempt of a refusal in the process that made it: a port's handler puts it into the detail of its contract. An
+// unset usage means not known, not zero.
+func AttemptOf(err error) (*Attempt, bool) {
+	var r *jobRefusal
+	if !errors.As(err, &r) || r.attempt == nil {
 		return nil, false
 	}
-	for _, d := range cerr.Details() {
-		v, derr := d.Value()
-		if derr != nil {
-			continue
-		}
-		if a, ok := v.(*modelv1alpha1.Attempt); ok {
-			return a, true
-		}
-	}
-	return nil, false
+	return r.attempt, true
 }
 
 // Class is what a host does after a failed call.
 type Class int
 
 const (
-	// Unexplained says that the error has no reason of this port (a cut connection, the caller's own deadline). It blames nobody.
+	// Unexplained says that the error has no reason of an AI task (a cut connection, the caller's own deadline). It blames nobody.
 	// The request may have reached the model.
 	Unexplained Class = iota
 	// Never is bound, kind, broken and declined: not again with this build (bound: again with less input or a higher limit).
 	Never
-	// MoreTokens is cut: again only with a higher max_output_tokens.
+	// MoreTokens is cut: again only with a driver that allows more output tokens.
 	MoreTokens
 	// Retry is unfit and slow: try a limited number of times.
 	Retry
-	// Pace is quota: wait ([AttemptOf] may say how long) and slow down.
+	// Pace is quota: wait (the attempt may say how long) and slow down.
 	Pace
 	// Later is busy: try later; it is not counted.
 	Later
@@ -142,7 +122,7 @@ var classes = map[string]Class{
 	ReasonSchema: Bug, ReasonReach: Bug,
 }
 
-// Classify sorts the error of a call of the port by its reason, and by nothing else. The reason is "" for [Unexplained].
+// Classify sorts the error of a call by its reason, and by nothing else. The reason is "" for [Unexplained].
 func Classify(err error) (class Class, reason string) {
 	r, ok := refusal.Reason(err)
 	if !ok {

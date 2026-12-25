@@ -1,8 +1,10 @@
-// Package model is the model port: instructions, text and pictures go in; text, or JSON that fits a schema, comes out (record 0069;
-// atoom.model.v1alpha1). One call is one question to one model.
+// Package model is what the drivers of AI tasks share when they ask a model (records 0069 and 0071). It is a library and no port:
+// a program never asks "a model". It asks a task, and the driver of the task holds the model, the instructions, the form of the
+// answer and the checks.
 //
-// The package holds what hosts and drivers share besides the generated stubs (gen/). A host builds a [Request], sends it with [Send]
-// and sorts a failure with [Classify]. A driver receives a task with a [Gate], which holds the rules of the request stream, the
-// limits, the reach of the data and the places for calls at once, and prepares the pictures (package picture); it judges what the
-// model said with [Answer]. The rules are in docs/model-port.md.
+// The library has no contract of its own and its types are plain Go. A driver makes a [Task] from the call of its port, passes it
+// through a [Gate] with [Do], which holds the reach of the data, the limits and the places for calls at once and prepares the
+// pictures (package picture), asks the model with a client (package openai) and gets a [Result] or a refusal ([Refuse]). The
+// walls of an upload are [HandlerOptions] and [LimitUpload]; the host's side of one is [SendChunks] and [Classify]. Package
+// modeltest is a stand-in for a model service, for tests.
 package model

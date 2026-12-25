@@ -60,7 +60,7 @@ atoom/
   directory/             port: a company directory, read only: conformance/, the drivers google/, entra/ and memory/ (record 0062)
   search/                port: full-text search over documents that change: words/ (the language work), engine/ (the SQL of the drivers), conformance/, the drivers sqlite/ and postgres/ (record 0067)
   convert/               port: a file in, its text out: conformance/ with a driver for tests only, the driver pdf/ (record 0068)
-  model/                 port: a question to a language or vision model: picture/, conformance/ with a stand-in and a driver for tests only, the driver openai/ (record 0069)
+  model/                 what the drivers of AI tasks share: the gate of a model call, picture/, the client openai/ and the stand-in modeltest/; no port (record 0071)
   driver/                the registry: a host binds drivers by name, in process or over a socket, checked at start (record 0037)
   strictjson/            the strict JSON reader of a config document, with no engine: shared by policy, the state block and the key port's declaration of purposes (records 0052, 0058)
   programs/              programs, one directory each: aws/ (atoom-aws, record 0072)
@@ -121,7 +121,6 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 | `destination` | [destination port](../destination/docs/destination-port.md) | where a published document goes | `dir` |
 | `search` | [search port](../search/docs/search-port.md) | full-text search over documents that change, with fields, filters and counts | `sqlite`, `postgres` |
 | `convert` | [convert port](../convert/docs/convert-port.md) | a file in, its text out, with where each piece is | `pdf` |
-| `model` | [model port](../model/docs/model-port.md) | one question to a language or vision model, with text and pictures | `openai` |
 | `directory` | [directory port](../directory/docs/directory-port.md) | a company directory: tenant, accounts, groups, direct members; read only | `google`, `entra`, `memory` |
 
 `common` is not a port: it holds the types every port speaks ([refusal](../common/docs/refusal.md)).

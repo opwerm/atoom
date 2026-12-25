@@ -1,6 +1,6 @@
 # 0069. Asking a language or vision model is a port, `model`
 
-Status: accepted, 2026-12-25. Built: the library, the conformance kit and [`model/openai`](../../model/openai/README.md). `model/bedrock` is not built. Extracting invoice fields comes later, with models at home only.
+Status: accepted, 2026-12-25. Built: the [library](../../model/README.md), and in it the client for the OpenAI shape. The port is not built: [0071](0071-ai-is-a-port-for-each-task.md) (proposed) puts a port for each task in its place. `model/bedrock` is not built. Extracting invoice fields comes later, with models at home only.
 
 ## Context
 
@@ -10,7 +10,7 @@ Models run in two places: on small machines at home, behind an HTTP address in t
 
 ## Decision
 
-`model` is a port, `atoom.model.v1alpha1.ModelService`. The [draft contract](../../model/proto/atoom/model/v1alpha1/model.proto) is part of this record. It knows no product and no archive ([0021](0021-drivers-know-no-deployment-shapes.md)). **One call is one question to one model.**
+`model` is a port, `atoom.model.v1alpha1.ModelService`. The draft contract (`model/proto`, as released at the tag `v0.30.0`; since removed from the tree) is part of this record. It knows no product and no archive ([0021](0021-drivers-know-no-deployment-shapes.md)). **One call is one question to one model.**
 
 It is **not**: a chat, tools or agents, memory, a router that picks a model or goes from home to a cloud, embeddings (a port of their own, later), or a judge of two texts.
 

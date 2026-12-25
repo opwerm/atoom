@@ -1,5 +1,7 @@
 package model_test
 
+// The walls of an upload, held on a client stream of a plain message: the library has no contract of its own.
+
 import (
 	"context"
 	"net/http"
@@ -9,25 +11,30 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"atoom.id/model"
-	modelv1alpha1 "atoom.id/model/gen/atoom/model/v1alpha1"
-	"atoom.id/model/gen/atoom/model/v1alpha1/modelv1alpha1connect"
 )
 
-// uploadService reads the whole request and answers nothing.
-type uploadService struct {
-	modelv1alpha1connect.UnimplementedModelServiceHandler
-}
+const procedure = "/atoom.test.v1.TestService/Upload"
 
-func (uploadService) Generate(_ context.Context, stream *connect.ClientStream[modelv1alpha1.GenerateRequest]) (*connect.Response[modelv1alpha1.GenerateResponse], error) {
+// read reads the whole request and answers nothing.
+func read(_ context.Context, stream *connect.ClientStream[wrapperspb.StringValue]) (*connect.Response[wrapperspb.StringValue], error) {
 	for stream.Receive() {
 		continue
 	}
 	if err := stream.Err(); err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&modelv1alpha1.GenerateResponse{}), nil
+	return connect.NewResponse(&wrapperspb.StringValue{}), nil
+}
+
+func handler(upload model.Upload, opts ...connect.HandlerOption) http.Handler {
+	return model.LimitUpload(upload, procedure, connect.NewClientStreamHandler(procedure, read, model.HandlerOptions(opts...)...))
+}
+
+func client(server *httptest.Server, opts ...connect.ClientOption) *connect.Client[wrapperspb.StringValue, wrapperspb.StringValue] {
+	return connect.NewClient[wrapperspb.StringValue, wrapperspb.StringValue](server.Client(), server.URL+procedure, opts...)
 }
 
 // A message over ReadMaxBytes is not read, also when it arrives compressed and small; an option of the host's may say otherwise.
@@ -44,13 +51,11 @@ func TestAMessageOverTheReadLimitIsRefused(t *testing.T) {
 		"under, gzip":     {text: model.ReadMaxBytes - 1024, client: []connect.ClientOption{connect.WithSendGzip()}},
 		"the host's word": {text: model.ReadMaxBytes + 1, handler: []connect.HandlerOption{connect.WithReadMaxBytes(2 * model.ReadMaxBytes)}},
 	} {
-		path, h := model.NewHandler(uploadService{}, model.Upload{}, c.handler...)
-		mux := http.NewServeMux()
-		mux.Handle(path, h)
-		server := httptest.NewServer(mux)
-		client := modelv1alpha1connect.NewModelServiceClient(server.Client(), server.URL, c.client...)
+		server := httptest.NewServer(handler(model.Upload{}, c.handler...))
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		_, err := model.Send(ctx, client, model.NewRequest("i", "v", 1, modelv1alpha1.Reach_REACH_MACHINE).Text(strings.Repeat("a", c.text)))
+		stream := client(server, c.client...).CallClientStream(ctx)
+		_ = stream.Send(&wrapperspb.StringValue{Value: strings.Repeat("a", c.text)})
+		_, err := stream.CloseAndReceive()
 		cancel()
 		server.Close()
 		switch {
@@ -62,21 +67,19 @@ func TestAMessageOverTheReadLimitIsRefused(t *testing.T) {
 	}
 }
 
-// A host that sends its task and then nothing does not keep its place: the handler gives the read up after Upload.Idle.
+// A host that sends its first message and then nothing does not keep its place: the handler gives the read up after Upload.Idle.
 func TestAnIdleUploadIsGivenUp(t *testing.T) {
-	path, h := model.NewHandler(uploadService{}, model.Upload{Idle: 100 * time.Millisecond})
+	h := handler(model.Upload{Idle: 100 * time.Millisecond})
 	returned := make(chan struct{})
-	mux := http.NewServeMux()
-	mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r)
 		close(returned)
 	}))
-	server := httptest.NewServer(mux)
 	defer server.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel() // before server.Close, which waits for the handler
-	stream := modelv1alpha1connect.NewModelServiceClient(server.Client(), server.URL).Generate(ctx)
-	if err := stream.Send(&modelv1alpha1.GenerateRequest{}); err != nil {
+	stream := client(server).CallClientStream(ctx)
+	if err := stream.Send(&wrapperspb.StringValue{}); err != nil {
 		t.Fatal(err)
 	}
 	select {

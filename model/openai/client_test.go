@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,9 +17,6 @@ import (
 	"time"
 
 	"atoom.id/model"
-	"atoom.id/model/conformance"
-	"atoom.id/model/conformance/standin"
-	modelv1alpha1 "atoom.id/model/gen/atoom/model/v1alpha1"
 	"atoom.id/model/openai"
 )
 
@@ -35,28 +33,23 @@ func (w *syncWriter) Write(p []byte) (int, error) {
 
 func options(address string) openai.Options {
 	return openai.Options{
-		Address: address, Model: "m", EngineVersion: "1", Service: "test", Reach: modelv1alpha1.Reach_REACH_NETWORK,
-		AllowPlainHTTP: true, Logger: discard(),
+		Address: address, Model: "m", EngineVersion: "1", Service: "test", Reach: model.ReachNetwork,
+		AllowPlainHTTP: true, Logger: slog.New(slog.DiscardHandler),
 	}
 }
 
-func client(t *testing.T, o openai.Options) conformance.Client {
-	t.Helper()
-	d, err := openai.New(o)
-	if err != nil {
-		t.Fatal(err)
+func task() *model.Task {
+	return &model.Task{
+		Instructions: "describe", Version: "v1", MaxOutputTokens: 10, AllowedReach: model.ReachHosted,
+		Inputs: []model.Input{{Text: "a text"}},
 	}
-	c, stop := conformance.InProcess(d.Handler())
-	t.Cleanup(stop)
-	return c
 }
 
-func ask(t *testing.T, c conformance.Client) (*modelv1alpha1.GenerateResponse, error) {
+func ask(t *testing.T, d driver) (*model.Result, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	q := model.NewRequest("describe", "v1", 10, modelv1alpha1.Reach_REACH_HOSTED).Text("a text")
-	return model.Send(ctx, c, q)
+	return d.do(ctx, task())
 }
 
 const answer = `{"choices":[{"finish_reason":"stop","message":{"content":"fine"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`
@@ -84,10 +77,9 @@ func TestTheRequestOfTheShape(t *testing.T) {
 	o := options(url + "/prefix/v1/")
 	o.Thinking, o.Temperature = openai.ThinkingOff, 0.5
 	o.Token = func(context.Context) (string, error) { return "secret", nil }
-	c := client(t, o)
-	q := model.NewRequest("", "v1", 10, modelv1alpha1.Reach_REACH_HOSTED).Text("a text")
-	q.Task.AnswerSchema = `{ "type": "string" }`
-	if _, err := model.Send(t.Context(), c, q); err == nil {
+	q := task()
+	q.Instructions, q.Schema = "", `{ "type": "string" }`
+	if _, err := newDriver(t, o).do(t.Context(), q); err == nil {
 		t.Fatal("an answer that is no JSON passed a schema")
 	}
 	if path != "/prefix/v1/chat/completions" || auth != "Bearer secret" {
@@ -114,7 +106,7 @@ func TestOutcomesOfStatusesTheStandInDoesNotHave(t *testing.T) {
 		w.WriteHeader(int(status.Load()))
 		_, _ = io.WriteString(w, body.Load().(string))
 	})
-	c := client(t, options(url))
+	d := newDriver(t, options(url))
 	for _, tc := range []struct {
 		status int32
 		body   string
@@ -140,7 +132,7 @@ func TestOutcomesOfStatusesTheStandInDoesNotHave(t *testing.T) {
 		status.Store(tc.status)
 		body.Store(tc.body)
 		before := n.Load()
-		_, err := ask(t, c)
+		_, err := ask(t, d)
 		if _, got := model.Classify(err); got != tc.reason {
 			t.Errorf("%d %s: %q, want %q", tc.status, tc.body, got, tc.reason)
 		}
@@ -150,10 +142,10 @@ func TestOutcomesOfStatusesTheStandInDoesNotHave(t *testing.T) {
 	}
 	status.Store(429)
 	retry.Store(time.Now().Add(time.Hour).UTC().Format(http.TimeFormat))
-	_, err := ask(t, c)
+	_, err := ask(t, d)
 	a, ok := model.AttemptOf(err)
-	if !ok || a.GetRetryAfterMs() < 3_500_000 || a.GetRetryAfterMs() > 3_600_000 {
-		t.Errorf("Retry-After as a date: %v", a)
+	if !ok || a.RetryAfter < 3500*time.Second || a.RetryAfter > time.Hour {
+		t.Errorf("Retry-After as a date: %+v", a)
 	}
 }
 
@@ -161,16 +153,16 @@ func TestABadCountIsNotKnown(t *testing.T) {
 	url, _ := server(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}],"usage":{"prompt_tokens":-1,"completion_tokens":1}}`)
 	})
-	res, err := ask(t, client(t, options(url)))
+	res, err := ask(t, newDriver(t, options(url)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u := res.GetUsage(); u.InputTokens != nil || u.OutputTokens != nil {
-		t.Fatalf("usage %v", u)
+	if u := res.Usage; u.InputTokens != nil || u.OutputTokens != nil {
+		t.Fatalf("usage %+v", u)
 	}
 }
 
-// A request that never left has no Attempt: nothing can be billed.
+// A request that never left has no attempt: nothing can be billed.
 func TestAServerThatIsNotThereAndATokenThatIsGone(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -178,25 +170,25 @@ func TestAServerThatIsNotThereAndATokenThatIsGone(t *testing.T) {
 	}
 	address := "http://" + l.Addr().String()
 	_ = l.Close()
-	_, err = ask(t, client(t, options(address)))
+	_, err = ask(t, newDriver(t, options(address)))
 	if _, reason := model.Classify(err); reason != "engine" {
 		t.Fatalf("no server: %v", err)
 	}
 	if a, ok := model.AttemptOf(err); ok {
-		t.Fatalf("an Attempt %v though nothing was sent", a)
+		t.Fatalf("an attempt %+v though nothing was sent", a)
 	}
 
 	url, n := server(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) })
 	o := options(url)
 	o.TokenFile = tokenFile(t)
-	c := client(t, o)
-	if _, err := ask(t, c); err != nil {
+	d := newDriver(t, o)
+	if _, err := ask(t, d); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(o.TokenFile); err != nil {
 		t.Fatal(err)
 	}
-	_, err = ask(t, c)
+	_, err = ask(t, d)
 	if _, reason := model.Classify(err); reason != "engine" || n.Load() != 1 {
 		t.Fatalf("no token: %v, %d requests", err, n.Load())
 	}
@@ -208,13 +200,13 @@ func TestSettings(t *testing.T) {
 		ok     bool
 	}{
 		"good":                {func(*openai.Options) {}, true},
-		"a unix socket":       {func(o *openai.Options) { o.Address, o.Reach = "unix:/run/x.sock", modelv1alpha1.Reach_REACH_MACHINE }, true},
-		"machine on loopback": {func(o *openai.Options) { o.Address, o.Reach = "http://[::1]:8080", modelv1alpha1.Reach_REACH_MACHINE }, true},
+		"a unix socket":       {func(o *openai.Options) { o.Address, o.Reach = "unix:/run/x.sock", model.ReachMachine }, true},
+		"machine on loopback": {func(o *openai.Options) { o.Address, o.Reach = "http://[::1]:8080", model.ReachMachine }, true},
 		"machine elsewhere": {func(o *openai.Options) {
-			o.Address, o.Reach = "http://model.example:8080", modelv1alpha1.Reach_REACH_MACHINE
+			o.Address, o.Reach = "http://model.example:8080", model.ReachMachine
 		}, false},
 		"machine, a name": {func(o *openai.Options) {
-			o.Address, o.Reach = "https://127.0.0.1.example", modelv1alpha1.Reach_REACH_MACHINE
+			o.Address, o.Reach = "https://127.0.0.1.example", model.ReachMachine
 		}, false},
 		"plain http elsewhere": {func(o *openai.Options) { o.Address, o.AllowPlainHTTP = "http://model.example", false }, false},
 		"plain http loopback":  {func(o *openai.Options) { o.Address, o.AllowPlainHTTP = "http://localhost:1", false }, true},
@@ -227,10 +219,10 @@ func TestSettings(t *testing.T) {
 		"no engine version":    {func(o *openai.Options) { o.EngineVersion = "" }, false},
 		"no service":           {func(o *openai.Options) { o.Service = "" }, false},
 		"no reach":             {func(o *openai.Options) { o.Reach = 0 }, false},
-		"hosted, no region":    {func(o *openai.Options) { o.Reach = modelv1alpha1.Reach_REACH_HOSTED }, false},
+		"hosted, no region":    {func(o *openai.Options) { o.Reach = model.ReachHosted }, false},
 		"thinking":             {func(o *openai.Options) { o.Thinking = "yes" }, false},
 		"temperature":          {func(o *openai.Options) { o.Temperature = 3 }, false},
-		"a price":              {func(o *openai.Options) { o.Price = &modelv1alpha1.Price{Currency: "euro"} }, false},
+		"a price":              {func(o *openai.Options) { o.Price = &model.Price{Currency: "euro"} }, false},
 		"no token file":        {func(o *openai.Options) { o.TokenFile = "/does/not/exist" }, false},
 		"a large answer_bytes": {func(o *openai.Options) { o.Limits = openai.DefaultLimits(); o.Limits.AnswerBytes = 4 << 20 }, false},
 		"text only":            {func(o *openai.Options) { o.TextOnly = true }, true},
@@ -251,11 +243,7 @@ func TestTheBuildFollowsWhatCanChangeAnAnswer(t *testing.T) {
 	build := func(change func(*openai.Options)) string {
 		o := options("http://127.0.0.1:1")
 		change(&o)
-		res, err := client(t, o).Capabilities(t.Context(), request())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res.Msg.GetBuild()
+		return newDriver(t, o).client.Info().Build
 	}
 	same := build(func(*openai.Options) {})
 	if build(func(o *openai.Options) { o.Address = "http://127.0.0.1:2"; o.Service = "other" }) != same {
@@ -272,23 +260,6 @@ func TestTheBuildFollowsWhatCanChangeAnAnswer(t *testing.T) {
 	} {
 		if build(change) == same {
 			t.Errorf("%s does not change the build", name)
-		}
-	}
-}
-
-// A model that takes no pictures passes what applies to it.
-func TestKitTextOnly(t *testing.T) {
-	stand := standin.New()
-	address, stop, err := stand.Listen("127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(stop)
-	o := options(address)
-	o.TextOnly, o.Limits = true, kitLimits()
-	for _, r := range conformance.Run(t.Context(), client(t, o), conformance.Options{Stand: stand, CallTimeout: 10 * time.Second}) {
-		if r.Err != nil {
-			t.Errorf("%s: %v", r.Name, r.Err)
 		}
 	}
 }

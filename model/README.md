@@ -1,13 +1,27 @@
 # model
 
-The model port: instructions, text and pictures go in; text, or JSON that fits a schema, comes out ([record 0069](../docs/decisions/0069-a-language-or-vision-model-is-a-port.md)). One call is one question to one model. As a ConnectRPC contract (`atoom.model.v1alpha1.ModelService`), its Go stubs, what a host and a driver share, its documentation and a conformance kit.
+What the drivers of AI tasks share when they ask a language or vision model ([record 0071](../docs/decisions/0071-ai-is-a-port-for-each-task.md)). It is a library and no port: it has no contract of its own, no program and no image. A program never asks "a model". It asks a task, and the driver of the task holds the model, the instructions, the form of the answer and the checks. No driver of a task is built yet.
 
-| Module | What it is |
+| Package | What it has |
 | --- | --- |
-| `atoom.id/model` | the port: the proto, the Go stubs (`gen/`); `NewRequest`, `Send`, `Classify` and `AttemptOf` for a host; `Gate`, `ParseSchema`, `Answer`, `Refuse`, `SetCost` and `Clean` for a driver; the package `picture` |
-| `atoom.id/model/conformance` | [the conformance kit](conformance/README.md), with `model-conformance`, a stand-in for the service and a driver for tests only (`plain`) |
-| `atoom.id/model/openai` | [the driver for the OpenAI shape](openai/README.md) (llama.cpp, vLLM): the library and its program `atoom-model-openai` |
+| `atoom.id/model` | `Task` and `Result`; `Gate` and `Do`, which hold the reach of the data, the limits and the places for calls at once; `ParseSchema`, `Answer`, `Clean`; `Refuse` and `Classify`; `SetCost`; the walls of an upload (`HandlerOptions`, `LimitUpload`, `SendChunks`) |
+| `atoom.id/model/picture` | a picture is judged by its own bytes, and made smaller |
+| `atoom.id/model/openai` | the client of a server with the OpenAI shape (llama.cpp, vLLM) |
+| `atoom.id/model/modeltest` | a stand-in for such a server, for tests |
 
-The rules are in [the port page](docs/model-port.md). A driver for Bedrock is planned and not built. There is no Rust stub crate yet: a consumer in Rust generates its client from the proto.
+## The rules
 
-Status: v1alpha1. A field may change until the contract becomes v1beta1; a breaking change raises the minor version of the repository.
+- **One call is one question to one model.** No retry: a driver that states a small fixed number of requests counts each in the usage.
+- **How far the data may go is the caller's word** (`Task.AllowedReach`, `AllowedRegions`): this machine, this network, or a hosted service. A driver that would send it farther is refused before it reads a picture.
+- **What is bounded:** the bytes of text, the pictures, their bytes and pixels, the tokens and bytes of the answer, the time and the calls at once. A hostile picture is refused by its header, before it is decoded.
+- **The answer is checked** against the schema of the task, and its control characters and tags are taken out. A cut answer is never taken for JSON.
+- **A refusal says what to do next** (`Classify`): never again, with more tokens, again later, slower, or look at the service. It carries no words of the server and none of the data.
+- **A missing count stays unknown**, and no cost is made from half the counts.
+
+## Tests
+
+`openai/cases_test.go` runs the cases that the conformance kits of the tasks will hold, against the gate, the client and the stand-in. They move to those kits when the ports are built.
+
+```sh
+go test ./model/...
+```

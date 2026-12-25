@@ -1,4 +1,4 @@
-package standin
+package modeltest
 
 import (
 	"bytes"
