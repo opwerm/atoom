@@ -237,7 +237,10 @@ func at(t words.Term, text []words.Token, i int) int {
 	switch t.Kind {
 	case words.Phrase:
 		for j, w := range t.Exact {
-			if i+j >= len(text) || text[i+j].Exact != w {
+			if i+j >= len(text) {
+				return 0
+			}
+			if got := text[i+j].Exact; got != w && (!t.Begun || j != len(t.Exact)-1 || !strings.HasPrefix(got, w)) {
 				return 0
 			}
 		}
