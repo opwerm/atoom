@@ -35,15 +35,22 @@ type Job interface {
 // Gate receives files for a driver: it holds the rules of the request stream, the input limit and the places for files at once. A
 // driver has one and every call of Convert goes through [Gate.Do].
 type Gate struct {
+	data       *convertv1alpha1.DataFlow
 	mediaTypes []string
 	input      uint64
 	places     chan struct{}
 }
 
 // NewGate makes the gate of a driver that reads mediaTypes under limits, and refuses limits that no driver may start with: no input
-// limit, no place for a file, or a text_bytes that is not 1 to [MaxTextBytes].
-func NewGate(mediaTypes []string, limits *convertv1alpha1.Limits) (*Gate, error) {
+// limit, no place for a file, or a text_bytes that is not 1 to [MaxTextBytes]. Without [WithData] the driver stays on its machine.
+func NewGate(mediaTypes []string, limits *convertv1alpha1.Limits, opts ...GateOption) (*Gate, error) {
+	g := &Gate{data: &convertv1alpha1.DataFlow{Reach: convertv1alpha1.Reach_REACH_MACHINE}}
+	for _, o := range opts {
+		o(g)
+	}
 	switch {
+	case g.data.GetReach() < convertv1alpha1.Reach_REACH_MACHINE || g.data.GetReach() > convertv1alpha1.Reach_REACH_HOSTED:
+		return nil, errors.New("convert: no reach")
 	case len(mediaTypes) == 0:
 		return nil, errors.New("convert: no media type")
 	case limits.GetInputBytes() == 0:
@@ -53,11 +60,37 @@ func NewGate(mediaTypes []string, limits *convertv1alpha1.Limits) (*Gate, error)
 	case limits.GetTextBytes() == 0, limits.GetTextBytes() > MaxTextBytes:
 		return nil, fmt.Errorf("convert: text_bytes %d is not 1 to %d", limits.GetTextBytes(), MaxTextBytes)
 	}
-	return &Gate{
-		mediaTypes: slices.Clone(mediaTypes),
-		input:      limits.GetInputBytes(),
-		places:     make(chan struct{}, limits.GetConcurrency()),
-	}, nil
+	g.mediaTypes, g.input = slices.Clone(mediaTypes), limits.GetInputBytes()
+	g.places = make(chan struct{}, limits.GetConcurrency())
+	return g, nil
+}
+
+// GateOption is a setting of a [Gate] that not every driver needs.
+type GateOption func(*Gate)
+
+// WithData says where the driver sends what it is given: its reach, and for a hosted service its regions. The driver names the same
+// in Capabilities.
+func WithData(data *convertv1alpha1.DataFlow) GateOption {
+	return func(g *Gate) { g.data = proto.CloneOf(data) }
+}
+
+// reach holds a source to where the driver sends it. A driver that stays on its machine takes a source that names no reach, as the
+// hosts of earlier releases send.
+func (g *Gate) reach(src *convertv1alpha1.Source) *connect.Error {
+	allowed, mine := src.GetAllowedReach(), g.data.GetReach()
+	switch {
+	case allowed < convertv1alpha1.Reach_REACH_UNSPECIFIED || allowed > convertv1alpha1.Reach_REACH_HOSTED:
+		return refuse(ReasonSchema, "source.allowed_reach")
+	case mine > convertv1alpha1.Reach_REACH_MACHINE && mine > allowed:
+		return refuse(ReasonReach, "source.allowed_reach")
+	}
+	if regions := src.GetAllowedRegions(); mine == convertv1alpha1.Reach_REACH_HOSTED && len(regions) > 0 {
+		outside := func(r string) bool { return !slices.Contains(regions, r) }
+		if len(g.data.GetRegions()) == 0 || slices.ContainsFunc(g.data.GetRegions(), outside) {
+			return refuse(ReasonReach, "source.allowed_regions")
+		}
+	}
+	return nil
 }
 
 // Do serves one call of Convert. It reads the source, which must come first and once; refuses a file of a media type the driver does
@@ -76,6 +109,9 @@ func (g *Gate) Do(ctx context.Context, stream Stream, open func(*convertv1alpha1
 		return nil, refuse(ReasonSchema, "source")
 	}
 	src := proto.CloneOf(first.Source)
+	if rerr := g.reach(src); rerr != nil {
+		return nil, rerr
+	}
 	size := src.GetSize()
 	switch {
 	case src.GetMediaType() == "":
@@ -172,8 +208,14 @@ func driverError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return gone(ctx)
 	}
-	if reason, ok := refusalOfJob(err); ok {
-		return refuse(reason, "")
+	if reason, attempt, ok := refusalOfJob(err); ok {
+		out := refuse(reason, "")
+		if attempt != nil {
+			if d, derr := connect.NewErrorDetail(attempt); derr == nil {
+				out.AddDetail(d)
+			}
+		}
+		return out
 	}
 	return refuse(ReasonEngine, "")
 }

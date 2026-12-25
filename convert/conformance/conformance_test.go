@@ -32,8 +32,8 @@ func TestThePlainDriverPasses(t *testing.T) {
 		limits  *convertv1alpha1.Limits
 		skipped []string
 	}{
-		"default": {plain.DefaultLimits(), []string{"a_large_answer_arrives_whole"}},
-		"large":   {large, nil},
+		"default": {plain.DefaultLimits(), []string{"a_large_answer_arrives_whole", "a_file_is_not_sent_further_than_allowed"}},
+		"large":   {large, []string{"a_file_is_not_sent_further_than_allowed"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, err := plain.New(tc.limits)
@@ -61,6 +61,52 @@ func TestThePlainDriverPasses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A driver that leaves its machine passes when it holds the reach, and is caught when it does not.
+func TestTheKitHoldsTheReach(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ignores bool
+		want    []string
+	}{
+		"holds":   {false, nil},
+		"ignores": {true, []string{"a_file_is_not_sent_further_than_allowed"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, err := plain.NewClaiming(plain.DefaultLimits(), convertv1alpha1.Reach_REACH_NETWORK)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var f faults
+			if tc.ignores {
+				f.stream = func(s convert.Stream) convert.Stream { return widened{s} }
+			}
+			path, h := convert.NewHandler(wrong{d, f}, convert.Upload{})
+			c, stop := conformance.InProcess(path, h)
+			defer stop()
+			var failed []string
+			for _, r := range conformance.Run(t.Context(), c, options()) {
+				if r.Err != nil {
+					t.Logf("%s: %v", r.Name, r.Err)
+					failed = append(failed, r.Name)
+				}
+			}
+			if !slices.Equal(failed, tc.want) {
+				t.Errorf("failed cases %q, want %q", failed, tc.want)
+			}
+		})
+	}
+}
+
+// widened allows every source the widest reach, as a driver that does not look would.
+type widened struct{ convert.Stream }
+
+func (w widened) Msg() *convertv1alpha1.ConvertRequest {
+	m := w.Stream.Msg()
+	if src := m.GetSource(); src != nil {
+		src.AllowedReach = convertv1alpha1.Reach_REACH_HOSTED
+	}
+	return m
 }
 
 // The kit judges the test driver rightly at the edges of the limits, too.
