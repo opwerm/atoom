@@ -55,6 +55,8 @@ type TLSConfig struct {
 	// ReadMaxBytes is the most bytes the server reads of one request message, on the wire and once it is decompressed, as
 	// Config.ReadMaxBytes is: 0 means [DefaultReadMaxBytes] (4 MiB).
 	ReadMaxBytes int64
+	// Logger is where the listener logs a refusal and a reloaded certificate, as Config.Logger is; nil is slog.Default().
+	Logger *slog.Logger
 }
 
 // ServeTLS listens on cfg.Listen with TLS 1.3 only, serves h at path (HTTP/2 and HTTP/1.1 by ALPN: Connect unary, Connect streaming
@@ -94,7 +96,7 @@ func ListenTLS(cfg TLSConfig) (*Bound, error) {
 	if err != nil {
 		return nil, err
 	}
-	certs := &certReloader{certFile: cfg.CertFile, keyFile: cfg.KeyFile, kick: make(chan struct{}, 1)}
+	certs := &certReloader{certFile: cfg.CertFile, keyFile: cfg.KeyFile, log: logger(cfg.Logger), kick: make(chan struct{}, 1)}
 	if err := certs.load(); err != nil {
 		return nil, fmt.Errorf("socket: the server certificate: %w", err)
 	}
@@ -127,7 +129,7 @@ func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certRe
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetHTTP2(true)
-	g := netGuard{auth: cfg.Authenticator, admit: cfg.Allow.admitCaller, onRefused: cfg.OnRefused}
+	g := netGuard{auth: cfg.Authenticator, admit: cfg.Allow.admitCaller, onRefused: cfg.OnRefused, log: logger(cfg.Logger)}
 	srv := &http.Server{
 		Handler:           g.middleware(newDenyHandlers(), limitBody(limit, defaultDeadline(cfg.DefaultDeadline, call.Inherit(mux)))),
 		Protocols:         &protocols,
@@ -163,6 +165,7 @@ type netGuard struct {
 	auth      Authenticator
 	admit     func(Caller, string) string
 	onRefused func(Refused)
+	log       *slog.Logger
 }
 
 func (g netGuard) middleware(d denyHandlers, next http.Handler) http.Handler {
@@ -198,7 +201,7 @@ func (g netGuard) refuse(f Refused) {
 	if f.Known {
 		attrs = append(attrs, "caller", f.Caller.Workload.String())
 	}
-	slog.Info("call refused", attrs...)
+	g.log.Info("call refused", attrs...)
 	if g.onRefused != nil {
 		g.onRefused(f)
 	}
@@ -207,6 +210,7 @@ func (g netGuard) refuse(f Refused) {
 // certReloader holds the server's certificate and reads its files again.
 type certReloader struct {
 	certFile, keyFile string
+	log               *slog.Logger
 	kick              chan struct{}
 
 	mu       sync.RWMutex
@@ -245,7 +249,7 @@ func (c *certReloader) load() error {
 	c.cur, c.certPEM, c.keyPEM = &pair, certPEM, keyPEM
 	c.mu.Unlock()
 	if !first {
-		slog.Info("server certificate reloaded", "not_after", pair.Leaf.NotAfter)
+		c.log.Info("server certificate reloaded", "not_after", pair.Leaf.NotAfter)
 	}
 	return nil
 }
@@ -272,7 +276,7 @@ func (c *certReloader) run(ctx context.Context, every time.Duration) {
 			c.lastKick = time.Now()
 		}
 		if err := c.load(); err != nil {
-			slog.Warn("server certificate not reloaded; the old one is kept", "error", err)
+			c.log.Warn("server certificate not reloaded; the old one is kept", "error", err)
 		}
 	}
 }
