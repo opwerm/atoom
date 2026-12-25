@@ -257,6 +257,69 @@ func (ManagementKeyCheck) EnumDescriptor() ([]byte, []int) {
 	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{3}
 }
 
+// AttestationFailure is the part of the driver's check of a key that failed. The check stops at the first part that fails.
+type AttestationFailure int32
+
+const (
+	AttestationFailure_ATTESTATION_FAILURE_UNSPECIFIED AttestationFailure = 0
+	// The certificates do not chain to the maker's certificates that this driver pins: an unknown issuer, a signature or a validity period
+	// that does not hold. What the certificate STATES was not looked at.
+	AttestationFailure_ATTESTATION_FAILURE_CHAIN AttestationFailure = 1
+	// The key does not match what is declared: it was imported, its algorithm or a policy differs on the card or in the attestation, or the
+	// attestation states another slot, serial or key, a firmware below the floor, or lacks one of these.
+	AttestationFailure_ATTESTATION_FAILURE_STATEMENT AttestationFailure = 2
+	// The card did not give what is checked, or the attestation certificate does not parse: nothing is said about the key.
+	AttestationFailure_ATTESTATION_FAILURE_UNREADABLE AttestationFailure = 3
+	// Nothing fails now. The driver still does not serve this key: it reads an unread proof again at the key's next use, and another key
+	// when its next session with the card begins.
+	AttestationFailure_ATTESTATION_FAILURE_NONE_NOW AttestationFailure = 4
+)
+
+// Enum value maps for AttestationFailure.
+var (
+	AttestationFailure_name = map[int32]string{
+		0: "ATTESTATION_FAILURE_UNSPECIFIED",
+		1: "ATTESTATION_FAILURE_CHAIN",
+		2: "ATTESTATION_FAILURE_STATEMENT",
+		3: "ATTESTATION_FAILURE_UNREADABLE",
+		4: "ATTESTATION_FAILURE_NONE_NOW",
+	}
+	AttestationFailure_value = map[string]int32{
+		"ATTESTATION_FAILURE_UNSPECIFIED": 0,
+		"ATTESTATION_FAILURE_CHAIN":       1,
+		"ATTESTATION_FAILURE_STATEMENT":   2,
+		"ATTESTATION_FAILURE_UNREADABLE":  3,
+		"ATTESTATION_FAILURE_NONE_NOW":    4,
+	}
+)
+
+func (x AttestationFailure) Enum() *AttestationFailure {
+	p := new(AttestationFailure)
+	*p = x
+	return p
+}
+
+func (x AttestationFailure) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AttestationFailure) Descriptor() protoreflect.EnumDescriptor {
+	return file_atoom_key_card_v1alpha1_card_proto_enumTypes[4].Descriptor()
+}
+
+func (AttestationFailure) Type() protoreflect.EnumType {
+	return &file_atoom_key_card_v1alpha1_card_proto_enumTypes[4]
+}
+
+func (x AttestationFailure) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AttestationFailure.Descriptor instead.
+func (AttestationFailure) EnumDescriptor() ([]byte, []int) {
+	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{4}
+}
+
 // CardOutcome is the detail of every refusal of a request that this service read: what the call did to the card.
 type CardOutcome struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
@@ -1281,6 +1344,113 @@ func (x *MakeKeyResponse) GetTouchPolicy() string {
 	return ""
 }
 
+type ReadUnacceptedAttestationRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Slot          string                 `protobuf:"bytes,1,opt,name=slot,proto3" json:"slot,omitempty"` // two lower-case hex digits: the slot of a declared purpose
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadUnacceptedAttestationRequest) Reset() {
+	*x = ReadUnacceptedAttestationRequest{}
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadUnacceptedAttestationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadUnacceptedAttestationRequest) ProtoMessage() {}
+
+func (x *ReadUnacceptedAttestationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadUnacceptedAttestationRequest.ProtoReflect.Descriptor instead.
+func (*ReadUnacceptedAttestationRequest) Descriptor() ([]byte, []int) {
+	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ReadUnacceptedAttestationRequest) GetSlot() string {
+	if x != nil {
+		return x.Slot
+	}
+	return ""
+}
+
+type ReadUnacceptedAttestationResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The certificate that the card makes for the key of the slot (ATTEST), DER as the card gave it: NOT ACCEPTED by the driver. Empty when
+	// the card gave none.
+	UnacceptedAttestation []byte `protobuf:"bytes,1,opt,name=unaccepted_attestation,json=unacceptedAttestation,proto3" json:"unaccepted_attestation,omitempty"`
+	// The card's own attestation certificate (slot f9), which signs it: NOT ACCEPTED either, as a part of this chain.
+	UnacceptedAttestationSigner []byte             `protobuf:"bytes,2,opt,name=unaccepted_attestation_signer,json=unacceptedAttestationSigner,proto3" json:"unaccepted_attestation_signer,omitempty"`
+	Failure                     AttestationFailure `protobuf:"varint,3,opt,name=failure,proto3,enum=atoom.key.card.v1alpha1.AttestationFailure" json:"failure,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
+}
+
+func (x *ReadUnacceptedAttestationResponse) Reset() {
+	*x = ReadUnacceptedAttestationResponse{}
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadUnacceptedAttestationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadUnacceptedAttestationResponse) ProtoMessage() {}
+
+func (x *ReadUnacceptedAttestationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadUnacceptedAttestationResponse.ProtoReflect.Descriptor instead.
+func (*ReadUnacceptedAttestationResponse) Descriptor() ([]byte, []int) {
+	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ReadUnacceptedAttestationResponse) GetUnacceptedAttestation() []byte {
+	if x != nil {
+		return x.UnacceptedAttestation
+	}
+	return nil
+}
+
+func (x *ReadUnacceptedAttestationResponse) GetUnacceptedAttestationSigner() []byte {
+	if x != nil {
+		return x.UnacceptedAttestationSigner
+	}
+	return nil
+}
+
+func (x *ReadUnacceptedAttestationResponse) GetFailure() AttestationFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return AttestationFailure_ATTESTATION_FAILURE_UNSPECIFIED
+}
+
 type DeleteKeyRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Slot            string                 `protobuf:"bytes,1,opt,name=slot,proto3" json:"slot,omitempty"`                                                // two lower-case hex digits: 9a, 9c, 9d, 9e, 82 to 95
@@ -1292,7 +1462,7 @@ type DeleteKeyRequest struct {
 
 func (x *DeleteKeyRequest) Reset() {
 	*x = DeleteKeyRequest{}
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[18]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1304,7 +1474,7 @@ func (x *DeleteKeyRequest) String() string {
 func (*DeleteKeyRequest) ProtoMessage() {}
 
 func (x *DeleteKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[18]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1317,7 +1487,7 @@ func (x *DeleteKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteKeyRequest.ProtoReflect.Descriptor instead.
 func (*DeleteKeyRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{18}
+	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *DeleteKeyRequest) GetSlot() string {
@@ -1349,7 +1519,7 @@ type DeleteKeyResponse struct {
 
 func (x *DeleteKeyResponse) Reset() {
 	*x = DeleteKeyResponse{}
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[19]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1361,7 +1531,7 @@ func (x *DeleteKeyResponse) String() string {
 func (*DeleteKeyResponse) ProtoMessage() {}
 
 func (x *DeleteKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[19]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1374,7 +1544,7 @@ func (x *DeleteKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteKeyResponse.ProtoReflect.Descriptor instead.
 func (*DeleteKeyResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{19}
+	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{21}
 }
 
 type WriteCertificateRequest struct {
@@ -1392,7 +1562,7 @@ type WriteCertificateRequest struct {
 
 func (x *WriteCertificateRequest) Reset() {
 	*x = WriteCertificateRequest{}
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[20]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1404,7 +1574,7 @@ func (x *WriteCertificateRequest) String() string {
 func (*WriteCertificateRequest) ProtoMessage() {}
 
 func (x *WriteCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[20]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1417,7 +1587,7 @@ func (x *WriteCertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteCertificateRequest.ProtoReflect.Descriptor instead.
 func (*WriteCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{20}
+	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *WriteCertificateRequest) GetSlot() string {
@@ -1463,7 +1633,7 @@ type WriteCertificateResponse struct {
 
 func (x *WriteCertificateResponse) Reset() {
 	*x = WriteCertificateResponse{}
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[21]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1475,7 +1645,7 @@ func (x *WriteCertificateResponse) String() string {
 func (*WriteCertificateResponse) ProtoMessage() {}
 
 func (x *WriteCertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[21]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1488,7 +1658,7 @@ func (x *WriteCertificateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteCertificateResponse.ProtoReflect.Descriptor instead.
 func (*WriteCertificateResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{21}
+	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{23}
 }
 
 type ReadCertificateRequest struct {
@@ -1500,7 +1670,7 @@ type ReadCertificateRequest struct {
 
 func (x *ReadCertificateRequest) Reset() {
 	*x = ReadCertificateRequest{}
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[22]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1512,7 +1682,7 @@ func (x *ReadCertificateRequest) String() string {
 func (*ReadCertificateRequest) ProtoMessage() {}
 
 func (x *ReadCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[22]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1525,7 +1695,7 @@ func (x *ReadCertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadCertificateRequest.ProtoReflect.Descriptor instead.
 func (*ReadCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{22}
+	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ReadCertificateRequest) GetSlot() string {
@@ -1544,7 +1714,7 @@ type ReadCertificateResponse struct {
 
 func (x *ReadCertificateResponse) Reset() {
 	*x = ReadCertificateResponse{}
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[23]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1556,7 +1726,7 @@ func (x *ReadCertificateResponse) String() string {
 func (*ReadCertificateResponse) ProtoMessage() {}
 
 func (x *ReadCertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[23]
+	mi := &file_atoom_key_card_v1alpha1_card_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1569,7 +1739,7 @@ func (x *ReadCertificateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadCertificateResponse.ProtoReflect.Descriptor instead.
 func (*ReadCertificateResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{23}
+	return file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ReadCertificateResponse) GetCertificate() []byte {
@@ -1660,7 +1830,13 @@ const file_atoom_key_card_v1alpha1_card_proto_rawDesc = "" +
 	"\x04slot\x18\x03 \x01(\tR\x04slot\x12\x1d\n" +
 	"\n" +
 	"pin_policy\x18\x04 \x01(\tR\tpinPolicy\x12!\n" +
-	"\ftouch_policy\x18\x05 \x01(\tR\vtouchPolicy\"~\n" +
+	"\ftouch_policy\x18\x05 \x01(\tR\vtouchPolicy\"6\n" +
+	" ReadUnacceptedAttestationRequest\x12\x12\n" +
+	"\x04slot\x18\x01 \x01(\tR\x04slot\"\xe5\x01\n" +
+	"!ReadUnacceptedAttestationResponse\x125\n" +
+	"\x16unaccepted_attestation\x18\x01 \x01(\fR\x15unacceptedAttestation\x12B\n" +
+	"\x1dunaccepted_attestation_signer\x18\x02 \x01(\fR\x1bunacceptedAttestationSigner\x12E\n" +
+	"\afailure\x18\x03 \x01(\x0e2+.atoom.key.card.v1alpha1.AttestationFailureR\afailure\"~\n" +
 	"\x10DeleteKeyRequest\x12\x12\n" +
 	"\x04slot\x18\x01 \x01(\tR\x04slot\x12*\n" +
 	"\x11expected_spki_der\x18\x02 \x01(\fR\x0fexpectedSpkiDer\x12*\n" +
@@ -1702,7 +1878,13 @@ const file_atoom_key_card_v1alpha1_card_proto_rawDesc = "" +
 	" MANAGEMENT_KEY_CHECK_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aMANAGEMENT_KEY_CHECK_RIGHT\x10\x01\x12\x1e\n" +
 	"\x1aMANAGEMENT_KEY_CHECK_WRONG\x10\x02\x12-\n" +
-	")MANAGEMENT_KEY_CHECK_WRONG_OR_NOT_TOUCHED\x10\x032\xc6\b\n" +
+	")MANAGEMENT_KEY_CHECK_WRONG_OR_NOT_TOUCHED\x10\x03*\xc1\x01\n" +
+	"\x12AttestationFailure\x12#\n" +
+	"\x1fATTESTATION_FAILURE_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19ATTESTATION_FAILURE_CHAIN\x10\x01\x12!\n" +
+	"\x1dATTESTATION_FAILURE_STATEMENT\x10\x02\x12\"\n" +
+	"\x1eATTESTATION_FAILURE_UNREADABLE\x10\x03\x12 \n" +
+	"\x1cATTESTATION_FAILURE_NONE_NOW\x10\x042\xdb\t\n" +
 	"\vCardService\x12_\n" +
 	"\bDescribe\x12(.atoom.key.card.v1alpha1.DescribeRequest\x1a).atoom.key.card.v1alpha1.DescribeResponse\x12b\n" +
 	"\tChangePin\x12).atoom.key.card.v1alpha1.ChangePinRequest\x1a*.atoom.key.card.v1alpha1.ChangePinResponse\x12b\n" +
@@ -1711,7 +1893,8 @@ const file_atoom_key_card_v1alpha1_card_proto_rawDesc = "" +
 	"UnblockPin\x12*.atoom.key.card.v1alpha1.UnblockPinRequest\x1a+.atoom.key.card.v1alpha1.UnblockPinResponse\x12w\n" +
 	"\x10SetManagementKey\x120.atoom.key.card.v1alpha1.SetManagementKeyRequest\x1a1.atoom.key.card.v1alpha1.SetManagementKeyResponse\x12}\n" +
 	"\x12CheckManagementKey\x122.atoom.key.card.v1alpha1.CheckManagementKeyRequest\x1a3.atoom.key.card.v1alpha1.CheckManagementKeyResponse\x12\\\n" +
-	"\aMakeKey\x12'.atoom.key.card.v1alpha1.MakeKeyRequest\x1a(.atoom.key.card.v1alpha1.MakeKeyResponse\x12b\n" +
+	"\aMakeKey\x12'.atoom.key.card.v1alpha1.MakeKeyRequest\x1a(.atoom.key.card.v1alpha1.MakeKeyResponse\x12\x92\x01\n" +
+	"\x19ReadUnacceptedAttestation\x129.atoom.key.card.v1alpha1.ReadUnacceptedAttestationRequest\x1a:.atoom.key.card.v1alpha1.ReadUnacceptedAttestationResponse\x12b\n" +
 	"\tDeleteKey\x12).atoom.key.card.v1alpha1.DeleteKeyRequest\x1a*.atoom.key.card.v1alpha1.DeleteKeyResponse\x12w\n" +
 	"\x10WriteCertificate\x120.atoom.key.card.v1alpha1.WriteCertificateRequest\x1a1.atoom.key.card.v1alpha1.WriteCertificateResponse\x12t\n" +
 	"\x0fReadCertificate\x12/.atoom.key.card.v1alpha1.ReadCertificateRequest\x1a0.atoom.key.card.v1alpha1.ReadCertificateResponseB\xde\x01\n" +
@@ -1729,75 +1912,81 @@ func file_atoom_key_card_v1alpha1_card_proto_rawDescGZIP() []byte {
 	return file_atoom_key_card_v1alpha1_card_proto_rawDescData
 }
 
-var file_atoom_key_card_v1alpha1_card_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_atoom_key_card_v1alpha1_card_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_atoom_key_card_v1alpha1_card_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_atoom_key_card_v1alpha1_card_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_atoom_key_card_v1alpha1_card_proto_goTypes = []any{
-	(CardChange)(0),                    // 0: atoom.key.card.v1alpha1.CardChange
-	(CardPart)(0),                      // 1: atoom.key.card.v1alpha1.CardPart
-	(Answer)(0),                        // 2: atoom.key.card.v1alpha1.Answer
-	(ManagementKeyCheck)(0),            // 3: atoom.key.card.v1alpha1.ManagementKeyCheck
-	(*CardOutcome)(nil),                // 4: atoom.key.card.v1alpha1.CardOutcome
-	(*DescribeRequest)(nil),            // 5: atoom.key.card.v1alpha1.DescribeRequest
-	(*DescribeResponse)(nil),           // 6: atoom.key.card.v1alpha1.DescribeResponse
-	(*SecretState)(nil),                // 7: atoom.key.card.v1alpha1.SecretState
-	(*ManagementKeyState)(nil),         // 8: atoom.key.card.v1alpha1.ManagementKeyState
-	(*SlotState)(nil),                  // 9: atoom.key.card.v1alpha1.SlotState
-	(*ChangePinRequest)(nil),           // 10: atoom.key.card.v1alpha1.ChangePinRequest
-	(*ChangePinResponse)(nil),          // 11: atoom.key.card.v1alpha1.ChangePinResponse
-	(*ChangePukRequest)(nil),           // 12: atoom.key.card.v1alpha1.ChangePukRequest
-	(*ChangePukResponse)(nil),          // 13: atoom.key.card.v1alpha1.ChangePukResponse
-	(*UnblockPinRequest)(nil),          // 14: atoom.key.card.v1alpha1.UnblockPinRequest
-	(*UnblockPinResponse)(nil),         // 15: atoom.key.card.v1alpha1.UnblockPinResponse
-	(*SetManagementKeyRequest)(nil),    // 16: atoom.key.card.v1alpha1.SetManagementKeyRequest
-	(*SetManagementKeyResponse)(nil),   // 17: atoom.key.card.v1alpha1.SetManagementKeyResponse
-	(*CheckManagementKeyRequest)(nil),  // 18: atoom.key.card.v1alpha1.CheckManagementKeyRequest
-	(*CheckManagementKeyResponse)(nil), // 19: atoom.key.card.v1alpha1.CheckManagementKeyResponse
-	(*MakeKeyRequest)(nil),             // 20: atoom.key.card.v1alpha1.MakeKeyRequest
-	(*MakeKeyResponse)(nil),            // 21: atoom.key.card.v1alpha1.MakeKeyResponse
-	(*DeleteKeyRequest)(nil),           // 22: atoom.key.card.v1alpha1.DeleteKeyRequest
-	(*DeleteKeyResponse)(nil),          // 23: atoom.key.card.v1alpha1.DeleteKeyResponse
-	(*WriteCertificateRequest)(nil),    // 24: atoom.key.card.v1alpha1.WriteCertificateRequest
-	(*WriteCertificateResponse)(nil),   // 25: atoom.key.card.v1alpha1.WriteCertificateResponse
-	(*ReadCertificateRequest)(nil),     // 26: atoom.key.card.v1alpha1.ReadCertificateRequest
-	(*ReadCertificateResponse)(nil),    // 27: atoom.key.card.v1alpha1.ReadCertificateResponse
+	(CardChange)(0),                           // 0: atoom.key.card.v1alpha1.CardChange
+	(CardPart)(0),                             // 1: atoom.key.card.v1alpha1.CardPart
+	(Answer)(0),                               // 2: atoom.key.card.v1alpha1.Answer
+	(ManagementKeyCheck)(0),                   // 3: atoom.key.card.v1alpha1.ManagementKeyCheck
+	(AttestationFailure)(0),                   // 4: atoom.key.card.v1alpha1.AttestationFailure
+	(*CardOutcome)(nil),                       // 5: atoom.key.card.v1alpha1.CardOutcome
+	(*DescribeRequest)(nil),                   // 6: atoom.key.card.v1alpha1.DescribeRequest
+	(*DescribeResponse)(nil),                  // 7: atoom.key.card.v1alpha1.DescribeResponse
+	(*SecretState)(nil),                       // 8: atoom.key.card.v1alpha1.SecretState
+	(*ManagementKeyState)(nil),                // 9: atoom.key.card.v1alpha1.ManagementKeyState
+	(*SlotState)(nil),                         // 10: atoom.key.card.v1alpha1.SlotState
+	(*ChangePinRequest)(nil),                  // 11: atoom.key.card.v1alpha1.ChangePinRequest
+	(*ChangePinResponse)(nil),                 // 12: atoom.key.card.v1alpha1.ChangePinResponse
+	(*ChangePukRequest)(nil),                  // 13: atoom.key.card.v1alpha1.ChangePukRequest
+	(*ChangePukResponse)(nil),                 // 14: atoom.key.card.v1alpha1.ChangePukResponse
+	(*UnblockPinRequest)(nil),                 // 15: atoom.key.card.v1alpha1.UnblockPinRequest
+	(*UnblockPinResponse)(nil),                // 16: atoom.key.card.v1alpha1.UnblockPinResponse
+	(*SetManagementKeyRequest)(nil),           // 17: atoom.key.card.v1alpha1.SetManagementKeyRequest
+	(*SetManagementKeyResponse)(nil),          // 18: atoom.key.card.v1alpha1.SetManagementKeyResponse
+	(*CheckManagementKeyRequest)(nil),         // 19: atoom.key.card.v1alpha1.CheckManagementKeyRequest
+	(*CheckManagementKeyResponse)(nil),        // 20: atoom.key.card.v1alpha1.CheckManagementKeyResponse
+	(*MakeKeyRequest)(nil),                    // 21: atoom.key.card.v1alpha1.MakeKeyRequest
+	(*MakeKeyResponse)(nil),                   // 22: atoom.key.card.v1alpha1.MakeKeyResponse
+	(*ReadUnacceptedAttestationRequest)(nil),  // 23: atoom.key.card.v1alpha1.ReadUnacceptedAttestationRequest
+	(*ReadUnacceptedAttestationResponse)(nil), // 24: atoom.key.card.v1alpha1.ReadUnacceptedAttestationResponse
+	(*DeleteKeyRequest)(nil),                  // 25: atoom.key.card.v1alpha1.DeleteKeyRequest
+	(*DeleteKeyResponse)(nil),                 // 26: atoom.key.card.v1alpha1.DeleteKeyResponse
+	(*WriteCertificateRequest)(nil),           // 27: atoom.key.card.v1alpha1.WriteCertificateRequest
+	(*WriteCertificateResponse)(nil),          // 28: atoom.key.card.v1alpha1.WriteCertificateResponse
+	(*ReadCertificateRequest)(nil),            // 29: atoom.key.card.v1alpha1.ReadCertificateRequest
+	(*ReadCertificateResponse)(nil),           // 30: atoom.key.card.v1alpha1.ReadCertificateResponse
 }
 var file_atoom_key_card_v1alpha1_card_proto_depIdxs = []int32{
 	0,  // 0: atoom.key.card.v1alpha1.CardOutcome.change:type_name -> atoom.key.card.v1alpha1.CardChange
 	1,  // 1: atoom.key.card.v1alpha1.CardOutcome.parts:type_name -> atoom.key.card.v1alpha1.CardPart
-	7,  // 2: atoom.key.card.v1alpha1.DescribeResponse.pin:type_name -> atoom.key.card.v1alpha1.SecretState
-	7,  // 3: atoom.key.card.v1alpha1.DescribeResponse.puk:type_name -> atoom.key.card.v1alpha1.SecretState
-	8,  // 4: atoom.key.card.v1alpha1.DescribeResponse.management_key:type_name -> atoom.key.card.v1alpha1.ManagementKeyState
-	9,  // 5: atoom.key.card.v1alpha1.DescribeResponse.slots:type_name -> atoom.key.card.v1alpha1.SlotState
+	8,  // 2: atoom.key.card.v1alpha1.DescribeResponse.pin:type_name -> atoom.key.card.v1alpha1.SecretState
+	8,  // 3: atoom.key.card.v1alpha1.DescribeResponse.puk:type_name -> atoom.key.card.v1alpha1.SecretState
+	9,  // 4: atoom.key.card.v1alpha1.DescribeResponse.management_key:type_name -> atoom.key.card.v1alpha1.ManagementKeyState
+	10, // 5: atoom.key.card.v1alpha1.DescribeResponse.slots:type_name -> atoom.key.card.v1alpha1.SlotState
 	2,  // 6: atoom.key.card.v1alpha1.SecretState.factory:type_name -> atoom.key.card.v1alpha1.Answer
 	2,  // 7: atoom.key.card.v1alpha1.ManagementKeyState.factory:type_name -> atoom.key.card.v1alpha1.Answer
 	2,  // 8: atoom.key.card.v1alpha1.ManagementKeyState.touch:type_name -> atoom.key.card.v1alpha1.Answer
 	2,  // 9: atoom.key.card.v1alpha1.SlotState.key:type_name -> atoom.key.card.v1alpha1.Answer
 	3,  // 10: atoom.key.card.v1alpha1.CheckManagementKeyResponse.result:type_name -> atoom.key.card.v1alpha1.ManagementKeyCheck
-	5,  // 11: atoom.key.card.v1alpha1.CardService.Describe:input_type -> atoom.key.card.v1alpha1.DescribeRequest
-	10, // 12: atoom.key.card.v1alpha1.CardService.ChangePin:input_type -> atoom.key.card.v1alpha1.ChangePinRequest
-	12, // 13: atoom.key.card.v1alpha1.CardService.ChangePuk:input_type -> atoom.key.card.v1alpha1.ChangePukRequest
-	14, // 14: atoom.key.card.v1alpha1.CardService.UnblockPin:input_type -> atoom.key.card.v1alpha1.UnblockPinRequest
-	16, // 15: atoom.key.card.v1alpha1.CardService.SetManagementKey:input_type -> atoom.key.card.v1alpha1.SetManagementKeyRequest
-	18, // 16: atoom.key.card.v1alpha1.CardService.CheckManagementKey:input_type -> atoom.key.card.v1alpha1.CheckManagementKeyRequest
-	20, // 17: atoom.key.card.v1alpha1.CardService.MakeKey:input_type -> atoom.key.card.v1alpha1.MakeKeyRequest
-	22, // 18: atoom.key.card.v1alpha1.CardService.DeleteKey:input_type -> atoom.key.card.v1alpha1.DeleteKeyRequest
-	24, // 19: atoom.key.card.v1alpha1.CardService.WriteCertificate:input_type -> atoom.key.card.v1alpha1.WriteCertificateRequest
-	26, // 20: atoom.key.card.v1alpha1.CardService.ReadCertificate:input_type -> atoom.key.card.v1alpha1.ReadCertificateRequest
-	6,  // 21: atoom.key.card.v1alpha1.CardService.Describe:output_type -> atoom.key.card.v1alpha1.DescribeResponse
-	11, // 22: atoom.key.card.v1alpha1.CardService.ChangePin:output_type -> atoom.key.card.v1alpha1.ChangePinResponse
-	13, // 23: atoom.key.card.v1alpha1.CardService.ChangePuk:output_type -> atoom.key.card.v1alpha1.ChangePukResponse
-	15, // 24: atoom.key.card.v1alpha1.CardService.UnblockPin:output_type -> atoom.key.card.v1alpha1.UnblockPinResponse
-	17, // 25: atoom.key.card.v1alpha1.CardService.SetManagementKey:output_type -> atoom.key.card.v1alpha1.SetManagementKeyResponse
-	19, // 26: atoom.key.card.v1alpha1.CardService.CheckManagementKey:output_type -> atoom.key.card.v1alpha1.CheckManagementKeyResponse
-	21, // 27: atoom.key.card.v1alpha1.CardService.MakeKey:output_type -> atoom.key.card.v1alpha1.MakeKeyResponse
-	23, // 28: atoom.key.card.v1alpha1.CardService.DeleteKey:output_type -> atoom.key.card.v1alpha1.DeleteKeyResponse
-	25, // 29: atoom.key.card.v1alpha1.CardService.WriteCertificate:output_type -> atoom.key.card.v1alpha1.WriteCertificateResponse
-	27, // 30: atoom.key.card.v1alpha1.CardService.ReadCertificate:output_type -> atoom.key.card.v1alpha1.ReadCertificateResponse
-	21, // [21:31] is the sub-list for method output_type
-	11, // [11:21] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	4,  // 11: atoom.key.card.v1alpha1.ReadUnacceptedAttestationResponse.failure:type_name -> atoom.key.card.v1alpha1.AttestationFailure
+	6,  // 12: atoom.key.card.v1alpha1.CardService.Describe:input_type -> atoom.key.card.v1alpha1.DescribeRequest
+	11, // 13: atoom.key.card.v1alpha1.CardService.ChangePin:input_type -> atoom.key.card.v1alpha1.ChangePinRequest
+	13, // 14: atoom.key.card.v1alpha1.CardService.ChangePuk:input_type -> atoom.key.card.v1alpha1.ChangePukRequest
+	15, // 15: atoom.key.card.v1alpha1.CardService.UnblockPin:input_type -> atoom.key.card.v1alpha1.UnblockPinRequest
+	17, // 16: atoom.key.card.v1alpha1.CardService.SetManagementKey:input_type -> atoom.key.card.v1alpha1.SetManagementKeyRequest
+	19, // 17: atoom.key.card.v1alpha1.CardService.CheckManagementKey:input_type -> atoom.key.card.v1alpha1.CheckManagementKeyRequest
+	21, // 18: atoom.key.card.v1alpha1.CardService.MakeKey:input_type -> atoom.key.card.v1alpha1.MakeKeyRequest
+	23, // 19: atoom.key.card.v1alpha1.CardService.ReadUnacceptedAttestation:input_type -> atoom.key.card.v1alpha1.ReadUnacceptedAttestationRequest
+	25, // 20: atoom.key.card.v1alpha1.CardService.DeleteKey:input_type -> atoom.key.card.v1alpha1.DeleteKeyRequest
+	27, // 21: atoom.key.card.v1alpha1.CardService.WriteCertificate:input_type -> atoom.key.card.v1alpha1.WriteCertificateRequest
+	29, // 22: atoom.key.card.v1alpha1.CardService.ReadCertificate:input_type -> atoom.key.card.v1alpha1.ReadCertificateRequest
+	7,  // 23: atoom.key.card.v1alpha1.CardService.Describe:output_type -> atoom.key.card.v1alpha1.DescribeResponse
+	12, // 24: atoom.key.card.v1alpha1.CardService.ChangePin:output_type -> atoom.key.card.v1alpha1.ChangePinResponse
+	14, // 25: atoom.key.card.v1alpha1.CardService.ChangePuk:output_type -> atoom.key.card.v1alpha1.ChangePukResponse
+	16, // 26: atoom.key.card.v1alpha1.CardService.UnblockPin:output_type -> atoom.key.card.v1alpha1.UnblockPinResponse
+	18, // 27: atoom.key.card.v1alpha1.CardService.SetManagementKey:output_type -> atoom.key.card.v1alpha1.SetManagementKeyResponse
+	20, // 28: atoom.key.card.v1alpha1.CardService.CheckManagementKey:output_type -> atoom.key.card.v1alpha1.CheckManagementKeyResponse
+	22, // 29: atoom.key.card.v1alpha1.CardService.MakeKey:output_type -> atoom.key.card.v1alpha1.MakeKeyResponse
+	24, // 30: atoom.key.card.v1alpha1.CardService.ReadUnacceptedAttestation:output_type -> atoom.key.card.v1alpha1.ReadUnacceptedAttestationResponse
+	26, // 31: atoom.key.card.v1alpha1.CardService.DeleteKey:output_type -> atoom.key.card.v1alpha1.DeleteKeyResponse
+	28, // 32: atoom.key.card.v1alpha1.CardService.WriteCertificate:output_type -> atoom.key.card.v1alpha1.WriteCertificateResponse
+	30, // 33: atoom.key.card.v1alpha1.CardService.ReadCertificate:output_type -> atoom.key.card.v1alpha1.ReadCertificateResponse
+	23, // [23:34] is the sub-list for method output_type
+	12, // [12:23] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_atoom_key_card_v1alpha1_card_proto_init() }
@@ -1812,8 +2001,8 @@ func file_atoom_key_card_v1alpha1_card_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_key_card_v1alpha1_card_proto_rawDesc), len(file_atoom_key_card_v1alpha1_card_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   24,
+			NumEnums:      5,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

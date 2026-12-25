@@ -60,6 +60,7 @@ const (
 	reasonExpectedKey       = "expected_key"            // the slot holds another key than the caller expects
 	reasonFirmware          = "firmware"                // the card is older than the command
 	reasonCertificate       = "certificate"             // the octets do not fit, or the object is not of the plain form
+	reasonServed            = "served"                  // ReadUnacceptedAttestation of a key that the driver serves
 )
 
 // The factory PIN and PUK (docs/card-service.md cites the vendor's page): never taken as a new value.
