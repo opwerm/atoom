@@ -57,6 +57,11 @@ begin listed
 remove_gone && listed "$entry"
 want "a listed removal" 0 "no break since v0.1.0"
 
+# The line alone must not leave a module that is there out of the comparison.
+begin kept
+listed "$entry" && module gone int64
+want "a listed module that is still there" 1 "the tree still has .proto files there"
+
 begin unlisted
 remove_gone
 want "an unlisted removal" 1 "atoom/gone/v1alpha1/gone.proto"

@@ -23,6 +23,9 @@ while read -r module release record rest; do
     if [ -z "$record" ] || [ -n "$rest" ]; then
         echo "proto-breaking: $list: '$module': a line is: <module> <last release that held it> <record number>" >&2
         fail=1
+    elif [ -d "$module" ] && [ -n "$(find "$module" -type f -name '*.proto' -print -quit)" ]; then
+        echo "proto-breaking: $list: $module: listed as removed, but the tree still has .proto files there" >&2
+        fail=1
     elif [ -z "$(git ls-tree -r --name-only "refs/tags/$release" -- "$module" 2>/dev/null)" ]; then
         echo "proto-breaking: $list: $module: the release $release does not hold it" >&2
         fail=1
