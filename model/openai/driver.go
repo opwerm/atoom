@@ -365,8 +365,9 @@ func (d *Driver) status(o *outcome, res *http.Response) {
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBytes))
 	var e struct {
 		Error struct {
-			Type string `json:"type"`
-			Code any    `json:"code"` // a number or a word
+			Type  string `json:"type"`
+			Code  any    `json:"code"`  // a number or a word
+			Param any    `json:"param"` // the field a server blames, where it names one
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(raw, &e) // an error body that cannot be read has no type
@@ -382,11 +383,20 @@ func (d *Driver) status(o *outcome, res *http.Response) {
 		none(model.ReasonDenied)
 	case code == http.StatusRequestEntityTooLarge:
 		none(model.ReasonBound)
-	case code == http.StatusBadRequest && (e.Error.Type == "exceed_context_size_error" || e.Error.Code == "context_length_exceeded"):
+	case code == http.StatusBadRequest && tooLong(e.Error.Type, e.Error.Code, e.Error.Param):
 		none(model.ReasonBound)
 	case code == http.StatusRequestTimeout:
 		o.reason = model.ReasonSlow
 	}
+}
+
+// tooLong says that a status 400 is an input that does not fit the context: llama.cpp names it in the type, OpenAI in the code, and
+// vLLM only in the parameter of its BadRequestError. The message is never read: it may hold the input.
+func tooLong(kind string, code, param any) bool {
+	if kind == "exceed_context_size_error" || code == "context_length_exceeded" {
+		return true
+	}
+	return kind == "BadRequestError" && (param == "input_tokens" || param == "input_text")
 }
 
 // retryAfter reads the header: seconds or a date. 0 is not said.
