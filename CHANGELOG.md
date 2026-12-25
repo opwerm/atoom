@@ -28,6 +28,7 @@ Libraries that changed since v0.30.0:
 - `programs/aws` (new)
 - `socket`
 - `source/appconfig`
+- `source/file`
 - `source/ssm`
 - `store/conformance`
 - `store/dynamodb`
@@ -77,6 +78,7 @@ Libraries that changed since v0.30.0:
 - **`convert/pdf`:** the values of filled form fields and free text are read, after the text of their page; before, a PDF whose text was in form fields gave an empty answer. A value that is written on a widget with no name of its own, and not on its field, is read too. Password fields, hidden fields, comments and what only a drawing holds are not read, and the answer says so; a field with a drawn text and no value is missed without a mark ([what is read](convert/pdf/README.md#forms-and-annotations)).
 - **`convert/pdf`:** soft hyphens are taken out of the text, and one at the end of a line joins the two halves of its word.
   The driver's `build` changes (`rules/2`): a host may convert its PDF files again.
+- **`source/file` (Rust):** a document reached through a link with a `..` in it could fail with `io: WouldBlock` when something was renamed on the machine at that moment. The driver now asks the kernel again, and resolves the path itself when that does not help.
 - **`pivtest`:** the tripwire no longer reports a later piece of a chained `PUT DATA` that happens to begin with `5C` (about 1 certificate write in 256). Such a piece is reported only when it begins as a `PUT DATA` of its own to a forbidden object; the first piece and the joined command are read as before.
 - **`store/conformance`:** `export_of_many_batches` sends a write of its load again when it is answered `unavailable`, so that an engine that throttles the load, as DynamoDB does on a new on-demand table, is not failed for it.
 - **`source/appconfig`, documentation:** a role that names its profiles one by one has a name outside them answered `unavailable` (`engine`), not `not_found` ([IAM](source/appconfig/docs/appconfig.md#iam)).

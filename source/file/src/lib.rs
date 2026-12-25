@@ -10,10 +10,13 @@
 //!   followed, because a mounted ConfigMap is a tree of such links and its update is the swap of
 //!   one of them; one that leaves the directory is refused.
 //! - Where `openat2` answers `ENOSYS` (systemd's `RestrictSUIDSGID=yes` makes its seccomp filter
-//!   do so, and so does a kernel older than 5.6) and only then, the path is resolved by
+//!   do so, and so does a kernel older than 5.6), the path is resolved by
 //!   [`open_beneath_by_walk`] with `openat` and `readlinkat` alone, under the same rules: links
 //!   below the directory are followed, and `..`, an absolute link target or a link that points
 //!   outside the directory is refused.
+//! - `openat2` answers `EAGAIN` for a path with a `..` in it when something is renamed or mounted
+//!   anywhere on the machine at that moment. It is asked again [`ASKS`] times at most, and then the
+//!   same walk resolves the path.
 //! - A file is opened with `O_NONBLOCK`, so that a FIFO in the directory cannot hang the open (and
 //!   the thread with it), and anything that is not a regular file is refused. (`O_NOFOLLOW` is not
 //!   set: a link inside the directory is followed on purpose, see above.)
@@ -251,9 +254,10 @@ impl From<std::io::Error> for Error {
 }
 
 /// Opens `path` below `parent`, following the symlinks that stay below it: `openat2` where the
-/// system has it, [`open_beneath_by_walk`] where it answers `ENOSYS` and for no other error.
+/// system has it, [`open_beneath_by_walk`] where it answers `ENOSYS` or goes on answering `EAGAIN`,
+/// and for no other error.
 fn open_beneath(parent: &OwnedFd, path: &str, flags: OFlags) -> Result<OwnedFd, Errno> {
-    let first = {
+    let first = ask_again(|| {
         #[cfg(test)]
         let refused = tests::OPENAT2_REFUSED.get();
         #[cfg(not(test))]
@@ -264,18 +268,35 @@ fn open_beneath(parent: &OwnedFd, path: &str, flags: OFlags) -> Result<OwnedFd, 
         } else {
             rustix::fs::openat2(parent, path, flags, Mode::empty(), ResolveFlags::BENEATH)
         }
-    };
+    });
     or_fallback(first, || open_beneath_by_walk(parent, path, flags))
 }
 
-/// `first`, unless it is `ENOSYS`: only then is `fallback` tried. An `EPERM`, an `ELOOP` or any
-/// other error is the answer and must not be asked again by another road.
+/// How often `openat2` is asked while it answers `EAGAIN`.
+const ASKS: usize = 8;
+
+/// The answer of `ask`, asked again while it is `EAGAIN`, [`ASKS`] times in all. The kernel says so
+/// when it cannot tell whether a `..` stayed below the directory, because a rename or a mount
+/// somewhere on the machine ran beside the lookup (`openat2(2)`). It says nothing about the path.
+fn ask_again<T>(mut ask: impl FnMut() -> Result<T, Errno>) -> Result<T, Errno> {
+    let mut answer = ask();
+    for _ in 1..ASKS {
+        if !matches!(answer, Err(Errno::AGAIN)) {
+            break;
+        }
+        answer = ask();
+    }
+    answer
+}
+
+/// `first`, unless it is `ENOSYS` or `EAGAIN`: only then is `fallback` tried. An `EPERM`, an
+/// `ELOOP` or any other error is the answer and must not be asked again by another road.
 fn or_fallback<T>(
     first: Result<T, Errno>,
     fallback: impl FnOnce() -> Result<T, Errno>,
 ) -> Result<T, Errno> {
     match first {
-        Err(Errno::NOSYS) => fallback(),
+        Err(Errno::NOSYS | Errno::AGAIN) => fallback(),
         other => other,
     }
 }
@@ -562,6 +583,62 @@ mod tests {
                 assert_eq!(answer(&dir, n), "bound", "{n}");
             }
             assert_eq!(answer(&dir, "real"), "ok");
+        });
+    }
+
+    #[test]
+    fn a_lookup_beside_a_rename_is_asked_again_and_then_walked() {
+        // `EAGAIN` a few times, then the answer: it is asked no more often than it needs.
+        let mut asked = 0;
+        let got = ask_again(|| {
+            asked += 1;
+            if asked < 4 { Err(Errno::AGAIN) } else { Ok(7) }
+        });
+        assert_eq!((got, asked), (Ok(7), 4));
+        // `EAGAIN` for ever: a bounded number of times, and the walk answers.
+        let mut asked = 0;
+        let got = ask_again(|| {
+            asked += 1;
+            Err::<u8, _>(Errno::AGAIN)
+        });
+        assert_eq!((got, asked), (Err(Errno::AGAIN), ASKS));
+        assert_eq!(or_fallback(got, || Ok(9)), Ok(9));
+        // A refusal is the answer at once.
+        let mut asked = 0;
+        let got = ask_again(|| {
+            asked += 1;
+            Err::<u8, _>(Errno::XDEV)
+        });
+        assert_eq!((got, asked), (Err(Errno::XDEV), 1));
+        assert_eq!(or_fallback(got, || Ok(9)), Err(Errno::XDEV));
+    }
+
+    #[test]
+    fn links_are_judged_the_same_while_others_rename() {
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "secret.jws", b"s");
+        let base = t.path().join("conf");
+        put(&base, "real/a.jws", b"a");
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        symlink("sub/../../secret.jws", base.join("mid.jws")).unwrap();
+        symlink("sub/../real/a.jws", base.join("in.jws")).unwrap();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let (x, y) = (t.path().join("x"), t.path().join("y"));
+        std::fs::write(&x, b"x").unwrap();
+        let dir = Dir::open(&base).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = std::fs::rename(&x, &y);
+                    let _ = std::fs::rename(&y, &x);
+                }
+            });
+            let wrong = (0..20_000).find_map(|i| {
+                let got = (answer(&dir, "mid"), answer(&dir, "in"));
+                (got.0 != "bound" || got.1 != "ok").then_some((i, got))
+            });
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(wrong, None);
         });
     }
 
