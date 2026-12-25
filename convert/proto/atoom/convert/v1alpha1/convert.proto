@@ -94,6 +94,9 @@ message Attempt {
   string build = 2;
   Usage usage = 3;
   optional uint64 retry_after_ms = 4;  // with quota, when the service says
+  // A driver that sends a known sample after a failure, to tell the file from a server that cannot work: whether the server took
+  // it. Unset: no sample was sent.
+  optional bool sample_read = 5;
 }
 
 // Engine is the program or the model that reads the file.

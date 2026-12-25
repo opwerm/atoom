@@ -132,6 +132,29 @@ func silentWAV() []byte {
 	return append(b, make([]byte, 2*samples)...)
 }
 
+// silentMP3 is half a second of silence: frames of MPEG-1 layer III, mono, 128 kbit/s at 44.1 kHz, with nothing in them.
+func silentMP3() []byte {
+	const frames, length = 20, 417
+	b := make([]byte, frames*length)
+	for i := range frames {
+		copy(b[i*length:], "\xff\xfb\x90\xc4")
+	}
+	return b
+}
+
+// silent is a sample of silence in the container of the media type, the extension of its name; false when the driver has none.
+func silent(mediaType string) ([]byte, string, bool) {
+	switch mediaType {
+	case "audio/wav":
+		return silentWAV(), "wav", true
+	case "audio/ogg":
+		return silentOpus(), "ogg", true
+	case "audio/mpeg":
+		return silentMP3(), "mp3", true
+	}
+	return nil, "", false
+}
+
 // silentOpus is half a second of silence as Opus in Ogg, the form of a voice message (RFC 7845): the two header pages and one
 // page of 25 frames of 20 ms.
 func silentOpus() []byte {

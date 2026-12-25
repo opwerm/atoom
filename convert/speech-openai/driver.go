@@ -176,33 +176,46 @@ func (j *job) Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, er
 	heard, err := d.speech.Transcribe(ctx, client.Audio{Data: data, Name: "audio." + k.extension, Language: language})
 	if err != nil {
 		_, reason := model.Classify(err)
-		if refusedFile(heard.Status) && d.reads(ctx, k) {
-			// The server took a known sample just now: it is this file.
-			reason = convert.ReasonBroken
+		var read *bool
+		if refusedFile(heard.Status) {
+			reason, read = d.fault(ctx, k.mediaType, language, heard.Status)
 		}
 		if !heard.Sent {
 			return nil, convert.Refuse(reason)
 		}
 		return nil, convert.RefuseSent(reason, &convertv1alpha1.Attempt{
-			Engine: engine(d.speech.Info().Engine), Build: d.build, Usage: &convertv1alpha1.Usage{},
+			Engine: engine(d.speech.Info().Engine), Build: d.build, Usage: &convertv1alpha1.Usage{}, SampleRead: read,
 		})
 	}
 	return d.response(heard.Transcript), nil
 }
 
-// refusedFile says that a status may be the server's word that it cannot read the file.
+// refusedFile says that a status may be about the file: 400 and 415 are the server's word that it cannot read it, and 500 is
+// what the whisper.cpp server answers when its converter fails, on a damaged file as on a fault of its own.
 func refusedFile(status int) bool {
 	return status == http.StatusBadRequest || status == http.StatusUnsupportedMediaType || status == http.StatusInternalServerError
 }
 
-// reads sends a known sample of silence and says whether the server took it.
-func (d *Driver) reads(ctx context.Context, k kind) bool {
-	sample := client.Audio{Data: silentWAV(), Name: "audio.wav", Language: d.language}
-	if !k.plain {
-		sample.Data, sample.Name = silentOpus(), "audio.ogg"
+// fault is the reason for a status that may be about the file, and whether the server took a sample of silence of the same
+// container, sent with the same language; nil when the driver has no sample of that container.
+//
+//   - The sample fails too: the server cannot work ("engine"), which counts against no file.
+//   - The sample is read and the status is 400 or 415: it is this file ("broken").
+//   - Else nothing tells the file from the server ("killed"): a limited number of tries.
+func (d *Driver) fault(ctx context.Context, mediaType, language string, status int) (string, *bool) {
+	data, extension, ok := silent(mediaType)
+	if !ok {
+		return convert.ReasonKilled, nil
 	}
-	_, err := d.speech.Transcribe(ctx, sample)
-	return err == nil
+	_, err := d.speech.Transcribe(ctx, client.Audio{Data: data, Name: "audio." + extension, Language: language})
+	read := err == nil
+	switch {
+	case !read:
+		return model.ReasonEngine, &read
+	case status == http.StatusInternalServerError:
+		return convert.ReasonKilled, &read
+	}
+	return convert.ReasonBroken, &read
 }
 
 // millis is a time of the server, in seconds, as milliseconds. The client holds it to 0 and above and below any recording.
