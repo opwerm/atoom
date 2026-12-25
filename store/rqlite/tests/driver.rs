@@ -689,6 +689,33 @@ async fn an_export_leaves_no_copy_behind() {
     assert_eq!(refusal_reason(&ended).as_deref(), Some("duration"));
     assert_eq!(left_by_exports(&node).await, Vec::<String>::new());
     served.stop().await;
+
+    // The case the longest duration is for: the copy is made, the batches flow, and the caller stops reading. The copy goes at
+    // that time while the caller still has not read, and the caller then gets the refusal.
+    let most = Duration::from_secs(5);
+    let bounded = driver(&node, "durable").with_export_max_duration(most);
+    let served = serve(&bounded).await;
+    let client = dial(&served.socket);
+    let rpc = ItemServiceClient::new(client.transport(), client.config());
+    let began = std::time::Instant::now();
+    let mut stream = rpc.export(ExportRequest::default()).await.unwrap();
+    stream.message().await.unwrap().unwrap();
+    assert!(
+        !left_by_exports(&node).await.is_empty(),
+        "the copy is held while the export runs"
+    );
+    nothing_left_by_exports(&node).await;
+    assert!(began.elapsed() >= most, "the copy went before its time");
+    let ended = loop {
+        match stream.message().await {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("an export that ran too long ended as a whole one"),
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(ended.code, ErrorCode::DeadlineExceeded);
+    assert_eq!(refusal_reason(&ended).as_deref(), Some("duration"));
+    served.stop().await;
 }
 
 /// Drops the tables of a namespace, as a reset of the database or a restore into a new one starts from nothing.
