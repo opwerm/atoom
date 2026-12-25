@@ -26,7 +26,8 @@ type changing struct {
 	touches int                                                  // how many touches the call takes
 	noPIN   bool                                                 // the state of the call leaves the driver locked
 	call    func(r running) error
-	sends   byte // the INS of the command that changes the card
+	inGo    func(ctx context.Context, c CardSetup) error // the same call in Go
+	sends   byte                                         // the INS of the command that changes the card
 	parts   []cardv1alpha1.CardPart
 }
 
@@ -51,32 +52,60 @@ func changingCalls() []changing {
 		}
 	}
 	return []changing{
-		{name: "ChangePin", call: func(r running) error { return r.changePin(factoryPIN, testPIN, false) }, sends: 0x24,
+		{name: "ChangePin", inGo: func(ctx context.Context, c CardSetup) error {
+			return c.ChangePin(ctx, []byte(factoryPIN), []byte(testPIN), false)
+		},
+			call: func(r running) error { return r.changePin(factoryPIN, testPIN, false) }, sends: 0x24,
 			parts: []cardv1alpha1.CardPart{partPIN, partPINTries}},
-		{name: "ChangePuk", call: func(r running) error { return r.changePuk(factoryPUK, testPUK, false) }, sends: 0x24,
+		{name: "ChangePuk", inGo: func(ctx context.Context, c CardSetup) error {
+			return c.ChangePuk(ctx, []byte(factoryPUK), []byte(testPUK), false)
+		},
+			call: func(r running) error { return r.changePuk(factoryPUK, testPUK, false) }, sends: 0x24,
 			parts: []cardv1alpha1.CardPart{partPUK, partPUKTries}},
-		// The wrong PINs that block the card here are refused changes, and those wipe the held PIN.
-		{name: "UnblockPin", noPIN: true, ready: func(t *testing.T, _ *world, _ *fakeCard, r running) {
+		// A try of the PUK is used first, so that the check has something to give back.
+		{name: "CheckPuk", ready: func(t *testing.T, _ *world, _ *fakeCard, r running) {
 			t.Helper()
-			for range 3 {
-				if r.changePin("wrong-0", testPIN, true) == nil {
-					t.Fatal("a wrong PIN was taken")
-				}
+			if r.checkPuk("wrong-00", false) == nil {
+				t.Fatal("a wrong PUK was taken")
 			}
-		}, call: func(r running) error { return r.unblockPin(factoryPUK, testPIN, false) }, sends: 0x2C,
+		}, inGo: func(ctx context.Context, c CardSetup) error { return c.CheckPuk(ctx, []byte(factoryPUK), false) },
+			call: func(r running) error { return r.checkPuk(factoryPUK, false) }, sends: 0x24, parts: []cardv1alpha1.CardPart{partPUKTries}},
+		// The wrong PINs that block the card here are refused changes, and those wipe the held PIN.
+		{name: "UnblockPin", noPIN: true, inGo: func(ctx context.Context, c CardSetup) error {
+			return c.UnblockPin(ctx, []byte(factoryPUK), []byte(testPIN), false)
+		},
+			ready: func(t *testing.T, _ *world, _ *fakeCard, r running) {
+				t.Helper()
+				for range 3 {
+					if r.changePin("wrong-0", testPIN, true) == nil {
+						t.Fatal("a wrong PIN was taken")
+					}
+				}
+			}, call: func(r running) error { return r.unblockPin(factoryPUK, testPIN, false) }, sends: 0x2C,
 			parts: []cardv1alpha1.CardPart{partPIN, partPINTries, partPUKTries}},
-		{name: "SetManagementKey", call: func(r running) error { return r.setManagementKey(factoryManagementKey, hostKey) }, sends: 0xFF,
+		{name: "SetManagementKey", inGo: func(ctx context.Context, c CardSetup) error {
+			return c.SetManagementKey(ctx, factoryManagementKey, hostKey)
+		},
+			call: func(r running) error { return r.setManagementKey(factoryManagementKey, hostKey) }, sends: 0xFF,
 			parts: []cardv1alpha1.CardPart{partManagement}},
-		{name: "MakeKey", options: touchKey, touches: 1, call: func(r running) error { _, err := r.makeKey("root", hostKey); return err }, sends: 0x47,
+		{name: "MakeKey", inGo: func(ctx context.Context, c CardSetup) error { _, err := c.MakeKey(ctx, "root", hostKey); return err },
+			options: touchKey, touches: 1, call: func(r running) error { _, err := r.makeKey("root", hostKey); return err }, sends: 0x47,
 			parts: []cardv1alpha1.CardPart{partKey}},
-		{name: "DeleteKey", options: touchKey, ready: root, touches: 1, call: func(r running) error { return r.deleteKey("9c", spki, hostKey) },
+		{name: "DeleteKey", inGo: func(ctx context.Context, c CardSetup) error { return c.DeleteKey(ctx, "9c", spki, hostKey) },
+			options: touchKey, ready: root, touches: 1, call: func(r running) error { return r.deleteKey("9c", spki, hostKey) },
 			sends: 0xF6, parts: []cardv1alpha1.CardPart{partKey}},
-		{name: "WriteCertificate", options: touchKey, touches: 1, call: write(&cardv1alpha1.WriteCertificateRequest{Slot: "9c", Certificate: placeholder}),
+		{name: "WriteCertificate", inGo: func(ctx context.Context, c CardSetup) error {
+			return c.WriteCertificate(ctx, CardCertificateWrite{Slot: "9c", Certificate: placeholder}, hostKey)
+		},
+			options: touchKey, touches: 1, call: write(&cardv1alpha1.WriteCertificateRequest{Slot: "9c", Certificate: placeholder}),
 			sends: 0xDB, parts: []cardv1alpha1.CardPart{partCertificate}},
-		{name: "WriteCertificate, remove", options: touchKey, ready: func(t *testing.T, _ *world, c *fakeCard, _ running) {
-			t.Helper()
-			c.card.PutObject(pivtest.ObjectSlot9C, pivtest.CertificateObject(placeholder))
-		}, touches: 1, call: write(&cardv1alpha1.WriteCertificateRequest{Slot: "9c", Remove: true}),
+		{name: "WriteCertificate, remove", inGo: func(ctx context.Context, c CardSetup) error {
+			return c.WriteCertificate(ctx, CardCertificateWrite{Slot: "9c", Remove: true}, hostKey)
+		},
+			options: touchKey, ready: func(t *testing.T, _ *world, c *fakeCard, _ running) {
+				t.Helper()
+				c.card.PutObject(pivtest.ObjectSlot9C, pivtest.CertificateObject(placeholder))
+			}, touches: 1, call: write(&cardv1alpha1.WriteCertificateRequest{Slot: "9c", Remove: true}),
 			sends: 0xDB, parts: []cardv1alpha1.CardPart{partCertificate}},
 	}
 }
@@ -336,7 +365,7 @@ func TestTheSecretsOfARequestAreClearedAndTheirMemoryIsGivenBack(t *testing.T) {
 			}
 		}
 	}
-	held, free, cerr := svc.hold(ctx, "ChangePin", []byte("abcdef"), []byte("ghijkl"))
+	held, free, cerr := cardCalls{s: r.s, ofRequest: true}.hold(ctx, "ChangePin", []byte("abcdef"), []byte("ghijkl"))
 	if cerr != nil {
 		t.Fatal(cerr)
 	}

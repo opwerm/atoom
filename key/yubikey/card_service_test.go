@@ -64,6 +64,7 @@ func TestTheHostsRuleDecidesEveryVerb(t *testing.T) {
 		},
 		func() error { return r.changePin(factoryPIN, testPIN, true) },
 		func() error { return r.changePuk(factoryPUK, testPUK, false) },
+		func() error { return r.checkPuk(testPUK, true) },
 		func() error { return r.unblockPin(factoryPUK, testPIN, false) },
 		func() error { return r.setManagementKey(factoryManagementKey, hostKey) },
 		func() error { _, err := r.checkManagementKey(hostKey); return err },
@@ -73,7 +74,7 @@ func TestTheHostsRuleDecidesEveryVerb(t *testing.T) {
 		func() error { _, err := r.readCertificate("9c"); return err },
 		func() error { _, err := r.unaccepted("9c"); return err },
 	}
-	want := []CardCall{{Verb: "Describe"}, {Verb: "ChangePin", LastTry: true}, {Verb: "ChangePuk"}, {Verb: "UnblockPin"}, {Verb: "SetManagementKey"},
+	want := []CardCall{{Verb: "Describe"}, {Verb: "ChangePin", LastTry: true}, {Verb: "ChangePuk"}, {Verb: "CheckPuk", LastTry: true}, {Verb: "UnblockPin"}, {Verb: "SetManagementKey"},
 		{Verb: "CheckManagementKey"}, {Verb: "MakeKey", Purpose: "root"}, {Verb: "DeleteKey", Slot: "9c"}, {Verb: "WriteCertificate", Slot: "9d"},
 		{Verb: "ReadCertificate", Slot: "9c"}, {Verb: "ReadUnacceptedAttestation", Slot: "9c"}}
 	for i, call := range calls {

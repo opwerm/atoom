@@ -60,6 +60,9 @@ func TestRealCardService(t *testing.T) {
 	if err := r.changePuk(factoryPUK, testPUK, false); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.checkPuk(testPUK, false); err != nil {
+		t.Fatalf("CheckPuk of the new PUK: %v", err)
+	}
 	back.management = true
 	if err := r.setManagementKey(factoryManagementKey, hostKey); err != nil {
 		t.Fatal(err)
@@ -164,7 +167,7 @@ func TestRealCardService(t *testing.T) {
 }
 
 // TestRealCardPukTries measures on a REAL card in factory state whether UnblockPin gives the used tries of the PUK back. The standard
-// leaves it open. It needs no touch and no management key, and it uses no key slot. It spends one try of the PUK and blocks the PIN once.
+// leaves it open. It needs no touch and no management key, and it uses no key slot. It spends a try of the PUK twice, one at a time, and blocks the PIN once.
 // It ends with the factory PIN and PUK and all tries. When the test itself is stopped, the card may hold the PIN testPIN, or a blocked PIN
 // that the factory PUK unblocks. NEVER run it with a card that holds anything of value.
 func TestRealCardPukTries(t *testing.T) {
@@ -186,6 +189,25 @@ func measurePukTries(t *testing.T, r running) {
 	}
 	back := &restore{t: t, r: r}
 	t.Cleanup(back.run)
+
+	// CheckPuk: the card has no command that only checks, so these are changes of the PUK to itself. Whether a card takes the factory PUK
+	// as a new value, what its "factory" flag says afterwards and whether a right check gives the tries back.
+	if err := r.checkPuk(factoryPUK, false); err != nil {
+		t.Fatalf("MEASURED: CheckPuk of the factory PUK: %v", err)
+	}
+	t.Logf("MEASURED: the factory flag of the PUK after CheckPuk: %v", r.describe(t).GetPuk().GetFactory())
+	if err := r.checkPuk("wrong-00", false); err == nil {
+		t.Fatal("a wrong PUK was taken")
+	}
+	if n := r.describe(t).GetPuk().GetTriesLeft(); n != 2 {
+		t.Fatalf("the PUK after one wrong check: %d tries, want 2", n)
+	}
+	if err := r.checkPuk(factoryPUK, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.describe(t).GetPuk().GetTriesLeft(); n != 3 {
+		t.Fatalf("the PUK after a right check: %d tries, want 3", n)
+	}
 
 	back.pin = true
 	if err := r.changePin(factoryPIN, testPIN, false); err != nil {

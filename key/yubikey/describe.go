@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 
-	"connectrpc.com/connect"
-
 	cardv1alpha1 "atoom.id/key/gen/atoom/key/card/v1alpha1"
 	"atoom.id/key/yubikey/internal/piv"
 )
@@ -71,10 +69,10 @@ func spkiOf(f piv.Facts) []byte {
 	return spki
 }
 
-// Describe reads the state of the card: GET METADATA of the PIN, the PUK, the management key and the 24 key slots, and an empty VERIFY
+// describe reads the state of the card: GET METADATA of the PIN, the PUK, the management key and the 24 key slots, and an empty VERIFY
 // when the card does not state the tries of the PIN. None of them carries a secret or spends a try. The serial and the firmware are what
 // the card said when the session began.
-func (c cardService) Describe(ctx context.Context, _ *connect.Request[cardv1alpha1.DescribeRequest]) (*connect.Response[cardv1alpha1.DescribeResponse], error) {
+func (c cardCalls) describe(ctx context.Context) (*cardv1alpha1.DescribeResponse, *CardError) {
 	const verb = "Describe"
 	if cerr := c.allow(ctx, CardCall{Verb: verb}); cerr != nil {
 		return nil, cerr
@@ -152,7 +150,7 @@ func (c cardService) Describe(ctx context.Context, _ *connect.Request[cardv1alph
 		st.PinPolicy, st.TouchPolicy = pinWord(f.PIN), touchWord(f.Touch)
 		st.SpkiDer = spkiOf(f)
 	}
-	return connect.NewResponse(res), nil
+	return res, nil
 }
 
 func count(n *int) *int32 {

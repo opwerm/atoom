@@ -197,8 +197,9 @@ func (c *Card) transmit(cmd []byte, budget time.Duration) ([]byte, error) {
 }
 
 // apdu builds a short command APDU: the header, Lc and the data when there is data, and Le 00 when an answer is expected.
+// The buffer is made at its full size: the data may be a secret, and a buffer that grew would leave a copy that nobody clears.
 func apdu(cla, ins, p1, p2 byte, data []byte, le bool) []byte {
-	b := []byte{cla, ins, p1, p2}
+	b := append(make([]byte, 0, 4+1+len(data)+1), cla, ins, p1, p2)
 	if len(data) > 0 {
 		b = append(b, byte(len(data))) //nolint:gosec // do splits the data in parts of 255 octets at most
 		b = append(b, data...)

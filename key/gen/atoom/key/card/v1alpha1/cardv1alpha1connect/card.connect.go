@@ -47,6 +47,8 @@ const (
 	CardServiceChangePinProcedure = "/atoom.key.card.v1alpha1.CardService/ChangePin"
 	// CardServiceChangePukProcedure is the fully-qualified name of the CardService's ChangePuk RPC.
 	CardServiceChangePukProcedure = "/atoom.key.card.v1alpha1.CardService/ChangePuk"
+	// CardServiceCheckPukProcedure is the fully-qualified name of the CardService's CheckPuk RPC.
+	CardServiceCheckPukProcedure = "/atoom.key.card.v1alpha1.CardService/CheckPuk"
 	// CardServiceUnblockPinProcedure is the fully-qualified name of the CardService's UnblockPin RPC.
 	CardServiceUnblockPinProcedure = "/atoom.key.card.v1alpha1.CardService/UnblockPin"
 	// CardServiceSetManagementKeyProcedure is the fully-qualified name of the CardService's
@@ -78,6 +80,10 @@ type CardServiceClient interface {
 	ChangePin(context.Context, *connect.Request[v1alpha1.ChangePinRequest]) (*connect.Response[v1alpha1.ChangePinResponse], error)
 	// ChangePuk replaces the PUK. A wrong current PUK spends a try.
 	ChangePuk(context.Context, *connect.Request[v1alpha1.ChangePukRequest]) (*connect.Response[v1alpha1.ChangePukResponse], error)
+	// CheckPuk proves a PUK and leaves its value as it is. The card has no command that only checks, so it is a change of the PUK to
+	// itself: a right one gives the PUK all its tries again, a wrong one spends a try. The last try is guarded as for ChangePuk. A card
+	// whose own rules refuse the value as a new one answers with the reason value, and then nothing says whether it is the PUK.
+	CheckPuk(context.Context, *connect.Request[v1alpha1.CheckPukRequest]) (*connect.Response[v1alpha1.CheckPukResponse], error)
 	// UnblockPin sets a new PIN on a card whose PIN is blocked, with the PUK. A wrong PUK spends a try of the PUK.
 	UnblockPin(context.Context, *connect.Request[v1alpha1.UnblockPinRequest]) (*connect.Response[v1alpha1.UnblockPinResponse], error)
 	// SetManagementKey replaces the management key by an AES-192 key that needs a touch for each use.
@@ -126,6 +132,12 @@ func NewCardServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			httpClient,
 			baseURL+CardServiceChangePukProcedure,
 			connect.WithSchema(cardServiceMethods.ByName("ChangePuk")),
+			connect.WithClientOptions(opts...),
+		),
+		checkPuk: connect.NewClient[v1alpha1.CheckPukRequest, v1alpha1.CheckPukResponse](
+			httpClient,
+			baseURL+CardServiceCheckPukProcedure,
+			connect.WithSchema(cardServiceMethods.ByName("CheckPuk")),
 			connect.WithClientOptions(opts...),
 		),
 		unblockPin: connect.NewClient[v1alpha1.UnblockPinRequest, v1alpha1.UnblockPinResponse](
@@ -184,6 +196,7 @@ type cardServiceClient struct {
 	describe                  *connect.Client[v1alpha1.DescribeRequest, v1alpha1.DescribeResponse]
 	changePin                 *connect.Client[v1alpha1.ChangePinRequest, v1alpha1.ChangePinResponse]
 	changePuk                 *connect.Client[v1alpha1.ChangePukRequest, v1alpha1.ChangePukResponse]
+	checkPuk                  *connect.Client[v1alpha1.CheckPukRequest, v1alpha1.CheckPukResponse]
 	unblockPin                *connect.Client[v1alpha1.UnblockPinRequest, v1alpha1.UnblockPinResponse]
 	setManagementKey          *connect.Client[v1alpha1.SetManagementKeyRequest, v1alpha1.SetManagementKeyResponse]
 	checkManagementKey        *connect.Client[v1alpha1.CheckManagementKeyRequest, v1alpha1.CheckManagementKeyResponse]
@@ -207,6 +220,11 @@ func (c *cardServiceClient) ChangePin(ctx context.Context, req *connect.Request[
 // ChangePuk calls atoom.key.card.v1alpha1.CardService.ChangePuk.
 func (c *cardServiceClient) ChangePuk(ctx context.Context, req *connect.Request[v1alpha1.ChangePukRequest]) (*connect.Response[v1alpha1.ChangePukResponse], error) {
 	return c.changePuk.CallUnary(ctx, req)
+}
+
+// CheckPuk calls atoom.key.card.v1alpha1.CardService.CheckPuk.
+func (c *cardServiceClient) CheckPuk(ctx context.Context, req *connect.Request[v1alpha1.CheckPukRequest]) (*connect.Response[v1alpha1.CheckPukResponse], error) {
+	return c.checkPuk.CallUnary(ctx, req)
 }
 
 // UnblockPin calls atoom.key.card.v1alpha1.CardService.UnblockPin.
@@ -257,6 +275,10 @@ type CardServiceHandler interface {
 	ChangePin(context.Context, *connect.Request[v1alpha1.ChangePinRequest]) (*connect.Response[v1alpha1.ChangePinResponse], error)
 	// ChangePuk replaces the PUK. A wrong current PUK spends a try.
 	ChangePuk(context.Context, *connect.Request[v1alpha1.ChangePukRequest]) (*connect.Response[v1alpha1.ChangePukResponse], error)
+	// CheckPuk proves a PUK and leaves its value as it is. The card has no command that only checks, so it is a change of the PUK to
+	// itself: a right one gives the PUK all its tries again, a wrong one spends a try. The last try is guarded as for ChangePuk. A card
+	// whose own rules refuse the value as a new one answers with the reason value, and then nothing says whether it is the PUK.
+	CheckPuk(context.Context, *connect.Request[v1alpha1.CheckPukRequest]) (*connect.Response[v1alpha1.CheckPukResponse], error)
 	// UnblockPin sets a new PIN on a card whose PIN is blocked, with the PUK. A wrong PUK spends a try of the PUK.
 	UnblockPin(context.Context, *connect.Request[v1alpha1.UnblockPinRequest]) (*connect.Response[v1alpha1.UnblockPinResponse], error)
 	// SetManagementKey replaces the management key by an AES-192 key that needs a touch for each use.
@@ -301,6 +323,12 @@ func NewCardServiceHandler(svc CardServiceHandler, opts ...connect.HandlerOption
 		CardServiceChangePukProcedure,
 		svc.ChangePuk,
 		connect.WithSchema(cardServiceMethods.ByName("ChangePuk")),
+		connect.WithHandlerOptions(opts...),
+	)
+	cardServiceCheckPukHandler := connect.NewUnaryHandler(
+		CardServiceCheckPukProcedure,
+		svc.CheckPuk,
+		connect.WithSchema(cardServiceMethods.ByName("CheckPuk")),
 		connect.WithHandlerOptions(opts...),
 	)
 	cardServiceUnblockPinHandler := connect.NewUnaryHandler(
@@ -359,6 +387,8 @@ func NewCardServiceHandler(svc CardServiceHandler, opts ...connect.HandlerOption
 			cardServiceChangePinHandler.ServeHTTP(w, r)
 		case CardServiceChangePukProcedure:
 			cardServiceChangePukHandler.ServeHTTP(w, r)
+		case CardServiceCheckPukProcedure:
+			cardServiceCheckPukHandler.ServeHTTP(w, r)
 		case CardServiceUnblockPinProcedure:
 			cardServiceUnblockPinHandler.ServeHTTP(w, r)
 		case CardServiceSetManagementKeyProcedure:
@@ -394,6 +424,10 @@ func (UnimplementedCardServiceHandler) ChangePin(context.Context, *connect.Reque
 
 func (UnimplementedCardServiceHandler) ChangePuk(context.Context, *connect.Request[v1alpha1.ChangePukRequest]) (*connect.Response[v1alpha1.ChangePukResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.key.card.v1alpha1.CardService.ChangePuk is not implemented"))
+}
+
+func (UnimplementedCardServiceHandler) CheckPuk(context.Context, *connect.Request[v1alpha1.CheckPukRequest]) (*connect.Response[v1alpha1.CheckPukResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.key.card.v1alpha1.CardService.CheckPuk is not implemented"))
 }
 
 func (UnimplementedCardServiceHandler) UnblockPin(context.Context, *connect.Request[v1alpha1.UnblockPinRequest]) (*connect.Response[v1alpha1.UnblockPinResponse], error) {

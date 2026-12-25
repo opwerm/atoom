@@ -11,12 +11,12 @@ import (
 	"atoom.id/key/yubikey/internal/piv"
 )
 
-// ReadUnacceptedAttestation reads the attestation of a key that the driver does not serve, for a host that judges it by a rule of its own.
+// readUnaccepted reads the attestation of a key that the driver does not serve, for a host that judges it by a rule of its own.
 // It runs the driver's own check again, to name the part that fails, and hands out the certificates as the card gave them. It only reads:
 // GET METADATA and ATTEST, with no secret. Nothing that the driver serves or holds changes, whatever the check says now.
-func (c cardService) ReadUnacceptedAttestation(ctx context.Context, req *connect.Request[cardv1alpha1.ReadUnacceptedAttestationRequest]) (*connect.Response[cardv1alpha1.ReadUnacceptedAttestationResponse], error) {
+func (c cardCalls) readUnaccepted(ctx context.Context, word string) (*cardv1alpha1.ReadUnacceptedAttestationResponse, *CardError) {
 	const verb = "ReadUnacceptedAttestation"
-	s, word := c.s, req.Msg.GetSlot()
+	s := c.s
 	if cerr := c.allow(ctx, CardCall{Verb: verb, Slot: word}); cerr != nil {
 		return nil, cerr
 	}
@@ -57,8 +57,8 @@ func (c cardService) ReadUnacceptedAttestation(ctx context.Context, req *connect
 		}
 	}
 	s.log().Warn("an attestation that the driver does not accept is read", "method", verb, "slot", e.slotName(), "failure", failure.String())
-	return connect.NewResponse(&cardv1alpha1.ReadUnacceptedAttestationResponse{
-		UnacceptedAttestation: der, UnacceptedAttestationSigner: s.signer, Failure: failure}), nil
+	return &cardv1alpha1.ReadUnacceptedAttestationResponse{
+		UnacceptedAttestation: der, UnacceptedAttestationSigner: s.signer, Failure: failure}, nil
 }
 
 // failureOf is the part of the check of a key that an error of adopt names.
