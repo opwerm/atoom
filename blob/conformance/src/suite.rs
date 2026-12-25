@@ -29,12 +29,17 @@ pub struct Fixture {
     pub data: Vec<u8>,
 }
 
+/// The procedure of the malformed request: the answer to it is the server's, whatever the driver behind it.
+const GET: &str = "/atoom.blob.v1alpha1.BlobService/Get";
+
 /// Runs the cases of a driver that can be written to against the driver behind `client` and returns their results. The caller decides
 /// what a failure means ([`crate::report`] fails on any failed case and on none run). The cases write under a prefix of their own and
 /// leave it, because the contract has no delete.
 pub async fn blob_suite(client: Client) -> Vec<Case> {
+    let no_echo = atoom_socket::check_no_echo(client.clone(), GET);
     let s = Suite::new(client);
     vec![
+        run_case("a_malformed_request_is_not_echoed", no_echo).await,
         run_case("create_and_get", s.create_and_get()).await,
         run_case("create_is_write_once", s.write_once()).await,
         run_case("the_tag_follows_the_bytes", s.tag()).await,
@@ -49,8 +54,10 @@ pub async fn blob_suite(client: Client) -> Vec<Case> {
 /// Runs the cases of a read-only driver against the driver behind `client`: it reads what the caller put in its backend (`fixture`) and
 /// refuses every write. The cases write nothing that is accepted.
 pub async fn blob_read_suite(client: Client, fixture: &Fixture) -> Vec<Case> {
+    let no_echo = atoom_socket::check_no_echo(client.clone(), GET);
     let s = Suite::new(client);
     vec![
+        run_case("a_malformed_request_is_not_echoed", no_echo).await,
         run_case("get_gives_the_bytes_and_a_tag", s.read_get(fixture)).await,
         run_case("absent_object", s.absent()).await,
         run_case("malformed_paths_read", s.malformed_read()).await,

@@ -17,6 +17,7 @@ use tower::Service;
 
 use crate::call::Inherit;
 use crate::guard::{Allow, Guard, OnRefused, Peer, Refuse, Refuser, refused_request};
+use crate::noecho::NoEcho;
 
 /// How long a graceful shutdown waits for calls in flight.
 const GRACE: Duration = Duration::from_secs(5);
@@ -170,13 +171,14 @@ pub async fn serve(
     // the service (`checked`), and the refusal it decided is answered by the first interceptor.
     let any = matches!(cfg.allow, Allow::Any);
     let guard = (!any).then(|| Arc::new(Guard::new(cfg.allow.clone(), cfg.on_refused.clone())));
-    service = service.with_interceptor(Refuser);
+    // NoEcho is first and last: the outermost cleans what goes to the caller, the innermost what the host's own interceptors see.
+    service = service.with_interceptor(NoEcho).with_interceptor(Refuser);
     // The host's own, after the guard: they see only the calls it admitted.
     for i in cfg.interceptors {
         service = service.with_interceptor_arc(i);
     }
     // After the guard, so that a refused call is refused before its headers are read. Every server hands the call down.
-    service = service.with_interceptor(Inherit);
+    service = service.with_interceptor(Inherit).with_interceptor(NoEcho);
     tracing::info!(socket = %cfg.socket.display(), "listening");
 
     let graceful = GracefulShutdown::new();

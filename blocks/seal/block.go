@@ -23,6 +23,7 @@ import (
 	sealv1alpha1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
 	"atoom.id/blocks/seal/gen/atoom/seal/v1alpha1/sealv1alpha1connect"
 	"atoom.id/blocks/seal/internal/envelope"
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/purpose"
@@ -213,7 +214,7 @@ func (s *sweeper) halt() {
 
 // Handler returns the path and the handler of SealService, to mount on a socket's mux or on an in-memory transport.
 func (b *Block) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return sealv1alpha1connect.NewSealServiceHandler(b, opts...)
+	return sealv1alpha1connect.NewSealServiceHandler(b, codec.HandlerOptions(opts...)...)
 }
 
 // Recipient is this instance's recipient label: the lower-case base32 of the RFC 7638 thumbprint of its wrapping key.

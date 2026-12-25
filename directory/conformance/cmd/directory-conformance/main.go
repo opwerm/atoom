@@ -21,8 +21,11 @@ import (
 	"os"
 	"os/signal"
 
+	"atoom.id/common/codec"
 	"atoom.id/directory/conformance"
 	"atoom.id/directory/fixture"
+	"atoom.id/directory/gen/atoom/directory/v1alpha1/directoryv1alpha1connect"
+	socketpkg "atoom.id/socket"
 )
 
 func main() {
@@ -55,6 +58,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	}
+	if err := codec.CheckNoEcho(ctx, socketpkg.Client(*socket), "http://directory", directoryv1alpha1connect.DirectoryServiceGetAccountProcedure); err != nil {
+		_, _ = fmt.Fprintln(stderr, "directory-conformance: a_malformed_request_is_not_echoed:", err)
+		return 1
 	}
 	client := conformance.Dial(*socket)
 	passed, failed := 0, 0

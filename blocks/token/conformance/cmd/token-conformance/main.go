@@ -24,6 +24,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 
@@ -33,6 +34,7 @@ import (
 	"atoom.id/blocks/token/conformance"
 	"atoom.id/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
 	"atoom.id/common/call"
+	"atoom.id/common/codec"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/purpose"
 	"atoom.id/socket"
@@ -95,6 +97,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var client conformance.Client
+	// The client of the block's HTTP, for the case that sends what a Client cannot.
+	var web *http.Client
 	if hosted {
 		s, err := seal.New(ctx, seal.Options{
 			Keys:         keyv1alpha1connect.NewKeyStoreServiceClient(socket.Client(*keySocket), "http://key", call.ClientOptions()...),
@@ -126,9 +130,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		thc, tstop := socket.InProcess(b.Handler())
 		defer tstop()
+		web = thc
 		client = tokenv1alpha1connect.NewTokenServiceClient(thc, "http://token", call.ClientOptions()...)
 	} else {
-		client = tokenv1alpha1connect.NewTokenServiceClient(socket.Client(*blockSocket), "http://token", call.ClientOptions()...)
+		web = socket.Client(*blockSocket)
+		client = tokenv1alpha1connect.NewTokenServiceClient(web, "http://token", call.ClientOptions()...)
+	}
+	if err := codec.CheckNoEcho(ctx, web, "http://token", tokenv1alpha1connect.TokenServiceVerifyProcedure); err != nil {
+		_, _ = fmt.Fprintln(stderr, "token-conformance: a_malformed_request_is_not_echoed:", err)
+		return 1
 	}
 	cases := conformance.Cases()
 	if *noRules {

@@ -62,8 +62,16 @@ fn matching(mut q: SearchRequest, name: &str, v: Value) -> SearchRequest {
 /// driver that serves both on one), and returns their results. The caller decides what a failure means ([`crate::report`] fails on any
 /// failed case and on none run).
 pub async fn index_suite(write: Client, read: Client) -> Vec<Case> {
+    let no_echo_write =
+        atoom_socket::check_no_echo(write.clone(), "/atoom.index.v1alpha2.IndexService/Apply");
+    let no_echo_read = atoom_socket::check_no_echo(
+        read.clone(),
+        "/atoom.index.v1alpha2.IndexReadService/Search",
+    );
     let s = Suite::new(write, read);
     vec![
+        run_case("a_malformed_write_is_not_echoed", no_echo_write).await,
+        run_case("a_malformed_read_is_not_echoed", no_echo_read).await,
         run_case("cursor_of_a_log_never_indexed", s.fresh_cursor()).await,
         run_case("apply_writes_rows_and_moves_the_cursor", s.apply()).await,
         run_case("a_repeat_is_not_a_second_row", s.repeat()).await,

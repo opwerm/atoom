@@ -22,6 +22,7 @@ use hyper::body::{Body, Frame, SizeHint};
 use sync_wrapper::SyncWrapper;
 
 use crate::call::Inherit;
+use crate::noecho::NoEcho;
 use crate::server::DEFAULT_DEADLINE;
 
 /// The base URI of every call: the authority is a name only, the socket is the address.
@@ -140,12 +141,13 @@ pub fn in_process(router: Router) -> Client {
 #[must_use]
 pub fn in_process_with(router: Router, cfg: InProcessConfig) -> Client {
     let mut service = ConnectRpcService::new(router)
-        .with_deadline_policy(DeadlinePolicy::new().with_default_timeout(cfg.default_deadline));
+        .with_deadline_policy(DeadlinePolicy::new().with_default_timeout(cfg.default_deadline))
+        .with_interceptor(NoEcho);
     for i in cfg.interceptors {
         service = service.with_interceptor_arc(i);
     }
-    // Last, as in `serve`: the host's rules see a call before its headers are read.
-    service = service.with_interceptor(Inherit);
+    // Last but for NoEcho, as in `serve`: the host's rules see a call before its headers are read.
+    service = service.with_interceptor(Inherit).with_interceptor(NoEcho);
     Client {
         transport: Transport {
             inner: Inner::InProcess(ServiceTransport::new(service)),

@@ -29,8 +29,13 @@ const RELEASE: Duration = Duration::from_secs(10);
 /// driver that serves both on one), and returns their results. The caller decides what a failure means ([`crate::report`] fails on any
 /// failed case and on none run).
 pub async fn transport_suite(emit: Client, receive: Client) -> Vec<Case> {
+    let no_echo = atoom_socket::check_no_echo(
+        emit.clone(),
+        "/atoom.transport.v1alpha1.TransportService/Emit",
+    );
     let s = Suite::new(emit, receive);
     vec![
+        run_case("a_malformed_request_is_not_echoed", no_echo).await,
         run_case("emit_then_receive_in_order", s.in_order()).await,
         run_case("a_second_consumer_is_refused", s.one_consumer()).await,
         run_case("unacknowledged_messages_come_again", s.at_least_once()).await,

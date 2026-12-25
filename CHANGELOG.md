@@ -5,6 +5,13 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Fixed
+
+- **A server quoted a malformed JSON request in its error.** A request is read before any handler, and a JSON one that could not be read was answered with the value that could not be read: a `bytes` field that is not base64 (a PIN of `UnlockService`, a plaintext of `Encrypt`, a token) came back whole. The answer went to the caller only, but a caller or a proxy that logs errors would have written it down. Binary Protobuf requests, which the generated clients send, were not affected. This was so in every release up to v0.27.0, in the Go and in the Rust servers. The answer now says only the line and the column. A Go host that builds a handler from the generated code itself adds `codec.HandlerOptions()...` (new package `atoom.id/common/codec`); a Rust host that makes a `ConnectRpcService` itself adds `atoom_socket::NoEcho` as its first and last interceptor. Valid requests and every answer to them are as before.
+- **The conformance kits check it** (`a_malformed_request_is_not_echoed`), so a driver outside atoom that quotes a request now fails its kit. `codec.CheckNoEcho` and `atoom_socket::check_no_echo` are the case for a host's own tests.
+
 ## v0.27.0 - 2026-12-25
 
 One version for the whole repository: every library is tagged 0.27.0, changed or not.

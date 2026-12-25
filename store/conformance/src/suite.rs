@@ -39,6 +39,8 @@ pub async fn item_suite(client: Client) -> Vec<Case> {
 
 /// [`item_suite`], holding the driver also to what `expect` says of it (the durability its documentation gives it).
 pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
+    let no_echo =
+        atoom_socket::check_no_echo(client.clone(), "/atoom.store.v1alpha1.ItemService/Get");
     let s = Suite::new(client);
     // What the driver declares decides which cases run (plan R4). A driver that does not serve `Capabilities` offers every call, as
     // the drivers did before the call existed; a driver that answers it must answer it truthfully, which the first case holds it to.
@@ -62,6 +64,7 @@ pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
     let no_tail = "the driver does not declare the change log (capabilities.tail_log is false)";
     let mut cases = vec![
         caps_case,
+        run_case("a_malformed_request_is_not_echoed", no_echo).await,
         durability_case(caps.as_ref(), expect.durability).await,
         // A crash and a restart are out of the kit's reach through a socket; a test that can restart the engine runs
         // durability_before_crash and durability_after_restart around one (the rqlite driver's tests do).

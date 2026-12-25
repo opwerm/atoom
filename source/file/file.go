@@ -35,6 +35,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	sourcev1alpha1 "atoom.id/source/gen/atoom/source/v1alpha1"
 	"atoom.id/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
@@ -270,7 +271,7 @@ func New(opts Options) (*Service, error) {
 
 // Handler returns the Connect handler of the source service, to mount on a server or an in-memory transport.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	path, h := sourcev1alpha1connect.NewSourceServiceHandler(s, opts...)
+	path, h := sourcev1alpha1connect.NewSourceServiceHandler(s, codec.HandlerOptions(opts...)...)
 	// Watch has to send the headers of its response before it has anything to say, so that the call of a watcher returns and the stream is
 	// open (silence is then an open stream, as it is on the Rust driver). Connect sends the headers with the first message, so the handler
 	// is given the response writer to flush with.

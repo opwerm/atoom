@@ -30,6 +30,7 @@ import (
 	awsdynamodb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
+	"atoom.id/common/codec"
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 )
 
@@ -181,7 +182,7 @@ func checkTableName(name string) error {
 
 // Handler returns the Connect handler of the item service, to mount on a server or an in-memory transport.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return storev1alpha1connect.NewItemServiceHandler(s, opts...)
+	return storev1alpha1connect.NewItemServiceHandler(s, codec.HandlerOptions(opts...)...)
 }
 
 // Run serves the item port on the host's server until ctx ends.

@@ -10,6 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 
 	v1 "atoom.id/directory/gen/atoom/directory/v1alpha1"
@@ -69,7 +70,7 @@ func NewHandler(d Directory, o HandlerOptions) (string, http.Handler) {
 	s := &service{d: d, o: o}
 	// The last interceptor is the innermost: the host's own see the refusal that a panic becomes.
 	options := append(slices.Clone(o.Connect), connect.WithInterceptors(recovery{s}))
-	return directoryv1alpha1connect.NewDirectoryServiceHandler(s, options...)
+	return directoryv1alpha1connect.NewDirectoryServiceHandler(s, codec.HandlerOptions(options...)...)
 }
 
 // recovery turns a panic of the driver into the refusal that says the directory could not be asked, and tells the host.

@@ -28,6 +28,7 @@ use crate::call::Inherit;
 use crate::guard::{
     AdmitCaller, Allow, Caller, OnRefused, Refuse, Refused, Refuser, Remote, Workload,
 };
+use crate::noecho::NoEcho;
 use crate::satoken;
 use crate::server::{DEFAULT_DEADLINE, DEFAULT_READ_MAX_BYTES, checked, limits};
 
@@ -305,11 +306,12 @@ pub async fn serve_tls(
     let mut service = ConnectRpcService::new(router)
         .with_limits(limits(cfg.read_max_bytes))
         .with_deadline_policy(DeadlinePolicy::new().with_default_timeout(cfg.default_deadline))
+        .with_interceptor(NoEcho)
         .with_interceptor(Refuser);
     for i in cfg.interceptors {
         service = service.with_interceptor_arc(i);
     }
-    service = service.with_interceptor(Inherit);
+    service = service.with_interceptor(Inherit).with_interceptor(NoEcho);
     let guard = Arc::new(NetGuard {
         auth,
         rule,

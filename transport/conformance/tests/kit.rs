@@ -207,7 +207,7 @@ async fn a_driver_that_does_what_the_contract_asks_passes_every_case() {
     let mut out = Vec::new();
     let verdict = report(&cases, &mut out);
     assert!(verdict.is_ok(), "{}", String::from_utf8_lossy(&out));
-    assert_eq!(cases.len(), 6);
+    assert_eq!(cases.len(), 7);
 }
 
 /// A driver learns that a consumer went away only after it dropped the stream, and refuses the next `Receive` until then: the refusal

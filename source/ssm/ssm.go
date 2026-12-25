@@ -33,6 +33,7 @@ import (
 	awsssm "github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/aws/smithy-go"
 
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	sourcev1alpha1 "atoom.id/source/gen/atoom/source/v1alpha1"
 	"atoom.id/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
@@ -226,7 +227,7 @@ func label(version int64, modified *time.Time) string {
 
 // Handler returns the Connect handler of the source service, to mount on a server or an in-memory transport.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return sourcev1alpha1connect.NewSourceServiceHandler(s, opts...)
+	return sourcev1alpha1connect.NewSourceServiceHandler(s, codec.HandlerOptions(opts...)...)
 }
 
 // Run serves the source port on the host's server until ctx ends.
