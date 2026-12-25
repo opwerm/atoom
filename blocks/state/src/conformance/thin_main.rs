@@ -16,10 +16,10 @@ use connectrpc::error::ErrorCode;
 use super::cases::{addr, declaration, get, new_scope, op, refused, write};
 use super::config_secrets::{KitConfig, RATE_BYTES, SECRET};
 use super::list_watch::{id_of, kind_of, list, listing, watch_in};
-use super::{Case, run_case};
+use super::{Case, restore, run_case};
 use crate::atoom::state::v1alpha1::{
-    ChangeType, CountRequest, DescribeRequest, ListTenantsRequest, StateServiceClient,
-    Verb as WireVerb,
+    ChangeType, CountRequest, DescribeRequest, ListTenantsRequest, RestoreOutcome,
+    StateServiceClient, Verb as WireVerb,
 };
 use crate::files::RULE;
 
@@ -29,13 +29,14 @@ const CALLER: &str = "writer";
 const WAIT: Duration = Duration::from_secs(10);
 
 /// The kit's rules file for the caller `name` of the uid `uid`: every verb on `Note`; `get` and `create` on `Setting`, its own ids
-/// only; `get` and `list` on `Plan`; `get` on `Rate` and `Token`; `get`, `list` and `count` on the counter kind `Hits`; every verb but `watch` and `apply` on the lease kind `Lease`;
-/// `Describe`; and every verb on the self-scoped kind `Claim`, without `own_ids`. Nothing on any other kind.
+/// only; `get` and `list` on `Plan`; `get` on `Rate` and `Token`; `get`, `list` and `count` on the counter kind `Hits`; the reads and the
+/// writes but `watch` and `apply` on the lease kind `Lease`; `Describe`; and the reads and the writes on the self-scoped kind `Claim`,
+/// without `own_ids`. Nothing on any other kind.
 fn rules(name: &str, uid: u32) -> serde_json::Value {
     serde_json::json!({
         "callers": [{"name": name, "uid": uid}],
         "rules": [
-            {"caller": name, "kind": "Note", "verbs": ["get", "list", "watch", "create", "update", "delete", "apply", "list_tenants"]},
+            {"caller": name, "kind": "Note", "verbs": ["get", "list", "watch", "create", "update", "delete", "apply", "list_tenants", "restore"]},
             {"caller": name, "kind": "Setting", "verbs": ["get", "create"], "own_ids": true},
             {"caller": name, "kind": "Plan", "verbs": ["get", "list"]},
             {"caller": name, "kind": "Rate", "verbs": ["get"]},
@@ -274,6 +275,7 @@ pub async fn thin_main(binary: &Path, store: &Path) -> Vec<Case> {
         run_case("thin_main_self_scoped", self_scoped(&served)).await,
         run_case("thin_main_count", count(&served)).await,
         run_case("thin_main_list_tenants", list_tenants(&served)).await,
+        run_case("thin_main_restore", Box::pin(restore(&served, store))).await,
         run_case("thin_main_lease", lease(&served)).await,
         run_case("thin_main_watch_over_its_socket", Box::pin(watch(&served))).await,
         run_case("thin_main_config_and_secrets", config_and_secrets(&served)).await,
@@ -444,6 +446,47 @@ async fn list_tenants(s: &Served) -> anyhow::Result<()> {
         "",
     )
     .context("a kind whose rule allows list and not list_tenants")
+}
+
+/// The verb `restore` of the rules file: an item of a kind it is allowed for comes back at its version over the socket, when the store
+/// driver serves the call; a rule of every write verb does not allow it.
+async fn restore(s: &Served, store: &Path) -> anyhow::Result<()> {
+    let c = s.rpc();
+    let one = || vec![restore::item("t1", "note", "restored", 6, b"v")];
+    if restore::served(&atoom_socket::dial(store)).await {
+        for want in [
+            RestoreOutcome::RESTORE_OUTCOME_RESTORED,
+            RestoreOutcome::RESTORE_OUTCOME_SAME,
+        ] {
+            let got = restore::restore(&c, one(), "").await?;
+            ensure!(got == [want], "{got:?}, want {want:?}");
+        }
+        let got = get(&c, addr("t1", "note", "restored")).await?;
+        ensure!(
+            got.item.as_option().map(|i| i.version) == Some(6),
+            "the version read back"
+        );
+    } else {
+        refused(
+            restore::restore(&c, one(), "").await,
+            ErrorCode::Unimplemented,
+            "restore",
+            "",
+        )
+        .context("a store driver that does not serve it")?;
+    }
+    refused(
+        restore::restore(
+            &c,
+            vec![restore::item("", "claim", "writer/x", 1, b"v")],
+            "",
+        )
+        .await,
+        ErrorCode::PermissionDenied,
+        RULE,
+        "",
+    )
+    .context("a kind whose rule allows every write and not restore")
 }
 
 /// A lease kind declared in a file (`leaseHold`, record 0042) keeps its version across a release, over the socket.

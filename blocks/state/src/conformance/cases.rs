@@ -40,7 +40,7 @@ pub(super) const BOB: &str = "bob";
 /// kind `plan`, narrowed to its own ids by the allow itself (record 0031), though neither kind is self-scoped.
 pub(super) const TUNER: &str = "tuner";
 /// The value that the kit's values hook refuses.
-const REFUSED_VALUE: &[u8] = b"refused-by-the-values-hook";
+pub(super) const REFUSED_VALUE: &[u8] = b"refused-by-the-values-hook";
 /// The TTLs of the kit's temp kind.
 const TICKET_DEFAULT: Duration = Duration::from_secs(60);
 const TICKET_MAX: Duration = Duration::from_secs(600);
@@ -482,6 +482,7 @@ pub async fn suite(store: Client) -> Vec<Case> {
     cases.extend(Box::pin(super::counters::suite(&store)).await);
     cases.extend(Box::pin(super::lease::suite(&store)).await);
     cases.extend(Box::pin(super::tenants::suite(&store)).await);
+    cases.extend(Box::pin(super::restore::suite(&store)).await);
     cases
 }
 
