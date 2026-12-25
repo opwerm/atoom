@@ -56,6 +56,9 @@ func term(t Term) any {
 	if t.Forms != nil {
 		m["forms"] = t.Forms
 	}
+	if t.Begun {
+		m["begun"] = true
+	}
 	return m
 }
 

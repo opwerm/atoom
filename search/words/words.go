@@ -11,14 +11,17 @@ import (
 	"sync"
 )
 
-// The cut: PostgreSQL keeps 255 places of one word and places up to 16383, so a longer text becomes several places, on every database.
+// The cut: PostgreSQL keeps 255 places of one word, places up to 16383 and less than 1 MiB for one text, so a longer text becomes several
+// places, on every database.
 const (
-	MaxWords     = 4000 // words of one place
-	MaxRepeat    = 255  // times one word stands in one place
-	MaxWordBytes = 400  // a longer word is known by its beginning
-	minPrefix    = 3    // letters before the star of begin*
-	defaultCache = 50000
-	rulesVersion = "1" // any change of this package that changes a key raises it
+	MaxWords      = 4000    // words of one place
+	MaxRepeat     = 255     // times one word stands in one place
+	MaxPlaceBytes = 500_000 // bytes of one place: every word as written and every different key once, each with WordBytes more
+	WordBytes     = 10      // what a database keeps with a word beside its letters
+	MaxWordBytes  = 400     // a longer word is known by its beginning
+	minPrefix     = 3       // letters before the star of begin*
+	defaultCache  = 50000
+	rulesVersion  = "1" // any change of this package that changes a key raises it
 )
 
 // What a mark between the language and the word says. The keys of a text and of a query are different on purpose: two words that the
@@ -249,30 +252,60 @@ type Piece struct {
 	Forms []string // their keys, sorted, each once
 }
 
-// Prepare turns a text into places: one, or more where it is longer than the cut. A text without a word is one empty place.
-func (w *Words) Prepare(text, hint string) []Piece {
-	var out []Piece
-	var p Piece
-	seen, count := map[string]bool{}, map[string]int{}
-	end := func() {
-		slices.Sort(p.Forms)
-		out = append(out, p)
-	}
-	for _, t := range w.Tokens(text, hint) {
-		if len(p.Exact) == MaxWords || count[t.Exact] == MaxRepeat {
-			end()
-			p, seen, count = Piece{}, map[string]bool{}, map[string]int{}
-		}
-		count[t.Exact]++
-		p.Exact = append(p.Exact, t.Exact)
+// Cut splits the words of a text into places: a place ends before the word that would be its MaxWords+1st, or the MaxRepeat+1st that is
+// written the same, or that would take it over MaxPlaceBytes. A cut is between two words, so never inside a character. No words, no place;
+// a word is in a place also when it alone is larger than the cut, which MaxWordBytes leaves to a word of thousands of keys.
+func Cut(ts []Token) (places [][]Token) {
+	begin, size := 0, 0
+	count, seen := map[string]int{}, map[string]bool{}
+	add := func(t Token) int {
+		n := len(t.Exact) + WordBytes
 		for _, f := range t.Forms {
 			if !seen[f] {
-				seen[f] = true
-				p.Forms = append(p.Forms, f)
+				n += len(f) + WordBytes
 			}
 		}
+		return n
 	}
-	end()
+	for i, t := range ts {
+		if i > begin && (i-begin == MaxWords || count[t.Exact] == MaxRepeat || size+add(t) > MaxPlaceBytes) {
+			places = append(places, ts[begin:i])
+			begin, size = i, 0
+			clear(count)
+			clear(seen)
+		}
+		size += add(t)
+		count[t.Exact]++
+		for _, f := range t.Forms {
+			seen[f] = true
+		}
+	}
+	if begin < len(ts) {
+		places = append(places, ts[begin:])
+	}
+	return places
+}
+
+// Prepare turns a text into places: one, or more where it is longer than the cut (Cut). A text without a word is one empty place.
+func (w *Words) Prepare(text, hint string) []Piece {
+	places := Cut(w.Tokens(text, hint))
+	if places == nil {
+		return []Piece{{}}
+	}
+	out := make([]Piece, len(places))
+	for i, ts := range places {
+		p, seen := &out[i], map[string]bool{}
+		for _, t := range ts {
+			p.Exact = append(p.Exact, t.Exact)
+			for _, f := range t.Forms {
+				if !seen[f] {
+					seen[f] = true
+					p.Forms = append(p.Forms, f)
+				}
+			}
+		}
+		slices.Sort(p.Forms)
+	}
 	return out
 }
 

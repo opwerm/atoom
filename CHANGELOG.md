@@ -7,6 +7,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Added
+
+- **`search`: a new port, full-text search over documents that change** (record 0067, proposed; `atoom.search.v1alpha1`: `SearchWriteService`, `SearchReadService`), with fields, filters, counts, marks and `Erase`. New libraries `search`, `search/words` (the language work, 23 languages; the word lists are not in this repository), `search/engine` and `search/conformance` with `search-conformance`, and the drivers `search/sqlite` and `search/postgres`. See [the search port](search/docs/search-port.md).
+
 ### Fixed
 
 - **A server quoted a malformed JSON request in its error.** A request is read before any handler, and a JSON one that could not be read was answered with the value that could not be read: a `bytes` field that is not base64 (a PIN of `UnlockService`, a plaintext of `Encrypt`, a token) came back whole. The answer went to the caller only, but a caller or a proxy that logs errors would have written it down. Binary Protobuf requests, which the generated clients send, were not affected. This was so in every release up to v0.27.0, in the Go and in the Rust servers. The answer now says only the line and the column. A Go host that builds a handler from the generated code itself adds `codec.HandlerOptions()...` (new package `atoom.id/common/codec`); a Rust host that makes a `ConnectRpcService` itself adds `atoom_socket::NoEcho` as its first and last interceptor. Valid requests and every answer to them are as before.
