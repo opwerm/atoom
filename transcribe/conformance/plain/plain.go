@@ -125,7 +125,7 @@ func (j *job) Transcribe(ctx context.Context) (*transcribev1alpha1.TranscribeRes
 	}
 	var segments []*transcribev1alpha1.Segment
 	for i, lines := range stretches {
-		start := uint64(i) * 1000 //nolint:gosec // an index
+		start := uint64(i) * 1000
 		if limit > 0 && start >= limit {
 			break
 		}

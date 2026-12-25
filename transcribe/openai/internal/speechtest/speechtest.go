@@ -97,7 +97,7 @@ func (f files) MediaType() string { return string(f) }
 func (f files) Text(texts []string) (conformance.File, error) {
 	out := conformance.File{Data: File(string(f), strings.Join(texts, Separator))}
 	for i := range texts {
-		start := uint64(i) * 1000 //nolint:gosec // an index
+		start := uint64(i) * 1000
 		out.Times = append(out.Times, &transcribev1alpha1.TimeSpan{StartMs: start, EndMs: start + 1000})
 	}
 	return out, nil

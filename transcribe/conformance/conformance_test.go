@@ -68,7 +68,6 @@ func TestThePlainDriverPasses(t *testing.T) {
 type faulty struct {
 	*plain.Driver
 	spoil func(*transcribev1alpha1.TranscribeResponse)
-	last  *string // the language of the recording before
 }
 
 func (f faulty) Transcribe(ctx context.Context, stream *connect.ClientStream[transcribev1alpha1.TranscribeRequest]) (*connect.Response[transcribev1alpha1.TranscribeResponse], error) {
@@ -104,7 +103,6 @@ func TestTheKitCatchesFaults(t *testing.T) {
 	}
 	const silent = "a_recording_without_speech_has_no_segment_and_no_language"
 	t.Run("the language of the recording before", func(t *testing.T) {
-		// One case at a time reaches the driver, but the kit's cases send calls at once: the fault needs no state beyond that.
 		got := caught(t, faulty{Driver: driver(), spoil: func(res *transcribev1alpha1.TranscribeResponse) {
 			if len(res.GetSegments()) == 0 {
 				res.Language = "en"
