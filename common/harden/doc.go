@@ -89,6 +89,14 @@
 // The platform condition belongs to the deployment, and this package cannot see it all: no swap on the nodes or none for the pod,
 // swap switched off at the orchestrator, and no hibernation that writes memory to disk.
 //
+// # AWS Lambda
+//
+// Process does not succeed on AWS Lambda, so a process that must harden does not start there. Measured on 2026-12-25 (arm64,
+// provided.al2023): prctl answers EPERM to PR_SET_DUMPABLE and to PR_GET_DUMPABLE, so step 1 fails. An extension and its
+// function run as one user, and the function's process can open and read the extension's /proc/<pid>/mem. RLIMIT_CORE can be set
+// to 0, mlockall answers ENOMEM (RLIMIT_MEMLOCK is 65536), and there is no swap. Whether and how to allow such a process there
+// is an open decision of the owner.
+//
 // # Reporting the path
 //
 // Report.MemoryPath is one of three stable strings: MemoryMlocked ("mlocked"), MemoryNoSwap ("no-swap") or MemoryCgroupNoSwap

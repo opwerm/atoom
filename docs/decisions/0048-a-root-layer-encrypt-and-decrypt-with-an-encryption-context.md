@@ -38,7 +38,7 @@ The owner decided on 2026-12-16, with the conditions of a security review, to ad
 
 | Driver | The root | Where it fits |
 | --- | --- | --- |
-| (a) `key/awskms` | One symmetric KMS key per installation. The driver passes the context as the KMS `EncryptionContext`. The key service's automatic rotation is on | AWS: Lambda, Kubernetes, EC2 |
+| (a) `key/awskms` | One symmetric KMS key per installation. The driver passes the context as the KMS `EncryptionContext`. The key service's automatic rotation is on | AWS: Kubernetes, EC2. Not Lambda, where a process that serves a root cannot harden itself ([0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md#consequences)) |
 | (b) `key/software` | A versioned AES-256 root key set held by a socket daemon. Each wrap derives a subkey: HKDF-SHA384 over the root version, a random 32-byte salt and the canonical context. The cipher is AES-256-GCM with the canonical context as associated data. The blob is `version`, `salt`, `nonce`, `ciphertext`. A new wrap uses the newest version, and old versions stay for `Decrypt` | Development and lab hosts ([record 0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) says where else) |
 | (c) the soft root with a card ("soft+card") | The same root key set as (b), wrapped to each node's card key-agreement slot with the seal block's existing ECDH-ES wrap format, and opened once at the start of the daemon | A board that has a card on each node, where tier-0 does not apply |
 | (d) card-direct | Record 0040's method: ECDH per data key, through the card's key-agreement slot | Tier-0 hosts |
