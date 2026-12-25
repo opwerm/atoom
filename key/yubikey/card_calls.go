@@ -215,10 +215,14 @@ func (c cardCalls) tries(sess *session, ref byte) (int, error) {
 const statusTries = 15
 
 // triesAfter is the number of tries left that an outcome states, from n as the card's answer counted it. At statusTries the number is
-// read from the metadata, which counts to 255; nil, so that the outcome states none, when the card does not give it there.
-func (c cardCalls) triesAfter(sess *session, ref byte, n int) *int32 {
+// read from the metadata, which counts to 255; nil, so that the outcome states none, when the card does not give it there. A card that
+// is lost at that read ends the session.
+func (c cardCalls) triesAfter(verb string, sess *session, ref byte, n int) *int32 {
 	if n == statusTries {
 		f, err := sess.card.Facts(ref, c.s.budget)
+		if err != nil && lost(err) {
+			c.s.drop(verb, err)
+		}
 		if err != nil || f.Left == nil {
 			return nil
 		}
@@ -317,7 +321,7 @@ func (c cardCalls) run(ctx context.Context, r secretChange) *CardError {
 		return nil
 	case errors.As(err, &pe):
 		out := answered(r.tries)
-		out.TriesLeft = c.triesAfter(sess, r.ref, pe.Retries)
+		out.TriesLeft = c.triesAfter(r.verb, sess, r.ref, pe.Retries)
 		if pe.Retries == 0 {
 			refused := with(c.s.refuse(ctx, r.verb, connect.CodeFailedPrecondition, r.blocked, r.currentF), out)
 			refused.uncompared = pe.NotCompared
@@ -333,7 +337,7 @@ func (c cardCalls) run(ctx context.Context, r secretChange) *CardError {
 			if after != before {
 				out.Parts = append(out.Parts, r.tries)
 			}
-			out.TriesLeft = c.triesAfter(sess, r.ref, after)
+			out.TriesLeft = c.triesAfter(r.verb, sess, r.ref, after)
 		}
 		return with(c.s.refuse(ctx, r.verb, connect.CodeFailedPrecondition, reasonValue, r.nextF), out)
 	}

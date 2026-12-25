@@ -9,6 +9,11 @@ import (
 
 // The test support of the module starts the driver over a simulated bus through the package seam, which only this module can import.
 func init() {
+	seam.Idle = func(service any) {
+		if s, ok := service.(*Service); ok {
+			s.expireIdle()
+		}
+	}
 	seam.Start = func(options any, d seam.Deps) (any, error) {
 		opts, ok := options.(Options)
 		if !ok {

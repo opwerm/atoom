@@ -110,8 +110,8 @@ st, err := u.Status(ctx)                            // st.Locked; st.TriesLeft o
 err = u.Lock(ctx)
 ```
 
-- **The PIN is the caller's.** The driver reads the slice, does not write it and does not keep it; the caller wipes it. After success the driver holds **a copy of its own in locked memory**, as the hold says (`PINHoldOperation`, the zero value, or `PINHoldSession`), until it wipes it.
-- **Errors** are `*CardError`, as for the card calls. The command that may spend a try is the `VERIFY` with the PIN. A wrong PIN is `ErrCardWrongSecret` with `TriesLeft()`; a lost answer to `VERIFY` is `ErrCardOutcomeUnknown` with the part PIN tries.
+- **The PIN is the caller's.** The driver reads the slice, does not write it and does not keep it; the caller wipes it, and **does not change it while the call runs**. After success the driver holds **a copy of its own in locked memory**, as the hold says (`PINHoldOperation`, the zero value, or `PINHoldSession`), until it wipes it.
+- **Errors** are `*CardError`, as for the card calls. The command that may spend a try is the `VERIFY` with the PIN. A wrong PIN is `ErrCardWrongSecret` with `TriesLeft()`; a lost answer to `VERIFY`, or a status word that does not say whether the card carried it out (`6F00`, `6581`), is `ErrCardOutcomeUnknown` with the part PIN tries; the PIN is wiped and not sent again.
 - **`Lock` that fails before it got the card** (busy, a context that ended) leaves the PIN held.
 - **`Status` on a card that cannot be reached** is no error: `TriesKnown` is false. It is also false while the PIN is verified, which hides the counter.
 - A remote caller of the unlock service gets what it got before: the reason and the field, and no `CardOutcome`.

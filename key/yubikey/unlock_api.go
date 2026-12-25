@@ -18,7 +18,7 @@ type Unlocker interface {
 	// cannot be reached is no error here: the tries are then unknown.
 	Status(ctx context.Context) (PINStatus, error)
 	// Unlock gives the PIN to the card once. THE CALLER OWNS pin: the driver does not write it, does not keep the slice, and the
-	// caller wipes it. After success the driver holds a copy of its own in locked memory, as hold says, until it wipes it. A wrong
+	// caller wipes it. The caller does not change the slice while the call runs. After success the driver holds a copy of its own in locked memory, as hold says, until it wipes it. A wrong
 	// PIN spends a try (ErrCardWrongSecret; TriesLeft).
 	Unlock(ctx context.Context, pin []byte, hold PINHold) error
 	// Lock wipes the PIN that the driver holds and ends the card's verification of it. An error because the call never got the card

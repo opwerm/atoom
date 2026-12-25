@@ -28,6 +28,9 @@ type Deps struct {
 	Now      func() time.Time // the driver's, for the idle time of a held PIN
 }
 
+// Idle runs what the idle timer of a *yubikey.Service runs: a simulated clock was moved, and the timer counts the real one.
+var Idle func(service any)
+
 // Start starts the driver over d. options is a yubikey.Options and the result a *yubikey.Service: they have no type here, since the
 // package yubikey imports this one.
 var Start func(options any, d Deps) (service any, err error)

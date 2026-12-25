@@ -1,7 +1,18 @@
-// Package yubikeytest is TEST-ONLY support for programs that use the package yubikey: a real yubikey.Service over a simulated card
+// Package yubikeytest is FOR TESTS ONLY. No program may import it outside its tests. The check of this repository that keeps test
+// support out of programs covers this repository and no other: a repository that uses the package has to hold the rule itself.
+//
+// It is for the tests of programs that use the package yubikey: a real yubikey.Service over a simulated card
 // (key/pivattest/pivtest) in a simulated reader (key/usbccid/usbccidtest), with stops that a test chooses and a way to read the card
 // afterwards. The code of the driver that runs is the real one; only the USB devices, the clock and the vendor of the attestation are
-// simulated. No program imports it, and it cannot reach a real card.
+// simulated. It cannot reach a real card.
+//
+// Options.Service nil is the defaults of this package. Options that are given are used AS THEY ARE: a nil Card there leaves the card
+// service off, as it does in the program. The simulation sets only:
+//   - Serial, when it is zero: the card's. (A Card.Serial of zero is the Serial of the options.)
+//   - Logger, when it is nil: the output of the test.
+//   - what Options has no field for: the USB devices, the reader's and the driver's clocks, and the vendor of the attestation.
+//
+// The card is in the port that Options.PortPath names, when it names one.
 //
 //	sim := yubikeytest.New(t, yubikeytest.Options{})
 //	setup, _ := sim.Service().CardSetup()
@@ -70,15 +81,25 @@ func (p Point) matcher() func(ins byte) bool {
 	}
 }
 
-// Options shape the simulation. The zero value is a card in factory state and a driver with one purpose, "root" (ES384 in slot 9c, PIN
-// always, touch always), and the card service on with a rule that allows every call.
+// Options shape the simulation. The zero value is a card in factory state and the defaults of the driver (DefaultOptions).
 type Options struct {
-	// Service is what the driver is started with. A zero Serial is the card's; no Purposes is the one purpose "root"; a nil Card turns
-	// the card service on and allows every call; a nil Logger writes to the output of the test.
-	Service yubikey.Options
+	// Service is what the driver is started with. nil: DefaultOptions. Given options are used as they are, but for what the doc of the
+	// package lists.
+	Service *yubikey.Options
 	// Card is the card as it is at the start: its values, counters and management key. Its Attest is not used: the card's attestation
 	// is signed by a vendor that only this simulation trusts.
 	Card pivtest.Options
+}
+
+// DefaultOptions are what the driver is started with when Options.Service is nil: one purpose, "root" (ES384 in slot 9c, PIN always,
+// touch always), and the card service ON with a rule that allows every call. A program that does not turn the card service on passes
+// its own options.
+func DefaultOptions() yubikey.Options {
+	return yubikey.Options{
+		Purposes: []purpose.Declaration{{Name: "root", Algorithm: yubikey.ES384, Operations: []purpose.Operation{purpose.Sign},
+			Slot: "9c", PINPolicy: "always", TouchPolicy: "always"}},
+		Card: &yubikey.CardOptions{Allow: func(context.Context, yubikey.CardCall) error { return nil }},
+	}
 }
 
 // Sim is one simulated card in its reader, and the driver over it. It is for one test.
@@ -89,6 +110,7 @@ type Sim struct {
 	dev     *usbccidtest.Device
 	cand    usbccid.Candidate
 	deps    seam.Deps
+	clock   *usbccidtest.Clock
 	cut     simtest.Cutter
 
 	mu      sync.Mutex // guards what follows
@@ -127,7 +149,14 @@ func New(t testing.TB, o Options) *Sim {
 	if err != nil {
 		t.Fatalf("yubikeytest: the test vendor: %v", err)
 	}
+	service := DefaultOptions()
+	if o.Service != nil {
+		service = *o.Service
+	}
 	cardOptions := o.Card
+	if cardOptions.Serial == 0 {
+		cardOptions.Serial = service.Serial // still zero: pivtest.DefaultSerial
+	}
 	cardOptions.Attest = func(st pivtest.Statement) []byte {
 		der, err := simtest.Attestation(pki, st, simtest.Claim{})
 		if err != nil {
@@ -135,27 +164,24 @@ func New(t testing.TB, o Options) *Sim {
 		}
 		return der
 	}
-	s := &Sim{t: t, options: o.Service, card: pivtest.New(cardOptions), sent: map[Command]int{}}
+	s := &Sim{t: t, options: service, card: pivtest.New(cardOptions), sent: map[Command]int{}}
 	s.card.PutObject(pivtest.ObjectAttestation, pivtest.CertificateObject(pki.F9.Raw))
 
 	clock := usbccidtest.NewDefaultClock()
+	s.clock = clock
 	s.dev = usbccidtest.NewDevice(clock, person{s}, usbccidtest.Spec{VendorID: vendorYubico, ProductID: product})
 	s.cand = usbccid.Candidate{VendorID: vendorYubico, ProductID: product, Bus: 1, Address: 2, NodePath: "/dev/bus/usb/001/002",
 		PortPath: "1-1", Interface: 2, BulkOut: 0x02, BulkIn: 0x82, InterruptIn: 0x83}
+	if service.PortPath != "" {
+		s.cand.PortPath = service.PortPath
+	}
 	s.deps = seam.Deps{Bus: bus{s}, Verifier: verifier, Clock: clock, Transfer: 20 * time.Second, Now: clock.Now}
 
 	if s.options.Serial == 0 {
-		s.options.Serial = o.Card.Serial
+		s.options.Serial = cardOptions.Serial
 		if s.options.Serial == 0 {
 			s.options.Serial = pivtest.DefaultSerial
 		}
-	}
-	if len(s.options.Purposes) == 0 {
-		s.options.Purposes = []purpose.Declaration{{Name: "root", Algorithm: yubikey.ES384, Operations: []purpose.Operation{purpose.Sign},
-			Slot: "9c", PINPolicy: "always", TouchPolicy: "always"}}
-	}
-	if s.options.Card == nil {
-		s.options.Card = &yubikey.CardOptions{Allow: func(context.Context, yubikey.CardCall) error { return nil }}
 	}
 	if s.options.Logger == nil {
 		s.options.Logger = slog.New(slog.NewTextHandler(t.Output(), nil))
@@ -181,6 +207,14 @@ func (s *Sim) start() {
 
 // Service is the driver.
 func (s *Sim) Service() *yubikey.Service { return s.service }
+
+// Advance moves the simulated clock of the driver and the reader by d, and runs what the driver's idle timer runs, at once and with no
+// wait: a PIN held for the session whose idle time (Options.PINIdle, else yubikey.DefaultPINIdle) has passed is wiped, as on a real
+// machine. The driver's own timer counts the machine's time, which Advance does not move.
+func (s *Sim) Advance(d time.Duration) {
+	s.clock.Advance(d)
+	seam.Idle(s.service)
+}
 
 // Restart closes the driver and starts a new one over the same card, as a program that starts again. The card must be in.
 func (s *Sim) Restart() *yubikey.Service {

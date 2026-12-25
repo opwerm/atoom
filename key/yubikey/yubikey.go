@@ -883,6 +883,11 @@ func (s *Service) meetPIN(ctx context.Context, method string, sess *session, k *
 			s.lockLocked("the card refused the held PIN; it is not tried again")
 			return s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonLocked, "")
 		}
+		var ue *piv.UncertainError
+		if errors.As(err, &ue) {
+			// The card may have counted a try: the same PIN is not sent again.
+			s.lockLocked("the card did not say what became of the held PIN")
+		}
 		return s.cardFailed(ctx, method, err)
 	}
 	sess.verified = true
@@ -946,13 +951,16 @@ func (s *Service) armIdle() {
 	if s.idleTimer != nil {
 		s.idleTimer.Stop()
 	}
-	s.idleTimer = time.AfterFunc(s.idle, func() {
-		s.card <- struct{}{}
-		defer func() { <-s.card }()
-		if !s.closed && s.hold == keyv1alpha1.PinHold_PIN_HOLD_SESSION && s.d.now().Sub(s.used) >= s.idle {
-			s.lockLocked("the PIN held for the session reached its idle time")
-		}
-	})
+	s.idleTimer = time.AfterFunc(s.idle, s.expireIdle)
+}
+
+// expireIdle wipes a PIN held for the session whose idle time has passed: what the timer runs.
+func (s *Service) expireIdle() {
+	s.card <- struct{}{}
+	defer func() { <-s.card }()
+	if !s.closed && s.hold == keyv1alpha1.PinHold_PIN_HOLD_SESSION && s.d.now().Sub(s.used) >= s.idle {
+		s.lockLocked("the PIN held for the session reached its idle time")
+	}
 }
 
 func (s *Service) stopIdle() {
