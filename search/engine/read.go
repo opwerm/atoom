@@ -131,10 +131,26 @@ func (s *Service) matches(q *sql, r words.Expr) (from string) {
 	if len(r.All) == 0 {
 		return `doc d where `
 	}
-	q.add(`m as materialized (select `+s.x.doc+` as doc, min(`+s.x.first+`) as first, count(*) as places from `+s.x.table+` where `+s.x.match+` group by 1), `, s.x.syntax.text(r.All))
+	q.add(`m as materialized (select `+s.x.doc+` as doc, min(`+s.x.first+`) as first, count(*) as places from `+s.x.table+` where `+s.x.match, s.x.syntax.question(r.All))
+	if len(r.All) > 1 {
+		// The index takes a phrase of such a query as its words, own or beside: here each place that answered is asked where the phrase
+		// stands, in itself or in a place that is beside it.
+		for _, g := range r.All {
+			several, others := phrases(g)
+			if len(several) == 0 {
+				continue
+			}
+			q.add(` and (`)
+			if len(others) > 0 {
+				q.add(s.x.holds+` or `, s.x.syntax.anywhere(others))
+			}
+			q.add(s.x.near+`)`, s.x.syntax.text(several))
+		}
+	}
+	q.add(` group by 1), `)
 	from = s.x.documents
 	if len(r.Not) > 0 {
-		q.add(`h as materialized (select distinct `+s.x.doc+` as doc from `+s.x.table+` where `+s.x.match+`), `, s.x.syntax.text([][]words.Term{r.Not}))
+		q.add(`h as materialized (select distinct `+s.x.doc+` as doc from `+s.x.table+` where `+s.x.match+`), `, s.x.syntax.text(r.Not))
 		from += s.x.hidden + ` and `
 	}
 	return from
@@ -226,9 +242,9 @@ func (s *Service) Search(ctx context.Context, r *connect.Request[searchv1alpha1.
 			}
 			break
 		}
-		h := &searchv1alpha1.Hit{Scope: str(v[0]), Id: str(v[1]), Tenant: str(v[2]), TimeMs: number(v[3])}
+		h := &searchv1alpha1.Hit{Scope: str(v[0]), Id: str(v[1]), Tenant: str(v[2]), TimeMs: number(v[3]), PartlySearchable: number(v[4]) != 0}
 		if len(ask.All) > 0 {
-			h.First, h.Places = &searchv1alpha1.Place{Name: str(v[4]), Position: number(v[5])}, number(v[6])
+			h.First, h.Places = &searchv1alpha1.Place{Name: str(v[5]), Position: number(v[6])}, number(v[7])
 		}
 		out.Hits = append(out.Hits, h)
 	}
@@ -244,14 +260,14 @@ func (s *Service) search(of *searchv1alpha1.Query, ask words.Expr, last *positio
 	}
 	if len(ask.All) > 0 {
 		from := s.matches(q, ask)
-		q.add(`r as (select d.n, d.scope, d.id, d.tenant, d.t, m.first, m.places from ` + from)
+		q.add(`r as (select d.n, d.scope, d.id, d.tenant, d.t, d.partly, m.first, m.places from ` + from)
 		grant(q, of)
 		s.where(q, of, true)
 		after()
-		q.add(newest+`) select r.scope, r.id, r.tenant, r.t, p.name, p.pos, r.places from r left join part p on `+s.x.place+` order by r.t desc, r.scope desc, r.id desc`, limit)
+		q.add(newest+`) select r.scope, r.id, r.tenant, r.t, r.partly, p.name, p.pos, r.places from r left join part p on `+s.x.place+` order by r.t desc, r.scope desc, r.id desc`, limit)
 		return q.statement()
 	}
-	const columns = `select d.scope as scope, d.id as id, d.tenant as tenant, d.t as t from doc d where `
+	const columns = `select d.scope as scope, d.id as id, d.tenant as tenant, d.t as t, d.partly as partly from doc d where `
 	// Pair by pair, the filters stand once in each arm: so only while the database takes that many parameters in one statement.
 	scopes, tenants := distinct(of.GetScopes()), distinct(of.GetTenants())
 	if len(scopes)*len(tenants) <= arms {

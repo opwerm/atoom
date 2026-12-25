@@ -17,5 +17,7 @@
     ]}
   ],
   "languages": ["en", "nl", "ru"],
-  "exact_parts": ["from"]
+  "exact_parts": ["from", "to"],
+  "beside_names": 40,
+  "beside_text": 120
 }
