@@ -24,8 +24,8 @@ use crate::sql::export_id;
 pub const DEFAULT_MAX_DURATION: Duration = Duration::from_secs(3600);
 
 /// How long a row in the meta table holds an export without a renewal, and how often a running export renews it.
-const HELD: Duration = Duration::from_secs(60);
-const RENEW: Duration = Duration::from_secs(20);
+pub(crate) const HELD: Duration = Duration::from_secs(60);
+pub(crate) const RENEW: Duration = Duration::from_secs(20);
 
 /// The most items and value bytes of one read of the copy.
 const PAGE_ITEMS: usize = 100;
@@ -90,7 +90,7 @@ async fn run(
     tx: mpsc::Sender<Sent>,
 ) {
     let deadline = Instant::now() + most;
-    let (id, started, count) = match begin(&driver, &prefixes).await {
+    let (id, started, asked, count) = match begin(&driver, &prefixes).await {
         Ok(begun) => begun,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -98,7 +98,7 @@ async fn run(
         }
     };
     let ended = if ready.send(Ok(started)).is_ok() {
-        send(&driver, &id, count, deadline, &tx).await
+        send(&driver, &id, count, asked, deadline, &tx).await
     } else {
         None
     };
@@ -115,18 +115,23 @@ async fn run(
     }
 }
 
-/// Makes the copy, and returns its id, the moment it shows and the number of items in it.
-async fn begin(driver: &Driver, prefixes: &[Vec<u8>]) -> Result<(String, i64, u64), ConnectError> {
+/// Makes the copy, and returns its id, the moment it shows, the moment its hold counts from (before the write was sent) and the
+/// number of items in it.
+async fn begin(
+    driver: &Driver,
+    prefixes: &[Vec<u8>],
+) -> Result<(String, i64, Instant, u64), ConnectError> {
     if let Err(e) = drop_abandoned(driver).await {
         tracing::warn!(error = %format!("{e:#}"), "abandoned exports were not dropped");
     }
     let id = rules::new_log_epoch()
         .map(|n| format!("{n:016x}"))
         .map_err(|e| engine_down(e.into()))?;
+    let asked = Instant::now();
     let now = now_ms();
     let stmts = driver
         .ns()
-        .export_begin(&id, prefixes, now, held_until(now));
+        .export_begin(&id, prefixes, now, held_until(driver, now));
     let out = match driver.rq().request(&stmts, true).await {
         Ok(out) => out,
         // The write may have been made: what it left is dropped, or waits for its time to pass.
@@ -152,7 +157,7 @@ async fn begin(driver: &Driver, prefixes: &[Vec<u8>]) -> Result<(String, i64, u6
         drop_copy(driver, &id).await;
         return Err(engine_down(anyhow!("the copy was not counted")));
     };
-    Ok((id, now, count))
+    Ok((id, now, asked, count))
 }
 
 /// Sends the copy page by page. `None`: the caller has gone.
@@ -160,18 +165,22 @@ async fn send(
     driver: &Driver,
     id: &str,
     count: u64,
+    held: Instant,
     deadline: Instant,
     tx: &mpsc::Sender<Sent>,
 ) -> Option<Result<(), ConnectError>> {
     let mut after = String::new();
     let mut sent = 0;
-    let mut renewed = Instant::now();
+    // When the last write of the hold was sent, not when it was answered: the row's time counts from then, so the next renewal
+    // keeps its margin however long the answer took.
+    let mut renewed = held;
     loop {
-        if renewed.elapsed() >= RENEW {
+        if renewed.elapsed() >= driver.export_renew {
+            let asked = Instant::now();
             if let Err(e) = renew(driver, id).await {
                 return Some(Err(engine_down(e)));
             }
-            renewed = Instant::now();
+            renewed = asked;
         }
         if Instant::now() >= deadline {
             return Some(Err(rules::export_too_long()));
@@ -196,11 +205,12 @@ async fn send(
                     room.ok()?.send(Sent::Page(page));
                     break;
                 }
-                () = tokio::time::sleep_until(renewed + RENEW) => {
+                () = tokio::time::sleep_until(renewed + driver.export_renew) => {
+                    let asked = Instant::now();
                     if let Err(e) = renew(driver, id).await {
                         return Some(Err(engine_down(e)));
                     }
-                    renewed = Instant::now();
+                    renewed = asked;
                 }
                 () = tokio::time::sleep_until(deadline) => return Some(Err(rules::export_too_long())),
             }
@@ -239,13 +249,13 @@ async fn page(driver: &Driver, id: &str, after: &str) -> anyhow::Result<Vec<Stor
         .collect())
 }
 
-fn held_until(now: i64) -> i64 {
-    now.saturating_add(i64::try_from(HELD.as_millis()).unwrap_or(i64::MAX))
+fn held_until(driver: &Driver, now: i64) -> i64 {
+    now.saturating_add(i64::try_from(driver.export_hold.as_millis()).unwrap_or(i64::MAX))
 }
 
 async fn renew(driver: &Driver, id: &str) -> anyhow::Result<()> {
     let now = now_ms();
-    let stmt = driver.ns().export_renew(id, now, held_until(now));
+    let stmt = driver.ns().export_renew(id, now, held_until(driver, now));
     let out = driver.rq().request(&[stmt], false).await?;
     match out.first() {
         Some(Outcome::Done { affected: 1, .. }) => Ok(()),

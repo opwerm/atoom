@@ -38,6 +38,10 @@ pub struct Driver {
     ns: Ns,
     restore: bool,
     export_max: Duration,
+    /// How long the meta row holds an export without a renewal, and how often a running export renews it
+    /// ([`export::HELD`], [`export::RENEW`]); shorter in a test of this crate.
+    pub(crate) export_hold: Duration,
+    pub(crate) export_renew: Duration,
 }
 
 impl Driver {
@@ -49,6 +53,8 @@ impl Driver {
             ns,
             restore: false,
             export_max: export::DEFAULT_MAX_DURATION,
+            export_hold: export::HELD,
+            export_renew: export::RENEW,
         }
     }
 
