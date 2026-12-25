@@ -21,6 +21,8 @@ type change struct {
 	// put, or by a removal. Without either, fields are set on the document that is there.
 	put    *searchv1alpha1.Document
 	places []place
+	// partly says that a budget left words out beside a place of the put document.
+	partly bool
 	gone   bool
 	fields map[string]*searchv1alpha1.FieldValue
 	// early is the first set that came before any put or removal: it misses when the document was not there. late is the first set that
@@ -60,7 +62,7 @@ func (s *Service) Apply(ctx context.Context, r *connect.Request[searchv1alpha1.A
 			w = append(w, s.update(scope, c))
 		}
 		if c.put != nil {
-			w = append(w, s.insert(scope, c.put))
+			w = append(w, s.insert(scope, c.put, c.partly))
 			for i, p := range c.places {
 				now, end := s.x.put(int64(i), p)
 				for _, list := range [][]Statement{now, end} {
@@ -83,7 +85,13 @@ func (s *Service) Apply(ctx context.Context, r *connect.Request[searchv1alpha1.A
 	if err != nil {
 		return nil, s.failed(ctx, "Apply", err)
 	}
-	return connect.NewResponse(&searchv1alpha1.ApplyResponse{Revision: r.Msg.GetExpectRevision() + 1, AbsentIds: absent(changes, counts)}), nil
+	out := &searchv1alpha1.ApplyResponse{Revision: r.Msg.GetExpectRevision() + 1, AbsentIds: absent(changes, counts)}
+	for _, c := range changes {
+		if c.put != nil && c.partly {
+			out.PartlySearchableIds = append(out.PartlySearchableIds, c.id)
+		}
+	}
+	return connect.NewResponse(out), nil
 }
 
 // changes brings the changes of a request to one for each document, in the order in which the documents are named first.
@@ -105,10 +113,8 @@ func (s *Service) changes(all []*searchv1alpha1.Change) (out []*change, err erro
 			c.gone, c.fields, c.places = true, nil, nil
 			c.put = &searchv1alpha1.Document{Id: k.Put.GetId(), Tenant: k.Put.GetTenant(), TimeMs: k.Put.GetTimeMs(), Fields: map[string]*searchv1alpha1.FieldValue{}}
 			merge(c.put.Fields, k.Put.GetFields())
-			for _, p := range k.Put.GetParts() {
-				if c.places = append(c.places, s.words.cut(p)...); len(c.places) > search.MaxPlaces {
-					return nil, search.Refuse("changes.put.parts")
-				}
+			if c.places, c.partly = s.words.places(k.Put.GetParts()); len(c.places) > search.MaxPlaces {
+				return nil, search.Refuse("changes.put.parts")
 			}
 		case *searchv1alpha1.Change_RemoveId:
 			c := of(k.RemoveId)
@@ -235,8 +241,12 @@ func (s *Service) update(scope string, c *change) Statement {
 	return Statement{SQL: `update doc set ` + set + ` where scope = ? and id = ?`, Args: append(args, scope, c.id)}
 }
 
-func (s *Service) insert(scope string, d *searchv1alpha1.Document) Statement {
-	columns, args := `scope, id, tenant, t`, []any{scope, d.GetId(), d.GetTenant(), d.GetTimeMs()}
+func (s *Service) insert(scope string, d *searchv1alpha1.Document, partly bool) Statement {
+	mark := int64(0)
+	if partly {
+		mark = 1
+	}
+	columns, args := `scope, id, tenant, t, partly`, []any{scope, d.GetId(), d.GetTenant(), d.GetTimeMs(), mark}
 	for _, f := range s.schema.Fields() {
 		if single, _, _ := kind(f); single {
 			if v := one(d.GetFields()[f.GetName()]); v != nil {

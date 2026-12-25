@@ -31,7 +31,12 @@ var cases = []testCase{
 	{"a_phrase_is_as_written_and_in_order", phrases},
 	{"the_beginning_of_a_word", beginnings},
 	{"or_joins_two_things", ors},
-	{"all_words_are_in_one_place", onePlace},
+	{"words_of_two_texts_do_not_meet", onePlace},
+	{"words_meet_across_the_names_and_one_text", namesAndTexts},
+	{"the_place_and_the_count_of_a_hit", placesOfAHit},
+	{"words_of_a_long_text_meet_across_its_cuts", longTexts},
+	{"a_budget_marks_a_document_partly_searchable", budgets},
+	{"many_names_stay_whole", manyNames},
 	{"a_minus_hides_the_whole_document", minus},
 	{"a_query_with_nothing_to_look_for", nothingToLookFor},
 	{"signs_in_a_query_mean_nothing_to_the_database", signs},
@@ -634,19 +639,21 @@ func cuts(r *run) {
 		put(doc("one", 4, nil, strings.Repeat("z", 200_000)+" zebra")))
 	r.finds(`"last"`, "words")
 	r.finds(`"over the cut"`, "words")
-	r.finds(`"last over"`, "")
+	r.finds(`"last over"`, "") // a phrase does not run over a cut
 	r.finds("start last", "words")
-	r.finds("start over", "")
+	r.finds("start over", "words") // words of two pieces of one text do meet
+	r.finds(`"start f0" over`, "words")
+	r.finds(`"last over" start`, "")
 	r.finds("start -over", "")
 	r.finds("begin finish", "fits")
 	r.finds("head cell", "repeats")
 	r.finds("tail cell", "repeats")
-	r.finds("head tail", "")
+	r.finds("head tail", "repeats")
 	r.finds(`"cell cell"`, "repeats equal")
 	r.finds("front back", "equal")
 	r.finds("wideone", "bytes")
 	r.finds("widetwo", "bytes")
-	r.finds("wideone widetwo", "")
+	r.finds("wideone widetwo", "bytes")
 	r.finds("zebra", "one")
 	h := r.same(r.query("cell", []string{"*"}, "s"), 0)
 	if len(h) != 2 || h[0].GetPlaces() != 2 || h[1].GetPlaces() != 1 {
@@ -701,6 +708,192 @@ func exactParts(r *run) {
 		if got := r.sameMark(&searchv1alpha1.MarkRequest{Query: "contract", Text: "contracts, contract", Language: "en", Part: part}); len(got) != want {
 			r.errorf("Mark in the part %q: %v, want %d", part, got, want)
 		}
+	}
+}
+
+// post is a mail of the tenant "t": each name and each address in a part of its own, then the texts.
+func post(id string, time int64, from, to []string, texts ...string) *searchv1alpha1.Change {
+	d := &searchv1alpha1.Document{Id: id, Tenant: "t", TimeMs: time}
+	add := func(name string, all []string) {
+		for _, s := range all {
+			d.Parts = append(d.Parts, &searchv1alpha1.Part{Name: name, Position: int64(len(d.Parts)), Text: s})
+		}
+	}
+	add("from", from)
+	add("to", to)
+	add("page", texts)
+	return put(d)
+}
+
+type names = []string
+
+func namesAndTexts(r *run) {
+	r.apply("s",
+		post("from", 1, names{"Nora Kern", "nora@acme.example"}, names{"Bo Lind", "bo@home.example"}, "invoice"),
+		post("to", 2, names{"info@home.example"}, names{"Nora Kern", "nora@acme.example"}, "report"),
+		post("bill", 3, names{"Bo Lind", "bo@acme.example"}, names{"Zoë-May de Wit", "zoe@home.example"}, "invoice of May", "invoice_7.pdf", "total amount"),
+		post("empty", 4, names{"Cas Kern"}, names{""}, ""),
+		post("chat", 5, nil, nil, "invoice"),
+		post("ru", 6, names{"Игорь Сомов", "igor@post.example"}, names{"Вера Орлова", "nora@post.example"}, "Счёт за май"),
+		post("nl", 7, names{"Tom de Wit", "tom@bedrijf.example"}, names{"Lotte Visser", "lotte@bedrijf.example"}, "De factuur van mei"))
+	for q, want := range map[string]string{
+		"nora":                            "ru to from", // the Russian one by an address
+		"nora invoice":                    "from",
+		"invoice -nora":                   "chat bill",
+		"invoice -zoe":                    "chat from",
+		"total bo":                        "bill",
+		"total -bo":                       "",
+		"total invoice":                   "", // two texts do not meet
+		"total invoice bo":                "",
+		"acme":                            "bill to from",
+		"nora@acme.example":               "to from",
+		"kern -nora@acme.example":         "empty",
+		"nor*":                            "ru to from",
+		"invoice -nor*":                   "chat bill",
+		"nor* invoice":                    "from",
+		"zoe":                             "bill",
+		"bo zoe":                          "bill",
+		"cas kern":                        "empty",
+		`"Nora Kern"`:                     "to from",
+		`"Nora Kern" invoice`:             "from",
+		`"kern invoice"`:                  "", // out of a name, into the text
+		`"kern nora"`:                     "", // into the address
+		`"lind zoe"`:                      "", // into another name
+		`"example invoice"`:               "",
+		`invoice -"Nora Kern"`:            "chat bill",
+		`"de wit"`:                        "nl bill",
+		`"de wit" invoice`:                "bill",
+		`"invoice of" bo "de wit"`:        "bill",
+		"cas":                             "empty",
+		"cass":                            "", // a name has no other forms
+		"invoices nora":                   "from",
+		"Сомов счет":                      "ru",
+		"орлова":                          "ru",
+		"счет -орлова":                    "",
+		`"вера орлова"`:                   "ru",
+		`"орлова счет"`:                   "",
+		"factuur lotte":                   "nl",
+		"factuur -tom":                    "",
+		`"tom de wit"`:                    "nl",
+		`"wit de factuur"`:                "",
+		`"de factuur" lotte`:              "nl",
+		`"nora kern" OR lotte invoice`:    "from",
+		`"kern invoice" OR total bo`:      "bill",
+		`"kern invoice" OR zebra invoice`: "",
+	} {
+		r.finds(q, want)
+	}
+}
+
+func placesOfAHit(r *run) {
+	r.apply("s", post("a", 2, names{"Nora Kern"}, names{"Bo Lind"}, "the invoice", "paid in May", "another invoice"), post("b", 1, names{"Nora Kern"}, names{"Bo Lind"}))
+	// The place is the first that holds something of the query itself, and the count is of such places: the names are one.
+	for q, want := range map[string]struct {
+		name     string
+		position int64
+		places   int64
+	}{
+		"invoice":            {"page", 2, 2},
+		"invoice nora":       {"page", 2, 2},
+		"nora":               {"from", 0, 1},
+		"nora bo":            {"from", 0, 1},
+		"paid bo":            {"page", 3, 1},
+		`"nora kern" may`:    {"page", 3, 1},
+		"nora OR invoice":    {"from", 0, 3},
+		"invoice OR may bo":  {"page", 2, 3},
+		"invoice OR nora bo": {"from", 0, 3},
+	} {
+		h := r.same(r.query(q, []string{"*"}, "s"), 0)
+		if len(h) == 0 || h[0].GetId() != "a" || h[0].GetFirst().GetName() != want.name || h[0].GetFirst().GetPosition() != want.position || h[0].GetPlaces() != want.places {
+			r.errorf("%s: %s, want %s:%d x%d", q, brief(h), want.name, want.position, want.places)
+		}
+	}
+	r.finds("nora bo", "a b")
+	r.finds("invoice paid", "")
+	r.finds("invoice may nora", "")
+}
+
+func longTexts(r *run) {
+	// Pieces that are cut by the repeats of one word are short.
+	fill := strings.Repeat("filler ", words.MaxRepeat)
+	r.apply("s", put(doc("a", 1, nil, "opening words "+fill+"in the middle "+fill+"closing words", "another page")))
+	for q, want := range map[string]string{
+		"opening closing":               "a",
+		"opening middle closing":        "a",
+		`"opening words" closing`:       "a",
+		`"closing words" opening`:       "a",
+		`"opening words" "the middle"`:  "a",
+		`"words opening" closing`:       "",
+		`"closing opening"`:             "",
+		"open* clos*":                   "a",
+		"opening -closing":              "",
+		"opening another":               "", // another part is another text
+		`"opening words" OR zebra page`: "",
+	} {
+		r.finds(q, want)
+	}
+	h := r.same(r.query("opening closing", []string{"*"}, "s"), 0)
+	if len(h) != 1 || h[0].GetPlaces() != 2 || h[0].GetPartlySearchable() {
+		r.errorf("two words on two sides of two cuts: %s", brief(h))
+	}
+}
+
+// budgets holds a driver to the words it keeps beside a place under the kit's declaration: 40 of the names and 120 of the other pieces.
+func budgets(r *run) {
+	numbered := func(prefix string, from, to int) string {
+		var b strings.Builder
+		for i := from; i < to; i++ {
+			fmt.Fprintf(&b, "%s%d ", prefix, i)
+		}
+		return b.String()
+	}
+	a := r.apply("s",
+		post("names", 3, names{numbered("n", 0, 30)}, names{numbered("n", 30, 50)}, "invoice"),
+		post("text", 2, nil, nil, numbered("w", 0, words.MaxWords+300)),
+		post("short", 1, names{"Nora"}, nil, "invoice"))
+	if got := fmt.Sprint(a.GetPartlySearchableIds()); got != "[names text]" {
+		r.errorf("the partly searchable documents are %s", got)
+	}
+	r.finds("invoice n0", "names")
+	r.finds("invoice n39", "names")
+	r.finds("invoice n40", "") // the last names are left out first
+	r.finds("n40", "names")
+	r.finds("n0 n49", "names")
+	r.finds("w0 w4000", "text")
+	r.finds("w3999 w4119", "text")
+	r.finds("w3999 w4120", "")
+	for _, h := range r.same(r.query("", []string{"*"}, "s"), 0) {
+		if h.GetPartlySearchable() != (h.GetId() != "short") {
+			r.errorf("%s: partly searchable is %v", h.GetId(), h.GetPartlySearchable())
+		}
+	}
+	// The mark goes with the text, and a set of fields leaves it.
+	r.apply("s", set("text", fields{"kind": texts("x")}), post("names", 3, names{"Nora"}, nil, "invoice"))
+	for _, h := range r.same(r.query("", []string{"*"}, "s"), 0) {
+		if h.GetPartlySearchable() != (h.GetId() == "text") {
+			r.errorf("%s after a change: partly searchable is %v", h.GetId(), h.GetPartlySearchable())
+		}
+	}
+}
+
+// manyNames holds the names of a mail to 600 people, more than one place takes: each name stays whole, and names alone find it.
+func manyNames(r *run) {
+	var to names
+	for i := range 600 {
+		to = append(to, fmt.Sprintf("person%d family%d of acme", i, i))
+	}
+	r.apply("s", post("a", 1, names{"Nora Kern"}, to, "invoice"))
+	for q, want := range map[string]string{
+		"nora person599":                "a",
+		"person0 family599":             "a",
+		`"person254 family254 of"`:      "a",
+		`"person255 family255 of"`:      "a",
+		`"person599 family599 of"`:      "a",
+		`"family254 of acme person255"`: "",
+		"invoice person0":               "a",
+		"invoice person599":             "",
+	} {
+		r.finds(q, want)
 	}
 }
 
