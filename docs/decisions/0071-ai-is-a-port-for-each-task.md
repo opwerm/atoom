@@ -54,7 +54,7 @@ On acceptance record 0069 keeps its place in the list, marked "partly superseded
 | release row `model-openai` | removed; a row for each new driver |
 | `go.work`, packages, architecture, provenance, changelog | follow |
 
-0.30.0 carried the draft contract as a file of record 0069, with no stubs and no library, so removing it breaks no program. The check against that release (`just proto-breaking`) fails on the removed module until a release without it exists.
+0.30.0 carried the draft contract as a file of record 0069, with no stubs and no library, so removing it breaks no program. The check against that release (`just proto-breaking`) leaves the module out, because it is a line of `tools/scripts/proto-removed.txt`.
 
 Name of the library: `model` (pro: says what it covers, nothing to rename; contra: sounds like a port) or `ai` (contra: a vaguer word). **Pick: `model`.** Shared messages (`Reach`, `Engine`, `Usage`): one common proto package (pro: written once; contra: ties the ports' versions together) or a copy in each contract with the same names and numbers (pro: each port stands alone, as `convert` does). **Pick: copies.**
 
