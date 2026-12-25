@@ -1,6 +1,6 @@
 # 0071. AI is a port for each task
 
-Status: proposed, 2026-12-25. A design; only the library of section 1 is built. It partly supersedes [0069](0069-a-language-or-vision-model-is-a-port.md) and adds to [0068](0068-convert-is-a-port.md).
+Status: proposed, 2026-12-25. A design; the library of section 1 and the port of section 2 with its OpenAI driver are built. It partly supersedes [0069](0069-a-language-or-vision-model-is-a-port.md) and adds to [0068](0068-convert-is-a-port.md).
 
 ## Context
 

@@ -431,6 +431,12 @@ What stayed in sluis: the wrapper `main` and exporter@, the actor that calls the
 
 New code written for atoom (record [0068](decisions/0068-convert-is-a-port.md)). The rules a driver follows for a file (the stream, the limits, the text) come from the record, which describes a helper that the first consumer built; no code of it is here.
 
+## describe
+
+<a id="describe"></a>
+
+New code written for atoom (record [0071](decisions/0071-ai-is-a-port-for-each-task.md)). The stream and the helpers of a host follow [`convert`](#convert); the gate, the pictures and the client are [`model`](#model). The two built-in instruction texts come from the record.
+
 ## model
 
 <a id="model"></a>
