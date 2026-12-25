@@ -1,0 +1,7 @@
+{"digest": "d34eac7861945a669c8c8cbf193423f46ab580f895001e74f255966a1e15c794dac38f5e092da2fd0455d0dd57838a61", "cases": [
+  {"repeat":[["de",255]],"places":[255]},
+  {"repeat":[["de",256]],"places":[255,1]},
+  {"repeat":[["de",254],["stad",2]],"places":[256]},
+  {"repeat":[["een huis in de stad van",800]],"places":[1530,1530,1530,210]},
+  {"repeat":[["...",10]],"places":[0]}
+]}

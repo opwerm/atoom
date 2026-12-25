@@ -106,7 +106,7 @@ func (s *Service) changes(all []*searchv1alpha1.Change) (out []*change, err erro
 			c.put = &searchv1alpha1.Document{Id: k.Put.GetId(), Tenant: k.Put.GetTenant(), TimeMs: k.Put.GetTimeMs(), Fields: map[string]*searchv1alpha1.FieldValue{}}
 			merge(c.put.Fields, k.Put.GetFields())
 			for _, p := range k.Put.GetParts() {
-				if c.places = append(c.places, cut(s.words, p)...); len(c.places) > search.MaxPlaces {
+				if c.places = append(c.places, s.words.cut(p)...); len(c.places) > search.MaxPlaces {
 					return nil, search.Refuse("changes.put.parts")
 				}
 			}

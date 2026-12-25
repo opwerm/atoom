@@ -7,6 +7,7 @@ import (
 
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
+	"atoom.id/search/words"
 )
 
 // Dialect is what differs between the databases: the tables, how the words of a place are kept, and how they are asked for.
@@ -59,7 +60,7 @@ func SQLite() *Dialect {
 				if i > 0 {
 					written.WriteByte(' ')
 				}
-				key(&written, w.Written)
+				key(&written, w.Exact)
 				for _, f := range w.Forms {
 					if !seen[f] {
 						seen[f] = true
@@ -121,12 +122,12 @@ end $$`},
 }
 
 // vector writes words as the text of a tsvector.
-func vector(words []search.Word) string {
+func vector(all []words.Token) string {
 	var order []string
 	positions := map[string][]byte{}
 	forms := map[string]bool{}
-	for i, w := range words {
-		k := w.Written
+	for i, w := range all {
+		k := w.Exact
 		if positions[k] == nil {
 			order = append(order, k)
 		} else {
@@ -142,13 +143,13 @@ func vector(words []search.Word) string {
 		b.Write(positions[k])
 		b.WriteByte(' ')
 	}
-	for _, w := range words {
+	for _, w := range all {
 		for _, f := range w.Forms {
 			if !forms[f] {
 				forms[f] = true
 				b.WriteByte('\'')
 				formKey(&b, f)
-				b.WriteString("':" + strconv.Itoa(search.PlaceWords+1) + "D ")
+				b.WriteString("':" + strconv.Itoa(words.MaxWords+1) + "D ")
 			}
 		}
 	}

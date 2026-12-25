@@ -5,8 +5,8 @@ The PostgreSQL driver of the [search port](../docs/search-port.md): the tables o
 | | |
 | --- | --- |
 | Go module | `atoom.id/search/postgres` (requires the port, the [engine](../engine/README.md) and pgx v5, pinned below 5.13.0; no other driver) |
-| Library | `postgres.Open(ctx, Options{Settings, PGSchema, Schema, Words, Log})` connects and makes the tables if they are absent; `WriteHandler()` and `ReadHandler()` are the two Connect handlers; `Close()` |
-| Thin main | `cmd/postgres`: `postgres serve --declaration FILE --socket PATH --read-socket PATH [connection] [--schema NAME]`, `postgres version`. Exit 3 for a schema of another build |
+| Library | `postgres.Open(ctx, Options{Settings, PGSchema, Schema, WordLists, Log})` connects and makes the tables if they are absent; `WriteHandler()` and `ReadHandler()` are the two Connect handlers; `Close()` |
+| Thin main | `cmd/postgres`: `postgres serve --declaration FILE [--word-lists DIR] --socket PATH --read-socket PATH [connection] [--schema NAME]`, `postgres version`. Exit 3 for a schema of another build |
 | Connection | `--dsn` (a libpq connection string; without it `PGHOST` and the other libpq variables), and explicit values that replace it: `--host`, `--port`, `--database`, `--user`, `--password-file`, `--tls-ca`, `--tls-cert`, `--tls-key`, `--tls-server-name`, `--max-conns` |
 | Guard flags | as in [search/sqlite](../sqlite/README.md): `--allow-uid`, `--read-allow-uid`, `--allow-any-uid`, `--socket-gid`, `--socket-mode` |
 

@@ -29,7 +29,6 @@ import (
 	"atoom.id/search/conformance/model"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
 	"atoom.id/search/gen/atoom/search/v1alpha1/searchv1alpha1connect"
-	"atoom.id/search/words"
 	"atoom.id/socket"
 )
 
@@ -130,11 +129,7 @@ func newModel() (*model.Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	w, err := words.New(words.Options{Languages: schema.Languages()})
-	if err != nil {
-		return nil, err
-	}
-	return model.New(schema, w)
+	return model.New(schema, "")
 }
 
 // errStop ends a case that cannot go on.

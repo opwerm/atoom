@@ -4,8 +4,8 @@ The search port: full-text search over documents that change, with fields, filte
 
 | Module | What it is |
 | --- | --- |
-| `atoom.id/search` | the port: the proto, the Go stubs (`gen/`), the checks of a declaration and of a request, and the interface of the language work (`search.Words`) |
-| `atoom.id/search/words` | [the words library](words/README.md): splitting, folding, base forms |
+| `atoom.id/search` | the port: the proto, the Go stubs (`gen/`) and the checks of a declaration and of a request |
+| `atoom.id/search/words` | [the words library](words/README.md): splitting, folding, languages, base forms; 23 languages |
 | `atoom.id/search/engine` | [the engine](engine/README.md) of the drivers: the one place that writes SQL |
 | `atoom.id/search/conformance` | [the conformance kit](conformance/README.md), with `search-conformance` |
 | `atoom.id/search/sqlite` | [the SQLite driver](sqlite/README.md) |

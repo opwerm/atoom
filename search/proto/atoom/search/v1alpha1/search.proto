@@ -35,7 +35,7 @@ service SearchReadService {
 message Declaration {
   repeated FieldDeclaration fields = 1;  // at most 32
   repeated string languages = 2;         // BCP 47 tags of the languages the words library knows, such as "nl"; from 1 to 32
-  string word_lists = 3;                 // the SHA-384 of the word lists' manifest, in hex; empty: the stemming rules alone
+  string word_lists = 3;                 // the SHA-384 of the word lists' manifest.json, in hex; empty: the stemming rules alone
 }
 
 // FieldDeclaration is one declared field. Every field is reached by a filter; no field is reached by words.
