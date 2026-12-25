@@ -249,7 +249,7 @@ New code written for atoom (step B6, record [0029](decisions/0029-the-postgres-s
 
 <a id="search"></a>
 
-New code written for atoom (record [0063](decisions/0063-search-is-a-port-of-its-own-beside-index.md)), after a prototype that is not in this repository.
+New code written for atoom (record [0067](decisions/0067-search-is-a-port-of-its-own-beside-index.md)), after a prototype that is not in this repository.
 
 | Here | From | Changed |
 | --- | --- | --- |

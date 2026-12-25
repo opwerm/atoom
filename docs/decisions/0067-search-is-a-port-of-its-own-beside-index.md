@@ -1,4 +1,4 @@
-# 0063. Search is a port of its own beside `index`
+# 0067. Search is a port of its own beside `index`
 
 Status: proposed, 2026-12-24. That full-text search becomes part of atoom is the owner's decision (2026-12-24), and so are the five choices at the end. It supersedes nothing.
 
