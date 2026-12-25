@@ -12,6 +12,9 @@ func TestTheLengthThatAContainerSays(t *testing.T) {
 	longer := append([]byte(nil), wav...)
 	binary.LittleEndian.PutUint32(longer[40:], 1<<31) // a header that says more than the file holds
 
+	// A second data chunk counts too.
+	two := append(append([]byte(nil), wav...), wav[36:]...)
+
 	flac := append([]byte("fLaC\x00\x00\x00\x22"), make([]byte, 34)...)
 	binary.BigEndian.PutUint64(flac[18:], 48000<<44|1<<41|15<<36|48000*3600*5)
 	noFlac := append([]byte("fLaC\x00\x00\x00\x22"), make([]byte, 34)...)
@@ -38,6 +41,7 @@ func TestTheLengthThatAContainerSays(t *testing.T) {
 		"WAV":                        {"audio/wav", wav, 500, true},
 		"WAV of a stopped recorder":  {"audio/wav", stopped, 500, true},
 		"WAV that says too much":     {"audio/wav", longer, 500, true},
+		"WAV of two data chunks":     {"audio/wav", two, 1000, true},
 		"FLAC":                       {"audio/flac", flac, 5 * 3600 * 1000, true},
 		"FLAC with no count":         {"audio/flac", noFlac, 0, false},
 		"Opus":                       {"audio/ogg", opus, 7200_000, true},
