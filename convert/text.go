@@ -11,8 +11,7 @@ import (
 // its marks and its framing take in an answer. It keeps an answer of many small pieces within twice text_bytes, also in JSON.
 const PieceBytes = 128
 
-// Clean makes the text of an engine fit a piece, as [cleantext.Clean] says: no control character but line feed and tab, none of
-// the characters that turn the direction of text or that show as nothing.
+// Clean makes the text of an engine fit a piece: it is [cleantext.Clean], which lists what is removed.
 func Clean(s string) string { return cleantext.Clean(s) }
 
 // Cut keeps the pieces that fit into textBytes, in their order, and cuts the text of the last one on a character boundary. A piece

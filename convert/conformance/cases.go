@@ -361,7 +361,7 @@ func moreBytes(r *run) {
 }
 
 func controls(r *run) {
-	res := r.good("text with control characters", r.file("be\x00fo\x07re\x1b[31m \x7f\u0085af\fter\rwards \u202etxet\u202c \u2066in\u2069 \ufeffline\u2028para\u2029 wo\u2060rd\u2064 ta\U000e0041\U000e007fg se\U000e0100l").Data)
+	res := r.good("text with control characters", r.file("be\x00fo\x07re\x1b[31m \x7f\u0085af\fter\rwards \u202etxet\u202c \u2066in\u2069 \ufeffline\u2028para\u2029 wo\u2060rd\u2064 ta\U000e0041\U000e007fg se\U000e0100l fi\u3164ll\uffa0 \u206aold\u206f \U0001d173note\U0001d17a").Data)
 	for _, p := range res.GetPieces() {
 		for _, c := range p.GetText() {
 			if cleantext.Forbidden(c) {
