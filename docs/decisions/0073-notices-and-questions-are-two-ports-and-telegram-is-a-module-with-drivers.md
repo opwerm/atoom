@@ -104,7 +104,7 @@ Cancel(question_id)
 
 **Rule for hosts: the question names what will be done,** by a digest or a version in a field. After the answer the caller compares it again with what it is about to do; if it changed, the answer is worth nothing.
 
-**Rule for hosts: an answer is not a proof.** It is never used for sign-in, to give a right, to release a key or to make a signature; to add or remove a passkey or a key, to link an account, for recovery, or to change a policy or the list of people who may answer. No field of an answer looks like a result of authentication: there is no `acr`, `amr` or `auth_time`. `ask` only lets through, or stops, what the caller may already do. For a deploy it is one control beside the caller's own authorisation, never the only one. Whoever holds the person's session or phone can press the button, and NIST no longer accepts approve-by-tap after comparing secrets as an authenticator, does not allow e-mail for out-of-band authentication and calls out-of-band authentication not phishing-resistant ([SP 800-63B-4, 3.1.3](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)).
+**Rule for hosts: an answer is not a proof.** With the one exception [below](#a-tap-in-a-chat-as-a-weak-sign-in), it is never used for sign-in; and it is never used to give a right, to release a key or to make a signature; to add or remove a passkey or a key, to link an account, for recovery, or to change a policy or the list of people who may answer. No field of an answer looks like a result of authentication: there is no `acr`, `amr` or `auth_time`. `ask` only lets through, or stops, what the caller may already do. For a deploy it is one control beside the caller's own authorisation, never the only one. Whoever holds the person's session or phone can press the button, and NIST no longer accepts approve-by-tap after comparing secrets as an authenticator, does not allow e-mail for out-of-band authentication and calls out-of-band authentication not phishing-resistant ([SP 800-63B-4, 3.1.3](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)).
 
 **The bot driver.**
 
@@ -193,6 +193,7 @@ It is built when sign-in with GitHub or Telegram is really wanted. By 0053's sec
 | Forged, replayed or late answer | data checked against the pending request; a random id used once; the expiry; state lost on restart | none known |
 | Flooding a person through a class | the templates of the class; a limit for each recipient, class and caller | a broken caller can use up a person's limit |
 | Probing who exists or has started the bot | a limit on a caller's recipients and refusals; recipients not logged | `denied` still tells a caller about the recipients it may try |
+| A person taps on a sign-in that they did not cause | off by default; two consents; the text of the question; limits; the session is weak | a person who taps lets a stranger in, with the rights of a weak session |
 | Wrong person in a group | the list of user ids | others read the question; a listed person taps by mistake |
 | Rate limit, or a flood from a broken caller | a limit for each destination, caller and urgency; `quota`; waiting inside the deadline only | an urgent flood uses the limit, and a real notice is refused |
 | Stolen session file of the account | its own Linux user, or its own pod and Secret or volume | the thief is that person, and can answer their questions |
@@ -227,9 +228,19 @@ A driver without a row yet in the release table is used in process ([0009](0009-
 - That the account library makes no call outside the list on its own.
 - Nothing here is built or measured.
 
-## Open question for the owner
+## A tap in a chat as a weak sign-in
 
-May a host ever use a chat in a sign-in? Left open: this record designs nothing for it.
+The owner decided on 2026-12-25: a tap in a chat may approve a sign-in, as an option that is off, and only for a person who agreed to it after a warning that it is weak. The sign-in service builds it on `ask`; nothing of it is in atoom.
+
+- **Two consents.** The installation allows it (off by default, and its settings call it weak). Then each person turns it on for the own account, after a warning in plain words: whoever holds your phone or your chat account can sign in as you, and a tap on a question that you did not cause lets a stranger in. The person can turn it off at any time.
+
+What follows is proposed:
+
+- **Turning it on needs a strong sign-in,** a passkey or the company's login, just before.
+- **The session is marked as weak.** A service can refuse it or ask for a passkey. It never reaches the administration of the sign-in service, keys and signatures, the linking of accounts, passkeys, recovery, or this option itself.
+- **The question is one that the person can judge:** the service, the device, the place as far as it is known, and the time. "No, that was not me" stands beside it, closes the sign-in and is told to the person's other addresses.
+- **Few questions.** One open question for a person, a limit for an hour, and a pause after a refusal: many questions in a row are how such a tap is won.
+- `ask` does not change: its answer still has no `acr`, `amr` or `auth_time`. What the session is worth is the sign-in service's statement.
 
 ## Roads not taken
 
