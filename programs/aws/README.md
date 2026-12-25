@@ -49,11 +49,22 @@ start.
 | `driver` | one of the table above |
 | `socket` | the absolute path of the UNIX socket, with `allowUids`, `allowAnyUid`, `socketGid`, `socketMode` ([socket guard](../../docs/socket-guard.md)) |
 | `listen` | the network listener, in place of `socket` (below) |
-| `region`, `endpoint` | of the driver's AWS service; without them the SDK's default chain |
+| `region` | of the driver's AWS service; without it the SDK's default chain |
+| `endpoint` | where the driver's AWS service is, when it is not the region's own (below) |
 | `assumeRole` | a role the instance assumes with the process's own credentials |
 | `settings` | the driver's, as in the table |
 
-No credential goes into the file. `AWS_ENDPOINT_URL_<SERVICE>` and the other variables of the SDK work as for any program.
+No credential goes into the file. The other variables of the SDK work as for any program, but **the endpoint of a driver's service
+is named by the file alone**:
+
+- with `endpoint`, the instance calls it, whatever `AWS_ENDPOINT_URL_<SERVICE>`, `AWS_ENDPOINT_URL` or a `services` section of the
+  SDK's shared config says;
+- without it, an override from one of those is refused at start (status 2) and the message names it. Set `endpoint`, or take the
+  override away.
+
+An endpoint is `https://`. `http://` is taken only for this machine (`localhost`, `127.0.0.0/8`, `::1`): the calls carry signed
+requests, and some carry key material. The call that assumes `assumeRole` goes to STS where the SDK sends it, so
+`AWS_ENDPOINT_URL_STS` still names another one.
 
 The network listener ([record 0027](../../docs/decisions/0027-a-network-listener-with-tls-and-workload-identity.md)) takes TLS 1.3 and
 admits the workloads it names:
@@ -134,6 +145,7 @@ One library and one entry:
 1. The library is a module of its own, `<port>/<driver>`, like the others: `Options`, `New`, `Handler`.
 2. Give it a `settings.go`: a `Settings` struct whose json tags are its keys, `Check() error` that calls nothing and makes no client, and
    `Open(cfg aws.Config, s Settings, log *slog.Logger) (*Service, error)`.
-3. Add its entry to `drivers` in [drivers.go](drivers.go): `load` decodes and checks, and says how to open it. Set `key` for a driver that
+3. Add its entry to `drivers` in [drivers.go](drivers.go): `load` decodes and checks, and says how to open it. Set `aws` to the driver's service, and add a case for its client to `pinEndpoint` if it is a new one
+   (both in [endpoint.go](endpoint.go)). Set `key` for a driver that
    serves keys, `material` for one that carries key material, `readMax` for large messages, `probe` and `createTable` if it has them.
 4. Add it to `go.mod` here, a row to the table above, and a test of its refusals.

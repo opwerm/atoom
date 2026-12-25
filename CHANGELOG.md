@@ -31,7 +31,8 @@ Libraries that changed since v0.30.0:
   | `--socket PATH` | `"socket": "PATH"` |
   | `--allow-uid`, `--allow-any-uid`, `--socket-gid`, `--socket-mode` | `allowUids`, `allowAnyUid`, `socketGid`, `socketMode` of the entry |
   | the driver's flags (`--table`, `--bucket`, `--queue-url`, ...) | `settings`, in camel case (`table`, `bucket`, `queueUrl`, ...); `--profile`, `--parameter`, `--pointer` are `profiles`, `parameters`, `pointers` |
-  | `AWS_REGION`, `AWS_ENDPOINT_URL_<SERVICE>` | they work as before; `region` and `endpoint` of the entry set them for one instance |
+  | `AWS_REGION` | it works as before; `region` of the entry sets it for one instance |
+  | `AWS_ENDPOINT_URL_<SERVICE>`, `AWS_ENDPOINT_URL`, a `services` section of the shared config | `endpoint` of the entry. Such an override without it is refused at start. An `endpoint` is `https`, or `http` for this machine only |
   | `dynamodb create-table`, `dynamodb check` | `atoom-aws create-table --config FILE --instance NAME`, `atoom-aws probe` |
   | `appconfig check --name N`, `ssm check --name N` | `atoom-aws probe --config FILE --instance NAME --name N` |
   | `ATOOM_KEY_AWSKMS_ARGS` and its like, as a Lambda extension | `ATOOM_AWS_ARGS=["--config","/var/task/atoom-aws.json"]`, with `extensions/atoom-aws`; the socket paths are the file's, no longer `/tmp/atoom/<id>.sock` by default |

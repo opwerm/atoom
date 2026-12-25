@@ -36,7 +36,9 @@ Status: proposed, 2026-12-25; sections 3, 4 and 7 accepted the same day. The own
 
 - The list holds **instances**. `name` is unique and is in every log line of the instance. Two buckets or two queues are two instances of one driver. A driver that is not listed does not start.
 - Per instance: `driver` (the id of the library), where it listens (`socket`, or `listen` of section 6), who may call (`allowUids`, `allowAnyUid`, `socketGid`, `socketMode`, with the defaults of the [socket guard](../socket-guard.md)), `region`, `endpoint`, `assumeRole`, and `settings`, whose keys are the flags of today's main.
-- Each instance gets its own SDK configuration. Without `region`, `endpoint` and `assumeRole` it is the SDK's default chain, as today. No credential is in the file. There is no default section that instances inherit from: what an instance does is read in one place.
+- Each instance gets its own SDK configuration. Without `region` and `assumeRole` it is the SDK's default chain, as today. No credential is in the file.
+- **The file alone says where a driver's service is.** `endpoint` stands over the SDK's own overrides (`AWS_ENDPOINT_URL_<SERVICE>`, `AWS_ENDPOINT_URL`, a `services` section of the shared config); without `endpoint`, such an override stops the start and is named. An `http` endpoint is taken for this machine only. STS, which `assumeRole` calls, stays where the SDK sends it.
+- There is no default section that instances inherit from: what an instance does is read in one place.
 - `atoom-aws check --config FILE` reads the file and calls nothing; the name and place of the file do not matter. The checks of the old mains that called AWS become `probe` and `create-table`, which name an instance.
 
 | Option | Pro | Contra |

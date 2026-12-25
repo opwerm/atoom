@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -49,6 +48,7 @@ type instance struct {
 	tls  []string      // for a listener: the flags of socket.TLSFlags
 	load loaded        // what the driver's settings give
 	key  bool
+	aws  awsService
 }
 
 // listen is the network listener of an instance: the flags of socket.TLSFlags, and who may call.
@@ -152,7 +152,7 @@ func (in *instance) check(entry *strictjson.Object) error {
 	if !ok {
 		return fmt.Errorf("unknown driver %q (%s)", in.Driver, strings.Join(driverIDs(), ", "))
 	}
-	in.key = d.key
+	in.key, in.aws = d.key, d.aws
 	switch {
 	case (in.Socket == "") == (in.Listen == nil):
 		return errors.New("exactly one of socket and listen")
@@ -170,10 +170,9 @@ func (in *instance) check(entry *strictjson.Object) error {
 			return err
 		}
 	}
-	if in.Endpoint != "" {
-		u, err := url.Parse(in.Endpoint)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
-			return errors.New("endpoint is an http or https URL with no user")
+	if _, set := entry.Get("endpoint"); set {
+		if err := checkEndpoint(in.Endpoint); err != nil {
+			return err
 		}
 	}
 	if in.AssumeRole != "" && !roleARN.MatchString(in.AssumeRole) {

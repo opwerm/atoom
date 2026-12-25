@@ -86,9 +86,9 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emq_queue() { curl --silent --fail "$ATOOM_SQS_ENDPOINT/?Action=CreateQueue&QueueName=conformance.fifo&Attribute.1.Name=FifoQueue&Attribute.1.Value=true&Attribute.2.Name=VisibilityTimeout&Attribute.2.Value=30" >/dev/null; }
     wait_for "ElasticMQ" emq_queue
     (cd programs/aws && CGO_ENABLED=0 go build -o "$tmp/atoom-aws" ./cmd/aws)
-    printf '{"drivers":[{"name":"kit","driver":"transport-sqs","socket":"%s","settings":{"queueUrl":"%s","waitTime":"0s"}}]}\n' \
-        "$tmp/sqs.sock" "$ATOOM_SQS_ENDPOINT/000000000000/conformance.fifo" >"$tmp/sqs.json"
-    AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=us-east-1 AWS_ENDPOINT_URL_SQS=$ATOOM_SQS_ENDPOINT \
+    printf '{"drivers":[{"name":"kit","driver":"transport-sqs","socket":"%s","endpoint":"%s","settings":{"queueUrl":"%s","waitTime":"0s"}}]}\n' \
+        "$tmp/sqs.sock" "$ATOOM_SQS_ENDPOINT" "$ATOOM_SQS_ENDPOINT/000000000000/conformance.fifo" >"$tmp/sqs.json"
+    AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=us-east-1 \
         "$tmp/atoom-aws" serve --config "$tmp/sqs.json" &
     pids+=($!)
     wait_for "the SQS driver" test -S "$tmp/sqs.sock"

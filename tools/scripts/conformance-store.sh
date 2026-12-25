@@ -103,9 +103,9 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     export ATOOM_DYNAMODB_ENDPOINT="http://${ddb_addr/0.0.0.0/127.0.0.1}"
     export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=us-east-1 AWS_ENDPOINT_URL_DYNAMODB=$ATOOM_DYNAMODB_ENDPOINT
     (cd programs/aws && CGO_ENABLED=0 go build -o "$tmp/atoom-aws" ./cmd/aws)
-    printf '{"drivers":[{"name":"ready","driver":"store-dynamodb","socket":"%s","settings":{"table":"atoom-ready"}}]}\n' "$tmp/ready.sock" >"$tmp/ready.json"
-    printf '{"drivers":[{"name":"kit","driver":"store-dynamodb","socket":"%s","settings":{"table":"atoom-conformance","createTable":true,"allowRestore":true}}]}\n' \
-        "$tmp/dynamodb.sock" >"$tmp/dynamodb.json"
+    printf '{"drivers":[{"name":"ready","driver":"store-dynamodb","socket":"%s","endpoint":"%s","settings":{"table":"atoom-ready"}}]}\n' "$tmp/ready.sock" "$ATOOM_DYNAMODB_ENDPOINT" >"$tmp/ready.json"
+    printf '{"drivers":[{"name":"kit","driver":"store-dynamodb","socket":"%s","endpoint":"%s","settings":{"table":"atoom-conformance","createTable":true,"allowRestore":true}}]}\n' \
+        "$tmp/dynamodb.sock" "$ATOOM_DYNAMODB_ENDPOINT" >"$tmp/dynamodb.json"
     # The container is up when the program can make a table.
     ddb_ready() { "$tmp/atoom-aws" create-table --config "$tmp/ready.json" --instance ready; }
     wait_for "DynamoDB Local" ddb_ready
