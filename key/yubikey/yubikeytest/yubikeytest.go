@@ -21,6 +21,9 @@
 //	sim.Insert()
 //	sim.PUKIs(next) // true: the card carried the change out before it was pulled
 //
+// A test whose start must fail (no card with the serial, a firmware below the floor) uses Start in the place of New. Vendor gives the
+// certificates of the simulated maker, for a test of a program's own verifier of attestations.
+//
 // The card is a model and not a YubiKey: what the model assumes is listed in the doc of pivtest. A test that passes here has not
 // shown what a real card does.
 //
@@ -28,7 +31,9 @@
 package yubikeytest
 
 import (
+	"bytes"
 	"context"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"runtime"
@@ -112,6 +117,7 @@ type Sim struct {
 	deps    seam.Deps
 	clock   *usbccidtest.Clock
 	cut     simtest.Cutter
+	pki     *attesttest.PKI // the simulated maker
 
 	mu      sync.Mutex // guards what follows
 	noTouch bool
@@ -133,10 +139,42 @@ const (
 	product      = 0x0407
 )
 
+// Vendor is the certificates of the simulated maker of a card. THIS MAKER IS TRUSTED BY THE SIMULATION ALONE: it is made anew for each
+// Sim, and a program never pins it. There is no private key in it.
+type Vendor struct {
+	Root          *x509.Certificate
+	Intermediates []*x509.Certificate // what is between the root and a card's attestation certificate
+}
+
+// Vendor returns the maker that signs the attestations of this card, to pin in a test of a program's own verifier: the Root as the one
+// anchor, the Intermediates as the bundle, then the Attestation and AttestationSigner of yubikey.CardNewKey. Each call returns copies.
+func (s *Sim) Vendor() Vendor {
+	s.t.Helper()
+	parse := func(c *x509.Certificate) *x509.Certificate {
+		own, err := x509.ParseCertificate(bytes.Clone(c.Raw))
+		if err != nil {
+			s.t.Fatalf("yubikeytest: the test vendor: %v", err)
+		}
+		return own
+	}
+	return Vendor{Root: parse(s.pki.Root), Intermediates: []*x509.Certificate{parse(s.pki.Inter), parse(s.pki.PIV)}}
+}
+
 // New makes a card and starts the driver over it. The driver is closed at the end of the test, and the test then fails if the card got
-// a command that the driver is never to send (pivtest.RequireNoForbidden). A start that fails fails the test. It skips the test on a
-// system that the driver does not run on (it is for Linux).
+// a command that the driver is never to send (pivtest.RequireNoForbidden). A start that fails fails the test (Start gives the error
+// back). It skips the test on a system that the driver does not run on (it is for Linux).
 func New(t testing.TB, o Options) *Sim {
+	t.Helper()
+	s, err := Start(t, o)
+	if err != nil {
+		t.Fatalf("yubikeytest: the driver does not start: %v", err)
+	}
+	return s
+}
+
+// Start is New for a test of a start that fails: the error is the one that yubikey.New gives for the same options and card
+// (yubikey.ErrNoCard, yubikey.ErrFirmwareFloor, a *yubikey.Problems, ...), and the Sim is then nil.
+func Start(t testing.TB, o Options) (*Sim, error) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the driver is for Linux: the PIN is held in locked memory there")
@@ -164,7 +202,7 @@ func New(t testing.TB, o Options) *Sim {
 		}
 		return der
 	}
-	s := &Sim{t: t, options: service, card: pivtest.New(cardOptions), sent: map[Command]int{}}
+	s := &Sim{t: t, pki: pki, options: service, card: pivtest.New(cardOptions), sent: map[Command]int{}}
 	s.card.PutObject(pivtest.ObjectAttestation, pivtest.CertificateObject(pki.F9.Raw))
 
 	clock := usbccidtest.NewDefaultClock()
@@ -192,17 +230,19 @@ func New(t testing.TB, o Options) *Sim {
 		}
 		pivtest.RequireNoForbidden(t, s.card)
 	})
-	s.start()
-	return s
+	if err := s.start(); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
-func (s *Sim) start() {
-	s.t.Helper()
+func (s *Sim) start() error {
 	svc, err := seam.Start(s.options, s.deps)
 	if err != nil {
-		s.t.Fatalf("yubikeytest: the driver does not start: %v", err)
+		return err
 	}
 	s.service = svc.(*yubikey.Service)
+	return nil
 }
 
 // Service is the driver.
@@ -223,7 +263,9 @@ func (s *Sim) Restart() *yubikey.Service {
 		s.t.Fatalf("yubikeytest: close: %v", err)
 	}
 	s.service = nil
-	s.start()
+	if err := s.start(); err != nil {
+		s.t.Fatalf("yubikeytest: the driver does not start: %v", err)
+	}
 	return s.service
 }
 

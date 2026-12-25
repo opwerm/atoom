@@ -101,7 +101,9 @@ func (c cardCalls) take(ctx context.Context, verb string) (sess *session, releas
 	sess, refused = c.s.session(ctx, verb)
 	if refused != nil {
 		release()
-		return nil, nil, with(refused, notSent())
+		cerr := with(refused, notSent())
+		cerr.cause = c.s.searchErr
+		return nil, nil, cerr
 	}
 	return sess, release, nil
 }
@@ -570,7 +572,9 @@ func (c cardCalls) makeKeyOf(ctx context.Context, name string, key []byte) (*car
 	s.keys[name] = k
 	c.done(verb, "purpose", name, "slot", e.slotName(), "algorithm", e.algorithm)
 	return &cardv1alpha1.MakeKeyResponse{SpkiDer: k.spki, KeyId: keyid.Card(k.slotName(), k.spki), Slot: k.slotName(),
-		PinPolicy: pinWord(&k.pin), TouchPolicy: touchWord(&k.touch)}, nil
+		PinPolicy: pinWord(&k.pin), TouchPolicy: touchWord(&k.touch),
+		// What adopt read and checked: the card is not asked again.
+		Attestation: k.attestation, AttestationSigner: s.signer}, nil
 }
 
 // parseSlot reads a slot as two lower-case hex digits; ok is false for anything that is no key slot, the attestation slot f9 included.
@@ -650,7 +654,7 @@ func (c cardCalls) writeCertificate(ctx context.Context, word string, cert []byt
 	const verb = "WriteCertificate"
 	s := c.s
 	defer c.consumed(key)
-	if cerr := c.allow(ctx, CardCall{Verb: verb, Slot: word}); cerr != nil {
+	if cerr := c.allow(ctx, CardCall{Verb: verb, Slot: word, Replace: replace, Remove: remove}); cerr != nil {
 		return cerr
 	}
 	slot, ok := parseSlot(word)

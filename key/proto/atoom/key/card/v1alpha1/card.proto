@@ -197,6 +197,10 @@ message MakeKeyResponse {
   string slot = 3;
   string pin_policy = 4;    // as the attestation of the key states it
   string touch_policy = 5;
+  // The certificate that the card made for the key, and the card's attestation certificate (slot f9) that signed it, both DER: what
+  // the driver read and checked before it adopted the key.
+  bytes attestation = 6;
+  bytes attestation_signer = 7;
 }
 
 message ReadUnacceptedAttestationRequest {

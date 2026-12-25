@@ -120,7 +120,7 @@ func TestACardNotFoundSaysWhy(t *testing.T) {
 	w := newWorld(t)
 	c := w.addCard(pivtest.Options{Serial: 1111}, attestAs{})
 	ds := []purpose.Declaration{decl("a", ES384, "90", "", "")}
-	if _, err := w.start(Options{Serial: 2222, Purposes: ds}); !errors.Is(err, errNoCard) {
+	if _, err := w.start(Options{Serial: 2222, Purposes: ds}); !errors.Is(err, ErrNoCard) {
 		t.Fatalf("wrong serial: %v", err)
 	}
 	c.dev.HoldInterface()
@@ -128,7 +128,7 @@ func TestACardNotFoundSaysWhy(t *testing.T) {
 		t.Fatalf("a busy candidate: %v", err)
 	}
 	c.dev.ReleaseInterface()
-	if _, err := w.start(Options{Serial: 1111, PortPath: "1-9", Purposes: ds}); !errors.Is(err, errNoCard) {
+	if _, err := w.start(Options{Serial: 1111, PortPath: "1-9", Purposes: ds}); !errors.Is(err, ErrNoCard) {
 		t.Fatalf("another port: %v", err)
 	}
 }

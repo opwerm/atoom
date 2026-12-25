@@ -21,7 +21,10 @@ Libraries that changed since v0.29.0:
 - **`CheckPuk`** in `atoom.key.card.v1alpha1.CardService`: proves a PUK and leaves its value as it is. A wrong one spends a try; a right one gives the tries back (simulated; not yet measured on a real card) ([proving a PUK](key/yubikey/docs/card-service.md#proving-a-puk)). A host's rule sees the new verb.
 - **`key/yubikey`: the card calls in Go** (`Service.CardSetup`), with PIN, PUK and management key as byte slices of the caller and typed errors that say whether anything was sent ([the calls in Go](key/yubikey/docs/card-service.md#the-calls-in-go), [record 0070](docs/decisions/0070-the-card-service-proves-a-puk-and-is-a-go-interface.md)).
 - **`key/yubikey`: `Unlock`, `Lock` and `Status` in Go** (`Service.Unlocker`), with the PIN as a byte slice and the same typed errors ([Unlock in Go](key/yubikey/docs/card-service.md#unlock-in-go)).
-- **`key/yubikey/yubikeytest`:** a real `Service` over a simulated card, for the tests of other modules: the card pulled out, a chosen status word, no touch, and what the card holds afterwards.
+- **`key/yubikey/yubikeytest`:** a real `Service` over a simulated card, for the tests of other modules: the card pulled out, a chosen status word, no touch, and what the card holds afterwards, a start that returns its error (`Start`) and the certificates of the simulated maker (`Sim.Vendor`).
+- **`key/yubikey`: sentinel errors** `ErrNoCard`, `ErrFirmwareFloor` and `ErrCardAbsent`.
+- **`MakeKey` answers with the attestation** of the new key and the card's attestation certificate, the two that the driver checked ([the calls](key/yubikey/docs/card-service.md#the-calls)).
+- **A host's rule sees `Replace` and `Remove`** of a `WriteCertificate` (`CardCall`).
 
 ### Fixed
 

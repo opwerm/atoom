@@ -16,7 +16,10 @@ The card service takes PIN, PUK and management key in Protobuf messages. The buf
 4. **Typed errors** that say the kind of refusal, whether the one command that can change the card was sent, whether a try may have been spent and whether the card may have changed. A failure between the hand-over of that command to the reader and its whole status word is "unknown".
 
 5. **Unlock in Go is an interface of its own, `Service.Unlocker`,** and not part of `CardSetup`. Unlock belongs to the key port and works with the card service off, while `CardSetup` exists only with it; and a host gives the two to different places. It has the same errors, and the same rule about where it is reachable as `UnlockHandler`.
-6. **A test package, `key/yubikey/yubikeytest`,** gives the real driver over a simulated card to other modules. The driver gets the simulated bus through an internal package, so that no program can.
+6. **A test package, `key/yubikey/yubikeytest`,** gives the real driver over a simulated card to other modules. The driver gets the simulated bus through an internal package, so that no program can. It also gives the certificates of its simulated maker, with no private key, and a start that returns its error.
+7. **A few more sentinels:** `ErrNoCard`, `ErrFirmwareFloor` and `ErrCardAbsent`. The reasons and the texts do not change.
+8. **The rule sees `Replace` and `Remove`** of a `WriteCertificate`, so that a host can allow a first write and forbid what destroys one.
+9. **`MakeKey` answers with the attestation** that the driver read and checked, and its signer, in two added fields. No command is added.
 
 ## Consequences
 
@@ -36,3 +39,5 @@ The card service takes PIN, PUK and management key in Protobuf messages. The buf
 | A Go interface beside the handler with its own steps | a rule would exist twice |
 | `Unlock` as methods of `CardSetup` | a host with the card service off would have no Unlock in Go |
 | An option of `yubikey.Options` for the bus | a program could use it by mistake |
+| A new reason for no card or an old firmware | a remote caller would see another word for the same refusal |
+| A verb of its own for a replace or a remove | a rule that allows `WriteCertificate` by name would no longer decide all of it |
