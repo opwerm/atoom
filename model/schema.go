@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -167,12 +166,35 @@ func parseNode(v value, nullable *int) (*node, error) {
 	return n, nil
 }
 
+// integer says whether a number has no fraction, as JSON Schema takes it: 1.0 and 1e3 are integers. It is judged on the digits,
+// because floating point rounds a small fraction away. A number that floating point cannot hold at all is none.
 func integer(n json.Number) bool {
-	if !strings.ContainsAny(n.String(), ".eE") {
+	s := n.String()
+	if !strings.ContainsAny(s, ".eE") {
 		return true
 	}
-	f, err := strconv.ParseFloat(n.String(), 64)
-	return err == nil && f == math.Trunc(f)
+	if _, err := strconv.ParseFloat(s, 64); err != nil {
+		return false
+	}
+	mantissa, exponent := s, ""
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		mantissa, exponent = s[:i], s[i+1:]
+	}
+	whole, fraction, _ := strings.Cut(strings.TrimPrefix(mantissa, "-"), ".")
+	digits := whole + fraction
+	significant := strings.TrimRight(digits, "0")
+	if significant == "" {
+		return true // zero, whatever its exponent
+	}
+	e := 0
+	if exponent != "" {
+		var err error
+		if e, err = strconv.Atoi(exponent); err != nil {
+			return false // beyond an int: the number is as good as zero and is not
+		}
+	}
+	// The digits after the point once the exponent moved it, without the zeros at the end.
+	return e >= len(fraction)-(len(digits)-len(significant))
 }
 
 func isType(v value, name string) bool {
