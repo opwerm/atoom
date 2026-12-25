@@ -252,7 +252,11 @@ func (c *Card) Serial(budget time.Duration) (uint32, error) {
 }
 
 // PINError is a PIN that the card refused: Retries is what is left (0: the PIN is blocked).
-type PINError struct{ Retries int }
+type PINError struct {
+	Retries int
+	// NotCompared: the card answered "blocked" (6983): it did not compare the value that was sent.
+	NotCompared bool
+}
 
 func (e *PINError) Error() string {
 	return fmt.Sprintf("piv: the card refused the PIN, %d tries left", e.Retries)
@@ -295,7 +299,7 @@ func (c *Card) Verify(pin []byte, budget time.Duration) error {
 	case sw&swTriesLeftMask == swTriesLeft:
 		return &PINError{Retries: int(sw & 0x0F)}
 	case sw == SWBlocked:
-		return &PINError{Retries: 0}
+		return &PINError{Retries: 0, NotCompared: true}
 	}
 	return &StatusError{SW: sw, Command: "VERIFY"}
 }

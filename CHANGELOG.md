@@ -13,7 +13,7 @@ Libraries that changed since v0.29.0:
 
 ### Added
 
-- **`CheckPuk`** in `atoom.key.card.v1alpha1.CardService`: proves a PUK and leaves its value as it is. A wrong one spends a try; a right one gives the tries back ([proving a PUK](key/yubikey/docs/card-service.md#proving-a-puk)). A host's rule sees the new verb.
+- **`CheckPuk`** in `atoom.key.card.v1alpha1.CardService`: proves a PUK and leaves its value as it is. A wrong one spends a try; a right one gives the tries back (simulated; not yet measured on a real card) ([proving a PUK](key/yubikey/docs/card-service.md#proving-a-puk)). A host's rule sees the new verb.
 - **`key/yubikey`: the card calls in Go** (`Service.CardSetup`), with PIN, PUK and management key as byte slices of the caller and typed errors that say whether anything was sent ([the calls in Go](key/yubikey/docs/card-service.md#the-calls-in-go), [record 0070](docs/decisions/0070-the-card-service-proves-a-puk-and-is-a-go-interface.md)).
 
 ### Changed

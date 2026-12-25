@@ -151,7 +151,7 @@ func (c *Card) reference(ins, ref byte, old, next []byte, budget time.Duration) 
 	case sw&swTriesLeftMask == swTriesLeft:
 		return &PINError{Retries: int(sw & 0x0F)}
 	case sw == SWBlocked:
-		return &PINError{Retries: 0}
+		return &PINError{Retries: 0, NotCompared: true}
 	}
 	return err
 }
