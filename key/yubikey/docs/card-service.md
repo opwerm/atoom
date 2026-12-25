@@ -99,6 +99,23 @@ err = setup.ChangePuk(ctx, current, next, false) // current, next: []byte of the
 
 **After `ErrCardOutcomeUnknown`** of a change, read the card back: for a new PUK `CheckPuk` with the new value and then with the old one; for a new PIN `Unlock` in the same order; for a management key `CheckManagementKey`; else `Describe` or `ReadCertificate`. With one try left of a PIN or a PUK, do not spend it on a guess: either value may be the wrong one, and a PUK is then blocked for good. `TestTheGoErrorOfACutAtEveryTransfer` cuts every changing call at every USB transfer.
 
+## Unlock in Go
+
+`Service.Unlocker()` gives an `Unlocker`: `Status`, `Unlock` and `Lock` of the unlock service as Go methods, over the same implementation. It needs no option. **A host hands it only to where an administrator, or the person at the card, reaches it,** and never to the callers of the key-store service: the same rule as for `UnlockHandler`.
+
+```go
+u := s.Unlocker()
+err := u.Unlock(ctx, pin, yubikey.PINHoldOperation) // pin: []byte of the caller's
+st, err := u.Status(ctx)                            // st.Locked; st.TriesLeft only when st.TriesKnown
+err = u.Lock(ctx)
+```
+
+- **The PIN is the caller's.** The driver reads the slice, does not write it and does not keep it; the caller wipes it. After success the driver holds **a copy of its own in locked memory**, as the hold says (`PINHoldOperation`, the zero value, or `PINHoldSession`), until it wipes it.
+- **Errors** are `*CardError`, as for the card calls. The command that may spend a try is the `VERIFY` with the PIN. A wrong PIN is `ErrCardWrongSecret` with `TriesLeft()`; a lost answer to `VERIFY` is `ErrCardOutcomeUnknown` with the part PIN tries.
+- **`Lock` that fails before it got the card** (busy, a context that ended) leaves the PIN held.
+- **`Status` on a card that cannot be reached** is no error: `TriesKnown` is false. It is also false while the PIN is verified, which hides the counter.
+- A remote caller of the unlock service gets what it got before: the reason and the field, and no `CardOutcome`.
+
 ## What the handler reads
 
 - **Binary Protobuf only:** Connect, gRPC and gRPC-Web with `proto`. A request in JSON is refused (`invalid_argument`) with a fixed text, and its body is not decoded: a decoder of JSON repeats in its error what it could not read, which here is a secret.

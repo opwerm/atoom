@@ -8,6 +8,7 @@ import (
 	"connectrpc.com/connect"
 
 	"atoom.id/common/codec"
+	cardv1alpha1 "atoom.id/key/gen/atoom/key/card/v1alpha1"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/yubikey/internal/piv"
@@ -31,25 +32,58 @@ func (s *Service) UnlockHandler(opts ...connect.HandlerOption) (string, http.Han
 	return keyv1alpha1connect.NewUnlockServiceHandler(unlock{s: s}, codec.HandlerOptions(opts...)...)
 }
 
-// unlock implements the unlock service over a Service.
+// unlock implements the unlock service over a Service: it decodes a request and calls the one implementation below, which the Go
+// interface (Unlocker) calls too.
 type unlock struct {
 	keyv1alpha1connect.UnimplementedUnlockServiceHandler
 	s *Service
 }
 
-// Status says whether the driver holds the PIN and how many tries the card allows (an empty VERIFY, which sends no PIN and spends
-// nothing; -1 when the card cannot say or the PIN is verified, which hides the counter).
+// Status is pinStatus over RPC.
 func (u unlock) Status(ctx context.Context, _ *connect.Request[keyv1alpha1.StatusRequest]) (*connect.Response[keyv1alpha1.StatusResponse], error) {
-	s := u.s
-	release, cerr := s.enter(ctx, "Status")
+	locked, retries, cerr := u.s.pinStatus(ctx)
 	if cerr != nil {
-		return nil, cerr
+		return nil, cerr.wire
+	}
+	return connect.NewResponse(&keyv1alpha1.StatusResponse{Locked: locked, PinRetries: retries}), nil
+}
+
+// Unlock is unlockPIN over RPC. The PIN of the request is the driver's, and is cleared.
+func (u unlock) Unlock(ctx context.Context, req *connect.Request[keyv1alpha1.UnlockRequest]) (*connect.Response[keyv1alpha1.UnlockResponse], error) {
+	pin := req.Msg.GetPin()
+	defer clear(pin)
+	if cerr := u.s.unlockPIN(ctx, pin, req.Msg.GetHold()); cerr != nil {
+		return nil, cerr.wire
+	}
+	return connect.NewResponse(&keyv1alpha1.UnlockResponse{}), nil
+}
+
+// Lock is lockPIN over RPC.
+func (u unlock) Lock(ctx context.Context, _ *connect.Request[keyv1alpha1.LockRequest]) (*connect.Response[keyv1alpha1.LockResponse], error) {
+	if cerr := u.s.lockPIN(ctx); cerr != nil {
+		return nil, cerr.wire
+	}
+	return connect.NewResponse(&keyv1alpha1.LockResponse{}), nil
+}
+
+// bare is a refusal of an unlock call: the remote caller gets the refusal as it is, and the Go caller also the outcome, which says
+// whether the PIN was sent.
+func bare(cerr *connect.Error, out *cardv1alpha1.CardOutcome) *CardError {
+	return &CardError{wire: cerr, outcome: out}
+}
+
+// pinStatus says whether the driver holds the PIN and how many tries the card allows (an empty VERIFY, which sends no PIN and spends
+// nothing; -1 when the card cannot say or the PIN is verified, which hides the counter).
+func (s *Service) pinStatus(ctx context.Context) (locked bool, retries int32, cerr *CardError) {
+	release, refused := s.enter(ctx, "Status")
+	if refused != nil {
+		return false, -1, ended(ctx, bare(refused, notSent()))
 	}
 	defer release()
 	if s.hold == keyv1alpha1.PinHold_PIN_HOLD_SESSION && s.d.now().Sub(s.used) > s.idle {
 		s.lockLocked("the PIN held for the session reached its idle time")
 	}
-	retries := int32(-1)
+	retries = -1
 	if sess, cerr := s.session(ctx, "Status"); cerr == nil {
 		n, verified, err := sess.card.PINStatus(s.budget)
 		switch {
@@ -61,23 +95,24 @@ func (u unlock) Status(ctx context.Context, _ *connect.Request[keyv1alpha1.Statu
 			retries = int32(min(n, 15)) //nolint:gosec // a PIN counter is 15 at most
 		}
 	}
-	return connect.NewResponse(&keyv1alpha1.StatusResponse{Locked: !s.pin.held(), PinRetries: retries}), nil
+	return !s.pin.held(), retries, nil
 }
 
-// Unlock gives the PIN to the card once, and holds it as the call says (record 0026): by default it serves one operation of a key with
+// unlockPIN gives the PIN to the card once, and holds it as hold says (record 0026): by default it serves one operation of a key with
 // the PIN policy always and is wiped after it; PIN_HOLD_SESSION holds it for the session of the card, which is refused while a declared
 // key has the PIN policy always and the touch policy never. A key with the PIN policy once is served by the PIN for the session, as
 // before. The PIN is put in locked memory first (a PIN the driver cannot keep is not sent), then tried once: a PIN the card refuses is
 // wiped and never tried again, and a card with one try left, or none, is not sent a PIN. Every Unlock is checked by the card, also when
 // the PIN is verified already: the verification is ended first, so that the counter can be read and no unchecked PIN is ever held.
-func (u unlock) Unlock(ctx context.Context, req *connect.Request[keyv1alpha1.UnlockRequest]) (*connect.Response[keyv1alpha1.UnlockResponse], error) {
-	s := u.s
-	pin := req.Msg.GetPin()
-	defer clear(pin)
-	if len(pin) < pinMin || len(pin) > pinMax {
-		return nil, s.refuse(ctx, "Unlock", connect.CodeInvalidArgument, reasonPIN, "pin")
+//
+// pin is the caller's: it is read, not written, and not kept.
+func (s *Service) unlockPIN(ctx context.Context, pin []byte, hold keyv1alpha1.PinHold) *CardError {
+	deny := func(code connect.Code, reason, field string) *CardError {
+		return bare(s.refuse(ctx, "Unlock", code, reason, field), notSent())
 	}
-	hold := req.Msg.GetHold()
+	if len(pin) < pinMin || len(pin) > pinMax {
+		return deny(connect.CodeInvalidArgument, reasonPIN, "pin")
+	}
 	switch hold {
 	case keyv1alpha1.PinHold_PIN_HOLD_UNSPECIFIED, keyv1alpha1.PinHold_PIN_HOLD_OPERATION:
 		hold = keyv1alpha1.PinHold_PIN_HOLD_OPERATION
@@ -85,65 +120,80 @@ func (u unlock) Unlock(ctx context.Context, req *connect.Request[keyv1alpha1.Unl
 		for _, e := range s.plan {
 			if e.pin == piv.PINAlways && !e.needsTouch() {
 				// The session form leaves no gesture of a person before each use of such a key.
-				return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonPINSession, "hold")
+				return deny(connect.CodeFailedPrecondition, reasonPINSession, "hold")
 			}
 		}
 	default:
-		return nil, s.refuse(ctx, "Unlock", connect.CodeInvalidArgument, reasonPIN, "hold")
+		return deny(connect.CodeInvalidArgument, reasonPIN, "hold")
 	}
-	release, cerr := s.enter(ctx, "Unlock")
-	if cerr != nil {
-		return nil, cerr
+	release, refused := s.enter(ctx, "Unlock")
+	if refused != nil {
+		return ended(ctx, bare(refused, notSent()))
 	}
 	defer release()
-	sess, cerr := s.session(ctx, "Unlock")
-	if cerr != nil {
-		return nil, cerr
+	sess, refused := s.session(ctx, "Unlock")
+	if refused != nil {
+		return bare(refused, notSent())
 	}
 	retries, verified, err := s.pinCounter(sess)
 	switch {
 	case err != nil:
-		return nil, s.cardFailed(ctx, "Unlock", err)
+		return bare(s.cardFailed(ctx, "Unlock", err), notSent())
 	case verified:
 		// The card says "verified" right after it was told to forget it: the counter cannot be read, so no PIN is sent.
-		return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonRetries, "pin")
+		return deny(connect.CodeFailedPrecondition, reasonRetries, "pin")
 	case retries == 0:
-		return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonBlocked, "pin")
+		return deny(connect.CodeFailedPrecondition, reasonBlocked, "pin")
 	case retries == 1:
-		return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonRetries, "pin")
+		return deny(connect.CodeFailedPrecondition, reasonRetries, "pin")
 	}
 	s.stopIdle()
 	if err := s.pin.set(pin); err != nil {
 		s.log().Error("unlock refused: the PIN cannot be held in locked memory", "error", err.Error())
-		return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonMemory, "")
+		return deny(connect.CodeFailedPrecondition, reasonMemory, "")
 	}
+	// A PIN that the card did not accept is not held, on any path.
+	accepted := false
+	defer func() {
+		if !accepted {
+			s.pin.wipe()
+		}
+	}()
 	if err := sess.card.Verify(pin, s.budget); err != nil {
 		s.pin.wipe()
 		var pe *piv.PINError
 		if errors.As(err, &pe) {
+			out := answered(partPINTries)
+			out.TriesLeft = cardCalls{s: s}.triesAfter(sess, piv.RefPIN, pe.Retries)
 			if pe.Retries == 0 {
-				return nil, s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonBlocked, "pin")
+				e := bare(s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonBlocked, "pin"), out)
+				e.uncompared = pe.NotCompared
+				return e
 			}
 			s.log().Warn("unlock refused: the card did not accept the PIN", "retries", pe.Retries)
-			return nil, s.refuse(ctx, "Unlock", connect.CodePermissionDenied, reasonPIN, "pin")
+			return bare(s.refuse(ctx, "Unlock", connect.CodePermissionDenied, reasonPIN, "pin"), out)
 		}
-		return nil, s.cardFailed(ctx, "Unlock", err)
+		// With no status word nobody knows whether the card got the PIN, and so whether a try was spent.
+		out := answered()
+		if piv.SW(err) == 0 {
+			out = unknown(partPINTries)
+		}
+		return bare(s.cardFailed(ctx, "Unlock", err), out)
 	}
-	sess.verified = true
+	accepted, sess.verified = true, true
 	s.hold, s.used = hold, s.d.now()
 	if hold == keyv1alpha1.PinHold_PIN_HOLD_SESSION {
 		s.armIdle()
 	}
 	s.log().Info("unlocked: the driver holds the PIN in locked memory", "hold", hold.String())
-	return connect.NewResponse(&keyv1alpha1.UnlockResponse{}), nil
+	return nil
 }
 
-// Lock wipes the PIN the driver holds and ends the card's verification of it (VERIFY with P1 FF, which spends no try).
-func (u unlock) Lock(ctx context.Context, _ *connect.Request[keyv1alpha1.LockRequest]) (*connect.Response[keyv1alpha1.LockResponse], error) {
-	s := u.s
-	release, cerr := s.enter(ctx, "Lock")
-	if cerr != nil {
-		return nil, cerr
+// lockPIN wipes the PIN the driver holds and ends the card's verification of it (VERIFY with P1 FF, which spends no try).
+func (s *Service) lockPIN(ctx context.Context) *CardError {
+	release, refused := s.enter(ctx, "Lock")
+	if refused != nil {
+		return ended(ctx, bare(refused, notSent()))
 	}
 	defer release()
 	s.lockLocked("Lock")
@@ -152,12 +202,12 @@ func (u unlock) Lock(ctx context.Context, _ *connect.Request[keyv1alpha1.LockReq
 			if lost(err) {
 				s.drop("Lock", err)
 			} else {
-				return nil, s.cardFailed(ctx, "Lock", err)
+				return bare(s.cardFailed(ctx, "Lock", err), notSent())
 			}
 		} else {
 			s.sess.verified = false
 		}
 	}
 	s.log().Info("locked: the driver holds no PIN")
-	return connect.NewResponse(&keyv1alpha1.LockResponse{}), nil
+	return nil
 }

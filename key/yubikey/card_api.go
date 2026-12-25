@@ -198,8 +198,9 @@ var (
 	ErrCardOutcomeUnknown = errors.New("yubikey: it is unknown whether the card changed")
 )
 
-// CardError is the refusal of a call of the card service. It holds no secret. It is the same refusal that a remote caller gets as a
-// Connect error with the details Refusal and CardOutcome.
+// CardError is the refusal of a call of the card service or of Unlocker. It holds no secret. Of a card call it is the same refusal
+// that a remote caller gets as a Connect error with the details Refusal and CardOutcome; a remote caller of the unlock service gets
+// the reason and the field, and no outcome. For Unlock the command that may spend a try is VERIFY.
 type CardError struct {
 	wire    *connect.Error
 	outcome *cardv1alpha1.CardOutcome
@@ -210,7 +211,7 @@ type CardError struct {
 }
 
 func (e *CardError) Error() string {
-	s := "yubikey: card service refused: " + e.Reason()
+	s := "yubikey: refused: " + e.Reason()
 	if f := e.Field(); f != "" {
 		s += " (" + f + ")"
 	}
