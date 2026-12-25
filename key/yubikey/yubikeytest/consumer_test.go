@@ -74,6 +74,41 @@ func TestAStartErrorComesBack(t *testing.T) {
 	}
 }
 
+// State and Describe agree on "factory": both are about the present value, as measured on firmware 5.8.0.
+func TestStateAndDescribeAgreeOnFactory(t *testing.T) {
+	ctx := context.Background()
+	sim := yubikeytest.New(t, yubikeytest.Options{})
+	setup, err := sim.Service().CardSetup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agree := func(when string, pin, puk, management bool) {
+		t.Helper()
+		d, err := setup.Describe(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := sim.State()
+		said := [3]bool{d.PIN.Factory == yubikey.CardYes, d.PUK.Factory == yubikey.CardYes, d.ManagementKey.Factory == yubikey.CardYes}
+		held := [3]bool{st.PIN.Factory, st.PUK.Factory, st.ManagementKeyFactory}
+		if want := [3]bool{pin, puk, management}; said != want || held != want {
+			t.Errorf("%s: Describe says %v, State %v, want %v (PIN, PUK, management key)", when, said, held, want)
+		}
+	}
+	agree("a new card", true, true, true)
+	if err := setup.CheckPuk(ctx, []byte(pivtest.DefaultPUK), false); err != nil {
+		t.Fatal(err)
+	}
+	agree("after CheckPuk of the factory PUK", true, true, true)
+	if err := setup.ChangePuk(ctx, []byte(pivtest.DefaultPUK), []byte("24681357"), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := setup.SetManagementKey(ctx, pivtest.DefaultManagementKey, []byte("host-made management key")); err != nil {
+		t.Fatal(err)
+	}
+	agree("after two changes", true, false, false)
+}
+
 func TestNothingThereAndNoCard(t *testing.T) {
 	ctx := context.Background()
 	sim, setup, key := born(t)

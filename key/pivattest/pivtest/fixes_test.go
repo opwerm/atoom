@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // panicText runs f and returns what it panicked with, or "" if it did not.
@@ -501,7 +502,9 @@ func TestVerifyWithP1FFResetsTheSecurityStatus(t *testing.T) { // assumed: R8 (t
 	wantSW(t, "after three wrong values and three resets", sw, swBlocked)
 }
 
-func TestAChangeBackToTheFactoryValueKeepsTheDefaultFlagAtZero(t *testing.T) { // assumed: R23
+// Measured on firmware 5.8.0 (R23), unknown for other firmware: after the factory value is set again the card says "factory" again, for
+// the PIN, the PUK and the management key.
+func TestTheDefaultFlagFollowsThePresentValueAsMeasuredOn580(t *testing.T) { // assumed: R23
 	for _, tc := range []struct {
 		name         string
 		ref          byte
@@ -522,14 +525,51 @@ func TestAChangeBackToTheFactoryValueKeepsTheDefaultFlagAtZero(t *testing.T) { /
 		}
 		_, sw := send(t, c, changeCmd(tc.ref, tc.new, tc.factory))
 		wantSW(t, tc.name+" change back", sw, swOK)
-		if flag() != 0 {
-			t.Errorf("%s: a change back to the factory value made the flag 1: the card compares the value", tc.name)
+		if flag() != 1 {
+			t.Errorf("%s: the flag is not 1 after a change back to the factory value", tc.name)
 		}
 		_, sw = send(t, c, changeCmd(tc.ref, tc.factory, tc.factory)) // and to the same value
 		wantSW(t, tc.name+" change to the same value", sw, swOK)
-		if flag() != 0 {
-			t.Errorf("%s: the flag is not 0", tc.name)
+		if flag() != 1 {
+			t.Errorf("%s: the flag is not 1 after a change of the factory value to itself", tc.name)
 		}
+	}
+
+	// The management key, with and without a touch (the touch: assumed). A key of another type is never the factory one.
+	c := newSelected(t, Options{})
+	flag := func() byte {
+		data, sw := send(t, c, metadataCmd(refMgmt))
+		wantSW(t, "management key metadata", sw, swOK)
+		return data[len(data)-1]
+	}
+	current, alg := DefaultManagementKey, AlgAES192
+	for _, step := range []struct {
+		name  string
+		alg   byte
+		key   []byte
+		touch bool
+		want  byte
+	}{
+		{"another key", AlgAES192, bytes.Repeat([]byte{9}, 24), true, 0},
+		{"the factory key again", AlgAES192, DefaultManagementKey, false, 1},
+		{"its first 16 bytes as AES-128", AlgAES128, DefaultManagementKey[:16], false, 0},
+		{"the factory key with a touch", AlgAES192, DefaultManagementKey, true, 1},
+	} {
+		c.Touch(time.Second)
+		if sw, _ := authenticate(t, c, alg, current); sw != swOK {
+			t.Fatalf("%s: authenticate: %04X", step.name, sw)
+		}
+		p2 := byte(0xFF)
+		if step.touch {
+			p2 = 0xFE
+		}
+		data := append([]byte{step.alg, refMgmt, byte(len(step.key))}, step.key...) //nolint:gosec // 32 at most
+		_, sw := send(t, c, short(0, insSetMgmtKey, 0xFF, p2, data, -1))
+		wantSW(t, step.name, sw, swOK)
+		if got := flag(); got != step.want {
+			t.Errorf("%s: the flag is %d, want %d", step.name, got, step.want)
+		}
+		current, alg = step.key, step.alg
 	}
 }
 

@@ -9,15 +9,24 @@ import (
 // factory one. On the wire a value is padded with FF to 8 bytes.
 type reference struct {
 	value     []byte
-	isDefault bool
+	factory   string
+	isDefault bool // value is factory: set it with setValue (R23)
 	left, max byte
+}
+
+// setValue keeps a copy of v, and says whether it is the factory value: a card of firmware 5.8.0 answers from the value and not from
+// whether it was ever changed (measured; for other firmware assumed: R23).
+func (r *reference) setValue(v []byte) {
+	r.value = append([]byte(nil), v...)
+	r.isDefault = string(r.value) == r.factory
 }
 
 func newReference(name, given, factory string, most byte) reference {
 	if most == 0 {
 		most = 3
 	}
-	r := reference{value: []byte(factory), isDefault: true, left: most, max: most}
+	r := reference{factory: factory, left: most, max: most}
+	r.setValue([]byte(factory))
 	if given != "" {
 		if !validValue([]byte(given)) {
 			panic("pivtest: the " + name + " must be 6 to 8 bytes")
@@ -25,7 +34,7 @@ func newReference(name, given, factory string, most byte) reference {
 		if given[len(given)-1] == 0xFF {
 			panic("pivtest: the " + name + " must not end in the byte FF, which is the padding of a value on the wire: it could never be sent")
 		}
-		r.value, r.isDefault = []byte(given), false
+		r.setValue([]byte(given))
 	}
 	return r
 }
@@ -148,8 +157,7 @@ func (c *state) changeReference(cmd *command) reply {
 		}
 		return status(r.wrong())
 	}
-	r.value = append([]byte(nil), next...)
-	r.isDefault = false // to the factory value too (assumed: R23; firmware 5.8.0 computes it)
+	r.setValue(next)
 	r.left = r.max
 	return status(swOK)
 }

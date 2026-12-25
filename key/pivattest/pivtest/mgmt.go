@@ -43,6 +43,15 @@ func keyLen(alg byte) int {
 	return 0
 }
 
+// mgmtKeyOf keeps a copy of value, and says whether it is the factory key: the factory octets as AES-192, whatever the touch policy. A
+// card of firmware 5.8.0 said so after the factory key was set again without touch (measured); with a touch, and on other firmware, it is
+// assumed (R23).
+func mgmtKeyOf(alg byte, value []byte, touch bool) mgmtKey {
+	k := mgmtKey{alg: alg, value: append([]byte(nil), value...), touch: touch}
+	k.isDefault = alg == AlgAES192 && bytes.Equal(k.value, DefaultManagementKey)
+	return k
+}
+
 func newMgmtKey(given []byte, alg byte, touch bool) mgmtKey {
 	if alg == 0 {
 		alg = AlgAES192
@@ -50,10 +59,10 @@ func newMgmtKey(given []byte, alg byte, touch bool) mgmtKey {
 	if keyLen(alg) == 0 {
 		panic(fmt.Sprintf("pivtest: the management key algorithm %02X is not AES-128, AES-192 or AES-256", alg))
 	}
-	k := mgmtKey{alg: alg, value: append([]byte(nil), DefaultManagementKey...), isDefault: true, touch: touch}
-	if len(given) > 0 {
-		k.value, k.isDefault = append([]byte(nil), given...), false
+	if len(given) == 0 {
+		given = DefaultManagementKey
 	}
+	k := mgmtKeyOf(alg, given, touch)
 	if len(k.value) != keyLen(alg) {
 		panic(fmt.Sprintf("pivtest: a management key of algorithm %02X is %d bytes", alg, keyLen(alg)))
 	}
@@ -140,7 +149,7 @@ func (c *state) setManagementKey(cmd *command) reply {
 	if len(d) < 3 || d[1] != refMgmt || int(d[2]) != len(d)-3 || keyLen(d[0]) == 0 || keyLen(d[0]) != len(d)-3 {
 		return status(swWrongData) // assumed: R42
 	}
-	c.mgmt = mgmtKey{alg: d[0], value: append([]byte(nil), d[3:]...), touch: cmd.p2 == 0xFE}
+	c.mgmt = mgmtKeyOf(d[0], d[3:], cmd.p2 == 0xFE)
 	return status(swOK)
 }
 

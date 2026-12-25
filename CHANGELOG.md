@@ -34,6 +34,7 @@ Libraries that changed since v0.29.0:
 ### Changed
 
 - **`key/yubikey`:** the command APDU buffer is made at its full size, so that no grown copy of a command with a secret is left uncleared.
+- **`pivtest`:** the "factory" flag of the PIN, the PUK and the management key says whether the present value is the factory one, also after a change back and for a factory value given in `Options`, as a card of firmware 5.8.0 does (measured; other firmware is not). Before, any change left it "no".
 
 ## v0.29.0 - 2026-12-25
 

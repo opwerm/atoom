@@ -310,7 +310,7 @@ func (s *Sim) setTouch(on bool) {
 type Secret struct {
 	TriesLeft int  // 0: blocked
 	Tries     int  // all
-	Factory   bool // the value is the factory one (whatever Describe says of it)
+	Factory   bool // the value is the factory one, as Describe says (measured on firmware 5.8.0)
 }
 
 // State is the card as it is now.

@@ -25,6 +25,7 @@ type qaRefState struct {
 	val       string // the value, without padding
 	left, max int
 	def       bool
+	factory   string
 }
 
 // qaCmd is a command as ISO 7816-4 reads it.
@@ -144,9 +145,9 @@ func newQaModel(o Options) *qaModel {
 			most = 3
 		}
 		if given == "" {
-			return qaRefState{val: factory, left: int(most), max: int(most), def: true}
+			given = factory
 		}
-		return qaRefState{val: given, left: int(most), max: int(most)}
+		return qaRefState{val: given, factory: factory, left: int(most), max: int(most), def: given == factory}
 	}
 	m.pin = mk(o.PIN, "123456", o.MaxPINTries)
 	m.puk = mk(o.PUK, "12345678", o.MaxPUKTries)
@@ -317,7 +318,7 @@ func (m *qaModel) exec(c qaCmd) qaReply {
 			}
 			return qaReply{0x63C0 | r.left, nil}
 		}
-		r.val, r.def, r.left = next, false, r.max
+		r.val, r.def, r.left = next, next == r.factory, r.max // measured on firmware 5.8.0: R23
 		return qaReply{0x9000, nil}
 	case 0xF7:
 		r := m.ref(c.p2)
