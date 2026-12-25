@@ -1,5 +1,6 @@
 //! The cases of `Export` (docs/store-port.md "Export"): a whole read, as `Restore` takes it, at the guarantee the driver declares.
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
@@ -42,6 +43,43 @@ const MANY: usize = 20_000;
 
 /// How long the kit waits for a driver to be done with an export whose caller went away.
 const FREED: Duration = Duration::from_secs(15);
+
+/// The keys that the writer of the torn-read case changes together, under two prefixes: the first of the export, the last, and
+/// the two places of a token that is always at one of them.
+struct Torn {
+    first: Vec<u8>,
+    last: Vec<u8>,
+    tokens: [Vec<u8>; 2],
+}
+
+impl Torn {
+    /// Whether the items are as one transaction of the writer left them.
+    fn held(&self, got: &[StoredItem]) -> anyhow::Result<()> {
+        ensure!(
+            got.first().is_some_and(|i| key_of(i) == self.first),
+            "the first key is not first"
+        );
+        let amount = |key: &[u8]| -> anyhow::Result<u32> {
+            let item = got.iter().find(|i| key_of(i) == key).context("no item")?;
+            let item = item_of(item);
+            ensure!(
+                item.indexes.len() == 1 && item.indexes[0].value == item.value,
+                "an index entry is not as its item: they were read apart"
+            );
+            Ok(String::from_utf8(item.value)?.parse()?)
+        };
+        let (x, y) = (amount(&self.first)?, amount(&self.last)?);
+        ensure!(x + y == 100, "{x} and {y} were never held at once");
+        let tokens = self
+            .tokens
+            .iter()
+            .filter(|t| got.iter().any(|i| key_of(i) == **t))
+            .count();
+        ensure!(tokens == 1, "{tokens} tokens: there is always one");
+        ensure!(got.len() == FILLERS + 3, "{} items", got.len());
+        Ok(())
+    }
+}
 
 /// The guarantee the driver declares; unspecified when it serves no `Export`.
 fn declared(caps: Option<&CapabilitiesResponse>) -> ExportGuarantee {
@@ -432,15 +470,31 @@ impl Suite {
         Ok(())
     }
 
-    /// Writes the two ends of the torn-read case in one transaction.
-    async fn balances(&self, a: &[u8], z: &[u8], moved: u32) -> anyhow::Result<()> {
+    /// The write of the torn-read case, one transaction: the amount `n % 101` moves from the first item to the last, each with an
+    /// index entry that holds the same amount as its value, and the token moves: it is deleted under one prefix and made under the
+    /// other. `n` 0 makes the items.
+    async fn moves(&self, torn: &Torn, n: u32) -> anyhow::Result<()> {
+        let held = |key: &[u8], amount: u32| {
+            let amount = amount.to_string();
+            Put {
+                indexes: vec![index("amount", amount.as_bytes())],
+                ..put(key, amount.as_bytes())
+            }
+        };
+        let (from, to) = if n.is_multiple_of(2) {
+            (&torn.tokens[1], &torn.tokens[0])
+        } else {
+            (&torn.tokens[0], &torn.tokens[1])
+        };
+        let gone = if n == 0 { vec![] } else { vec![del(from)] };
         self.transact(
             vec![],
             vec![
-                put(a, (100 - moved).to_string().as_bytes()),
-                put(z, moved.to_string().as_bytes()),
+                held(&torn.first, 100 - n % 101),
+                held(&torn.last, n % 101),
+                put(to, b"token"),
             ],
-            vec![],
+            gone,
         )
         .await
         .context("a transfer")?;
@@ -466,43 +520,73 @@ impl Suite {
         Ok(())
     }
 
-    /// Writers move an amount between the first and the last key of an export in one transaction, while the export is being read: in
-    /// every round the two add up, as they did at every point in time. The writers are not held up.
+    /// A writer runs from before the export is asked for until it has been read, moving an amount and a token between two prefixes
+    /// in one transaction ([`Suite::moves`]). In every round the export of the two is as the store was at one moment: the amounts
+    /// add up, each index entry holds what its item does, and there is one token. The writer is not held up.
     async fn export_is_one_point_in_time(&self) -> anyhow::Result<()> {
         let case = "export-torn";
-        let (a, z) = (self.key(case, "a"), self.key(case, "z"));
-        self.balances(&a, &z, 0).await?;
-        self.fill(case).await?;
-        let prefix = self.key(case, "");
-        let mut moved = 0;
-        for round in 0..5 {
-            let mut reading = self
-                .export(vec![prefix.clone()], SNAPSHOT.into())
-                .await
-                .context("Export")?;
-            let mut got = reading.batch().await?.context("no batch")?;
-            ensure!(
-                got.first().is_some_and(|i| key_of(i) == a),
-                "the first key is not first"
-            );
-            // The first item has arrived and the caller reads no more: now the amount moves.
-            for _ in 0..3 {
-                moved += 1;
-                self.balances(&a, &z, moved).await?;
+        let torn = Torn {
+            first: self.key(case, "p/a"),
+            last: self.key(case, "q/z"),
+            tokens: [self.key(case, "p/t"), self.key(case, "q/t")],
+        };
+        let prefixes = vec![self.key(case, "p/"), self.key(case, "q/")];
+        self.moves(&torn, 0).await?;
+        // Between the items that change, in the order of the keys.
+        let filled = "export-torn/p";
+        self.fill(filled).await?;
+        let made = AtomicU32::new(0);
+        let read = AtomicBool::new(false);
+        // The writer's moves made since `from`: waits for `n` of them.
+        let more = |from: u32, n: u32| {
+            let made = &made;
+            async move {
+                let until = tokio::time::Instant::now() + FREED;
+                while made.load(Ordering::SeqCst) < from + n {
+                    ensure!(
+                        tokio::time::Instant::now() < until,
+                        "the writer is held up by the export"
+                    );
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                Ok(())
             }
-            got.extend(reading.rest().await?);
-            ensure!(got.len() == FILLERS + 2, "{} items", got.len());
-            let amount = |key: &[u8]| -> anyhow::Result<u32> {
-                let item = got.iter().find(|i| key_of(i) == key).context("no item")?;
-                Ok(String::from_utf8(item_of(item).value)?.parse()?)
-            };
-            let (x, y) = (amount(&a)?, amount(&z)?);
-            ensure!(
-                x + y == 100,
-                "round {round}: the export is torn: {x} and {y} were never held at once"
-            );
-        }
-        self.unfill(case).await
+        };
+        let writer = async {
+            let mut n = 0;
+            while !read.load(Ordering::SeqCst) {
+                n += 1;
+                self.moves(&torn, n).await?;
+                made.store(n, Ordering::SeqCst);
+            }
+            anyhow::Ok(())
+        };
+        let reader = async {
+            let done = async {
+                for round in 0..5 {
+                    more(made.load(Ordering::SeqCst), 3).await?;
+                    let mut reading = self
+                        .export(prefixes.clone(), SNAPSHOT.into())
+                        .await
+                        .context("Export")?;
+                    let mut got = reading.batch().await?.context("no batch")?;
+                    // The first batch has arrived and the caller reads no more: the writer goes on.
+                    more(made.load(Ordering::SeqCst), 3).await?;
+                    got.extend(reading.rest().await?);
+                    torn.held(&got)
+                        .with_context(|| format!("round {round}: the export is torn"))?;
+                }
+                anyhow::Ok(())
+            }
+            .await;
+            read.store(true, Ordering::SeqCst);
+            done
+        };
+        let (written, checked) = futures::join!(writer, reader);
+        // What the reader found first: a writer that failed leaves it waiting.
+        written.context("the writer")?;
+        checked?;
+        self.unfill(filled).await
     }
 
     /// A caller that drops the stream after its first batch leaves the driver free for the next export.
