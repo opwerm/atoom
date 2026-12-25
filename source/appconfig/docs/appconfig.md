@@ -29,6 +29,14 @@ The field is always the request's `name`.
 
 After a refusal the name's session and what it brought are dropped: the next read starts a new session and gets the whole document again, so a document that was once refused is never served from a session that already "has" it.
 
+## IAM
+
+`appconfig:StartConfigurationSession` and `appconfig:GetLatestConfiguration` on `arn:aws:appconfig:<region>:<account>:application/<app id>/environment/<env id>/configuration/<profile id>`.
+
+**A name outside what the role names is `engine`, not `absent`.** IAM decides before AppConfig looks for the profile, so for a role that names its profiles one by one, a name that does not exist (a typo, a profile not yet made) is answered `AccessDeniedException`: `unavailable` (`engine`), with the exception in the operator's log. The driver does not take it for `absent`: it cannot tell a profile that is not there from one it may not read, and a caller that carries on without an absent document would carry on without one that exists. As for Parameter Store, `permission_denied` (`rule`) is kept for a value that the backend's own rule refuses to serve.
+
+So a consumer that asks for names which may be absent, and is to hear `not_found`, needs the two actions on those names too: `.../configuration/*` of the one application and environment (it may then read every profile of that environment), or `.../configuration/<prefix>*` where its names share one.
+
 ## Why AppConfig first, and SSM after
 
 session reads its site file and its signed policy bundle through the source port on Lambda (its step 5); SSM Parameter Store and AppConfig were both planned ([record 0010](../../../docs/decisions/0010-distribution-per-driver-and-lambda.md)). AppConfig is built first (the owner's decision of 2026-11-25, which these reasons had pointed to), because:

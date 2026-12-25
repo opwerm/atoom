@@ -28,7 +28,7 @@ path, h := svc.Handler()
 // Mount (path, h) on an in-memory transport and call it through the generated sourcev1alpha1connect client.
 ```
 
-The role of the function needs `appconfig:StartConfigurationSession` and `appconfig:GetLatestConfiguration` on the configuration profiles it reads (`arn:aws:appconfig:<region>:<account>:application/<app id>/environment/<env id>/configuration/<profile id>`), and nothing else. A profile whose content is a KMS-encrypted hosted configuration also needs `kms:Decrypt` on that key, as AppConfig documents.
+The role of the function needs `appconfig:StartConfigurationSession` and `appconfig:GetLatestConfiguration` on the configuration profiles it reads (`arn:aws:appconfig:<region>:<account>:application/<app id>/environment/<env id>/configuration/<profile id>`), and nothing else. A profile whose content is a KMS-encrypted hosted configuration also needs `kms:Decrypt` on that key, as AppConfig documents. A name that the role does not cover is answered `unavailable`, not `not_found`, whether or not a profile of that name exists ([IAM](docs/appconfig.md#iam)).
 
 ## What it keeps
 

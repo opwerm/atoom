@@ -259,6 +259,10 @@ func TestAFailureOfAppConfigIsEngineAndTheNextReadRecovers(t *testing.T) {
 	r.fake.Fail("StartConfigurationSession", "ThrottlingException")
 	_, err := r.read("site", "")
 	wantRefusal(t, err, connect.CodeUnavailable, "engine")
+	// A role that does not cover a name says nothing about whether it exists: never absent.
+	r.fake.Fail("StartConfigurationSession", "AccessDeniedException")
+	_, err = r.read("never-made", "")
+	wantRefusal(t, err, connect.CodeUnavailable, "engine")
 }
 
 // A token lives 24 hours; a poll with one that is no longer good starts a new session, once, and the caller sees nothing of it.
