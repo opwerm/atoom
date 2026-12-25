@@ -87,6 +87,24 @@ func TestAnswer(t *testing.T) {
 	}
 }
 
+// An integer is judged on its digits.
+func TestIntegers(t *testing.T) {
+	s, err := model.ParseSchema(`{"type":"integer"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string]bool{
+		"0": true, "-7": true, "1.0": true, "-1.00": true, "1e3": true, "1E+3": true, "1.5e1": true, "100e-2": true, "0.0e-999999999999999999999": true,
+		"9007199254740993": true, "9007199254740993.0": true, "12345678901234567890e1": true,
+		"1.5": false, "1.0000000000000000000001": false, "9007199254740993.5": false, "101e-2": false, "1e-1": false, "1.55e1": false,
+		"1e-400": false, "1e400": false, "1e999999999999999999999": false, "1e-999999999999999999999": false,
+	} {
+		if _, reason := model.Answer(s, text, false, 100); (reason == "") != want {
+			t.Errorf("%s: %q, want an integer: %v", text, reason, want)
+		}
+	}
+}
+
 func TestSetCost(t *testing.T) {
 	n := func(v uint64) *uint64 { return &v }
 	p := &modelv1alpha1.Price{Currency: "EUR", InputPerMillionMicros: 3, OutputPerMillionMicros: 5}
