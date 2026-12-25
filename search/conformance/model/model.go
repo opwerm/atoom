@@ -110,7 +110,8 @@ func (m *Model) build() []byte {
 
 // Capabilities implements the port.
 func (m *Model) Capabilities(context.Context, *connect.Request[searchv1alpha1.CapabilitiesRequest]) (*connect.Response[searchv1alpha1.CapabilitiesResponse], error) {
-	return connect.NewResponse(&searchv1alpha1.CapabilitiesResponse{Engine: "memory", Build: m.build(), Erase: true, Languages: m.schema.Languages()}), nil
+	return connect.NewResponse(&searchv1alpha1.CapabilitiesResponse{Engine: "memory", Build: m.build(), Erase: true, Languages: m.schema.Languages(),
+		DocumentBesideBytes: search.BesideBytes, RequestBytes: search.RequestBytes}), nil
 }
 
 // GetCursor implements the port.
@@ -188,8 +189,6 @@ func (m *Model) Apply(_ context.Context, r *connect.Request[searchv1alpha1.Apply
 			next.docs[d.id] = &d
 		}
 	}
-	// The documents that were put and lost words, in the order in which the request names them first.
-	named := map[string]bool{}
 	put := map[string]bool{}
 	for _, c := range r.Msg.GetChanges() {
 		if p := c.GetPut(); p != nil {
@@ -199,6 +198,18 @@ func (m *Model) Apply(_ context.Context, r *connect.Request[searchv1alpha1.Apply
 			put[id] = false
 		}
 	}
+	// A request of several documents writes a bounded number of words. next is a copy: a refusal leaves the scope as it was.
+	documents, total := 0, 0
+	for id, is := range put {
+		if is {
+			documents, total = documents+1, total+wordBytes(next.docs[id].places)
+		}
+	}
+	if documents > 1 && total > search.RequestBytes {
+		return nil, search.Refuse("changes")
+	}
+	// The documents that were put and lost words, in the order in which the request names them first.
+	named := map[string]bool{}
 	for _, c := range r.Msg.GetChanges() {
 		id := cmp.Or(c.GetPut().GetId(), c.GetSet().GetId(), c.GetRemoveId())
 		if !named[id] && put[id] && next.docs[id].partly {
@@ -335,6 +346,21 @@ func (m *Model) beside(places []place) (left bool) {
 		}
 	}
 	return left
+}
+
+// wordBytes is what the words of places count against the bound of a request: their own as written, and those beside them.
+func wordBytes(places []place) (n int) {
+	for _, p := range places {
+		for _, w := range p.words() {
+			n += len(w.Exact) + search.WordBytes
+		}
+		for _, set := range []map[string]bool{p.beside.exact, p.beside.forms} {
+			for k := range set {
+				n += len(k) + search.WordBytes
+			}
+		}
+	}
+	return n
 }
 
 // read gives what a query asks for. An error is a query that is refused, or words.ErrNoWord.

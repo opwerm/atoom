@@ -97,6 +97,15 @@ func (s *Service) statements(ctx context.Context, scope string, cursor Statement
 			last, held = last[:0], 0
 			return ok
 		}
+		// An Apply of several documents is held to a bound of the words it writes; one of one document never is, so that each document
+		// can be written. The words are known only when the places are made, so what is over the bound ends the transaction, and nothing
+		// of it stays.
+		puts, total := 0, 0
+		for _, c := range changes {
+			if c.put != nil {
+				puts++
+			}
+		}
 		emit(cursor)
 		emit(s.dropAll(scope, changes)...)
 		for _, c := range changes {
@@ -116,6 +125,10 @@ func (s *Service) statements(ctx context.Context, scope string, cursor Statement
 					return
 				}
 				c.partly = partly
+				if total += wordBytes(places); puts > 1 && total > s.requestBytes {
+					yield(Statement{}, search.Refuse("changes"))
+					return
+				}
 				emit(s.insert(scope, c.put, partly))
 				for i := range places {
 					now, end := s.x.put(int64(i), places[i])
@@ -141,6 +154,21 @@ func (s *Service) statements(ctx context.Context, scope string, cursor Statement
 		}
 		flush()
 	}
+}
+
+// wordBytes is what the places of a document count for search.RequestBytes.
+func wordBytes(places []place) (n int) {
+	for _, p := range places {
+		for _, t := range p.words {
+			n += len(t.Exact) + search.WordBytes
+		}
+		for _, list := range [][]string{p.beside.written, p.beside.forms} {
+			for _, k := range list {
+				n += len(k) + search.WordBytes
+			}
+		}
+	}
+	return n
 }
 
 // size is the bytes of the texts of a statement's values.

@@ -45,4 +45,6 @@ The figures above were taken before a query held for a text together with the na
 | the two most common words | 255, 275 | 280, 314 |
 | a common phrase and a common word | 262, 268 | 348, 353 |
 
+**A phrase and a word since.** The table's build asked for the phrase among the places of each candidate document, once for each candidate, which took a time that grew with the square of the places of a document. It now takes the candidates once and lists the phrase among the places of their documents only. Over 100,000 documents, both builds in turns, the shortest of ten askings, load 12 to 30: median 1.1 to 1.2 ms before and 1.3 to 1.4 ms after, 95 of 100 below 9 to 10 ms before and 10 to 12 ms after. Two words did not change.
+
 A large document takes more room than before: 290 KB and not 250 KB for a mail to 1,000 people, 444 KB and not 351 KB for a text of 30 pages (12,000 words).
