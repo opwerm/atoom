@@ -8,16 +8,26 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ## Unreleased
 
 Libraries that changed since v0.30.0:
-- `programs/aws` (new)
-- `socket`
-- `key/awskms`
-- `store/dynamodb`
-- `source/appconfig`
-- `source/ssm`
 - `blob/s3`
-- `transport/sqs`
+- `common`
+- `convert`
+- `convert/conformance`
+- `convert/pdf`
+- `convert/scan-openai` (new)
+- `convert/speech-openai` (new)
+- `describe` (new)
+- `describe/conformance` (new)
+- `describe/openai` (new)
+- `key/awskms`
 - `key/pivattest`
 - `key/yubikey`
+- `model`
+- `programs/aws` (new)
+- `socket`
+- `source/appconfig`
+- `source/ssm`
+- `store/dynamodb`
+- `transport/sqs`
 
 ### Breaking
 
