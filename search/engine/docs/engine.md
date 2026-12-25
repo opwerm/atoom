@@ -1,0 +1,44 @@
+# The engine of the search drivers
+
+## The tables
+
+| Table | One row for | Columns |
+| --- | --- | --- |
+| `build` | the database | the digest of the dialect, the words library and the declaration |
+| `cursor` | a scope | the revision, the feeder's state |
+| `doc` | a document | its number, scope, id, tenant, time, and `f_<field>` for each field of one value |
+| `v_<field>` | a value of a field declared `many` | the document's number, the value |
+| `g_<field>` | an element of a group | the document's number, the order, `m_<member>` for each member |
+| `part` | a place | the document's number, the order, the part's name and position; in PostgreSQL also the words |
+| `words` | a place (SQLite) | a contentless FTS5 table under the number of the place: the words as written, and their base forms |
+
+Every filter of a text value and of a group's text member has an index. A field of one value has none, so a filter on it alone reads the documents of the grant from the newest on until the page is full.
+
+`build` is written in the transaction that makes the tables, so a database that has it has all of them. A database of another build is refused and not changed.
+
+## A write
+
+An `Apply` becomes a list of statements that runs in one transaction. The first moves the cursor, under the condition that it is at the revision the feeder named; when it changes no row, nothing is written. The changes are brought to one for each document before: only the last `put` or removal of a document counts, with the `set` changes after it. Whether a document was there for a `set` is read from the number of rows that a later statement changed. So no statement needs the answer of one before it.
+
+## Words
+
+A word is never written into a query as it came. It becomes a **key**: the letters `a` to `z`, digits and everything outside ASCII stay, any other sign becomes a character of Unicode's private use area, and a base form gets a mark in front. Two words have one key only when they are equal, and no key has a sign that FTS5 or a tsquery reads. The text of the query is built from keys in quotes and passed as a value.
+
+- **A word in any form** asks for the written word or one of its base forms.
+- **A phrase and a beginning** ask for written words only. A base form begins with its mark, so `nld*` never finds the forms of a language `nld`.
+- **In SQLite** the forms are a column of their own. **In PostgreSQL** they have a position after the last word and the label `D`; the written words have their positions and the label `A`. A form at the position of its word would let a phrase find it.
+- **The cut** (4,000 words, 255 times one word, 500,000 bytes) is made before the database. PostgreSQL keeps at most 255 positions of a word and none above 16,383, and drops the rest in silence.
+
+## A query
+
+The words give a list of documents, each with its first place and the number of its places. Each document of the list is read by its number and held to the grant, the filters and the page. What a minus hides is a second list. **The grant is in every statement**, in the same condition for hits and counts; the conditions come from one function (`grant`), and a query without words asks for each pair of a scope and a tenant on its own, in the order of an index.
+
+Facets, the number of documents included, are one statement, so they are of one state of the data.
+
+**The time grows with the matches**, of every tenant: the list is made before the grant is applied, because neither word index can hold a tenant with a word. The port's page says what that tells a reader who measures.
+
+A page token is a digest of the build, the query and the position, and then the position in clear. It is no secret and no right: a token that was made up by hand moves a reader only within the grant of the query it is sent with.
+
+## Errors
+
+What the database says of an error may quote a value, so it goes nowhere. The log has the call and the database's code.

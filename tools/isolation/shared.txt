@@ -26,3 +26,10 @@ blob/fsdir
 # policy loader reads a bundle with it and the state block the items of a config document; the block may not require policy, which links
 # Cedar. A Go module and a Rust crate.
 strictjson
+
+# The language work of the search port (record 0063): it splits a text into words and gives their base forms. The search drivers' thin mains and
+# the kit's model need the same one. It requires the port alone.
+search/words
+
+# The engine of the search drivers (record 0063): the one place that writes their SQL. Each driver gives it a database.
+search/engine

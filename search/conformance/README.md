@@ -9,7 +9,7 @@ The conformance kit of the [search port](../docs/search-port.md): the cases ever
 
 ```sh
 search-conformance --print-declaration > /tmp/search.json
-search-sqlite --declaration /tmp/search.json --db /tmp/search.db --socket /tmp/write.sock --read-socket /tmp/read.sock &
+search-sqlite serve --declaration /tmp/search.json --db /tmp/search.db --socket /tmp/write.sock --read-socket /tmp/read.sock &
 search-conformance --socket /tmp/write.sock --read-socket /tmp/read.sock
 ```
 

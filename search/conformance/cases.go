@@ -336,6 +336,13 @@ func wholeApply(r *run) {
 	defer wg.Wait()
 	defer close(done)
 	for i := range 12 {
+		if i == 4 { // an Erase beside them changes nothing; a driver without one refuses it
+			wg.Go(func() {
+				if _, err := r.c.Write.Erase(r.ctx, connect.NewRequest(&searchv1alpha1.EraseRequest{})); err != nil && connect.CodeOf(err) != connect.CodeUnimplemented {
+					r.errorf("an Erase beside reads and writes: %w", err)
+				}
+			})
+		}
 		r.apply("s", state([]string{"blue", "red"}[i%2])...)
 	}
 }

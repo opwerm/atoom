@@ -1,0 +1,358 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"slices"
+	"strings"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+
+	"atoom.id/search"
+	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
+)
+
+const (
+	defaultPage   = 50
+	largestPage   = 200
+	defaultValues = 20
+	largestValues = 100
+	// arms is how many pairs of a scope and a tenant a query without words asks for one by one, each in the order of its index.
+	arms = 32
+)
+
+// sql builds a statement: text, and the values of its question marks in their order.
+type sql struct {
+	b    strings.Builder
+	args []any
+}
+
+func (q *sql) add(text string, args ...any) *sql {
+	q.b.WriteString(text)
+	q.args = append(q.args, args...)
+	return q
+}
+
+func (q *sql) statement() Statement { return Statement{SQL: q.b.String(), Args: q.args} }
+
+func anys[T any](in []T) []any {
+	out := make([]any, len(in))
+	for i, v := range in {
+		out[i] = v
+	}
+	return out
+}
+
+func distinct(in []string) []string { return slices.Compact(slices.Sorted(slices.Values(in))) }
+
+func valuesOf(s *searchv1alpha1.ValueSet) (out []any) {
+	for _, v := range s.GetValues() {
+		out = append(out, value(v))
+	}
+	return out
+}
+
+// span is a condition on one column: a set or a range.
+func (q *sql) span(column string, set *searchv1alpha1.ValueSet, r *searchv1alpha1.Range) *sql {
+	if set != nil {
+		return q.add(column+` in (`+marksOf(len(set.GetValues()))+`)`, valuesOf(set)...)
+	}
+	and := ``
+	if v := r.GetAtLeast(); v != nil {
+		q.add(column+` >= ?`, v.GetInt())
+		and = ` and `
+	}
+	if v := r.GetBelow(); v != nil {
+		q.add(and+column+` < ?`, v.GetInt())
+	}
+	return q
+}
+
+// where is what a query asks of the document d itself, but its scope and its tenant: the filters and the time. Every part begins with and.
+func (s *Service) where(q *sql, of *searchv1alpha1.Query, words bool) {
+	if of.GetTimeMs() != nil {
+		q.add(` and `).span(`d.t`, nil, of.GetTimeMs())
+	}
+	for _, f := range of.GetFilters() {
+		d := s.schema.Field(f.GetField())
+		single, several, _ := kind(d)
+		if single {
+			q.add(` and (`).span(`d.`+column(d), f.GetAnyOf(), f.GetRange()).add(`)`)
+			if f.GetNone() {
+				q.add(` is not true`)
+			}
+			continue
+		}
+		// With words the documents are few and each is asked; without them the documents that have the value are found first.
+		q.add(` and `)
+		if f.GetNone() {
+			q.add(`not `)
+		}
+		table := group(d)
+		if several {
+			table = many(d)
+		}
+		each := words || f.GetNone()
+		if each {
+			q.add(`exists (select 1 from ` + table + ` v where v.doc = d.n and `)
+		} else {
+			q.add(`d.n in (select v.doc from ` + table + ` v where `)
+		}
+		if several {
+			q.span(`v.v`, f.GetAnyOf(), f.GetRange())
+		}
+		for i, m := range f.GetElement().GetMembers() {
+			if i > 0 {
+				q.add(` and `)
+			}
+			q.span(`v.`+member(m.GetMember()), m.GetAnyOf(), m.GetRange())
+		}
+		q.add(`)`)
+	}
+}
+
+// grant is the condition that no query is without: the scopes, and the tenants or every one.
+func grant(q *sql, of *searchv1alpha1.Query) {
+	scopes, tenants := distinct(of.GetScopes()), distinct(of.GetTenants())
+	q.add(`d.scope in (`+marksOf(len(scopes))+`)`, anys(scopes)...)
+	if tenants[0] != search.AnyTenant || len(tenants) > 1 {
+		q.add(` and d.tenant in (`+marksOf(len(tenants))+`)`, anys(tenants)...)
+	}
+}
+
+// matches begins a statement with the lists of the documents that the words find: m, and h to hide. It returns how to read the documents d
+// with them, up to the conditions that follow.
+func (s *Service) matches(q *sql, r request) (from string) {
+	q.add(`with `)
+	if len(r.all) == 0 {
+		return `doc d where `
+	}
+	q.add(`m as materialized (select `+s.x.doc+` as doc, min(`+s.x.first+`) as first, count(*) as places from `+s.x.table+` where `+s.x.match+` group by 1), `, s.x.syntax.text(r.all))
+	from = s.x.documents
+	if len(r.hidden) > 0 {
+		q.add(`h as materialized (select distinct `+s.x.doc+` as doc from `+s.x.table+` where `+s.x.match+`), `, s.x.syntax.text([][]term{r.hidden}))
+		from += s.x.hidden + ` and `
+	}
+	return from
+}
+
+// ask reads the text of a query.
+func (s *Service) ask(q *searchv1alpha1.Query) (request, error) {
+	r, blank, ok := read(s.words, s.languages(q.GetLanguages()), q.GetText())
+	if !ok || len(r.all) == 0 && !blank {
+		return r, search.Refuse("query.text")
+	}
+	return r, nil
+}
+
+// position is where a page ended.
+type position struct {
+	t         int64
+	scope, id string
+}
+
+// token writes a position for a query. It is bound to the query, the build and the position itself, so that no other one passes for it by
+// mistake. It is no secret and gives no right: the grant is the query's.
+func (s *Service) token(q *searchv1alpha1.Query, p position) ([]byte, error) {
+	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(q)
+	if err != nil {
+		return nil, err
+	}
+	body := binary.BigEndian.AppendUint64(nil, uint64(p.t)) //nolint:gosec // and back
+	body = binary.BigEndian.AppendUint16(body, uint16(len(p.scope)))
+	body = append(append(body, p.scope...), p.id...)
+	h := sha256.New()
+	h.Write(s.build)
+	h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(b))))
+	h.Write(b)
+	h.Write(body)
+	return append(h.Sum(nil)[:16], body...), nil
+}
+
+func (s *Service) position(q *searchv1alpha1.Query, token []byte) (p position, ok bool) {
+	const head = 16 + 8 + 2
+	if len(token) < head {
+		return p, false
+	}
+	p.t = int64(binary.BigEndian.Uint64(token[16:])) //nolint:gosec // as it was written
+	n := int(binary.BigEndian.Uint16(token[24:]))
+	if len(token) < head+n {
+		return p, false
+	}
+	p.scope, p.id = string(token[head:head+n]), string(token[head+n:])
+	want, err := s.token(q, p)
+	return p, err == nil && slices.Equal(want, token)
+}
+
+const newest = ` order by t desc, scope desc, id desc limit ?`
+
+// Search implements the port.
+func (s *Service) Search(ctx context.Context, r *connect.Request[searchv1alpha1.SearchRequest]) (*connect.Response[searchv1alpha1.SearchResponse], error) {
+	if err := s.schema.CheckSearch(r.Msg); err != nil {
+		return nil, err
+	}
+	of := r.Msg.GetQuery()
+	words, err := s.ask(of)
+	if err != nil {
+		return nil, err
+	}
+	var from *position
+	if len(r.Msg.GetPageToken()) > 0 {
+		p, ok := s.position(of, r.Msg.GetPageToken())
+		if !ok {
+			return nil, search.Refuse("page_token")
+		}
+		from = &p
+	}
+	size := int64(r.Msg.GetPageSize())
+	if size == 0 {
+		size = defaultPage
+	}
+	size = min(size, largestPage)
+	rows, err := s.db.Read(ctx, s.search(of, words, from, size+1))
+	if err != nil {
+		return nil, s.failed(ctx, "Search", err)
+	}
+	out := &searchv1alpha1.SearchResponse{}
+	for i, v := range rows {
+		if int64(i) == size {
+			last := out.Hits[i-1]
+			if out.NextPageToken, err = s.token(of, position{last.GetTimeMs(), last.GetScope(), last.GetId()}); err != nil {
+				return nil, connect.NewError(connect.CodeInternal, err)
+			}
+			break
+		}
+		h := &searchv1alpha1.Hit{Scope: str(v[0]), Id: str(v[1]), Tenant: str(v[2]), TimeMs: number(v[3])}
+		if len(words.all) > 0 {
+			h.First, h.Places = &searchv1alpha1.Place{Name: str(v[4]), Position: number(v[5])}, number(v[6])
+		}
+		out.Hits = append(out.Hits, h)
+	}
+	return connect.NewResponse(out), nil
+}
+
+func (s *Service) search(of *searchv1alpha1.Query, words request, last *position, limit int64) Statement {
+	q := &sql{}
+	after := func() {
+		if last != nil {
+			q.add(` and d.t <= ? and (d.t, d.scope, d.id) < (?, ?, ?)`, last.t, last.t, last.scope, last.id)
+		}
+	}
+	if len(words.all) > 0 {
+		from := s.matches(q, words)
+		q.add(`r as (select d.n, d.scope, d.id, d.tenant, d.t, m.first, m.places from ` + from)
+		grant(q, of)
+		s.where(q, of, true)
+		after()
+		q.add(newest+`) select r.scope, r.id, r.tenant, r.t, p.name, p.pos, r.places from r left join part p on `+s.x.place+` order by r.t desc, r.scope desc, r.id desc`, limit)
+		return q.statement()
+	}
+	const columns = `select d.scope as scope, d.id as id, d.tenant as tenant, d.t as t from doc d where `
+	scopes, tenants := distinct(of.GetScopes()), distinct(of.GetTenants())
+	if len(scopes)*len(tenants) > arms {
+		q.add(columns)
+		grant(q, of)
+		s.where(q, of, false)
+		after()
+		return q.add(newest, limit).statement()
+	}
+	// Each pair of a scope and a tenant is read in the order of an index, and only as far as the page needs.
+	q.add(`select * from (`)
+	for i, scope := range scopes {
+		for j, tenant := range tenants {
+			if i+j > 0 {
+				q.add(` union all `)
+			}
+			q.add(`select * from (`+columns+`d.scope = ?`, scope)
+			if tenant != search.AnyTenant {
+				q.add(` and d.tenant = ?`, tenant)
+			}
+			s.where(q, of, false)
+			after()
+			q.add(` order by d.t desc, d.id desc limit ?) a`, limit)
+		}
+	}
+	return q.add(`) u`+newest, limit).statement()
+}
+
+// Facets implements the port.
+func (s *Service) Facets(ctx context.Context, r *connect.Request[searchv1alpha1.FacetsRequest]) (*connect.Response[searchv1alpha1.FacetsResponse], error) {
+	if err := s.schema.CheckFacets(r.Msg); err != nil {
+		return nil, err
+	}
+	words, err := s.ask(r.Msg.GetQuery())
+	if err != nil {
+		return nil, err
+	}
+	limit := int64(r.Msg.GetLimit())
+	if limit == 0 {
+		limit = defaultValues
+	}
+	rows, err := s.db.Read(ctx, s.facets(r.Msg, words, min(limit, largestValues)))
+	if err != nil {
+		return nil, s.failed(ctx, "Facets", err)
+	}
+	out := &searchv1alpha1.FacetsResponse{}
+	for _, f := range r.Msg.GetFields() {
+		out.Facets = append(out.Facets, &searchv1alpha1.Facet{Field: f})
+	}
+	for _, v := range rows {
+		k, n := number(v[0]), number(v[3])
+		if k == 0 {
+			out.Documents = n
+			continue
+		}
+		c := &searchv1alpha1.ValueCount{Value: &searchv1alpha1.Value{Kind: &searchv1alpha1.Value_Int{Int: number(v[2])}}, Documents: n}
+		if t, ok := v[1].(string); ok {
+			c.Value.Kind = &searchv1alpha1.Value_Text{Text: t}
+		}
+		out.Facets[k-1].Values = append(out.Facets[k-1].Values, c)
+	}
+	for _, f := range out.Facets {
+		slices.SortFunc(f.Values, func(a, b *searchv1alpha1.ValueCount) int {
+			return cmp.Or(cmp.Compare(b.Documents, a.Documents), cmp.Compare(a.Value.GetInt(), b.Value.GetInt()), cmp.Compare(a.Value.GetText(), b.Value.GetText()))
+		})
+	}
+	return connect.NewResponse(out), nil
+}
+
+// facets counts everything in one statement, so that the counts are of one state: rows of the number of the facet (0 for the documents), a
+// text or an int, and the count.
+func (s *Service) facets(r *searchv1alpha1.FacetsRequest, words request, limit int64) Statement {
+	q := &sql{}
+	columns := `d.n as n`
+	for i, f := range s.schema.Fields() {
+		single, _, _ := kind(f)
+		if single && slices.ContainsFunc(r.GetFields(), func(x *searchv1alpha1.FacetField) bool { return x.GetField() == f.GetName() }) {
+			columns += `, d.` + column(s.schema.Fields()[i])
+		}
+	}
+	from := s.matches(q, words)
+	q.add(`r as materialized (select ` + columns + ` from ` + from)
+	grant(q, r.GetQuery())
+	s.where(q, r.GetQuery(), len(words.all) > 0)
+	i := s.x.integer
+	q.add(`) select cast(0 as ` + i + `) as k, cast(null as text) as s, cast(null as ` + i + `) as i, count(*) as c from r`)
+	for k, f := range r.GetFields() {
+		d := s.schema.Field(f.GetField())
+		single, several, _ := kind(d)
+		v, from, count := `v.v`, `r cross join `+many(d)+` v where v.doc = r.n`, `count(*)`
+		switch {
+		case single:
+			v, from = `r.`+column(d), `r where r.`+column(d)+` is not null`
+		case !several:
+			v = `v.` + member(f.GetMember())
+			from, count = `r cross join `+group(d)+` v where v.doc = r.n and `+v+` is not null`, `count(distinct r.n)`
+			d = search.Member(d, f.GetMember())
+		}
+		s, n := v, `cast(null as `+i+`)`
+		if d.GetType() == searchv1alpha1.FieldType_FIELD_TYPE_INT {
+			s, n = `cast(null as text)`, v
+		}
+		q.add(` union all select * from (select cast(? as `+i+`) as k, `+s+` as s, `+n+` as i, `+count+` as c from `+from+` group by `+v+` order by c desc, `+v+` limit ?) a`, int64(k+1), limit)
+	}
+	return q.statement()
+}

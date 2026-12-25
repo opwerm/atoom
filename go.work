@@ -32,6 +32,8 @@ use (
 	./policy
 	./search
 	./search/conformance
+	./search/engine
+	./search/sqlite
 	./search/words
 	./socket
 	./source
@@ -101,6 +103,10 @@ replace atoom.id/policy v0.27.0 => ./policy
 replace atoom.id/search v0.26.0 => ./search
 
 replace atoom.id/search/conformance v0.26.0 => ./search/conformance
+
+replace atoom.id/search/engine v0.26.0 => ./search/engine
+
+replace atoom.id/search/sqlite v0.26.0 => ./search/sqlite
 
 replace atoom.id/search/words v0.26.0 => ./search/words
 
