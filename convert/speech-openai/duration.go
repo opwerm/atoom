@@ -57,15 +57,19 @@ func wavSeconds(b []byte) float64 {
 	return float64(length) / (channels * width) / rate
 }
 
-// oggSeconds adds up the streams of Opus and Vorbis: the last position of a page of each (RFC 7845 section 4, the position
-// counts samples), over its sample rate.
+// oggSeconds is the length of the longest stream of Opus or Vorbis, from where it starts to the last position of its pages
+// (RFC 7845 section 4, the position counts samples). It does not say more than is sure: a stream that starts at a later position
+// is measured from there, and streams are not added up, although chained ones follow one another.
 func oggSeconds(b []byte) float64 {
-	type stream struct{ rate, skip, last float64 }
+	type stream struct {
+		rate, skip, first, last float64
+		opus, started           bool
+	}
 	streams := map[uint32]*stream{}
-	var total float64
+	var longest float64
 	end := func(s *stream) {
-		if s != nil && s.rate > 0 && s.last > s.skip {
-			total += (s.last - s.skip) / s.rate
+		if s != nil && s.rate > 0 && s.started {
+			longest = max(longest, (s.last-max(s.first, s.skip))/s.rate)
 		}
 	}
 	for {
@@ -78,8 +82,8 @@ func oggSeconds(b []byte) float64 {
 		if len(b) < head {
 			break
 		}
-		size := 0
-		for _, n := range b[27:head] {
+		lacing, size := b[27:head], 0
+		for _, n := range lacing {
 			size += int(n)
 		}
 		body := b[head:min(head+size, len(b))]
@@ -89,15 +93,22 @@ func oggSeconds(b []byte) float64 {
 			s := &stream{}
 			switch {
 			case len(body) >= 19 && string(body[:8]) == "OpusHead":
-				s.rate, s.skip = 48000, float64(binary.LittleEndian.Uint16(body[10:]))
+				s.rate, s.skip, s.opus = 48000, float64(binary.LittleEndian.Uint16(body[10:])), true
 			case len(body) >= 16 && string(body[:7]) == "\x01vorbis":
 				s.rate = float64(binary.LittleEndian.Uint32(body[12:]))
 			}
 			streams[serial] = s
 		}
-		// -1 says that no packet ends on the page.
-		if granule := binary.LittleEndian.Uint64(b[6:]); granule <= math.MaxInt64 {
+		// The position is that of the end of the page: 0 on the pages of the headers, -1 when no packet ends on the page.
+		if granule := binary.LittleEndian.Uint64(b[6:]); granule > 0 && granule <= math.MaxInt64 {
 			if s := streams[serial]; s != nil {
+				if !s.started {
+					// Where the first page of sound starts: its position less what it holds, which Opus says in each packet.
+					s.first, s.started = float64(granule), true
+					if s.opus {
+						s.first = max(s.first-float64(opusSamples(lacing, body, b[5]&0x01 != 0)), 0)
+					}
+				}
 				s.last = max(s.last, float64(granule))
 			}
 		}
@@ -106,5 +117,46 @@ func oggSeconds(b []byte) float64 {
 	for _, s := range streams {
 		end(s)
 	}
+	return longest
+}
+
+// opusSamples counts the samples at 48 kHz of the Opus packets that start and end on a page (RFC 6716 section 3.1): lacing are the
+// lengths of its segments, and continued says that its first segment goes on with a packet of the page before.
+func opusSamples(lacing, body []byte, continued bool) int {
+	total, at, start := 0, 0, 0
+	for _, n := range lacing {
+		at += int(n)
+		if n == 255 {
+			continue
+		}
+		if !continued && start < at && at <= len(body) {
+			total += opusPacketSamples(body[start:at])
+		}
+		continued, start = false, at
+	}
 	return total
+}
+
+// opusPacketSamples is what the first byte of a packet, and for more than two frames the second, say that it holds.
+func opusPacketSamples(p []byte) int {
+	config := int(p[0] >> 3)
+	var frame int
+	switch {
+	case config < 12: // SILK: 10, 20, 40, 60 ms
+		frame = [4]int{480, 960, 1920, 2880}[config&3]
+	case config < 16: // hybrid: 10, 20 ms
+		frame = [2]int{480, 960}[config&1]
+	default: // CELT: 2.5, 5, 10, 20 ms
+		frame = [4]int{120, 240, 480, 960}[config&3]
+	}
+	switch p[0] & 3 {
+	case 0:
+		return frame
+	case 3:
+		if len(p) < 2 {
+			return 0
+		}
+		return frame * int(p[1]&0x3f)
+	}
+	return 2 * frame
 }
