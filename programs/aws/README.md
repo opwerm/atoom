@@ -51,6 +51,7 @@ start.
 | `listen` | the network listener, in place of `socket` (below) |
 | `region` | of the driver's AWS service; without it the SDK's default chain |
 | `endpoint` | where the driver's AWS service is, when it is not the region's own (below) |
+| `stsEndpoint` | where STS is, when it is not the SDK's own address (below); `https`, or `http` for this machine |
 | `assumeRole` | a role the instance assumes with the process's own credentials. The session is `atoom-aws-<name>`, so the name is at most 54 characters |
 | `externalId` | the external id that the role's trust policy asks for; only with `assumeRole` |
 | `settings` | the driver's, as in the table |
@@ -64,8 +65,11 @@ is named by the file alone**:
   override away.
 
 An endpoint is `https://`. `http://` is taken only for this machine (`localhost`, `127.0.0.0/8`, `::1`): the calls carry signed
-requests, and some carry key material. The call that assumes `assumeRole` goes to STS where the SDK sends it, so
-`AWS_ENDPOINT_URL_STS` still names another one.
+requests, and some carry key material.
+
+**STS is held to the same rule.** It is called for `assumeRole`, and by the SDK itself for a web identity or a profile with a role.
+Then an override of its endpoint (`AWS_ENDPOINT_URL_STS`, `AWS_ENDPOINT_URL`, `sts` in a `services` section) without `stsEndpoint`
+is refused at start; with `stsEndpoint` every call of STS goes there.
 
 Two listeners of one file never have the same `tokenIssuer` and `tokenAudience`: a token made for one would be accepted by the
 other. Give each instance an audience of its own.

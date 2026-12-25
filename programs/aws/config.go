@@ -41,6 +41,7 @@ type instance struct {
 	SocketMode  string          `json:"socketMode"`
 	Region      string          `json:"region"`
 	Endpoint    string          `json:"endpoint"`
+	STSEndpoint string          `json:"stsEndpoint"`
 	AssumeRole  string          `json:"assumeRole"`
 	ExternalID  string          `json:"externalId"`
 	Settings    json.RawMessage `json:"settings"`
@@ -187,8 +188,13 @@ func (in *instance) check(entry *strictjson.Object) error {
 			return err
 		}
 	}
+	if _, set := entry.Get("stsEndpoint"); set {
+		if err := checkEndpoint("stsEndpoint", in.STSEndpoint); err != nil {
+			return err
+		}
+	}
 	if _, set := entry.Get("endpoint"); set {
-		if err := checkEndpoint(in.Endpoint); err != nil {
+		if err := checkEndpoint("endpoint", in.Endpoint); err != nil {
 			return err
 		}
 	}

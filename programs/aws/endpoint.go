@@ -1,6 +1,7 @@
 package atoomaws
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -10,12 +11,15 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/appconfigdata"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 )
 
 // The endpoint of an instance's service is the settings file's (record 0072): the member endpoint, or the service's own address in
@@ -66,8 +70,9 @@ func pinEndpoint(cfg *aws.Config, endpoint string) {
 // errEndpointOverride is an endpoint from outside the settings file: the configuration is refused (status 2).
 var errEndpointOverride = errors.New("an endpoint from outside the settings file")
 
-// refuseOverride refuses an instance with no endpoint of its own when the SDK would take one from elsewhere.
-func refuseOverride(cfg aws.Config, s awsService) error {
+// refuseOverride refuses a service that the instance gives no endpoint of its own when the SDK would take one from elsewhere. member
+// is the member of the instance that would give it.
+func refuseOverride(cfg aws.Config, s awsService, member string) error {
 	if s.endpoint(cfg) == nil {
 		return nil
 	}
@@ -78,20 +83,87 @@ func refuseOverride(cfg aws.Config, s awsService) error {
 			break
 		}
 	}
-	return fmt.Errorf("%w: %s sets the endpoint of this instance's service, and the instance gives none: "+
-		"set \"endpoint\" in the instance, or remove the override", errEndpointOverride, from)
+	return fmt.Errorf("%w: %s sets the endpoint of %s, and the instance gives none: set %q in the instance, or remove the override",
+		errEndpointOverride, from, s.env, member)
+}
+
+// STS is called for assumeRole, and by the SDK's own credential chain for a web identity or a profile with a role. It is held to the
+// same rule, with the member stsEndpoint.
+var stsService = awsService{"STS", func(c aws.Config) *string { return sts.NewFromConfig(c).Options().BaseEndpoint }}
+
+// callsSTS says whether an instance with this configuration can call STS. It errs on the side of yes: a web identity or a profile's
+// role counts although static keys of the environment would come before it.
+func callsSTS(in *instance, cfg aws.Config) bool {
+	if in.AssumeRole != "" {
+		return true
+	}
+	for _, source := range cfg.ConfigSources {
+		switch s := source.(type) {
+		case config.EnvConfig:
+			if s.WebIdentityTokenFilePath != "" {
+				return true
+			}
+		case config.SharedConfig:
+			for p := &s; p != nil; p = p.Source {
+				if p.WebIdentityTokenFile != "" || p.RoleARN != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// atSTS sends one call of STS to endpoint: an option of the call comes after everything that the client took from elsewhere.
+func atSTS(endpoint string) func(*sts.Options) {
+	return func(o *sts.Options) { o.BaseEndpoint = aws.String(endpoint) }
+}
+
+type pinnedAssumeRole struct {
+	stscreds.AssumeRoleAPIClient
+	endpoint string
+}
+
+func (p pinnedAssumeRole) AssumeRole(ctx context.Context, in *sts.AssumeRoleInput, opts ...func(*sts.Options)) (*sts.AssumeRoleOutput, error) {
+	return p.AssumeRoleAPIClient.AssumeRole(ctx, in, append(opts, atSTS(p.endpoint))...)
+}
+
+type pinnedWebIdentity struct {
+	stscreds.AssumeRoleWithWebIdentityAPIClient
+	endpoint string
+}
+
+func (p pinnedWebIdentity) AssumeRoleWithWebIdentity(ctx context.Context, in *sts.AssumeRoleWithWebIdentityInput, opts ...func(*sts.Options)) (*sts.AssumeRoleWithWebIdentityOutput, error) {
+	return p.AssumeRoleWithWebIdentityAPIClient.AssumeRoleWithWebIdentity(ctx, in, append(opts, atSTS(p.endpoint))...)
+}
+
+// pinSTSOfTheChain holds the calls of STS that the SDK's credential chain makes to endpoint. The SDK makes those clients itself and
+// then applies these options to them; the client is wrapped, so that it keeps the credentials that the chain gave it.
+func pinSTSOfTheChain(endpoint string) []func(*config.LoadOptions) error {
+	return []func(*config.LoadOptions) error{
+		config.WithAssumeRoleCredentialOptions(func(o *stscreds.AssumeRoleOptions) {
+			if o.Client != nil {
+				o.Client = pinnedAssumeRole{o.Client, endpoint}
+			}
+		}),
+		config.WithWebIdentityRoleCredentialOptions(func(o *stscreds.WebIdentityRoleOptions) {
+			if o.Client != nil {
+				o.Client = pinnedWebIdentity{o.Client, endpoint}
+			}
+		}),
+	}
 }
 
 // checkEndpoint takes an https URL, or an http URL of this machine: a request is signed, and its answer can be key material.
-func checkEndpoint(endpoint string) error {
+func checkEndpoint(member, endpoint string) error {
 	u, err := url.Parse(endpoint)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
-		return errors.New("endpoint is an https URL with no user")
+		return fmt.Errorf("%s is an https URL with no user", member)
 	}
 	if u.Scheme == "http" {
 		host := u.Hostname()
 		if ip := net.ParseIP(host); !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
-			return errors.New("endpoint is http only for a loopback address (localhost, 127.0.0.1, ::1): use https")
+			return fmt.Errorf("%s is http only for a loopback address (localhost, 127.0.0.1, ::1): use https", member)
 		}
 	}
 	return nil
