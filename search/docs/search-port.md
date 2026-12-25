@@ -97,7 +97,7 @@ The host declares its fields and its languages when it starts the driver (`atoom
 - **A query names its scopes and its tenants.** Both are mandatory, from 1 to 100: they are the reader's grant, a filter that no query can leave out. `*` as a tenant means every tenant and stands alone. A document of another scope or tenant is never returned, never counted and never told by a page token.
 - **Answers are newest first:** by time, then by scope, then by id, each from the largest down, and names compared byte by byte. There is no order by best match.
 - **The port returns no text.** A hit is a document's scope, id, tenant and time, its first matching place, how many places match, and whether it is partly searchable. The host reads the document in its own store, where its own rules hold.
-- **A matching place** is one that the whole query holds for, with its own words and those beside it, and that has at least one thing of the query in its own words. `first` is the first of them in the order of the parts, and `count` is their number. The names count as one place (more only when they do not fit one), and are told as the first name part of the document.
+- **A matching place** is one that the whole query holds for, with its own words and those beside it, and that has at least one thing of the query in its own words. `first` is the first of them in the order of the parts, and `count` is their number. A hit in the names counts once, however many names have the words: the names are one place (more only when they do not fit one), told as the first name part of the document.
 
 | Query | `first` | `count` |
 | --- | --- | --- |
