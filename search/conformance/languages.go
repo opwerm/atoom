@@ -18,7 +18,7 @@ import (
 
 // EveryLanguage is a declaration with every language that the words library knows, for RunEveryLanguage.
 func EveryLanguage() []byte {
-	b, err := protojson.Marshal(&searchv1alpha1.Declaration{Languages: words.Known(), Fields: []*searchv1alpha1.FieldDeclaration{
+	b, err := protojson.Marshal(&searchv1alpha1.Declaration{Languages: words.Known(), ExactParts: []string{"from"}, BesideNames: search.MaxBeside, BesideText: search.MaxBeside, Fields: []*searchv1alpha1.FieldDeclaration{
 		{Name: "label", Type: searchv1alpha1.FieldType_FIELD_TYPE_TEXT, Many: true, Facet: true}}})
 	if err != nil {
 		panic(err)
@@ -52,6 +52,17 @@ func RunEveryLanguage(ctx context.Context, c Clients) error {
 	if _, err := c.Write.Apply(ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: scope, Changes: changes})); err != nil {
 		return fmt.Errorf("apply: %w", err)
 	}
+	// The fullest rows: a text and names that fill their places, with as much beside them as a place takes. It is in a scope of its own,
+	// which no query here reads.
+	full := &searchv1alpha1.Document{Id: "full", Tenant: "t", Parts: []*searchv1alpha1.Part{{Text: long.String()}, {Name: "from", Text: long.String()}, {Name: "from", Position: 1, Text: long.String()}}}
+	a, err := c.Write.Apply(ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: scope + "-full", Changes: []*searchv1alpha1.Change{
+		{Kind: &searchv1alpha1.Change_Put{Put: full}}}}))
+	if err != nil {
+		return fmt.Errorf("apply the fullest places: %w", err)
+	}
+	if got := a.Msg.GetPartlySearchableIds(); !slices.Equal(got, []string{"full"}) {
+		return fmt.Errorf("the fullest places: the partly searchable documents are %v", got)
+	}
 	// The largest grant and the most filters stand beside the words.
 	grant := &searchv1alpha1.Query{}
 	for i := range search.MaxGrant - 1 {
@@ -76,7 +87,7 @@ func RunEveryLanguage(ctx context.Context, c Clients) error {
 		{"64 beginnings, any of them", strings.Join(each(all, begun), " OR "), "all, but one, one"},
 		{"a word before every cut", "zebra", "long"},
 		{"a word after every cut", "giraffe", "long"},
-		{"two sides of a cut", "zebra giraffe", ""},
+		{"two pieces of one text", "zebra giraffe", "long"},
 	} {
 		if len(q.text) > search.MaxQueryText {
 			return fmt.Errorf("the kit: %s has %d bytes", q.what, len(q.text))

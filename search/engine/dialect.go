@@ -101,9 +101,13 @@ func SQLite() *Dialect {
 			`delete from part where n in (select p.n from doc d cross join part p where p.n >= d.n * 65536 and p.n < (d.n + 1) * 65536 and `,
 		},
 		doc: `c.rowid / 65536`, first: `c.rowid`, table: `words c`, match: `c.words match ?`,
-		holds: `exists (select 1 from words x where x.words match ? and x.rowid = c.rowid)`,
-		near: `exists (select 1 from words x where x.words match ? and x.rowid >= c.rowid / 65536 * 65536 and x.rowid < (c.rowid / 65536 + 1) * 65536
-			and (select txt from part where n = x.rowid) in (-1, (select txt from part where n = c.rowid)))`,
+		// The rows of a phrase are listed once for the statement, and then each candidate is looked for among them. To ask FTS5 for one row
+		// at a time begins the phrase anew at each, and took seconds for common words.
+		holds: `c.rowid in (select rowid from words where words match ?)`,
+		// The places of the document are walked and each is looked up in the list: the plus keeps SQLite from walking the list, which can
+		// be long, once for every candidate.
+		near: `exists (select 1 from part p where p.n >= c.rowid / 65536 * 65536 and p.n < (c.rowid / 65536 + 1) * 65536
+			and p.txt in (-1, (select txt from part where n = c.rowid)) and +p.n in (select rowid from words where words match ?))`,
 		documents: `m cross join doc d where d.n = m.doc and `,
 		hidden:    `d.n not in (select doc from h)`,
 		place:     `p.n = r.first`,
