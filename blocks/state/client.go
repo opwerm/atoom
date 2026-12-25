@@ -41,6 +41,9 @@ type Item[T proto.Message] struct {
 }
 
 // Client is the client of one kind.
+//
+// It has no Restore. A restore gives back an item as it was, byte for byte, and Item holds neither the index entries nor the bytes of the
+// value. The job that restores a backup uses the generated client (docs/state-block.md, "Restore").
 type Client[T proto.Message] struct {
 	c       statev1alpha1connect.StateServiceClient
 	segment string
