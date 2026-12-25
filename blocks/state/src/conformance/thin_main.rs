@@ -16,9 +16,9 @@ use connectrpc::error::ErrorCode;
 use super::cases::{addr, declaration, get, new_scope, op, refused, write};
 use super::config_secrets::{KitConfig, RATE_BYTES, SECRET};
 use super::list_watch::{id_of, kind_of, list, listing, watch_in};
-use super::{Case, restore, run_case};
+use super::{Case, export, restore, run_case};
 use crate::atoom::state::v1alpha1::{
-    ChangeType, CountRequest, DescribeRequest, ListTenantsRequest, RestoreOutcome,
+    ChangeType, CountRequest, DescribeRequest, ExportGuarantee, ListTenantsRequest, RestoreOutcome,
     StateServiceClient, Verb as WireVerb,
 };
 use crate::files::RULE;
@@ -36,7 +36,7 @@ fn rules(name: &str, uid: u32) -> serde_json::Value {
     serde_json::json!({
         "callers": [{"name": name, "uid": uid}],
         "rules": [
-            {"caller": name, "kind": "Note", "verbs": ["get", "list", "watch", "create", "update", "delete", "apply", "list_tenants", "restore"]},
+            {"caller": name, "kind": "Note", "verbs": ["get", "list", "watch", "create", "update", "delete", "apply", "list_tenants", "restore", "export"]},
             {"caller": name, "kind": "Setting", "verbs": ["get", "create"], "own_ids": true},
             {"caller": name, "kind": "Plan", "verbs": ["get", "list"]},
             {"caller": name, "kind": "Rate", "verbs": ["get"]},
@@ -276,6 +276,7 @@ pub async fn thin_main(binary: &Path, store: &Path) -> Vec<Case> {
         run_case("thin_main_count", count(&served)).await,
         run_case("thin_main_list_tenants", list_tenants(&served)).await,
         run_case("thin_main_restore", Box::pin(restore(&served, store))).await,
+        run_case("thin_main_export", Box::pin(export_verb(&served, store))).await,
         run_case("thin_main_lease", lease(&served)).await,
         run_case("thin_main_watch_over_its_socket", Box::pin(watch(&served))).await,
         run_case("thin_main_config_and_secrets", config_and_secrets(&served)).await,
@@ -487,6 +488,49 @@ async fn restore(s: &Served, store: &Path) -> anyhow::Result<()> {
         "",
     )
     .context("a kind whose rule allows every write and not restore")
+}
+
+/// The verb `export` of the rules file: the kind it is allowed for is read whole over the socket, when the store driver serves the
+/// call; a rule of every write verb does not allow it.
+async fn export_verb(s: &Served, store: &Path) -> anyhow::Result<()> {
+    let c = s.rpc();
+    let interval = ExportGuarantee::EXPORT_GUARANTEE_INTERVAL;
+    if export::gives(&atoom_socket::dial(store)).await.is_some() {
+        create_note(&c, "exported").await?;
+        let got = export::export(&c, &["note"], interval).await?;
+        ensure!(
+            got.items
+                .iter()
+                .any(|i| i.address.as_option().is_some_and(|a| a.id == "exported")),
+            "the created item is not in the export"
+        );
+    } else {
+        refused(
+            export::export(&c, &["note"], interval).await,
+            ErrorCode::Unimplemented,
+            "export",
+            "",
+        )
+        .context("a store driver that does not serve it")?;
+    }
+    refused(
+        export::export(&c, &["claim"], interval).await,
+        ErrorCode::PermissionDenied,
+        RULE,
+        "",
+    )
+    .context("a kind whose rule allows every write and not export")
+}
+
+async fn create_note(c: &StateServiceClient<Transport>, id: &str) -> anyhow::Result<()> {
+    write(
+        c,
+        vec![op(WireVerb::CREATE, addr("t1", "note", id), b"v", 0)],
+        "",
+    )
+    .await
+    .context("the create")?;
+    Ok(())
 }
 
 /// A lease kind declared in a file (`leaseHold`, record 0042) keeps its version across a release, over the socket.

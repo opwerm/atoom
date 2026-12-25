@@ -143,6 +143,7 @@ fn verb_of(word: &str) -> Option<Verb> {
         "count" => Verb::Count,
         "list_tenants" => Verb::ListTenants,
         "restore" => Verb::Restore,
+        "export" => Verb::Export,
         _ => return None,
     })
 }
@@ -164,13 +165,15 @@ fn verb_of(word: &str) -> Option<Verb> {
 ///   and a uid are each given once. A call from a uid the file does not name is refused (`permission_denied`, reason `rule`), even
 ///   when the guard admitted it.
 /// - A rule names a caller of the file, a kind by its name (`AuditLog`) and the verbs it allows: `get`,
-///   `list`, `watch`, `create`, `update`, `delete`, `apply`, `count`, `list_tenants` (the names of the tenants that hold the kind, which
+///   `list`, `watch`, `create`, `update`, `delete`, `apply`, `count`, `export`, `list_tenants` (the names of the tenants that hold the kind, which
 ///   `list` does not allow; record 0064); `describe` is a rule with no kind. `own_ids` narrows the rule to
 ///   the caller's own ids ([`Allow::OwnIds`], record 0031). On a self-scoped kind every rule is narrowed so for a call that names an id
 ///   (`get`, `create`, `update`, `delete`, `apply`, `count`), `own_ids` or not: the kind's ids start with an owner's name, and the file
 ///   checks whose. A caller, kind and verb is allowed by one rule at most. A counter kind takes
-///   `get`, `list`, `list_tenants`, `delete`, `count` and `restore`, and only a counter kind takes `count` (record 0041); only a kind
-///   with tenants takes `list_tenants`; [`RulesFile::check`] holds the file to it.
+///   `get`, `list`, `list_tenants`, `delete`, `count`, `restore` and `export`, and only a counter kind takes `count` (record 0041); only a
+///   kind with tenants takes `list_tenants`; [`RulesFile::check`] holds the file to it.
+/// - `export` reads every item of a kind (docs/state-block.md, "Export"). Give it to the job that makes backups only. An `own_ids`
+///   rule for it refuses every export. A config or a secret kind does not take it.
 /// - `restore` writes an item at the version it had (docs/state-block.md, "Restore"). The caller of this verb chooses versions, so only the
 ///   job that restores a backup should have it. A self-scoped kind does not narrow it, unlike the verbs above; `own_ids` does. A config
 ///   or a secret kind does not take it.
@@ -216,7 +219,7 @@ impl RulesFile {
             for (j, w) in r.verbs.iter().enumerate() {
                 let Some(verb) = verb_of(w) else {
                     return fail(format!(
-                        "rules[{i}].verbs[{j}]: not get, list, watch, create, update, delete, apply, count, list_tenants, restore or describe"
+                        "rules[{i}].verbs[{j}]: not get, list, watch, create, update, delete, apply, count, list_tenants, restore, export or describe"
                     ));
                 };
                 if (verb == Verb::Describe) != r.kind.is_none() {
@@ -261,7 +264,7 @@ impl RulesFile {
                     "the rule of {caller} to {verb} names a kind that has no tenants"
                 ));
             }
-            if *verb == "restore"
+            if matches!(*verb, "restore" | "export")
                 && !matches!(k.store_class(), Class::CLASS_DURABLE | Class::CLASS_TEMP)
             {
                 return fail(format!(
@@ -271,14 +274,14 @@ impl RulesFile {
             let takes = if k.class == Class::CLASS_COUNTER {
                 matches!(
                     *verb,
-                    "get" | "list" | "list_tenants" | "delete" | "count" | "restore"
+                    "get" | "list" | "list_tenants" | "delete" | "count" | "restore" | "export"
                 )
             } else {
                 *verb != "count"
             };
             if !takes {
                 return fail(format!(
-                    "the rule of {caller} to {verb} names a kind that does not take it: a counter kind takes get, list, list_tenants, delete, count and restore, and only a counter kind count"
+                    "the rule of {caller} to {verb} names a kind that does not take it: a counter kind takes get, list, list_tenants, delete, count, restore and export, and only a counter kind count"
                 ));
             }
         }

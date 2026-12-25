@@ -9,9 +9,10 @@ use std::sync::{Arc, Mutex};
 
 use atoom_blocks_state::atoom::state::v1alpha1::{
     Address, Consistency, CountRequest, CountResponse, DescribeRequest, DescribeResponse,
-    GetRequest, GetResponse, Item as WireItem, ListRequest, ListResponse, ListTenantsRequest,
-    ListTenantsResponse, Provenance, RestoreRequest, RestoreResponse, StateService,
-    StateServiceExt, Verb, WatchRequest, WatchResponse, WriteRequest, WriteResponse,
+    ExportRequest, ExportResponse, GetRequest, GetResponse, Item as WireItem, ListRequest,
+    ListResponse, ListTenantsRequest, ListTenantsResponse, Provenance, RestoreRequest,
+    RestoreResponse, StateService, StateServiceExt, Verb, WatchRequest, WatchResponse,
+    WriteRequest, WriteResponse,
 };
 use atoom_blocks_state::client::{Error, Kind, State, WriteOpts};
 use atoom_common::refusal::new as refusal;
@@ -180,6 +181,14 @@ impl StateService for Mem {
         _ctx: RequestContext,
         _request: ServiceRequest<'_, RestoreRequest>,
     ) -> ServiceResult<RestoreResponse> {
+        Err(refusal(ErrorCode::Unimplemented, "unsupported", ""))
+    }
+
+    async fn export(
+        &self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, ExportRequest>,
+    ) -> ServiceResult<ServiceStream<ExportResponse>> {
         Err(refusal(ErrorCode::Unimplemented, "unsupported", ""))
     }
 }

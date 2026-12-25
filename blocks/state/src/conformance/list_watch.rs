@@ -13,8 +13,10 @@ use std::time::Duration;
 use anyhow::{Context, bail, ensure};
 use atoom_socket::{Client, Transport};
 use atoom_store::atoom::store::v1alpha1::{
-    AddRequest, AddResponse, CapabilitiesRequest, CapabilitiesResponse, ItemGetRequest,
-    ItemGetResponse, ItemService, ItemServiceClient, ItemServiceExt, QueryRequest, QueryResponse,
+    AddRequest, AddResponse, CapabilitiesRequest, CapabilitiesResponse,
+    ExportGuarantee as StoreGuarantee, ExportRequest as StoreExportRequest,
+    ExportResponse as StoreExportResponse, ItemGetRequest, ItemGetResponse, ItemService,
+    ItemServiceClient, ItemServiceExt, QueryRequest, QueryResponse,
     RestoreRequest as StoreRestoreRequest, RestoreResponse as StoreRestoreResponse, TailLogRequest,
     TailLogResponse, TransactRequest, TransactResponse,
 };
@@ -480,6 +482,8 @@ struct Knobs {
     keyed_adds: u32,
     /// `Capabilities` says the driver does not serve `Restore`.
     no_restore: bool,
+    /// `Capabilities` says the driver serves no `Export`.
+    no_export: bool,
     /// How many `Restore` calls reached the driver.
     restores: u32,
     /// The next `Restore` waits here before it goes to the driver.
@@ -588,6 +592,11 @@ impl Rig {
         self.knobs().keyed_adds
     }
 
+    /// `Capabilities` says the driver serves no `Export`.
+    pub(super) fn set_no_export(&self) {
+        self.knobs().no_export = true;
+    }
+
     /// `Capabilities` says the driver does not serve `Restore`: its host did not turn it on.
     pub(super) fn set_no_restore(&self) {
         self.knobs().no_restore = true;
@@ -630,6 +639,9 @@ impl ItemService for Rig {
         }
         if self.knobs().no_restore {
             c.restore = false;
+        }
+        if self.knobs().no_export {
+            c.export = StoreGuarantee::EXPORT_GUARANTEE_UNSPECIFIED.into();
         }
         Response::ok(c)
     }
@@ -701,6 +713,26 @@ impl ItemService for Rig {
                 .await?
                 .into_owned(),
         )
+    }
+
+    async fn export(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, StoreExportRequest>,
+    ) -> ServiceResult<ServiceStream<StoreExportResponse>> {
+        self.down()?;
+        let stream = self.inner.export(request.to_owned_message()).await?;
+        Response::stream_ok(Box::pin(futures::stream::unfold(
+            Some(stream),
+            |stream| async move {
+                let mut stream = stream?;
+                match stream.message().await {
+                    Ok(Some(m)) => Some((Ok(m.to_owned_message()), Some(stream))),
+                    Ok(None) => None,
+                    Err(e) => Some((Err(e), None)),
+                }
+            },
+        )))
     }
 
     async fn add(
