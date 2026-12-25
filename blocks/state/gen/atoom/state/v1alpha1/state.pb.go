@@ -247,6 +247,63 @@ func (ChangeType) EnumDescriptor() ([]byte, []int) {
 	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{3}
 }
 
+// RestoreOutcome is what a Restore did with one item. The same request again, after one that failed in the middle, answers SAME for what
+// was written.
+type RestoreOutcome int32
+
+const (
+	RestoreOutcome_RESTORE_OUTCOME_UNSPECIFIED RestoreOutcome = 0 // not set
+	RestoreOutcome_RESTORE_OUTCOME_RESTORED    RestoreOutcome = 1 // the address was free, and the item is written
+	RestoreOutcome_RESTORE_OUTCOME_SAME        RestoreOutcome = 2 // the store holds exactly this item; for a lease kind, an ended lease at this version
+	RestoreOutcome_RESTORE_OUTCOME_TAKEN       RestoreOutcome = 3 // the store holds something else at the address, live or expired; it is left as it is
+	RestoreOutcome_RESTORE_OUTCOME_EXPIRED     RestoreOutcome = 4 // the item's expiry has passed; nothing is written
+)
+
+// Enum value maps for RestoreOutcome.
+var (
+	RestoreOutcome_name = map[int32]string{
+		0: "RESTORE_OUTCOME_UNSPECIFIED",
+		1: "RESTORE_OUTCOME_RESTORED",
+		2: "RESTORE_OUTCOME_SAME",
+		3: "RESTORE_OUTCOME_TAKEN",
+		4: "RESTORE_OUTCOME_EXPIRED",
+	}
+	RestoreOutcome_value = map[string]int32{
+		"RESTORE_OUTCOME_UNSPECIFIED": 0,
+		"RESTORE_OUTCOME_RESTORED":    1,
+		"RESTORE_OUTCOME_SAME":        2,
+		"RESTORE_OUTCOME_TAKEN":       3,
+		"RESTORE_OUTCOME_EXPIRED":     4,
+	}
+)
+
+func (x RestoreOutcome) Enum() *RestoreOutcome {
+	p := new(RestoreOutcome)
+	*p = x
+	return p
+}
+
+func (x RestoreOutcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RestoreOutcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_atoom_state_v1alpha1_state_proto_enumTypes[4].Descriptor()
+}
+
+func (RestoreOutcome) Type() protoreflect.EnumType {
+	return &file_atoom_state_v1alpha1_state_proto_enumTypes[4]
+}
+
+func (x RestoreOutcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RestoreOutcome.Descriptor instead.
+func (RestoreOutcome) EnumDescriptor() ([]byte, []int) {
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{4}
+}
+
 // Class is the storage class of a kind: which binding of the instance holds it.
 type Class int32
 
@@ -292,11 +349,11 @@ func (x Class) String() string {
 }
 
 func (Class) Descriptor() protoreflect.EnumDescriptor {
-	return file_atoom_state_v1alpha1_state_proto_enumTypes[4].Descriptor()
+	return file_atoom_state_v1alpha1_state_proto_enumTypes[5].Descriptor()
 }
 
 func (Class) Type() protoreflect.EnumType {
-	return &file_atoom_state_v1alpha1_state_proto_enumTypes[4]
+	return &file_atoom_state_v1alpha1_state_proto_enumTypes[5]
 }
 
 func (x Class) Number() protoreflect.EnumNumber {
@@ -305,7 +362,7 @@ func (x Class) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Class.Descriptor instead.
 func (Class) EnumDescriptor() ([]byte, []int) {
-	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{4}
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{5}
 }
 
 // Scope says whether an address of a kind names a tenant.
@@ -345,11 +402,11 @@ func (x Scope) String() string {
 }
 
 func (Scope) Descriptor() protoreflect.EnumDescriptor {
-	return file_atoom_state_v1alpha1_state_proto_enumTypes[5].Descriptor()
+	return file_atoom_state_v1alpha1_state_proto_enumTypes[6].Descriptor()
 }
 
 func (Scope) Type() protoreflect.EnumType {
-	return &file_atoom_state_v1alpha1_state_proto_enumTypes[5]
+	return &file_atoom_state_v1alpha1_state_proto_enumTypes[6]
 }
 
 func (x Scope) Number() protoreflect.EnumNumber {
@@ -358,7 +415,7 @@ func (x Scope) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Scope.Descriptor instead.
 func (Scope) EnumDescriptor() ([]byte, []int) {
-	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{5}
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{6}
 }
 
 // Treatment is how a kind's value is kept.
@@ -398,11 +455,11 @@ func (x Treatment) String() string {
 }
 
 func (Treatment) Descriptor() protoreflect.EnumDescriptor {
-	return file_atoom_state_v1alpha1_state_proto_enumTypes[6].Descriptor()
+	return file_atoom_state_v1alpha1_state_proto_enumTypes[7].Descriptor()
 }
 
 func (Treatment) Type() protoreflect.EnumType {
-	return &file_atoom_state_v1alpha1_state_proto_enumTypes[6]
+	return &file_atoom_state_v1alpha1_state_proto_enumTypes[7]
 }
 
 func (x Treatment) Number() protoreflect.EnumNumber {
@@ -411,7 +468,7 @@ func (x Treatment) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Treatment.Descriptor instead.
 func (Treatment) EnumDescriptor() ([]byte, []int) {
-	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{6}
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{7}
 }
 
 // PayloadForm is the form of the payload of a config kind's document.
@@ -448,11 +505,11 @@ func (x PayloadForm) String() string {
 }
 
 func (PayloadForm) Descriptor() protoreflect.EnumDescriptor {
-	return file_atoom_state_v1alpha1_state_proto_enumTypes[7].Descriptor()
+	return file_atoom_state_v1alpha1_state_proto_enumTypes[8].Descriptor()
 }
 
 func (PayloadForm) Type() protoreflect.EnumType {
-	return &file_atoom_state_v1alpha1_state_proto_enumTypes[7]
+	return &file_atoom_state_v1alpha1_state_proto_enumTypes[8]
 }
 
 func (x PayloadForm) Number() protoreflect.EnumNumber {
@@ -461,7 +518,7 @@ func (x PayloadForm) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PayloadForm.Descriptor instead.
 func (PayloadForm) EnumDescriptor() ([]byte, []int) {
-	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{7}
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{8}
 }
 
 // Address names an item: the text form at a store driver is <scope>/<tenant | ->/<kind>/<id>, and the scope is the instance's, never a
@@ -530,7 +587,7 @@ func (x *Address) GetId() string {
 type Item struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Address *Address               `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`  // where the item lives
-	Version uint64                 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"` // 1 at create, plus 1 at each change; set by the store. A config item: its document's revision; a secret: 1
+	Version uint64                 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"` // 1 at create, plus 1 at each change; set by the store, except in a Restore, which names it. A config item: its document's revision; a secret: 1
 	// The kind's Protobuf message; for a sealed kind, the envelope. For a config kind (record 0032): the item's binary Protobuf
 	// encoding when the kind declares a message, its canonical JSON when it does not, the payload as it is for an opaque kind. For a
 	// secret kind: the secret's bytes.
@@ -1577,6 +1634,111 @@ func (x *CountResponse) GetReplayed() bool {
 	return false
 }
 
+// RestoreRequest writes items at the versions they had, for a store that was lost or that moves to another engine
+// (docs/state-block.md, "Restore"). An item is written only where the store holds nothing: no call lowers a version or changes an item
+// that is there. The store driver serves it only when its host turned it on (else unimplemented, reason restore), and the rules hook is
+// asked for a verb of its own, restore, for each item. The request is checked whole first, and a bad item refuses it with nothing written.
+type RestoreRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// At most 64, each address once, of kinds of one storage class, as List and Get give them: the version (1 or more), the value, the
+	// expiry, the declared indexes and the counter. A config or a secret kind is refused (invalid_argument, reason address). An expiry
+	// is taken as it is; an item of a temp store must have one (reason ttl). An item of a lease kind comes back as a lease that has ended,
+	// at its version, kept for the kind's lease_hold from now: its value and its expiry are not used, and its value may be empty.
+	Items         []*Item `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	Authorization []byte  `protobuf:"bytes,2,opt,name=authorization,proto3" json:"authorization,omitempty"` // opaque to the block: the host's rules hook reads it, as for a write
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestoreRequest) Reset() {
+	*x = RestoreRequest{}
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestoreRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreRequest) ProtoMessage() {}
+
+func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestoreRequest.ProtoReflect.Descriptor instead.
+func (*RestoreRequest) Descriptor() ([]byte, []int) {
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *RestoreRequest) GetItems() []*Item {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *RestoreRequest) GetAuthorization() []byte {
+	if x != nil {
+		return x.Authorization
+	}
+	return nil
+}
+
+// RestoreResponse says what became of each item.
+type RestoreResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Outcomes      []RestoreOutcome       `protobuf:"varint,1,rep,packed,name=outcomes,proto3,enum=atoom.state.v1alpha1.RestoreOutcome" json:"outcomes,omitempty"` // one for each item, in the order of the request
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestoreResponse) Reset() {
+	*x = RestoreResponse{}
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestoreResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreResponse) ProtoMessage() {}
+
+func (x *RestoreResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestoreResponse.ProtoReflect.Descriptor instead.
+func (*RestoreResponse) Descriptor() ([]byte, []int) {
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *RestoreResponse) GetOutcomes() []RestoreOutcome {
+	if x != nil {
+		return x.Outcomes
+	}
+	return nil
+}
+
 // DescribeRequest asks for the registry in force.
 type DescribeRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1586,7 +1748,7 @@ type DescribeRequest struct {
 
 func (x *DescribeRequest) Reset() {
 	*x = DescribeRequest{}
-	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[16]
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1598,7 +1760,7 @@ func (x *DescribeRequest) String() string {
 func (*DescribeRequest) ProtoMessage() {}
 
 func (x *DescribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[16]
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1611,7 +1773,7 @@ func (x *DescribeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeRequest.ProtoReflect.Descriptor instead.
 func (*DescribeRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{16}
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{18}
 }
 
 // DescribeResponse is the registry in force: every kind of every declaration the host merged, in the order of the declarations and of
@@ -1625,7 +1787,7 @@ type DescribeResponse struct {
 
 func (x *DescribeResponse) Reset() {
 	*x = DescribeResponse{}
-	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[17]
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1637,7 +1799,7 @@ func (x *DescribeResponse) String() string {
 func (*DescribeResponse) ProtoMessage() {}
 
 func (x *DescribeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[17]
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1650,7 +1812,7 @@ func (x *DescribeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeResponse.ProtoReflect.Descriptor instead.
 func (*DescribeResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{17}
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *DescribeResponse) GetKinds() []*DescribedKind {
@@ -1671,7 +1833,7 @@ type DescribedKind struct {
 
 func (x *DescribedKind) Reset() {
 	*x = DescribedKind{}
-	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[18]
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1683,7 +1845,7 @@ func (x *DescribedKind) String() string {
 func (*DescribedKind) ProtoMessage() {}
 
 func (x *DescribedKind) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[18]
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1696,7 +1858,7 @@ func (x *DescribedKind) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribedKind.ProtoReflect.Descriptor instead.
 func (*DescribedKind) Descriptor() ([]byte, []int) {
-	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{18}
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *DescribedKind) GetKind() *KindDeclaration {
@@ -1726,7 +1888,7 @@ type Declaration struct {
 
 func (x *Declaration) Reset() {
 	*x = Declaration{}
-	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[19]
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1738,7 +1900,7 @@ func (x *Declaration) String() string {
 func (*Declaration) ProtoMessage() {}
 
 func (x *Declaration) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[19]
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1751,7 +1913,7 @@ func (x *Declaration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Declaration.ProtoReflect.Descriptor instead.
 func (*Declaration) Descriptor() ([]byte, []int) {
-	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{19}
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Declaration) GetName() string {
@@ -1805,7 +1967,7 @@ type KindDeclaration struct {
 
 func (x *KindDeclaration) Reset() {
 	*x = KindDeclaration{}
-	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[20]
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1817,7 +1979,7 @@ func (x *KindDeclaration) String() string {
 func (*KindDeclaration) ProtoMessage() {}
 
 func (x *KindDeclaration) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[20]
+	mi := &file_atoom_state_v1alpha1_state_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1830,7 +1992,7 @@ func (x *KindDeclaration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KindDeclaration.ProtoReflect.Descriptor instead.
 func (*KindDeclaration) Descriptor() ([]byte, []int) {
-	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{20}
+	return file_atoom_state_v1alpha1_state_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *KindDeclaration) GetName() string {
@@ -2032,7 +2194,12 @@ const file_atoom_state_v1alpha1_state_proto_rawDesc = "" +
 	"\rCountResponse\x12\x18\n" +
 	"\acounter\x18\x01 \x01(\x03R\acounter\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x1a\n" +
-	"\breplayed\x18\x03 \x01(\bR\breplayed\"\x11\n" +
+	"\breplayed\x18\x03 \x01(\bR\breplayed\"h\n" +
+	"\x0eRestoreRequest\x120\n" +
+	"\x05items\x18\x01 \x03(\v2\x1a.atoom.state.v1alpha1.ItemR\x05items\x12$\n" +
+	"\rauthorization\x18\x02 \x01(\fR\rauthorization\"S\n" +
+	"\x0fRestoreResponse\x12@\n" +
+	"\boutcomes\x18\x01 \x03(\x0e2$.atoom.state.v1alpha1.RestoreOutcomeR\boutcomes\"\x11\n" +
 	"\x0fDescribeRequest\"M\n" +
 	"\x10DescribeResponse\x129\n" +
 	"\x05kinds\x18\x01 \x03(\v2#.atoom.state.v1alpha1.DescribedKindR\x05kinds\"k\n" +
@@ -2089,7 +2256,13 @@ const file_atoom_state_v1alpha1_state_proto_rawDesc = "" +
 	"\x17CHANGE_TYPE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fCHANGE_TYPE_PUT\x10\x01\x12\x16\n" +
 	"\x12CHANGE_TYPE_DELETE\x10\x02\x12\x18\n" +
-	"\x14CHANGE_TYPE_BOOKMARK\x10\x03*x\n" +
+	"\x14CHANGE_TYPE_BOOKMARK\x10\x03*\xa1\x01\n" +
+	"\x0eRestoreOutcome\x12\x1f\n" +
+	"\x1bRESTORE_OUTCOME_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18RESTORE_OUTCOME_RESTORED\x10\x01\x12\x18\n" +
+	"\x14RESTORE_OUTCOME_SAME\x10\x02\x12\x19\n" +
+	"\x15RESTORE_OUTCOME_TAKEN\x10\x03\x12\x1b\n" +
+	"\x17RESTORE_OUTCOME_EXPIRED\x10\x04*x\n" +
 	"\x05Class\x12\x15\n" +
 	"\x11CLASS_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fCLASS_CONFIG\x10\x01\x12\x10\n" +
@@ -2111,7 +2284,7 @@ const file_atoom_state_v1alpha1_state_proto_rawDesc = "" +
 	"\vPayloadForm\x12\x1c\n" +
 	"\x18PAYLOAD_FORM_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12PAYLOAD_FORM_ITEMS\x10\x01\x12\x17\n" +
-	"\x13PAYLOAD_FORM_OPAQUE\x10\x022\xe0\x04\n" +
+	"\x13PAYLOAD_FORM_OPAQUE\x10\x022\xb8\x05\n" +
 	"\fStateService\x12J\n" +
 	"\x03Get\x12 .atoom.state.v1alpha1.GetRequest\x1a!.atoom.state.v1alpha1.GetResponse\x12M\n" +
 	"\x04List\x12!.atoom.state.v1alpha1.ListRequest\x1a\".atoom.state.v1alpha1.ListResponse\x12P\n" +
@@ -2119,7 +2292,8 @@ const file_atoom_state_v1alpha1_state_proto_rawDesc = "" +
 	"\x05Watch\x12\".atoom.state.v1alpha1.WatchRequest\x1a#.atoom.state.v1alpha1.WatchResponse0\x01\x12Y\n" +
 	"\bDescribe\x12%.atoom.state.v1alpha1.DescribeRequest\x1a&.atoom.state.v1alpha1.DescribeResponse\x12P\n" +
 	"\x05Count\x12\".atoom.state.v1alpha1.CountRequest\x1a#.atoom.state.v1alpha1.CountResponse\x12b\n" +
-	"\vListTenants\x12(.atoom.state.v1alpha1.ListTenantsRequest\x1a).atoom.state.v1alpha1.ListTenantsResponseB\xd6\x01\n" +
+	"\vListTenants\x12(.atoom.state.v1alpha1.ListTenantsRequest\x1a).atoom.state.v1alpha1.ListTenantsResponse\x12V\n" +
+	"\aRestore\x12$.atoom.state.v1alpha1.RestoreRequest\x1a%.atoom.state.v1alpha1.RestoreResponseB\xd6\x01\n" +
 	"\x18com.atoom.state.v1alpha1B\n" +
 	"StateProtoP\x01Z<atoom.id/blocks/state/gen/atoom/state/v1alpha1;statev1alpha1\xa2\x02\x03ASX\xaa\x02\x14Atoom.State.V1alpha1\xca\x02\x14Atoom\\State\\V1alpha1\xe2\x02 Atoom\\State\\V1alpha1\\GPBMetadata\xea\x02\x16Atoom::State::V1alpha1b\x06proto3"
 
@@ -2135,92 +2309,99 @@ func file_atoom_state_v1alpha1_state_proto_rawDescGZIP() []byte {
 	return file_atoom_state_v1alpha1_state_proto_rawDescData
 }
 
-var file_atoom_state_v1alpha1_state_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_atoom_state_v1alpha1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_atoom_state_v1alpha1_state_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
+var file_atoom_state_v1alpha1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_atoom_state_v1alpha1_state_proto_goTypes = []any{
 	(Consistency)(0),              // 0: atoom.state.v1alpha1.Consistency
 	(Layer)(0),                    // 1: atoom.state.v1alpha1.Layer
 	(Verb)(0),                     // 2: atoom.state.v1alpha1.Verb
 	(ChangeType)(0),               // 3: atoom.state.v1alpha1.ChangeType
-	(Class)(0),                    // 4: atoom.state.v1alpha1.Class
-	(Scope)(0),                    // 5: atoom.state.v1alpha1.Scope
-	(Treatment)(0),                // 6: atoom.state.v1alpha1.Treatment
-	(PayloadForm)(0),              // 7: atoom.state.v1alpha1.PayloadForm
-	(*Address)(nil),               // 8: atoom.state.v1alpha1.Address
-	(*Item)(nil),                  // 9: atoom.state.v1alpha1.Item
-	(*Provenance)(nil),            // 10: atoom.state.v1alpha1.Provenance
-	(*GetRequest)(nil),            // 11: atoom.state.v1alpha1.GetRequest
-	(*GetResponse)(nil),           // 12: atoom.state.v1alpha1.GetResponse
-	(*ListRequest)(nil),           // 13: atoom.state.v1alpha1.ListRequest
-	(*ListResponse)(nil),          // 14: atoom.state.v1alpha1.ListResponse
-	(*ListTenantsRequest)(nil),    // 15: atoom.state.v1alpha1.ListTenantsRequest
-	(*ListTenantsResponse)(nil),   // 16: atoom.state.v1alpha1.ListTenantsResponse
-	(*WriteRequest)(nil),          // 17: atoom.state.v1alpha1.WriteRequest
-	(*Operation)(nil),             // 18: atoom.state.v1alpha1.Operation
-	(*WriteResponse)(nil),         // 19: atoom.state.v1alpha1.WriteResponse
-	(*WatchRequest)(nil),          // 20: atoom.state.v1alpha1.WatchRequest
-	(*WatchResponse)(nil),         // 21: atoom.state.v1alpha1.WatchResponse
-	(*CountRequest)(nil),          // 22: atoom.state.v1alpha1.CountRequest
-	(*CountResponse)(nil),         // 23: atoom.state.v1alpha1.CountResponse
-	(*DescribeRequest)(nil),       // 24: atoom.state.v1alpha1.DescribeRequest
-	(*DescribeResponse)(nil),      // 25: atoom.state.v1alpha1.DescribeResponse
-	(*DescribedKind)(nil),         // 26: atoom.state.v1alpha1.DescribedKind
-	(*Declaration)(nil),           // 27: atoom.state.v1alpha1.Declaration
-	(*KindDeclaration)(nil),       // 28: atoom.state.v1alpha1.KindDeclaration
-	(*timestamppb.Timestamp)(nil), // 29: google.protobuf.Timestamp
-	(*v1alpha1.IndexEntry)(nil),   // 30: atoom.common.v1alpha1.IndexEntry
-	(*durationpb.Duration)(nil),   // 31: google.protobuf.Duration
+	(RestoreOutcome)(0),           // 4: atoom.state.v1alpha1.RestoreOutcome
+	(Class)(0),                    // 5: atoom.state.v1alpha1.Class
+	(Scope)(0),                    // 6: atoom.state.v1alpha1.Scope
+	(Treatment)(0),                // 7: atoom.state.v1alpha1.Treatment
+	(PayloadForm)(0),              // 8: atoom.state.v1alpha1.PayloadForm
+	(*Address)(nil),               // 9: atoom.state.v1alpha1.Address
+	(*Item)(nil),                  // 10: atoom.state.v1alpha1.Item
+	(*Provenance)(nil),            // 11: atoom.state.v1alpha1.Provenance
+	(*GetRequest)(nil),            // 12: atoom.state.v1alpha1.GetRequest
+	(*GetResponse)(nil),           // 13: atoom.state.v1alpha1.GetResponse
+	(*ListRequest)(nil),           // 14: atoom.state.v1alpha1.ListRequest
+	(*ListResponse)(nil),          // 15: atoom.state.v1alpha1.ListResponse
+	(*ListTenantsRequest)(nil),    // 16: atoom.state.v1alpha1.ListTenantsRequest
+	(*ListTenantsResponse)(nil),   // 17: atoom.state.v1alpha1.ListTenantsResponse
+	(*WriteRequest)(nil),          // 18: atoom.state.v1alpha1.WriteRequest
+	(*Operation)(nil),             // 19: atoom.state.v1alpha1.Operation
+	(*WriteResponse)(nil),         // 20: atoom.state.v1alpha1.WriteResponse
+	(*WatchRequest)(nil),          // 21: atoom.state.v1alpha1.WatchRequest
+	(*WatchResponse)(nil),         // 22: atoom.state.v1alpha1.WatchResponse
+	(*CountRequest)(nil),          // 23: atoom.state.v1alpha1.CountRequest
+	(*CountResponse)(nil),         // 24: atoom.state.v1alpha1.CountResponse
+	(*RestoreRequest)(nil),        // 25: atoom.state.v1alpha1.RestoreRequest
+	(*RestoreResponse)(nil),       // 26: atoom.state.v1alpha1.RestoreResponse
+	(*DescribeRequest)(nil),       // 27: atoom.state.v1alpha1.DescribeRequest
+	(*DescribeResponse)(nil),      // 28: atoom.state.v1alpha1.DescribeResponse
+	(*DescribedKind)(nil),         // 29: atoom.state.v1alpha1.DescribedKind
+	(*Declaration)(nil),           // 30: atoom.state.v1alpha1.Declaration
+	(*KindDeclaration)(nil),       // 31: atoom.state.v1alpha1.KindDeclaration
+	(*timestamppb.Timestamp)(nil), // 32: google.protobuf.Timestamp
+	(*v1alpha1.IndexEntry)(nil),   // 33: atoom.common.v1alpha1.IndexEntry
+	(*durationpb.Duration)(nil),   // 34: google.protobuf.Duration
 }
 var file_atoom_state_v1alpha1_state_proto_depIdxs = []int32{
-	8,  // 0: atoom.state.v1alpha1.Item.address:type_name -> atoom.state.v1alpha1.Address
-	29, // 1: atoom.state.v1alpha1.Item.expires_at:type_name -> google.protobuf.Timestamp
-	30, // 2: atoom.state.v1alpha1.Item.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
+	9,  // 0: atoom.state.v1alpha1.Item.address:type_name -> atoom.state.v1alpha1.Address
+	32, // 1: atoom.state.v1alpha1.Item.expires_at:type_name -> google.protobuf.Timestamp
+	33, // 2: atoom.state.v1alpha1.Item.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
 	1,  // 3: atoom.state.v1alpha1.Provenance.layer:type_name -> atoom.state.v1alpha1.Layer
-	8,  // 4: atoom.state.v1alpha1.GetRequest.address:type_name -> atoom.state.v1alpha1.Address
+	9,  // 4: atoom.state.v1alpha1.GetRequest.address:type_name -> atoom.state.v1alpha1.Address
 	0,  // 5: atoom.state.v1alpha1.GetRequest.consistency:type_name -> atoom.state.v1alpha1.Consistency
-	9,  // 6: atoom.state.v1alpha1.GetResponse.item:type_name -> atoom.state.v1alpha1.Item
-	10, // 7: atoom.state.v1alpha1.GetResponse.provenance:type_name -> atoom.state.v1alpha1.Provenance
+	10, // 6: atoom.state.v1alpha1.GetResponse.item:type_name -> atoom.state.v1alpha1.Item
+	11, // 7: atoom.state.v1alpha1.GetResponse.provenance:type_name -> atoom.state.v1alpha1.Provenance
 	0,  // 8: atoom.state.v1alpha1.ListRequest.consistency:type_name -> atoom.state.v1alpha1.Consistency
-	9,  // 9: atoom.state.v1alpha1.ListResponse.items:type_name -> atoom.state.v1alpha1.Item
-	18, // 10: atoom.state.v1alpha1.WriteRequest.operations:type_name -> atoom.state.v1alpha1.Operation
+	10, // 9: atoom.state.v1alpha1.ListResponse.items:type_name -> atoom.state.v1alpha1.Item
+	19, // 10: atoom.state.v1alpha1.WriteRequest.operations:type_name -> atoom.state.v1alpha1.Operation
 	2,  // 11: atoom.state.v1alpha1.Operation.verb:type_name -> atoom.state.v1alpha1.Verb
-	8,  // 12: atoom.state.v1alpha1.Operation.address:type_name -> atoom.state.v1alpha1.Address
-	31, // 13: atoom.state.v1alpha1.Operation.ttl:type_name -> google.protobuf.Duration
-	30, // 14: atoom.state.v1alpha1.Operation.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
-	9,  // 15: atoom.state.v1alpha1.WriteResponse.items:type_name -> atoom.state.v1alpha1.Item
+	9,  // 12: atoom.state.v1alpha1.Operation.address:type_name -> atoom.state.v1alpha1.Address
+	34, // 13: atoom.state.v1alpha1.Operation.ttl:type_name -> google.protobuf.Duration
+	33, // 14: atoom.state.v1alpha1.Operation.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
+	10, // 15: atoom.state.v1alpha1.WriteResponse.items:type_name -> atoom.state.v1alpha1.Item
 	3,  // 16: atoom.state.v1alpha1.WatchResponse.type:type_name -> atoom.state.v1alpha1.ChangeType
-	9,  // 17: atoom.state.v1alpha1.WatchResponse.item:type_name -> atoom.state.v1alpha1.Item
-	8,  // 18: atoom.state.v1alpha1.CountRequest.address:type_name -> atoom.state.v1alpha1.Address
-	31, // 19: atoom.state.v1alpha1.CountRequest.ttl:type_name -> google.protobuf.Duration
-	26, // 20: atoom.state.v1alpha1.DescribeResponse.kinds:type_name -> atoom.state.v1alpha1.DescribedKind
-	28, // 21: atoom.state.v1alpha1.DescribedKind.kind:type_name -> atoom.state.v1alpha1.KindDeclaration
-	28, // 22: atoom.state.v1alpha1.Declaration.kinds:type_name -> atoom.state.v1alpha1.KindDeclaration
-	4,  // 23: atoom.state.v1alpha1.KindDeclaration.class:type_name -> atoom.state.v1alpha1.Class
-	5,  // 24: atoom.state.v1alpha1.KindDeclaration.scope:type_name -> atoom.state.v1alpha1.Scope
-	6,  // 25: atoom.state.v1alpha1.KindDeclaration.treatment:type_name -> atoom.state.v1alpha1.Treatment
-	31, // 26: atoom.state.v1alpha1.KindDeclaration.ttl_default:type_name -> google.protobuf.Duration
-	31, // 27: atoom.state.v1alpha1.KindDeclaration.ttl_max:type_name -> google.protobuf.Duration
-	7,  // 28: atoom.state.v1alpha1.KindDeclaration.payload:type_name -> atoom.state.v1alpha1.PayloadForm
-	31, // 29: atoom.state.v1alpha1.KindDeclaration.lease_hold:type_name -> google.protobuf.Duration
-	11, // 30: atoom.state.v1alpha1.StateService.Get:input_type -> atoom.state.v1alpha1.GetRequest
-	13, // 31: atoom.state.v1alpha1.StateService.List:input_type -> atoom.state.v1alpha1.ListRequest
-	17, // 32: atoom.state.v1alpha1.StateService.Write:input_type -> atoom.state.v1alpha1.WriteRequest
-	20, // 33: atoom.state.v1alpha1.StateService.Watch:input_type -> atoom.state.v1alpha1.WatchRequest
-	24, // 34: atoom.state.v1alpha1.StateService.Describe:input_type -> atoom.state.v1alpha1.DescribeRequest
-	22, // 35: atoom.state.v1alpha1.StateService.Count:input_type -> atoom.state.v1alpha1.CountRequest
-	15, // 36: atoom.state.v1alpha1.StateService.ListTenants:input_type -> atoom.state.v1alpha1.ListTenantsRequest
-	12, // 37: atoom.state.v1alpha1.StateService.Get:output_type -> atoom.state.v1alpha1.GetResponse
-	14, // 38: atoom.state.v1alpha1.StateService.List:output_type -> atoom.state.v1alpha1.ListResponse
-	19, // 39: atoom.state.v1alpha1.StateService.Write:output_type -> atoom.state.v1alpha1.WriteResponse
-	21, // 40: atoom.state.v1alpha1.StateService.Watch:output_type -> atoom.state.v1alpha1.WatchResponse
-	25, // 41: atoom.state.v1alpha1.StateService.Describe:output_type -> atoom.state.v1alpha1.DescribeResponse
-	23, // 42: atoom.state.v1alpha1.StateService.Count:output_type -> atoom.state.v1alpha1.CountResponse
-	16, // 43: atoom.state.v1alpha1.StateService.ListTenants:output_type -> atoom.state.v1alpha1.ListTenantsResponse
-	37, // [37:44] is the sub-list for method output_type
-	30, // [30:37] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	10, // 17: atoom.state.v1alpha1.WatchResponse.item:type_name -> atoom.state.v1alpha1.Item
+	9,  // 18: atoom.state.v1alpha1.CountRequest.address:type_name -> atoom.state.v1alpha1.Address
+	34, // 19: atoom.state.v1alpha1.CountRequest.ttl:type_name -> google.protobuf.Duration
+	10, // 20: atoom.state.v1alpha1.RestoreRequest.items:type_name -> atoom.state.v1alpha1.Item
+	4,  // 21: atoom.state.v1alpha1.RestoreResponse.outcomes:type_name -> atoom.state.v1alpha1.RestoreOutcome
+	29, // 22: atoom.state.v1alpha1.DescribeResponse.kinds:type_name -> atoom.state.v1alpha1.DescribedKind
+	31, // 23: atoom.state.v1alpha1.DescribedKind.kind:type_name -> atoom.state.v1alpha1.KindDeclaration
+	31, // 24: atoom.state.v1alpha1.Declaration.kinds:type_name -> atoom.state.v1alpha1.KindDeclaration
+	5,  // 25: atoom.state.v1alpha1.KindDeclaration.class:type_name -> atoom.state.v1alpha1.Class
+	6,  // 26: atoom.state.v1alpha1.KindDeclaration.scope:type_name -> atoom.state.v1alpha1.Scope
+	7,  // 27: atoom.state.v1alpha1.KindDeclaration.treatment:type_name -> atoom.state.v1alpha1.Treatment
+	34, // 28: atoom.state.v1alpha1.KindDeclaration.ttl_default:type_name -> google.protobuf.Duration
+	34, // 29: atoom.state.v1alpha1.KindDeclaration.ttl_max:type_name -> google.protobuf.Duration
+	8,  // 30: atoom.state.v1alpha1.KindDeclaration.payload:type_name -> atoom.state.v1alpha1.PayloadForm
+	34, // 31: atoom.state.v1alpha1.KindDeclaration.lease_hold:type_name -> google.protobuf.Duration
+	12, // 32: atoom.state.v1alpha1.StateService.Get:input_type -> atoom.state.v1alpha1.GetRequest
+	14, // 33: atoom.state.v1alpha1.StateService.List:input_type -> atoom.state.v1alpha1.ListRequest
+	18, // 34: atoom.state.v1alpha1.StateService.Write:input_type -> atoom.state.v1alpha1.WriteRequest
+	21, // 35: atoom.state.v1alpha1.StateService.Watch:input_type -> atoom.state.v1alpha1.WatchRequest
+	27, // 36: atoom.state.v1alpha1.StateService.Describe:input_type -> atoom.state.v1alpha1.DescribeRequest
+	23, // 37: atoom.state.v1alpha1.StateService.Count:input_type -> atoom.state.v1alpha1.CountRequest
+	16, // 38: atoom.state.v1alpha1.StateService.ListTenants:input_type -> atoom.state.v1alpha1.ListTenantsRequest
+	25, // 39: atoom.state.v1alpha1.StateService.Restore:input_type -> atoom.state.v1alpha1.RestoreRequest
+	13, // 40: atoom.state.v1alpha1.StateService.Get:output_type -> atoom.state.v1alpha1.GetResponse
+	15, // 41: atoom.state.v1alpha1.StateService.List:output_type -> atoom.state.v1alpha1.ListResponse
+	20, // 42: atoom.state.v1alpha1.StateService.Write:output_type -> atoom.state.v1alpha1.WriteResponse
+	22, // 43: atoom.state.v1alpha1.StateService.Watch:output_type -> atoom.state.v1alpha1.WatchResponse
+	28, // 44: atoom.state.v1alpha1.StateService.Describe:output_type -> atoom.state.v1alpha1.DescribeResponse
+	24, // 45: atoom.state.v1alpha1.StateService.Count:output_type -> atoom.state.v1alpha1.CountResponse
+	17, // 46: atoom.state.v1alpha1.StateService.ListTenants:output_type -> atoom.state.v1alpha1.ListTenantsResponse
+	26, // 47: atoom.state.v1alpha1.StateService.Restore:output_type -> atoom.state.v1alpha1.RestoreResponse
+	40, // [40:48] is the sub-list for method output_type
+	32, // [32:40] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_atoom_state_v1alpha1_state_proto_init() }
@@ -2233,8 +2414,8 @@ func file_atoom_state_v1alpha1_state_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_state_v1alpha1_state_proto_rawDesc), len(file_atoom_state_v1alpha1_state_proto_rawDesc)),
-			NumEnums:      8,
-			NumMessages:   21,
+			NumEnums:      9,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

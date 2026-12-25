@@ -142,6 +142,7 @@ fn verb_of(word: &str) -> Option<Verb> {
         "describe" => Verb::Describe,
         "count" => Verb::Count,
         "list_tenants" => Verb::ListTenants,
+        "restore" => Verb::Restore,
         _ => return None,
     })
 }
@@ -168,8 +169,11 @@ fn verb_of(word: &str) -> Option<Verb> {
 ///   the caller's own ids ([`Allow::OwnIds`], record 0031). On a self-scoped kind every rule is narrowed so for a call that names an id
 ///   (`get`, `create`, `update`, `delete`, `apply`, `count`), `own_ids` or not: the kind's ids start with an owner's name, and the file
 ///   checks whose. A caller, kind and verb is allowed by one rule at most. A counter kind takes
-///   `get`, `list`, `list_tenants`, `delete` and `count`, and only a counter kind takes `count` (record 0041); only a kind with tenants
-///   takes `list_tenants`; [`RulesFile::check`] holds the file to it.
+///   `get`, `list`, `list_tenants`, `delete`, `count` and `restore`, and only a counter kind takes `count` (record 0041); only a kind
+///   with tenants takes `list_tenants`; [`RulesFile::check`] holds the file to it.
+/// - `restore` writes an item at the version it had (docs/state-block.md, "Restore"). The caller of this verb chooses versions, so only the
+///   job that restores a backup should have it. A self-scoped kind does not narrow it, unlike the verbs above; `own_ids` does. A config
+///   or a secret kind does not take it.
 /// - Everything else is refused, `permission_denied` with the rule [`RULE`]. The rules do not read a write's `authorization`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RulesFile {
@@ -212,7 +216,7 @@ impl RulesFile {
             for (j, w) in r.verbs.iter().enumerate() {
                 let Some(verb) = verb_of(w) else {
                     return fail(format!(
-                        "rules[{i}].verbs[{j}]: not get, list, watch, create, update, delete, apply, count, list_tenants or describe"
+                        "rules[{i}].verbs[{j}]: not get, list, watch, create, update, delete, apply, count, list_tenants, restore or describe"
                     ));
                 };
                 if (verb == Verb::Describe) != r.kind.is_none() {
@@ -238,8 +242,8 @@ impl RulesFile {
     }
 
     /// Checks the file against the registry in force: every kind a rule names is declared, `count` is a rule of a counter kind only,
-    /// a counter kind is allowed nothing but `get`, `list`, `list_tenants`, `delete` and `count` (record 0041), and `list_tenants` is a
-    /// rule of a kind with tenants only (record 0064).
+    /// a counter kind is allowed nothing but `get`, `list`, `list_tenants`, `delete`, `count` and `restore` (record 0041), `list_tenants`
+    /// is a rule of a kind with tenants only (record 0064), and `restore` of a kind that a store holds.
     ///
     /// # Errors
     ///
@@ -257,14 +261,24 @@ impl RulesFile {
                     "the rule of {caller} to {verb} names a kind that has no tenants"
                 ));
             }
+            if *verb == "restore"
+                && !matches!(k.store_class(), Class::CLASS_DURABLE | Class::CLASS_TEMP)
+            {
+                return fail(format!(
+                    "the rule of {caller} to {verb} names a kind that no store holds"
+                ));
+            }
             let takes = if k.class == Class::CLASS_COUNTER {
-                matches!(*verb, "get" | "list" | "list_tenants" | "delete" | "count")
+                matches!(
+                    *verb,
+                    "get" | "list" | "list_tenants" | "delete" | "count" | "restore"
+                )
             } else {
                 *verb != "count"
             };
             if !takes {
                 return fail(format!(
-                    "the rule of {caller} to {verb} names a kind that does not take it: a counter kind takes get, list, list_tenants, delete and count, and only a counter kind count"
+                    "the rule of {caller} to {verb} names a kind that does not take it: a counter kind takes get, list, list_tenants, delete, count and restore, and only a counter kind count"
                 ));
             }
         }
@@ -303,8 +317,10 @@ impl Rules for FileRules {
     fn check<'a>(&'a self, call: Call<'a>) -> BoxFuture<'a, Result<Allow, Refusal>> {
         // A self-scoped kind's ids start with an owner's name, and the rules hook checks whose (record 0031): a call that names an id
         // of such a kind is allowed to the caller's own ids only, whatever the rule says. A listing and a watch name no id; the block
-        // narrows them by the kind's flag.
-        let self_scoped = call.id.is_some() && call.kind.is_some_and(|k| k.self_scoped);
+        // narrows them by the kind's flag. A restore brings back the items of every owner, so its rule alone narrows it.
+        let self_scoped = call.id.is_some()
+            && call.verb != Verb::Restore
+            && call.kind.is_some_and(|k| k.self_scoped);
         let r = self
             .0
             .allows(call.caller, call.kind.map(|k| k.name.as_str()), call.verb)
@@ -668,6 +684,44 @@ mod tests {
         }
         for kind in ["Setting", "Claim", "Total", "Plan", "Token"] {
             assert!(rule(kind, "list_tenants").check(&reg).is_err(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn restore_is_a_verb_of_its_own_and_of_a_kind_that_a_store_holds() {
+        let rule = |kind: &str, verbs: &str, own: bool| {
+            RulesFile::parse(
+                format!(
+                    r#"{{"callers": [{{"name": "w", "uid": 1}}], "rules": [{{"caller": "w", "kind": "{kind}", "verbs": [{verbs}], "own_ids": {own}}}]}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let reg = registry();
+        // Every kind that a store holds: a counter kind, a lease kind and a self-scoped kind among them.
+        for kind in ["Note", "Setting", "Ticket", "Claim", "Lease", "Hits"] {
+            let f = rule(kind, r#""restore""#, false);
+            f.check(&reg).unwrap();
+            assert_eq!(f.allows("w", Some(kind), Verb::Restore), Some(Allow::Any));
+            assert_eq!(
+                rule(kind, r#""restore""#, true).allows("w", Some(kind), Verb::Restore),
+                Some(Allow::OwnIds)
+            );
+        }
+        // No other verb brings it.
+        let every =
+            r#""get", "list", "watch", "create", "update", "delete", "apply", "list_tenants""#;
+        assert_eq!(
+            rule("Note", every, false).allows("w", Some("Note"), Verb::Restore),
+            None
+        );
+        // The source of a config or a secret kind holds it.
+        for kind in ["Plan", "Token"] {
+            assert!(
+                rule(kind, r#""restore""#, false).check(&reg).is_err(),
+                "{kind}"
+            );
         }
     }
 

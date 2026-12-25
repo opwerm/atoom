@@ -18,8 +18,8 @@ use futures::future::BoxFuture;
 use crate::registry::Kind;
 
 /// What a call does, as the rules hook sees it. A write names the verb of each operation. A verb may be added (as `Count` was, record
-/// 0041, and `ListTenants`, record 0064), so a host names the verbs it allows and matches the rest with a wildcard arm that refuses. A
-/// host that allows "every verb that does not write" ([`Verb::writes`]) allows each new read as well.
+/// 0041, `ListTenants`, record 0064, and `Restore`, record 0065), so a host names the verbs it allows and matches the rest with a
+/// wildcard arm that refuses. A host that allows "every verb that does not write" ([`Verb::writes`]) allows each new read as well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Verb {
@@ -45,11 +45,15 @@ pub enum Verb {
     /// empty, as it is for a listing of an either kind with no tenant), because it is about every tenant of the scope: a host decides it
     /// by the verb, never by the tenant.
     ListTenants,
+    /// `Restore`: one item written at the version it had, where the store holds none (docs/state-block.md, "Restore"). It is asked for each
+    /// item of the call. The caller chooses the version and the expiry, which no other verb lets it do, and the flag of a self-scoped kind
+    /// does not narrow it: this hook alone decides. A host gives it to the job that restores a backup and to no one else.
+    Restore,
 }
 
 impl Verb {
     /// The verb as a word: `get`, `list`, `create`, `update`, `delete`, `apply`, `watch`, `describe`, `count`,
-    /// `list_tenants`.
+    /// `list_tenants`, `restore`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -63,15 +67,16 @@ impl Verb {
             Verb::Describe => "describe",
             Verb::Count => "count",
             Verb::ListTenants => "list_tenants",
+            Verb::Restore => "restore",
         }
     }
 
-    /// Whether the verb changes data: the operations of a write, and `Count`.
+    /// Whether the verb changes data: the operations of a write, `Count` and `Restore`.
     #[must_use]
     pub fn writes(self) -> bool {
         matches!(
             self,
-            Verb::Create | Verb::Update | Verb::Delete | Verb::Apply | Verb::Count
+            Verb::Create | Verb::Update | Verb::Delete | Verb::Apply | Verb::Count | Verb::Restore
         )
     }
 }
@@ -90,8 +95,8 @@ pub struct Call<'a> {
     pub tenant: &'a str,
     /// The id of the address; None for a call that names none (`List`, `Watch`, `Describe`, `ListTenants`).
     pub id: Option<&'a str>,
-    /// `WriteRequest.authorization` or `CountRequest.authorization`, as the caller sent it; empty for every other call. The block never
-    /// reads it.
+    /// The `authorization` of a `WriteRequest`, a `CountRequest` or a `RestoreRequest`, as the caller sent it; empty for every other call.
+    /// The block never reads it.
     pub authorization: &'a [u8],
 }
 

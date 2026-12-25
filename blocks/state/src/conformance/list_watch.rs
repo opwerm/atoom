@@ -478,6 +478,10 @@ struct Knobs {
     no_idempotency: bool,
     /// How many `Add` calls reached the driver with an idempotency key.
     keyed_adds: u32,
+    /// `Capabilities` says the driver does not serve `Restore`.
+    no_restore: bool,
+    /// How many `Restore` calls reached the driver.
+    restores: u32,
 }
 
 /// An item service in front of the kit's store: it forwards every call, and misbehaves as it is told to.
@@ -578,6 +582,16 @@ impl Rig {
     pub(super) fn keyed_adds(&self) -> u32 {
         self.knobs().keyed_adds
     }
+
+    /// `Capabilities` says the driver does not serve `Restore`: its host did not turn it on.
+    pub(super) fn set_no_restore(&self) {
+        self.knobs().no_restore = true;
+    }
+
+    /// How many `Restore` calls reached the driver.
+    pub(super) fn restores(&self) -> u32 {
+        self.knobs().restores
+    }
 }
 
 #[allow(refining_impl_trait)] // the generated trait returns `impl Encodable`; the concrete type is fine
@@ -600,6 +614,9 @@ impl ItemService for Rig {
         }
         if self.knobs().no_idempotency {
             c.counter_idempotent = false;
+        }
+        if self.knobs().no_restore {
+            c.restore = false;
         }
         Response::ok(c)
     }
@@ -658,6 +675,7 @@ impl ItemService for Rig {
         _ctx: RequestContext,
         request: ServiceRequest<'_, StoreRestoreRequest>,
     ) -> ServiceResult<StoreRestoreResponse> {
+        self.knobs().restores += 1;
         self.down()?;
         Response::ok(
             self.inner

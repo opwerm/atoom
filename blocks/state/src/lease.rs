@@ -115,6 +115,14 @@ pub(crate) fn state(item: Option<&DriverItem>, now: SystemTime) -> State {
     }
 }
 
+/// Whether the item is what a restore at `version` writes: a lease that has ended, at that version, with no value and no index entry. A
+/// lease that was released is the same item. When it ended and how long it is still kept do not count: they are of the day of the write.
+pub(crate) fn ended_at(item: &DriverItem, version: u64, now: SystemTime) -> bool {
+    state(Some(item), now) == State::Ended(version)
+        && open(item).1.is_empty()
+        && item.indexes.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +179,18 @@ mod tests {
         assert!(seen(true, &it, at(1_050)).is_none());
         assert_eq!(state(Some(&it), at(1_100)), State::Free);
         assert_eq!(state(None, at(0)), State::Free);
+    }
+
+    #[test]
+    fn a_restored_lease_is_an_ended_one_at_its_version() {
+        let it = item(frame(at(1_000), &[]), 1_100);
+        assert!(ended_at(&it, 7, at(1_000)));
+        assert!(!ended_at(&it, 6, at(1_000)), "another version");
+        assert!(!ended_at(&it, 7, at(999)), "a lease that has not ended");
+        assert!(!ended_at(&it, 7, at(1_100)), "past the engine's expiry");
+        // A lease that ended by itself still has the value of its holder.
+        let held = item(frame(at(1_000), b"a"), 1_100);
+        assert!(!ended_at(&held, 7, at(1_050)));
     }
 
     #[test]
