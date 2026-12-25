@@ -74,10 +74,10 @@ pull_image() { # image same-image-elsewhere: puts the one that came into $pulled
 # The engines that serve Restore, for the moves at the end: the name and the socket of each.
 movers=()
 
-run_kit() { # name socket durability [restore]
-    echo "conformance-store: store-conformance against $1 (durability: $3${4:+, restore})"
-    "$bin/store-conformance" --socket "$2" --durability "$3" --counter-idempotent ${4:+--restore}
-    if [ -n "${4:-}" ]; then movers+=("$1=$2"); fi
+run_kit() { # name socket durability export-guarantee [restore]
+    echo "conformance-store: store-conformance against $1 (durability: $3, export: $4${5:+, restore})"
+    "$bin/store-conformance" --socket "$2" --durability "$3" --export "$4" --counter-idempotent ${5:+--restore}
+    if [ -n "${5:-}" ]; then movers+=("$1=$2"); fi
 }
 
 # The memory driver. Its sweeper runs once at the start and then not again during the run: a sweep that frees an item between its expiry
@@ -86,7 +86,7 @@ run_kit() { # name socket durability [restore]
 "$bin/store-memory" --socket "$tmp/memory.sock" --sweep-interval 1h --allow-restore &
 pids+=($!)
 wait_for "the memory driver" test -S "$tmp/memory.sock"
-run_kit "store-memory" "$tmp/memory.sock" lossy restore
+run_kit "store-memory" "$tmp/memory.sock" lossy snapshot restore
 
 # The DynamoDB driver, against DynamoDB Local. The image is the multi-arch index of amazon/dynamodb-local 3.3.2, pinned by digest (it has
 # linux/amd64 and linux/arm64 manifests, so each native runner pulls its own); it runs in memory, with no data volume, on a random loopback
@@ -111,7 +111,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     wait_for "the DynamoDB driver" test -S "$tmp/dynamodb.sock"
     # The cases version_never_decreases and expiry are retried once on DynamoDB Local, which sweeps expired items in the background (issue #14); the kit
     # reads this variable, and it is set for this run and no other.
-    ATOOM_CONFORMANCE_DYNAMODB_LOCAL=1 run_kit "store-dynamodb (DynamoDB Local)" "$tmp/dynamodb.sock" strict restore
+    ATOOM_CONFORMANCE_DYNAMODB_LOCAL=1 run_kit "store-dynamodb (DynamoDB Local)" "$tmp/dynamodb.sock" strict interval restore
     echo "conformance-store: the Go tests of the DynamoDB driver against DynamoDB Local"
     (cd store/dynamodb && ATOOM_REQUIRE_DYNAMODB_LOCAL=1 go test -count=1 ./...)
 elif [ -n "${ATOOM_REQUIRE_DYNAMODB_LOCAL:-}" ]; then
@@ -144,7 +144,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
         "$tmp/store-postgres" serve --socket "$tmp/postgres-$schema.sock" --dsn "$ATOOM_POSTGRES_DSN" --schema "$schema" ${restore:+--allow-restore} &
         pids+=($!)
         wait_for "store-postgres ($schema)" test -S "$tmp/postgres-$schema.sock"
-        run_kit "store-postgres ($schema)" "$tmp/postgres-$schema.sock" strict "$restore"
+        run_kit "store-postgres ($schema)" "$tmp/postgres-$schema.sock" strict snapshot "$restore"
     done
     echo "conformance-store: the Go tests of the PostgreSQL driver against PostgreSQL"
     (cd store/postgres && ATOOM_REQUIRE_POSTGRES=1 go test -count=1 ./...)
@@ -203,6 +203,6 @@ for ns in durable temp; do
     "$bin/store-rqlite" serve --socket "$tmp/rqlite-$ns.sock" --rqlite-url "http://127.0.0.1:$http" --namespace "$ns" --sweep-interval 1h ${restore:+--allow-restore} &
     pids+=($!)
     wait_for "store-rqlite ($ns)" test -S "$tmp/rqlite-$ns.sock"
-    run_kit "store-rqlite ($ns)" "$tmp/rqlite-$ns.sock" strict "$restore"
+    run_kit "store-rqlite ($ns)" "$tmp/rqlite-$ns.sock" strict snapshot "$restore"
 done
 run_moves

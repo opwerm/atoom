@@ -1,0 +1,569 @@
+//! The cases of `Export` (docs/store-port.md "Export"): a whole read, as `Restore` takes it, at the guarantee the driver declares.
+
+use std::time::Duration;
+
+use anyhow::{Context, bail, ensure};
+use atoom_store::atoom::store::v1alpha1::{
+    CapabilitiesResponse, DriverItem, ExportGuarantee, ExportRequest, ExportResponse, Put,
+    StoredItem,
+};
+use atoom_store::export::Check;
+use connectrpc::ConnectError;
+use connectrpc::error::ErrorCode;
+use futures::{StreamExt, TryStreamExt};
+
+use super::restore::kept;
+use super::{Suite, absent, del, expect_refusal, index, put};
+use crate::rules::{MAX_EXPORT_PREFIXES, MAX_RESTORE, ms_to_ts, now_ms};
+use crate::{Case, run_case, skip_case};
+
+const SNAPSHOT: ExportGuarantee = ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT;
+pub(super) const INTERVAL: ExportGuarantee = ExportGuarantee::EXPORT_GUARANTEE_INTERVAL;
+const UNSPECIFIED: ExportGuarantee = ExportGuarantee::EXPORT_GUARANTEE_UNSPECIFIED;
+
+/// The names of the cases a driver that declares an export runs, for the skips of one that does not.
+const CASES: [&str; 7] = [
+    "export_holds_every_item_once",
+    "export_guarantee_asked_for",
+    "export_is_checked_whole_first",
+    "export_is_one_point_in_time",
+    "export_caller_goes_away",
+    "export_two_at_once",
+    "export_of_many_batches",
+];
+
+/// The size of each item that stands between the two of the torn-read case, and how many there are: more than any buffer between the
+/// driver and the caller holds, so that a driver that reads as the caller does has not read the last item when the first has arrived.
+const FILLER: usize = 100 << 10;
+const FILLERS: usize = 200;
+
+/// How many items the case of many batches writes.
+const MANY: usize = 20_000;
+
+/// How long the kit waits for a driver to be done with an export whose caller went away.
+const FREED: Duration = Duration::from_secs(15);
+
+/// The guarantee the driver declares; unspecified when it serves no `Export`.
+fn declared(caps: Option<&CapabilitiesResponse>) -> ExportGuarantee {
+    caps.and_then(|c| c.export.as_known())
+        .unwrap_or(UNSPECIFIED)
+}
+
+/// The cases of `Export`, by what the driver declares.
+pub(super) async fn cases(
+    s: &Suite,
+    caps: Option<&CapabilitiesResponse>,
+    expect: Option<ExportGuarantee>,
+) -> Vec<Case> {
+    let guarantee = declared(caps);
+    let mut cases = vec![match expect {
+        Some(want) => {
+            run_case("export_declared", async move {
+                ensure!(
+                    guarantee == want,
+                    "the driver declares the export {guarantee:?}, want {want:?}"
+                );
+                Ok(())
+            })
+            .await
+        }
+        None => skip_case(
+            "export_declared",
+            "the run does not hold the driver to Export (no expectation given)",
+        ),
+    }];
+    if guarantee == UNSPECIFIED {
+        for name in CASES {
+            cases.push(skip_case(
+                name,
+                "the driver does not declare Export (capabilities.export is unset)",
+            ));
+        }
+        cases.push(run_case("no_export_is_refused", s.no_export_is_refused()).await);
+        return cases;
+    }
+    let tail = caps.is_none_or(|c| c.tail_log);
+    let counter = caps.is_none_or(|c| c.counter);
+    let keyed = caps.is_some_and(|c| c.counter_idempotent);
+    cases.push(
+        run_case(
+            "export_holds_every_item_once",
+            s.export_holds_every_item_once(tail, counter, keyed),
+        )
+        .await,
+    );
+    cases.push(
+        run_case(
+            "export_guarantee_asked_for",
+            s.export_guarantee_asked_for(guarantee),
+        )
+        .await,
+    );
+    cases.push(
+        run_case(
+            "export_is_checked_whole_first",
+            s.export_is_checked_whole_first(),
+        )
+        .await,
+    );
+    cases.push(if guarantee == SNAPSHOT {
+        run_case("export_is_one_point_in_time", s.export_is_one_point_in_time()).await
+    } else {
+        skip_case(
+            "export_is_one_point_in_time",
+            "the driver declares INTERVAL: an export of a store that is written to is not one point in time",
+        )
+    });
+    cases.push(run_case("export_caller_goes_away", s.export_caller_goes_away()).await);
+    cases.push(run_case("export_two_at_once", s.export_two_at_once()).await);
+    cases.push(run_case("export_of_many_batches", s.export_of_many_batches()).await);
+    cases
+}
+
+type Stream = connectrpc::client::ServerStream<
+    <atoom_socket::Transport as connectrpc::client::ClientTransport>::ResponseBody,
+    atoom_store::atoom::store::v1alpha1::__buffa::view::ExportResponseView<'static>,
+>;
+
+/// An export that is being read. Its messages are held to the proto: their order, the count and the hash.
+pub(super) struct Reading {
+    stream: Stream,
+    check: Check,
+}
+
+impl Reading {
+    /// The next message as the check takes it; None when the stream has ended.
+    async fn message(&mut self) -> anyhow::Result<Option<ExportResponse>> {
+        Ok(self.stream.message().await?.map(|m| m.to_owned_message()))
+    }
+
+    /// The items of the next batch, in the order they came; None when the export is complete and agrees with its end.
+    pub(super) async fn batch(&mut self) -> anyhow::Result<Option<Vec<StoredItem>>> {
+        loop {
+            let Some(m) = self.message().await? else {
+                std::mem::replace(&mut self.check, Check::new())
+                    .finish()
+                    .map_err(|e| anyhow::anyhow!("not an export: {e}"))?;
+                return Ok(None);
+            };
+            let items = self
+                .check
+                .take(m)
+                .map_err(|e| anyhow::anyhow!("not an export: {e}"))?;
+            ensure!(
+                items.len() <= MAX_RESTORE,
+                "a batch of {} items, more than a Restore takes",
+                items.len()
+            );
+            if !items.is_empty() {
+                return Ok(Some(items));
+            }
+        }
+    }
+
+    /// The items not read yet.
+    pub(super) async fn rest(mut self) -> anyhow::Result<Vec<StoredItem>> {
+        let mut all = Vec::new();
+        while let Some(items) = self.batch().await? {
+            all.extend(items);
+        }
+        Ok(all)
+    }
+}
+
+fn item_of(s: &StoredItem) -> DriverItem {
+    s.item.as_option().cloned().unwrap_or_default()
+}
+
+fn key_of(s: &StoredItem) -> Vec<u8> {
+    s.item
+        .as_option()
+        .map(|i| i.key.clone())
+        .unwrap_or_default()
+}
+
+fn ordered(items: &[StoredItem]) -> anyhow::Result<()> {
+    ensure!(
+        items.windows(2).all(|w| key_of(&w[0]) < key_of(&w[1])),
+        "the items are not in the order of their keys, each once"
+    );
+    Ok(())
+}
+
+fn is_busy(e: &ConnectError) -> bool {
+    e.code == ErrorCode::ResourceExhausted
+}
+
+impl Suite {
+    /// Opens an export and reads its `start`, so that a refusal of the driver is the error of this call.
+    pub(super) async fn export(
+        &self,
+        prefixes: Vec<Vec<u8>>,
+        at_least: buffa::EnumValue<ExportGuarantee>,
+    ) -> Result<Reading, ConnectError> {
+        let stream = self
+            .rpc()
+            .export(ExportRequest {
+                prefixes,
+                at_least,
+                ..ExportRequest::default()
+            })
+            .await?;
+        let mut reading = Reading {
+            stream,
+            check: Check::new(),
+        };
+        let broken = |e: String| ConnectError::new(ErrorCode::Internal, e);
+        let start = match reading.stream.message().await? {
+            Some(m) => m.to_owned_message(),
+            None => return Err(broken("an export with no message".into())),
+        };
+        reading
+            .check
+            .take(start)
+            .map_err(|e| broken(format!("not an export: {e}")))?;
+        Ok(reading)
+    }
+
+    /// An export of the keys under `prefix`, read to its end; asked again while the driver is busy with another.
+    async fn exported(&self, prefix: &[u8]) -> anyhow::Result<Vec<StoredItem>> {
+        let until = tokio::time::Instant::now() + FREED;
+        loop {
+            match self.export(vec![prefix.to_vec()], INTERVAL.into()).await {
+                Ok(reading) => return reading.rest().await,
+                Err(e) if is_busy(&e) && tokio::time::Instant::now() < until => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(e) => return Err(e).context("Export"),
+            }
+        }
+    }
+
+    /// A driver that declares no export says so, and sends nothing.
+    async fn no_export_is_refused(&self) -> anyhow::Result<()> {
+        match self
+            .export(vec![self.key("export", "")], INTERVAL.into())
+            .await
+        {
+            Err(e) => ensure!(
+                e.code == ErrorCode::Unimplemented,
+                "Export answered {:?}, want unimplemented",
+                e.code
+            ),
+            Ok(_) => bail!("a driver that does not declare Export served it"),
+        }
+        Ok(())
+    }
+
+    /// Every item under the prefixes is in the export once, with every part of it and its mark, as a `Query` shows it and in its order.
+    /// An item past its expiry is not there.
+    async fn export_holds_every_item_once(
+        &self,
+        tail: bool,
+        counter: bool,
+        keyed: bool,
+    ) -> anyhow::Result<()> {
+        let k = |n: &str| self.key("export-all", n);
+        let hour = (now_ms() / 1000 + 3600) * 1000;
+        let bytes: Vec<u8> = (0..=255u8).collect();
+        let mut puts = vec![
+            put(&k("empty"), b""),
+            put(&k("every-byte"), &bytes),
+            put(&k("large"), &bytes.repeat(1200)),
+            Put {
+                expires_at: ms_to_ts(hour + 123).into(),
+                indexes: vec![index("owner", b"\x00\xff"), index("owner", b"b")],
+                ..put(&k("full"), b"v")
+            },
+            Put {
+                expires_at: ms_to_ts(now_ms() - 10_000).into(),
+                ..put(&k("expired"), b"gone")
+            },
+            put(&k("other/x"), b"x"),
+        ];
+        if tail {
+            puts.push(Put {
+                log: true,
+                ..put(&k("logged"), b"v")
+            });
+        }
+        for p in puts {
+            self.transact(vec![absent(&p.key)], vec![p], vec![])
+                .await
+                .context("a write")?;
+        }
+        if counter {
+            self.add(&k("counter"), 7, i64::MAX, Some(hour))
+                .await
+                .context("an add")?;
+        }
+        if keyed {
+            self.add_keyed(&k("counter-keyed"), 1, i64::MAX, "once")
+                .await
+                .context("an add with a key")?;
+        }
+        let prefix = self.key("export-all", "");
+        let got = self.exported(&prefix).await?;
+        ordered(&got)?;
+        let want = self.query_all(&prefix, 3).await?;
+        ensure!(
+            got.len() == want.len(),
+            "{} items exported, a query gives {}",
+            got.len(),
+            want.len()
+        );
+        for (g, w) in got.iter().zip(&want) {
+            let item = item_of(g);
+            let name = String::from_utf8_lossy(&w.key).into_owned();
+            ensure!(
+                item.key == w.key && kept(&item) == kept(w),
+                "{name} is not as a query shows it"
+            );
+            ensure!(
+                g.logged == (tail && w.key == k("logged")),
+                "{name} has the mark logged = {}",
+                g.logged
+            );
+        }
+        ensure!(
+            !got.iter().any(|g| key_of(g) == k("expired")),
+            "an item past its expiry was exported"
+        );
+
+        // Several prefixes, out of order and one inside another: their union, each item once, in the order of the keys.
+        let both = self
+            .export(
+                vec![k("other/"), k("e"), k("empty"), k("other/")],
+                INTERVAL.into(),
+            )
+            .await
+            .context("several prefixes")?
+            .rest()
+            .await?;
+        let names: Vec<Vec<u8>> = both.iter().map(key_of).collect();
+        ensure!(
+            names == [k("empty"), k("every-byte"), k("other/x")],
+            "several prefixes gave {} items",
+            names.len()
+        );
+        // No prefix is the whole store.
+        let all = self
+            .export(Vec::new(), INTERVAL.into())
+            .await
+            .context("no prefix")?
+            .rest()
+            .await?;
+        ordered(&all)?;
+        ensure!(
+            got.iter().all(|g| all.iter().any(|a| a == g)),
+            "an export of the whole store lacks an item"
+        );
+        // A prefix with nothing under it.
+        ensure!(
+            self.exported(&k("nothing/")).await?.is_empty(),
+            "an empty prefix gave items"
+        );
+        Ok(())
+    }
+
+    /// A driver that gives an interval only refuses a caller who asks for a snapshot, or says nothing.
+    async fn export_guarantee_asked_for(&self, gives: ExportGuarantee) -> anyhow::Result<()> {
+        for at_least in [UNSPECIFIED, SNAPSHOT, INTERVAL] {
+            let prefix = self.key("export", "none/");
+            let got = self.export(vec![prefix], at_least.into()).await;
+            if at_least == INTERVAL || gives == SNAPSHOT {
+                let reading = got.with_context(|| format!("at least {at_least:?}"))?;
+                ensure!(reading.rest().await?.is_empty(), "items of nothing");
+            } else {
+                expect_refusal(
+                    got.map(|_| ()),
+                    ErrorCode::FailedPrecondition,
+                    "guarantee",
+                    Some("at_least"),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn export_is_checked_whole_first(&self) -> anyhow::Result<()> {
+        let prefix = self.key("export", "");
+        let many = vec![prefix.clone(); MAX_EXPORT_PREFIXES + 1];
+        expect_refusal(
+            self.export(many, INTERVAL.into()).await.map(|_| ()),
+            ErrorCode::InvalidArgument,
+            "batch",
+            Some("prefixes"),
+        )?;
+        expect_refusal(
+            self.export(vec![prefix.clone(), b"a b".to_vec()], INTERVAL.into())
+                .await
+                .map(|_| ()),
+            ErrorCode::InvalidArgument,
+            "address",
+            Some("prefixes[1]"),
+        )?;
+        expect_refusal(
+            self.export(vec![prefix], buffa::EnumValue::from(99))
+                .await
+                .map(|_| ()),
+            ErrorCode::InvalidArgument,
+            "guarantee",
+            Some("at_least"),
+        )?;
+        Ok(())
+    }
+
+    /// Writes the two ends of the torn-read case in one transaction.
+    async fn balances(&self, a: &[u8], z: &[u8], moved: u32) -> anyhow::Result<()> {
+        self.transact(
+            vec![],
+            vec![
+                put(a, (100 - moved).to_string().as_bytes()),
+                put(z, moved.to_string().as_bytes()),
+            ],
+            vec![],
+        )
+        .await
+        .context("a transfer")?;
+        Ok(())
+    }
+
+    /// Writes the fillers of a case under `<case>/m<n>`.
+    async fn fill(&self, case: &str) -> anyhow::Result<()> {
+        for i in 0..FILLERS {
+            let key = self.key(case, &format!("m{i:03}"));
+            self.transact(vec![], vec![put(&key, &vec![b'm'; FILLER])], vec![])
+                .await
+                .context("a filler")?;
+        }
+        Ok(())
+    }
+
+    async fn unfill(&self, case: &str) -> anyhow::Result<()> {
+        for i in 0..FILLERS {
+            let key = self.key(case, &format!("m{i:03}"));
+            self.transact(vec![], vec![], vec![del(&key)]).await?;
+        }
+        Ok(())
+    }
+
+    /// Writers move an amount between the first and the last key of an export in one transaction, while the export is being read: in
+    /// every round the two add up, as they did at every point in time. The writers are not held up.
+    async fn export_is_one_point_in_time(&self) -> anyhow::Result<()> {
+        let case = "export-torn";
+        let (a, z) = (self.key(case, "a"), self.key(case, "z"));
+        self.balances(&a, &z, 0).await?;
+        self.fill(case).await?;
+        let prefix = self.key(case, "");
+        let mut moved = 0;
+        for round in 0..5 {
+            let mut reading = self
+                .export(vec![prefix.clone()], SNAPSHOT.into())
+                .await
+                .context("Export")?;
+            let mut got = reading.batch().await?.context("no batch")?;
+            ensure!(
+                got.first().is_some_and(|i| key_of(i) == a),
+                "the first key is not first"
+            );
+            // The first item has arrived and the caller reads no more: now the amount moves.
+            for _ in 0..3 {
+                moved += 1;
+                self.balances(&a, &z, moved).await?;
+            }
+            got.extend(reading.rest().await?);
+            ensure!(got.len() == FILLERS + 2, "{} items", got.len());
+            let amount = |key: &[u8]| -> anyhow::Result<u32> {
+                let item = got.iter().find(|i| key_of(i) == key).context("no item")?;
+                Ok(String::from_utf8(item_of(item).value)?.parse()?)
+            };
+            let (x, y) = (amount(&a)?, amount(&z)?);
+            ensure!(
+                x + y == 100,
+                "round {round}: the export is torn: {x} and {y} were never held at once"
+            );
+        }
+        self.unfill(case).await
+    }
+
+    /// A caller that drops the stream after its first batch leaves the driver free for the next export.
+    async fn export_caller_goes_away(&self) -> anyhow::Result<()> {
+        let case = "export-gone";
+        self.fill(case).await?;
+        let prefix = self.key(case, "");
+        for _ in 0..3 {
+            let until = tokio::time::Instant::now() + FREED;
+            let mut reading = loop {
+                match self.export(vec![prefix.clone()], INTERVAL.into()).await {
+                    Ok(r) => break r,
+                    Err(e) if is_busy(&e) && tokio::time::Instant::now() < until => {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    Err(e) => return Err(e).context("an export after one that was dropped"),
+                }
+            };
+            reading.batch().await?.context("no batch")?;
+            drop(reading);
+        }
+        let got = self.exported(&prefix).await?;
+        ensure!(got.len() == FILLERS, "{} items after", got.len());
+        self.unfill(case).await
+    }
+
+    /// While one export is being read, a second one is either whole or refused as busy; the first stays whole.
+    async fn export_two_at_once(&self) -> anyhow::Result<()> {
+        let case = "export-two";
+        self.fill(case).await?;
+        let prefix = self.key(case, "");
+        let mut first = self
+            .export(vec![prefix.clone()], INTERVAL.into())
+            .await
+            .context("the first")?;
+        let mut got = first.batch().await?.context("no batch")?;
+        match self.export(vec![prefix.clone()], INTERVAL.into()).await {
+            Ok(second) => {
+                let n = second.rest().await.context("the second")?.len();
+                ensure!(n == FILLERS, "the second holds {n} items");
+            }
+            Err(e) => ensure!(
+                is_busy(&e),
+                "the second was answered {:?}, want resource_exhausted",
+                e.code
+            ),
+        }
+        got.extend(first.rest().await.context("the first")?);
+        ensure!(got.len() == FILLERS, "the first holds {} items", got.len());
+        ordered(&got)?;
+        self.unfill(case).await
+    }
+
+    /// Many small items come whole, in order, in batches that a `Restore` takes.
+    async fn export_of_many_batches(&self) -> anyhow::Result<()> {
+        let case = "export-many";
+        let key = |i: usize| self.key(case, &format!("{i:05}"));
+        let ids: Vec<usize> = (0..MANY).collect();
+        futures::stream::iter(ids.chunks(25))
+            .map(|some| {
+                let puts = some.iter().map(|i| put(&key(*i), b"v")).collect();
+                self.transact(vec![], puts, vec![])
+            })
+            .buffer_unordered(8)
+            .try_collect::<Vec<_>>()
+            .await
+            .context("the writes")?;
+        let got = self.exported(&self.key(case, "")).await?;
+        ensure!(got.len() == MANY, "{} items of {MANY}", got.len());
+        ordered(&got)?;
+        futures::stream::iter(ids.chunks(25))
+            .map(|some| {
+                let deletes = some.iter().map(|i| del(&key(*i))).collect();
+                self.transact(vec![], vec![], deletes)
+            })
+            .buffer_unordered(8)
+            .try_collect::<Vec<_>>()
+            .await
+            .context("the removals")?;
+        Ok(())
+    }
+}

@@ -15,8 +15,8 @@ use atoom_store::atoom::common::v1alpha1::IndexEntry;
 use atoom_store::atoom::store::v1alpha1::__buffa::oneof::condition::Expect;
 use atoom_store::atoom::store::v1alpha1::{
     AddRequest, AddResponse, CapabilitiesRequest, CapabilitiesResponse, Condition, Delete,
-    DriverItem, Durability, ItemGetRequest, ItemServiceClient, Put, QueryRequest, TailLogRequest,
-    TailLogResponse, TransactRequest,
+    DriverItem, Durability, ExportGuarantee, ItemGetRequest, ItemServiceClient, Put, QueryRequest,
+    TailLogRequest, TailLogResponse, TransactRequest,
 };
 use buffa_types::google::protobuf::Timestamp;
 use connectrpc::ConnectError;
@@ -25,6 +25,7 @@ use connectrpc::error::ErrorCode;
 use crate::rules::{self, MAX_PAGE, ms_to_ts, now_ms};
 use crate::{Case, run_case, skip_case};
 
+mod export;
 mod moving;
 mod restore;
 
@@ -209,6 +210,7 @@ pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
         cases.push(run_case("no_counter_is_refused", s.no_counter_is_refused()).await);
     }
     cases.extend(restore::cases(&s, caps.as_ref(), expect.restore).await);
+    cases.extend(export::cases(&s, caps.as_ref(), expect.export).await);
     // What the cases wrote is removed; a failure to do so is a failed case of its own, so a driver
     // that cannot delete does not pass.
     cases.push(run_case("cleanup", s.cleanup()).await);
@@ -227,6 +229,9 @@ pub struct Claims {
     /// True: the driver must declare `restore`, so that its cases run and are not skipped: its host started it with the call turned on.
     /// False holds it to nothing: a driver that does not declare it runs `no_restore_is_refused` instead.
     pub restore: bool,
+    /// The guarantee the driver must declare for `Export`, so that its cases run and are not skipped. `None` holds it to nothing: a
+    /// driver that declares no export runs `no_export_is_refused` instead.
+    pub export: Option<ExportGuarantee>,
 }
 
 /// The most keys of an item that a driver may declare it keeps (`counter_idempotent_keys`): the kit adds more than twice as many to see
