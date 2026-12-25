@@ -51,88 +51,88 @@ use (
 	./transport/sqs
 )
 
-replace atoom.id/blob v0.28.0 => ./blob
+replace atoom.id/blob v0.29.0 => ./blob
 
-replace atoom.id/blob/s3 v0.28.0 => ./blob/s3
+replace atoom.id/blob/s3 v0.29.0 => ./blob/s3
 
-replace atoom.id/blocks/seal v0.28.0 => ./blocks/seal
+replace atoom.id/blocks/seal v0.29.0 => ./blocks/seal
 
-replace atoom.id/blocks/state v0.28.0 => ./blocks/state
+replace atoom.id/blocks/state v0.29.0 => ./blocks/state
 
-replace atoom.id/blocks/token v0.28.0 => ./blocks/token
+replace atoom.id/blocks/token v0.29.0 => ./blocks/token
 
-replace atoom.id/common v0.28.0 => ./common
+replace atoom.id/common v0.29.0 => ./common
 
-replace atoom.id/destination v0.28.0 => ./destination
+replace atoom.id/destination v0.29.0 => ./destination
 
-replace atoom.id/directory v0.28.0 => ./directory
+replace atoom.id/directory v0.29.0 => ./directory
 
-replace atoom.id/directory/conformance v0.28.0 => ./directory/conformance
+replace atoom.id/directory/conformance v0.29.0 => ./directory/conformance
 
-replace atoom.id/directory/entra v0.28.0 => ./directory/entra
+replace atoom.id/directory/entra v0.29.0 => ./directory/entra
 
-replace atoom.id/directory/google v0.28.0 => ./directory/google
+replace atoom.id/directory/google v0.29.0 => ./directory/google
 
-replace atoom.id/directory/memory v0.28.0 => ./directory/memory
+replace atoom.id/directory/memory v0.29.0 => ./directory/memory
 
-replace atoom.id/driver v0.28.0 => ./driver
+replace atoom.id/driver v0.29.0 => ./driver
 
-replace atoom.id/index v0.28.0 => ./index
+replace atoom.id/index v0.29.0 => ./index
 
-replace atoom.id/key v0.28.0 => ./key
+replace atoom.id/key v0.29.0 => ./key
 
-replace atoom.id/key/awskms v0.28.0 => ./key/awskms
+replace atoom.id/key/awskms v0.29.0 => ./key/awskms
 
-replace atoom.id/key/conformance v0.28.0 => ./key/conformance
+replace atoom.id/key/conformance v0.29.0 => ./key/conformance
 
-replace atoom.id/key/pinrelease v0.28.0 => ./key/pinrelease
+replace atoom.id/key/pinrelease v0.29.0 => ./key/pinrelease
 
-replace atoom.id/key/pivattest v0.28.0 => ./key/pivattest
+replace atoom.id/key/pivattest v0.29.0 => ./key/pivattest
 
-replace atoom.id/key/slotplan v0.28.0 => ./key/slotplan
+replace atoom.id/key/slotplan v0.29.0 => ./key/slotplan
 
-replace atoom.id/key/software v0.28.0 => ./key/software
+replace atoom.id/key/software v0.29.0 => ./key/software
 
-replace atoom.id/key/usbccid v0.28.0 => ./key/usbccid
+replace atoom.id/key/usbccid v0.29.0 => ./key/usbccid
 
-replace atoom.id/key/yubikey v0.28.0 => ./key/yubikey
+replace atoom.id/key/yubikey v0.29.0 => ./key/yubikey
 
-replace atoom.id/key/yubikeypiv v0.28.0 => ./key/yubikeypiv
+replace atoom.id/key/yubikeypiv v0.29.0 => ./key/yubikeypiv
 
-replace atoom.id/policy v0.28.0 => ./policy
+replace atoom.id/policy v0.29.0 => ./policy
 
-replace atoom.id/search v0.28.0 => ./search
+replace atoom.id/search v0.29.0 => ./search
 
-replace atoom.id/search/conformance v0.28.0 => ./search/conformance
+replace atoom.id/search/conformance v0.29.0 => ./search/conformance
 
-replace atoom.id/search/engine v0.28.0 => ./search/engine
+replace atoom.id/search/engine v0.29.0 => ./search/engine
 
-replace atoom.id/search/postgres v0.28.0 => ./search/postgres
+replace atoom.id/search/postgres v0.29.0 => ./search/postgres
 
-replace atoom.id/search/sqlite v0.28.0 => ./search/sqlite
+replace atoom.id/search/sqlite v0.29.0 => ./search/sqlite
 
-replace atoom.id/search/words v0.28.0 => ./search/words
+replace atoom.id/search/words v0.29.0 => ./search/words
 
-replace atoom.id/socket v0.28.0 => ./socket
+replace atoom.id/socket v0.29.0 => ./socket
 
-replace atoom.id/source v0.28.0 => ./source
+replace atoom.id/source v0.29.0 => ./source
 
-replace atoom.id/source/appconfig v0.28.0 => ./source/appconfig
+replace atoom.id/source/appconfig v0.29.0 => ./source/appconfig
 
-replace atoom.id/source/file v0.28.0 => ./source/file
+replace atoom.id/source/file v0.29.0 => ./source/file
 
-replace atoom.id/source/ssm v0.28.0 => ./source/ssm
+replace atoom.id/source/ssm v0.29.0 => ./source/ssm
 
-replace atoom.id/store v0.28.0 => ./store
+replace atoom.id/store v0.29.0 => ./store
 
-replace atoom.id/store/dynamodb v0.28.0 => ./store/dynamodb
+replace atoom.id/store/dynamodb v0.29.0 => ./store/dynamodb
 
-replace atoom.id/store/postgres v0.28.0 => ./store/postgres
+replace atoom.id/store/postgres v0.29.0 => ./store/postgres
 
-replace atoom.id/strictjson v0.28.0 => ./strictjson
+replace atoom.id/strictjson v0.29.0 => ./strictjson
 
-replace atoom.id/transport v0.28.0 => ./transport
+replace atoom.id/transport v0.29.0 => ./transport
 
-replace atoom.id/transport/nats v0.28.0 => ./transport/nats
+replace atoom.id/transport/nats v0.29.0 => ./transport/nats
 
-replace atoom.id/transport/sqs v0.28.0 => ./transport/sqs
+replace atoom.id/transport/sqs v0.29.0 => ./transport/sqs
