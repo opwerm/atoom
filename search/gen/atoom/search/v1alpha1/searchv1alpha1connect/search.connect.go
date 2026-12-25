@@ -74,6 +74,7 @@ type SearchWriteServiceClient interface {
 	// GetCursor gives where the feeder stands in one scope. A feeder reads it before it reads the documents it will send.
 	GetCursor(context.Context, *connect.Request[v1alpha1.GetCursorRequest]) (*connect.Response[v1alpha1.GetCursorResponse], error)
 	// Apply writes changes of one scope and its next cursor, in one transaction.
+	// Remove or replace very large documents at most about 50 changes at a time (docs/search-port.md, "Limits").
 	Apply(context.Context, *connect.Request[v1alpha1.ApplyRequest]) (*connect.Response[v1alpha1.ApplyResponse], error)
 	// Erase frees what removed and replaced documents left in the driver's own storage. Optional (Capabilities.erase).
 	Erase(context.Context, *connect.Request[v1alpha1.EraseRequest]) (*connect.Response[v1alpha1.EraseResponse], error)
@@ -153,6 +154,7 @@ type SearchWriteServiceHandler interface {
 	// GetCursor gives where the feeder stands in one scope. A feeder reads it before it reads the documents it will send.
 	GetCursor(context.Context, *connect.Request[v1alpha1.GetCursorRequest]) (*connect.Response[v1alpha1.GetCursorResponse], error)
 	// Apply writes changes of one scope and its next cursor, in one transaction.
+	// Remove or replace very large documents at most about 50 changes at a time (docs/search-port.md, "Limits").
 	Apply(context.Context, *connect.Request[v1alpha1.ApplyRequest]) (*connect.Response[v1alpha1.ApplyResponse], error)
 	// Erase frees what removed and replaced documents left in the driver's own storage. Optional (Capabilities.erase).
 	Erase(context.Context, *connect.Request[v1alpha1.EraseRequest]) (*connect.Response[v1alpha1.EraseResponse], error)
