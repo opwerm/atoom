@@ -28,3 +28,21 @@ Measured on 2026-12-25 with PostgreSQL 19.0 on the same computer (`shared_buffer
 - **`Erase`** after 1,000 removals: 2 min 8 s. Writes wait meanwhile.
 
 **The largest query** (64 words, 23 languages declared with their lists and none named: 2,547 base forms) over 20,000 documents: 0.2 s when all words must hold, 0.3 s for any of them. With one language named, 0.2 s.
+
+## With and without the words beside a place
+
+The figures above were taken before a query held for a text together with the names. This compares the build before that with the build after it, on 2026-12-25, with PostgreSQL 19.0 on the same computer under a load of 15 to 80.
+
+**The data:** 200,000 made-up mails: a sender and one to three recipients, each a name part, and a text of 20 to 100 words. Languages en, nl and ru, without word lists. 200 queries of each kind (5 to 7 of the most common words), each asked five times and the shortest time taken; the builds in turns. The schema was 883 MB before and 864 MB after, its word index 199 and 202 MB, after `vacuum` and `reindex`.
+
+| Query, median and 95 of 100 below, ms | before | after |
+| --- | --- | --- |
+| one word | 1.5, 11 | 1.4, 12 |
+| two words | 1.7, 47 | 2.0, 55 |
+| a phrase | 1.2, 52 | 1.1, 47 |
+| a phrase and a word | 1.0, 8.3 | 1.8, 17 |
+| a name and a word (found nothing before) | 0.8, 2.9 | 1.3, 14 |
+| the two most common words | 255, 275 | 280, 314 |
+| a common phrase and a common word | 262, 268 | 348, 353 |
+
+A large document takes more room than before: 290 KB and not 250 KB for a mail to 1,000 people, 444 KB and not 351 KB for a text of 30 pages (12,000 words).

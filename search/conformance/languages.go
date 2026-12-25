@@ -109,7 +109,9 @@ func RunEveryLanguage(ctx context.Context, c Clients) error {
 		if s := strings.Join(got, ", "); s != q.want {
 			errs = append(errs, fmt.Errorf("%s: finds %q, want %q", q.what, s, q.want))
 		}
-		if took := time.Since(begin); took > 10*time.Second {
+		// An answer takes under half a second; the bound catches a question that a database runs the wrong way round. It leaves room for
+		// the race detector, under which SQLite in Go is some 25 times slower, on a busy machine.
+		if took := time.Since(begin); took > 30*time.Second {
 			errs = append(errs, fmt.Errorf("%s: an answer from four documents took %s", q.what, took.Round(time.Millisecond)))
 		}
 	}

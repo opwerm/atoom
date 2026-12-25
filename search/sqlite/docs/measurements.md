@@ -26,3 +26,26 @@ Measured on 2026-12-25, one run, on a shared computer with 32 cores that was bus
 - **`Erase`** after 1,000 removals: 5 min 43 s. Writes wait meanwhile. The write-ahead log grew to 1 GB.
 
 **The largest query** (64 words, 23 languages declared with their lists and none named: 2,547 base forms) over 20,000 documents: 0.2 s when all words must hold, 0.5 s for any of them, which 19,966 documents have. With one language named, 0.07 s. To mark such a query in a text of 1 MiB took 0.9 s.
+
+## With and without the words beside a place
+
+The figures above were taken before a query held for a text together with the names. This compares the build before that with the build after it, on 2026-12-25, on the same computer under a load of 15 to 80.
+
+**The data:** 200,000 made-up mails: a sender and one to three recipients, each a name part, and a text of 20 to 100 words. Languages en, nl and ru, without word lists. 200 queries of each kind (5 to 7 of the most common words), each asked five times and the shortest time taken; the builds in turns.
+
+| | before | after |
+| --- | --- | --- |
+| The file | 348 MB | 348 MB |
+| Processor time of loading 20,000, with names / without names | 12.0 s / 8.7 s | 11.8 s / 8.8 s |
+
+| Query, median and 95 of 100 below, ms | before | after |
+| --- | --- | --- |
+| one word | 1.1, 4.8 | 1.6, 7.3 |
+| two words | 1.9, 25 | 3.0, 31 |
+| a phrase | 0.9, 5.3 | 0.9, 4.9 |
+| a phrase and a word | 1.6, 6.5 | 2.7, 14 |
+| a name and a word (found nothing before) | 1.6, 5.7 | 2.4, 13 |
+| the two most common words | 130, 139 | 124, 133 |
+| a common phrase and a common word | 34, 35 | 127, 129 |
+
+A large document takes more room than before: 67 KB and not 45 KB for a mail to 1,000 people, 258 KB and not 145 KB for a text of 30 pages (12,000 words).
