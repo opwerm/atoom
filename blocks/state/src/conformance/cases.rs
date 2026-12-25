@@ -483,6 +483,7 @@ pub async fn suite(store: Client) -> Vec<Case> {
     cases.extend(Box::pin(super::lease::suite(&store)).await);
     cases.extend(Box::pin(super::tenants::suite(&store)).await);
     cases.extend(Box::pin(super::restore::suite(&store)).await);
+    cases.extend(Box::pin(super::export::suite(&store)).await);
     cases
 }
 

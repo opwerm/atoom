@@ -15,8 +15,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use atoom_store::atoom::common::v1alpha1::IndexEntry as StoreIndexEntry;
 use atoom_store::atoom::store::v1alpha1::__buffa::oneof::condition::Expect;
 use atoom_store::atoom::store::v1alpha1::{
-    AddRequest, Condition, Delete, DriverItem, Durability, Put, QueryRequest,
-    RestoreOutcome as StoreOutcome, StoredItem, TransactRequest, TransactResponse,
+    AddRequest, Condition, Delete, DriverItem, Durability, ExportRequest as StoreExportRequest,
+    Put, QueryRequest, RestoreOutcome as StoreOutcome, StoredItem, TransactRequest,
+    TransactResponse,
 };
 use buffa_types::google::protobuf::Timestamp;
 use connectrpc::error::ErrorCode;
@@ -28,19 +29,21 @@ use crate::address::{self, valid_part};
 use crate::atoom::common::v1alpha1::IndexEntry;
 use crate::atoom::state::v1alpha1::{
     Address, ChangeType, Class, Consistency, CountRequest, CountResponse, Declaration,
-    DescribeRequest, DescribeResponse, GetRequest, GetResponse, Item, ListRequest, ListResponse,
-    ListTenantsRequest, ListTenantsResponse, RestoreOutcome, RestoreRequest, RestoreResponse,
-    Scope, StateService, StateServiceExt, Treatment, Verb as WireVerb, WatchRequest, WatchResponse,
-    WriteRequest, WriteResponse,
+    DescribeRequest, DescribeResponse, ExportRequest, ExportResponse, GetRequest, GetResponse,
+    Item, ListRequest, ListResponse, ListTenantsRequest, ListTenantsResponse, RestoreOutcome,
+    RestoreRequest, RestoreResponse, Scope, StateService, StateServiceExt, Treatment,
+    Verb as WireVerb, WatchRequest, WatchResponse, WriteRequest, WriteResponse,
 };
 use crate::config::{Config, ConfigBinding, ConfigError, Reloader, Snap};
+use crate::export;
 use crate::hooks::{Allow, Call, ConfigSet, Event, Events, Identify, Refusal, Rules, Values, Verb};
 use crate::lease;
 use crate::registry::{DeclarationError, Kind, Registry, duration_of};
 use crate::secret::{SecretError, Secrets, secret_name};
-use crate::store::{AddError, Binding, Declared, RestoreError, Store, StoreError};
+use crate::store::{AddError, Binding, Declared, ExportError, RestoreError, Store, StoreError};
 use crate::tenants::{Tokens, Walk};
 use crate::watch::{self, LogWatch, Slots};
+use futures::StreamExt as _;
 
 /// A write batch holds at most this many operations.
 pub const BATCH_MAX: usize = 64;
@@ -474,14 +477,19 @@ pub async fn start(o: Options) -> Result<StateBlock, StartError> {
 /// A refusal in the making: the Connect code, the reason and the path of the field at fault (never its value), and what the call
 /// got as far as naming.
 #[derive(Debug)]
-struct Refuse {
+pub(crate) struct Refuse {
     code: ErrorCode,
     reason: String,
     path: String,
-    kind: Option<String>,
-    verb: Option<Verb>,
+    pub(crate) kind: Option<String>,
+    pub(crate) verb: Option<Verb>,
     /// The operation of a batch a transaction refusal is about.
     op: Option<usize>,
+}
+
+/// A refusal made in another module of the block.
+pub(crate) fn refusal_of(code: ErrorCode, reason: &str, path: &str) -> Refuse {
+    refuse(code, reason, path)
 }
 
 fn refuse(code: ErrorCode, reason: &str, path: impl Into<String>) -> Refuse {
@@ -495,7 +503,7 @@ fn refuse(code: ErrorCode, reason: &str, path: impl Into<String>) -> Refuse {
     }
 }
 
-fn engine_down() -> Refuse {
+pub(crate) fn engine_down() -> Refuse {
     refuse(ErrorCode::Unavailable, "engine", "")
 }
 
@@ -1953,6 +1961,101 @@ impl StateBlock {
         })
     }
 
+    // ---- Export ----
+
+    /// Every item of some kinds of one storage class, as `Restore` takes them (docs/state-block.md, "Export"): the kinds, the rules hook
+    /// for each, then the driver's export of the whole scope, kept to those kinds (`export.rs`).
+    async fn export_inner(
+        &self,
+        caller: &str,
+        req: ExportRequest,
+    ) -> Res<ServiceStream<ExportResponse>> {
+        let at = |i: usize| format!("kinds[{i}]");
+        let blame = |kind: &Kind, mut r: Refuse| {
+            r.kind = Some(kind.name.clone());
+            r.verb = Some(Verb::Export);
+            r
+        };
+        if req.kinds.is_empty() || req.kinds.len() > BATCH_MAX {
+            return Err(refuse(ErrorCode::InvalidArgument, "batch", "kinds"));
+        }
+        let mut kinds: Vec<&Kind> = Vec::with_capacity(req.kinds.len());
+        for (i, segment) in req.kinds.iter().enumerate() {
+            let kind = self
+                .registry
+                .by_segment(segment)
+                .ok_or_else(|| refuse(ErrorCode::InvalidArgument, "address", at(i)))?;
+            // The source of a config or a secret kind holds it, not a store: a fact of the kind, judged before the rules.
+            if !matches!(kind.store_class(), Class::CLASS_DURABLE | Class::CLASS_TEMP) {
+                return Err(blame(
+                    kind,
+                    refuse(ErrorCode::InvalidArgument, "address", at(i)),
+                ));
+            }
+            if kinds.iter().any(|k| k.segment == kind.segment)
+                || kinds
+                    .first()
+                    .is_some_and(|k| k.store_class() != kind.store_class())
+            {
+                return Err(blame(
+                    kind,
+                    refuse(ErrorCode::InvalidArgument, "batch", at(i)),
+                ));
+            }
+            kinds.push(kind);
+        }
+        if req.at_least.as_known().is_none() {
+            return Err(refuse(ErrorCode::InvalidArgument, "guarantee", "at_least"));
+        }
+        for (i, kind) in kinds.iter().enumerate() {
+            let allow = self
+                .authorise(Call {
+                    caller,
+                    verb: Verb::Export,
+                    kind: Some(kind),
+                    tenant: "",
+                    id: None,
+                    authorization: &req.authorization,
+                })
+                .await?;
+            // A backup that holds the caller's own ids only would be a wrong backup, and nothing in it would say so: refused. The flag
+            // of a self-scoped kind does not narrow an export, so that the backup of such a kind is whole.
+            if allow != Allow::Any {
+                return Err(blame(
+                    kind,
+                    refuse(ErrorCode::PermissionDenied, "rule", at(i)),
+                ));
+            }
+        }
+        let store = self.store(kinds[0].store_class())?;
+        let request = StoreExportRequest {
+            prefixes: vec![format!("{}/", self.scope).into_bytes()],
+            at_least: buffa::EnumValue::from(req.at_least.to_i32()),
+            ..StoreExportRequest::default()
+        };
+        let mut rows = store.export(request).await.map_err(export::refused)?;
+        // The first message before the stream opens: what the driver refuses is refused as any call is.
+        let first = match rows.next().await {
+            Some(Ok(m)) => m,
+            Some(Err(e)) => return Err(export::refused(e)),
+            None => return Err(export::refused(ExportError::Unavailable)),
+        };
+        export::stream(
+            export::Exporting {
+                rows,
+                scope: self.scope.clone(),
+                kinds: kinds
+                    .iter()
+                    .map(|k| (k.segment.clone(), k.is_lease()))
+                    .collect(),
+                clock: Arc::clone(&self.clock),
+                events: self.events.clone(),
+                caller: caller.to_owned(),
+            },
+            first,
+        )
+    }
+
     // ---- Describe ----
 
     async fn describe_inner(&self, caller: &str) -> Res<DescribeResponse> {
@@ -2098,7 +2201,11 @@ fn config_watch(
 
 /// Turns a refusal into the Connect error with its `Refusal` detail, and tells the events hook: every refusal is an event, whatever its
 /// code. A watch stream that ends calls it after its call has returned.
-async fn fail_with(events: Option<&dyn Events>, caller: &str, r: Refuse) -> ConnectError {
+pub(crate) async fn fail_with(
+    events: Option<&dyn Events>,
+    caller: &str,
+    r: Refuse,
+) -> ConnectError {
     if let Some(e) = events {
         e.emit(Event::Refused {
             caller: caller.to_owned(),
@@ -2196,6 +2303,18 @@ impl StateService for StateBlock {
         let who = self.caller(&ctx).await?;
         let r = self.restore_inner(&who, request.to_owned_message()).await;
         self.answer(&who, r).await
+    }
+
+    async fn export(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, ExportRequest>,
+    ) -> ServiceResult<ServiceStream<ExportResponse>> {
+        let who = self.caller(&ctx).await?;
+        match self.export_inner(&who, request.to_owned_message()).await {
+            Ok(stream) => Response::stream_ok(stream),
+            Err(e) => Err(self.fail(&who, e).await),
+        }
     }
 }
 
