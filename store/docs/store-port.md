@@ -128,7 +128,7 @@ The traps of a restore for a consumer (versions that repeat after a backup, ETag
 - **Prefixes.** At most 64, each a good key. A prefix inside another adds nothing. No prefix is the whole store.
 - **A slow or gone caller.** The driver reads about as fast as the caller does and holds a few batches in memory at most. A caller that drops the stream frees what the export held.
 - **The call's deadline counts for the whole stream** in a Go driver. A caller that reads a large store sets a deadline that fits it: a client that passes a default on, such as a Rust host that calls from inside a handler (30 seconds), cuts the export there.
-- **There is no switch.** Whoever can call `Export` can read the same items with `Query`. Nothing is opened: plain values, keys and index entries leave in the clear, so an archive must be encrypted.
+- **A driver has no switch.** Whoever can call `Export` there can read the same items with `Query`. The [scoped handler](#a-scoped-handler) has one, off by default. Nothing is opened: plain values, keys and index entries leave in the clear, so an archive must be encrypted.
 
 | Driver | Guarantee | How | What it costs |
 | --- | --- | --- | --- |
@@ -163,6 +163,7 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 | `failed_precondition` | `sequence_expired` | a sequence or an epoch the log does not hold (`from_sequence`) |
 | `unimplemented` | `log` | a put, a delete or a restored item asks for a log row of a driver that keeps no change log (`puts[i].log`, `deletes[i].log`, `items[i].logged`) |
 | `unimplemented` | `restore` | `Restore` on a driver whose host did not turn it on (`restore: false`) |
+| `unimplemented` | `export` | `Export` through a [scoped handler](#a-scoped-handler) whose host did not turn it on |
 | `invalid_argument` | `guarantee` | an `Export` that asks for a guarantee the contract does not name (`at_least`) |
 | `failed_precondition` | `guarantee` | an `Export` that asks for a snapshot of a driver that gives an interval (`at_least`) |
 | `resource_exhausted` | `busy` | an `Export` while the driver runs as many as it takes |
@@ -193,7 +194,7 @@ A host that keeps several tenants in one store gives each a key prefix. The Go p
 - **`Query`.** The request's prefix (empty too) and page token get the prefix, so a listing never leaves the scope; the next page token and the keys lose it. An index entry is left as it is: the driver lists it "under the key prefix", which is now the tenant's.
 - **`TailLog`.** The rows of keys outside the scope are dropped and the others lose the prefix. The sequence of a row is the driver's, so a tenant sees gaps where other tenants wrote, and the log head and epoch of a `Query` are the store's.
 - **`Restore`** is refused (`unimplemented`, reason `restore`) unless the host turns it on for the scope, `scoped.New(inner, "site-a/", scoped.AllowRestore())`, also when the driver serves it: a tenant that can name versions could bring back its old ones. `Capabilities` says `restore: false` then. The host that restores a tenant makes a handler of its own for that work and does not give it to the tenant.
-- **`Export`** is of the scope only: each prefix gets the scope before it, none is the whole scope, and the keys lose it. The count and the hash of the `end` are of what the caller got. No switch: the tenant reads the same items with `Query`. A driver that runs one export at a time (`store/rqlite`, `store/postgres`) makes the tenants of one store wait for each other: a tenant that reads slowly keeps another's export `busy`, until the maximum duration ends it.
+- **`Export`** is refused (`unimplemented`, reason `export`) unless the host turns it on for the scope, `scoped.New(inner, "site-a/", scoped.AllowExport())`, also when the driver serves it, and `Capabilities` declares no `export` then. The items are no secret from the tenant, which reads them with `Query`; the reason is the place an export takes. A driver that runs one export at a time (`store/rqlite`, `store/postgres`) would let a tenant that reads slowly hold that place and block the backups of the others until the maximum duration ends it. Turned on, the export is of the scope only: each prefix gets the scope before it, none is the whole scope, and the keys lose it. The count and the hash of the `end` are of what the caller got. A handler with it is for the host's backup job; the driver itself has no switch.
 - **The prefix** is 2 to 256 bytes of printable ASCII without a space and ends in `/`, so that `a/` is never a prefix of `ab/`. Two scopes must not nest.
 - **Refusal.** A driver's answer that names a key outside the scope is `internal` with the reason `scope`, and nothing of it is passed on. Every other refusal is the driver's.
 - **Not an access control.** Whoever holds the client of the driver reads every scope; a boundary the engine enforces is another question (#144).

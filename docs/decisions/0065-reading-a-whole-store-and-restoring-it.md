@@ -1,6 +1,6 @@
 # 0065. Reading a whole store and restoring it: a list of tenants, `Export` and `Restore`
 
-Status: accepted, 2026-12-24 (owner decision). It extends [0028](0028-the-state-block-and-its-registry-of-kinds.md) (a verb of the block) and [0036](0036-store-port-parity-with-sluis-v1.md) (a call of the store port), and refines [0042](0042-the-lease-form-of-a-temp-kind.md) (a lease across a restore) and [0043](0043-a-scoped-handler-of-the-item-port.md) (the scoped handler and `Restore`). `ListTenants`, `Restore` and `Export` are built.
+Status: accepted, 2026-12-24 (owner decision). It extends [0028](0028-the-state-block-and-its-registry-of-kinds.md) (a verb of the block) and [0036](0036-store-port-parity-with-sluis-v1.md) (a call of the store port), and refines [0042](0042-the-lease-form-of-a-temp-kind.md) (a lease across a restore) and [0043](0043-a-scoped-handler-of-the-item-port.md) (the scoped handler, `Restore` and `Export`). `ListTenants`, `Restore` and `Export` are built.
 
 ## Context
 
@@ -37,8 +37,9 @@ It says no more than the caller's listings do: for a caller kept to its own ids,
 - **A server stream, not pages.** A snapshot lives in one transaction or one copy. The stream is a `start`, batches that are one `Restore` request each, and an `end`.
 - **It names its guarantee.** `SNAPSHOT`: every item as it was at one moment. `INTERVAL`: every item right by itself, all read between two times that the answer names; items written in one transaction can be torn. The caller names the least it accepts, and a driver that cannot give it refuses and sends nothing. `Capabilities.export` says which a driver gives.
 - **A stream without its end message is not an export**, however it stopped. The `end` holds the number of items and a SHA-256 of them, over a form that the proto comment defines field by field, so that any language can compute it.
-- **No switch.** Whoever can call `Export` can read the same items with `Query`. The scoped handler narrows it to the scope.
-- **One at a time where it costs the store something.** `store/rqlite` (space) and `store/postgres` (vacuum, a connection) refuse a second as busy, and end one that runs past a maximum (an hour unless the host says otherwise). In the scoped handler one tenant's export can so keep another's waiting.
+- **No switch in a driver.** Whoever can call `Export` there can read the same items with `Query`.
+- **One at a time where it costs the store something.** `store/rqlite` (space) and `store/postgres` (vacuum, a connection) refuse a second as busy, and end one that runs past a maximum (an hour unless the host says otherwise).
+- **The scoped handler refuses `Export` until the host turns it on for that scope** (`scoped.AllowExport()`), and then narrows it to the scope. The tenant reads nothing more than with `Query`, but an export takes a place that the whole store may have one of: a slow tenant could hold it and block the backups of the others.
 - **The block has a verb `export`** of its own, which names kinds of one storage class, with no list of tenants. It does not write. A caller that the rules allow its own ids only is refused, and a self-scoped kind is exported whole. Config and secret kinds are refused.
 - **The block exports ended leases** that the store still holds, with an empty value and the lease's end as the expiry, which is what `Restore` takes. A move by `Export` and `Restore` keeps fencing tokens growing.
 - Expired items and the idempotency keys of the counters are left out. No value is opened: a plain value, a key and an index entry leave in the clear, so the archive must be encrypted.
@@ -133,6 +134,7 @@ The block does not reach items of a kind that no declaration names any more, nor
 | A backup block | one consumer; the format, the keys and the schedule are its own |
 | A `version` field on `Put` | every ordinary writer could set a version, and the rule that conditions rest on would be gone |
 | `Restore` always on | every holder of a store's socket could name versions |
+| `Export` always on in the scoped handler | one tenant could keep the backups of all the others waiting |
 | `Restore` over an item that is there | a restore would become a way to lower a version |
 | `Restore` refusing temp kinds | a move would sign everybody out, and fencing tokens would start at 1 |
 | Keeping a self-scoped kind to the caller's own ids on `Restore` | no backup of such a kind could come back |
