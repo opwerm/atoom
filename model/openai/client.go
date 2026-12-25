@@ -419,18 +419,27 @@ func retryAfter(h string, now time.Time) time.Duration {
 	return min(max(d, 0), maxRetryAfter)
 }
 
+type choice struct {
+	FinishReason string `json:"finish_reason"`
+	Message      struct {
+		Content *string `json:"content"`
+		Refusal *string `json:"refusal"`
+	} `json:"message"`
+}
+
+type choices []choice
+
+// UnmarshalJSON decodes at most maxChoices.
+func (c *choices) UnmarshalJSON(raw []byte) error {
+	return decodeAtMost(raw, (*[]choice)(c), maxChoices)
+}
+
 // answer sorts an answer of status 200.
 func (d *Client) answer(o *outcome, raw []byte, q *model.Question) {
 	o.cause = "body"
 	var res struct {
-		Choices []struct {
-			FinishReason string `json:"finish_reason"`
-			Message      struct {
-				Content *string `json:"content"`
-				Refusal *string `json:"refusal"`
-			} `json:"message"`
-		} `json:"choices"`
-		Usage json.RawMessage `json:"usage"`
+		Choices choices         `json:"choices"`
+		Usage   json.RawMessage `json:"usage"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
 		return
