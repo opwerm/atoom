@@ -29,6 +29,8 @@ type service interface {
 type driverSpec struct {
 	// key says that the driver serves keys: it does not run beside other drivers unless the file says so.
 	key bool
+	// aws is the service that the driver calls.
+	aws awsService
 	// load reads the settings (decode fills the driver's own settings type) and judges them. It makes no AWS client and calls nothing.
 	load func(decode func(settings any) error) (loaded, error)
 }
@@ -51,7 +53,7 @@ type loaded struct {
 
 // drivers holds every driver the program can run, by the id of its library (docs/packages.md).
 var drivers = map[string]driverSpec{
-	"key-awskms": {key: true, load: func(decode func(any) error) (loaded, error) {
+	"key-awskms": {key: true, aws: kmsService, load: func(decode func(any) error) (loaded, error) {
 		var s awskms.Settings
 		if err := decode(&s); err != nil {
 			return loaded{}, err
@@ -70,7 +72,7 @@ var drivers = map[string]driverSpec{
 			},
 		}, nil
 	}},
-	"store-dynamodb": {load: func(decode func(any) error) (loaded, error) {
+	"store-dynamodb": {aws: ddbService, load: func(decode func(any) error) (loaded, error) {
 		var s dynamodb.Settings
 		if err := decode(&s); err != nil {
 			return loaded{}, err
@@ -85,7 +87,7 @@ var drivers = map[string]driverSpec{
 			createTable: func(ctx context.Context, cfg aws.Config) error { return dynamodb.CreateTable(ctx, cfg, s) },
 		}, s.Check()
 	}},
-	"source-appconfig": {load: func(decode func(any) error) (loaded, error) {
+	"source-appconfig": {aws: cfgService, load: func(decode func(any) error) (loaded, error) {
 		var s appconfig.Settings
 		if err := decode(&s); err != nil {
 			return loaded{}, err
@@ -104,7 +106,7 @@ var drivers = map[string]driverSpec{
 			needsName: true,
 		}, s.Check()
 	}},
-	"source-ssm": {load: func(decode func(any) error) (loaded, error) {
+	"source-ssm": {aws: ssmService, load: func(decode func(any) error) (loaded, error) {
 		var s ssm.Settings
 		if err := decode(&s); err != nil {
 			return loaded{}, err
@@ -123,7 +125,7 @@ var drivers = map[string]driverSpec{
 			needsName: true,
 		}, s.Check()
 	}},
-	"blob-s3": {load: func(decode func(any) error) (loaded, error) {
+	"blob-s3": {aws: s3Service, load: func(decode func(any) error) (loaded, error) {
 		var s s3.Settings
 		if err := decode(&s); err != nil {
 			return loaded{}, err
@@ -135,7 +137,7 @@ var drivers = map[string]driverSpec{
 			},
 		}, s.Check()
 	}},
-	"transport-sqs": {load: func(decode func(any) error) (loaded, error) {
+	"transport-sqs": {aws: sqsService, load: func(decode func(any) error) (loaded, error) {
 		var s sqs.Settings
 		if err := decode(&s); err != nil {
 			return loaded{}, err

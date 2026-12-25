@@ -15,6 +15,7 @@ package atoomaws
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -149,16 +150,22 @@ func awsConfig(ctx context.Context, in *instance) (aws.Config, error) {
 	if err != nil {
 		return aws.Config{}, err
 	}
+	// Before anything is made from cfg: what it would take from outside the settings file.
+	if in.Endpoint == "" {
+		if err := refuseOverride(cfg, in.aws); err != nil {
+			return aws.Config{}, err
+		}
+	}
 	if in.AssumeRole != "" {
 		// The role is assumed with the process's own credentials, at the first call, and renewed by the SDK. The endpoint of the
-		// instance is its driver's service and not that of STS (AWS_ENDPOINT_URL_STS is).
+		// instance is its driver's service and not that of STS, which is the SDK's (AWS_ENDPOINT_URL_STS may name another).
 		provider := stscreds.NewAssumeRoleProvider(sts.NewFromConfig(cfg), in.AssumeRole, func(o *stscreds.AssumeRoleOptions) {
 			o.RoleSessionName = "atoom-aws-" + in.Name
 		})
 		cfg.Credentials = aws.NewCredentialsCache(provider)
 	}
 	if in.Endpoint != "" {
-		cfg.BaseEndpoint = aws.String(in.Endpoint)
+		pinEndpoint(&cfg, in.Endpoint)
 	}
 	return cfg, nil
 }
@@ -189,7 +196,7 @@ func serve(ctx context.Context, stop context.CancelFunc, c *file, stderr io.Writ
 		s, err := open(ctx, in)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "atoom-aws: %s: %v\n", in.Name, err)
-			return 1
+			return statusOf(err)
 		}
 		servers = append(servers, s)
 	}
@@ -220,6 +227,14 @@ func serve(ctx context.Context, stop context.CancelFunc, c *file, stderr io.Writ
 		return 1
 	}
 	return 0
+}
+
+// statusOf is the exit status of an instance that could not be made: 2 for a configuration that is refused, which no restart mends.
+func statusOf(err error) int {
+	if errors.Is(err, errEndpointOverride) {
+		return 2
+	}
+	return 1
 }
 
 // open makes the driver of an instance and binds its listener.
@@ -320,7 +335,7 @@ func onInstance(name string, c *file, target, document string, stdout, stderr io
 	defer stop()
 	cfg, err := awsConfig(ctx, in)
 	if err != nil {
-		return fail(1, "the AWS configuration: %v", err)
+		return fail(statusOf(err), "the AWS configuration: %v", err)
 	}
 	if name == "create-table" {
 		if err := in.load.createTable(ctx, cfg); err != nil {

@@ -39,6 +39,11 @@ func TestMain(m *testing.M) {
 	} {
 		_ = os.Setenv(k, v)
 	}
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "AWS_ENDPOINT_URL") || name == "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS" {
+			_ = os.Unsetenv(name)
+		}
+	}
 	hardenProcess = func() (harden.Report, error) {
 		return harden.Report{Steps: []string{"stand-in of the tests"}, MemoryPath: harden.MemoryMlocked}, nil
 	}
@@ -159,7 +164,10 @@ func TestEveryRefusalOfTheConfiguration(t *testing.T) {
 	listener := func(members string) string {
 		return of(`"name":"a","driver":"source-ssm","listen":{"address":":8443","tlsCert":"/c","tlsKey":"/k","tokenIssuer":"https://i.example","tokenAudience":"x","allow":["sa:n/a"]` + members + `}`)
 	}
-	for _, good := range []string{one(""), one(`,"settings":{}`), listener("")} {
+	for _, good := range []string{one(""), one(`,"settings":{}`), listener(""),
+		one(`,"endpoint":"https://vpce.example"`), one(`,"endpoint":"http://127.0.0.2:4566"`), one(`,"endpoint":"http://[::1]:4566"`), one(`,"endpoint":"http://LocalHost:4566"`),
+		of(`"name":"` + strings.Repeat("n", 63) + `","driver":"source-ssm","socket":"/s/a"`),
+	} {
 		if _, err := parseConfig([]byte(good)); err != nil {
 			t.Fatalf("%s: %v", good, err)
 		}
@@ -193,6 +201,10 @@ func TestEveryRefusalOfTheConfiguration(t *testing.T) {
 		"a bad endpoint":            {one(`,"endpoint":"ftp://x"`), "endpoint"},
 		"a user in the endpoint":    {one(`,"endpoint":"https://u@x"`), "endpoint"},
 		"a bad role":                {one(`,"assumeRole":"admin"`), "assumeRole"},
+		"an empty endpoint":         {one(`,"endpoint":""`), "endpoint"},
+		"http to another machine":   {one(`,"endpoint":"http://ssm.example"`), "loopback"},
+		"http to a private address": {one(`,"endpoint":"http://10.0.0.1:4566"`), "loopback"},
+		"http to a look-alike":      {one(`,"endpoint":"http://localhost.example"`), "loopback"},
 		"a driver's own refusal":    {one(`,"settings":{"path":"a"}`), "Options.Path"},
 		"a required setting":        {of(`"name":"a","driver":"blob-s3","socket":"/s/a"`), "Bucket"},
 		"no purposes":               {of(`"name":"a","driver":"key-awskms","socket":"/s/a"`), "purposes"},

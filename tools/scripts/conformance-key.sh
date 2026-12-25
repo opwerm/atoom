@@ -36,11 +36,11 @@ pids+=($!)
 wait_for "the KMS fake" test -s "$tmp/kms.url"
 "$tmp/key-conformance" --print-declaration >"$tmp/purposes.json"
 cat >"$tmp/atoom-aws.json" <<JSON
-{"drivers": [{"name": "kit", "driver": "key-awskms", "socket": "$tmp/kms.sock",
+{"drivers": [{"name": "kit", "driver": "key-awskms", "socket": "$tmp/kms.sock", "endpoint": "$(cat "$tmp/kms.url")",
   "settings": {"purposes": "$tmp/purposes.json", "createKeys": true, "aliasPrefix": "ci/kit"}}]}
 JSON
 # The credentials are placeholders that the fake does not check.
-AWS_ENDPOINT_URL_KMS=$(cat "$tmp/kms.url") AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=conformance AWS_SECRET_ACCESS_KEY=conformance \
+AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=conformance AWS_SECRET_ACCESS_KEY=conformance \
     "$tmp/atoom-aws" serve --config "$tmp/atoom-aws.json" &
 pids+=($!)
 wait_for "atoom-aws" "$tmp/atoom-aws" ready --config "$tmp/atoom-aws.json"

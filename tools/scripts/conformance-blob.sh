@@ -49,19 +49,19 @@ while read -r p; do pointers+=(--pointer "$p"); done < <("$bin/blob-conformance"
 # The S3 driver, over the S3 fake run as a process, under a key prefix, path style; the credentials are placeholders the fake does not check.
 (cd programs/aws && CGO_ENABLED=0 go build -o "$tmp/atoom-aws" ./cmd/aws)
 (cd blob/s3 && go build -o "$tmp/s3server" ./internal/s3fake/cmd/s3server)
-# The configuration of atoom-aws for one S3 instance, path style, with the kit's pointers: s3_config FILE SOCKET BUCKET PREFIX
+# The configuration of atoom-aws for one S3 instance, path style, with the kit's pointers: s3_config FILE SOCKET BUCKET PREFIX ENDPOINT
 names=()
 for p in "${pointers[@]}"; do [ "$p" = --pointer ] || names+=("\"$p\""); done
 pointer_list=$(IFS=,; echo "${names[*]}")
 s3_config() {
-    printf '{"drivers":[{"name":"kit","driver":"blob-s3","socket":"%s","settings":{"bucket":"%s","prefix":"%s","pathStyle":true,"pointers":[%s]}}]}\n' \
-        "$2" "$3" "$4" "$pointer_list" >"$1"
+    printf '{"drivers":[{"name":"kit","driver":"blob-s3","socket":"%s","endpoint":"%s","settings":{"bucket":"%s","prefix":"%s","pathStyle":true,"pointers":[%s]}}]}\n' \
+        "$2" "$5" "$3" "$4" "$pointer_list" >"$1"
 }
 "$tmp/s3server" --url-file "$tmp/s3.url" --bucket conformance &
 pids+=($!)
 wait_for "the S3 fake" test -s "$tmp/s3.url"
-s3_config "$tmp/s3.json" "$tmp/s3.sock" conformance kit/
-AWS_ENDPOINT_URL_S3=$(cat "$tmp/s3.url") AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=conformance AWS_SECRET_ACCESS_KEY=conformance \
+s3_config "$tmp/s3.json" "$tmp/s3.sock" conformance kit/ "$(cat "$tmp/s3.url")"
+AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=conformance AWS_SECRET_ACCESS_KEY=conformance \
     "$tmp/atoom-aws" serve --config "$tmp/s3.json" &
 pids+=($!)
 wait_for "the S3 driver" test -S "$tmp/s3.sock"
@@ -69,8 +69,8 @@ echo "conformance-blob: blob-conformance against blob/s3 (atoom-aws, over the S3
 "$bin/blob-conformance" --socket "$tmp/s3.sock"
 
 if [ -n "${ATOOM_S3_ENDPOINT:-}" ] && [ -n "${ATOOM_S3_BUCKET:-}" ]; then
-    s3_config "$tmp/s3real.json" "$tmp/s3real.sock" "$ATOOM_S3_BUCKET" "conformance-$$/"
-    AWS_ENDPOINT_URL_S3=$ATOOM_S3_ENDPOINT AWS_REGION=${AWS_REGION:-us-east-1} "$tmp/atoom-aws" serve --config "$tmp/s3real.json" &
+    s3_config "$tmp/s3real.json" "$tmp/s3real.sock" "$ATOOM_S3_BUCKET" "conformance-$$/" "$ATOOM_S3_ENDPOINT"
+    AWS_REGION=${AWS_REGION:-us-east-1} "$tmp/atoom-aws" serve --config "$tmp/s3real.json" &
     pids+=($!)
     wait_for "the S3 driver (a real server)" test -S "$tmp/s3real.sock"
     echo "conformance-blob: blob-conformance against blob/s3 (atoom-aws, over $ATOOM_S3_ENDPOINT)"

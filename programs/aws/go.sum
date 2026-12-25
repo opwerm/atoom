@@ -1,3 +1,7 @@
+atoom.id/blob/s3 v0.30.0 h1:EFKMjHmLcaLEv14vO3W2IPfoSd7xsnG9HQDB01hjQjY=
+atoom.id/blob/s3 v0.30.0/go.mod h1:+SyXlEiNRly43hNDscjnoLPhVz+671h8+m1jZi6yeDo=
+atoom.id/key/conformance v0.30.0 h1:zQd8J3q7NOfSVHwb7Mnc/LstMFW1JW9bnbFWVdCU4pA=
+atoom.id/key/conformance v0.30.0/go.mod h1:pavK82iKf0i0lpJXoarwAHK/sWjdm3YvfjYxvpWUZaM=
 connectrpc.com/connect v1.21.1 h1:h2kacdlzXpZU2OQFSv98xkjYXNUSr/ptxmGVbS/+CRM=
 connectrpc.com/connect v1.21.1/go.mod h1:fhMcVJ5w6r/yTYhnkEbW6+sIF7OZ5Ay7KYgmfebh2ek=
 github.com/aws/aws-sdk-go-v2 v1.48.0 h1:tFU7EJVm7MfyaXLsXdYTZ0Vd6vwt9OljCyqq0gqk0Mc=
