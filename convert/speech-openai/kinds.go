@@ -10,24 +10,24 @@ type kind struct {
 	mediaType, extension string
 	// plain says that a server reads it without a converter of its own, as the whisper.cpp server reads WAV, FLAC and MP3.
 	plain bool
-	is    func([]byte) bool
+	// take looks at the start of a file and returns the bytes to send; false when the file is not of this kind.
+	take func([]byte) ([]byte, bool)
 }
 
-func starts(prefix string) func([]byte) bool {
-	return func(b []byte) bool { return bytes.HasPrefix(b, []byte(prefix)) }
+// whole sends a file as it is when its start has the structure of the kind.
+func whole(is func([]byte) bool) func([]byte) ([]byte, bool) {
+	return func(b []byte) ([]byte, bool) { return b, is(b) }
 }
 
-// kinds are told apart by their first bytes. A file of another sort, such as a playlist that a converter would follow to other
-// files or addresses, is never sent.
+// kinds are told apart by their structure at the start, not by a word there alone: a server's converter picks its reader from
+// the content, so a file of another sort, such as a playlist that it would follow to other files or addresses, is never sent.
 var kinds = []kind{
-	{"audio/ogg", "ogg", false, starts("OggS")}, // voice messages: Opus in Ogg
-	{"audio/wav", "wav", true, func(b []byte) bool { return len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE" }},
-	{"audio/mpeg", "mp3", true, func(b []byte) bool {
-		return bytes.HasPrefix(b, []byte("ID3")) || len(b) >= 2 && b[0] == 0xff && b[1]&0xe6 == 0xe2
-	}},
-	{"audio/flac", "flac", true, starts("fLaC")},
-	{"audio/mp4", "m4a", false, func(b []byte) bool { return len(b) >= 8 && string(b[4:8]) == "ftyp" }},
-	{"audio/webm", "webm", false, starts("\x1a\x45\xdf\xa3")},
+	{"audio/ogg", "ogg", false, whole(isOgg)}, // voice messages: Opus in Ogg
+	{"audio/wav", "wav", true, whole(isWAV)},
+	{"audio/mpeg", "mp3", true, mpegFrames},
+	{"audio/flac", "flac", true, whole(isFLAC)},
+	{"audio/mp4", "m4a", false, whole(isMP4)},
+	{"audio/webm", "webm", false, whole(isWebM)},
 }
 
 // MediaTypes are the kinds of recording the driver takes. Whether the server reads them is the server's build.
@@ -39,13 +39,83 @@ func MediaTypes() []string {
 	return out
 }
 
-func kindOf(data []byte) (kind, bool) {
+// kindOf is the kind of the file and the bytes of it that are sent.
+func kindOf(data []byte) (kind, []byte, bool) {
 	for _, k := range kinds {
-		if k.is(data) {
-			return k, true
+		if sent, ok := k.take(data); ok {
+			return k, sent, true
 		}
 	}
-	return kind{}, false
+	return kind{}, nil, false
+}
+
+// isOgg is the first page of a stream (RFC 3533): the capture pattern, version 0 and the flag of a first page.
+func isOgg(b []byte) bool { return len(b) >= 27 && string(b[:5]) == "OggS\x00" && b[5]&0x02 != 0 }
+
+// isWAV is a RIFF file of type WAVE with a format and a data chunk.
+func isWAV(b []byte) bool {
+	format, data := wavChunks(b)
+	return format != nil && data != nil
+}
+
+// wavChunks are the bodies of the "fmt " and the "data" chunk of a WAVE file, as far as the file holds them; nil when there is
+// none. The data is the rest of the file when its length is 0 or past the end, as a recorder that was stopped leaves it.
+func wavChunks(b []byte) (format, data []byte) {
+	if len(b) < 12 || string(b[:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
+		return nil, nil
+	}
+	for rest := b[12:]; len(rest) >= 8; {
+		id, size := string(rest[:4]), uint64(binary.LittleEndian.Uint32(rest[4:]))
+		rest = rest[8:]
+		n := min(size, uint64(len(rest)))
+		switch id {
+		case "fmt ":
+			format = rest[:n]
+		case "data":
+			if size == 0 {
+				n = uint64(len(rest))
+			}
+			return format, rest[:n]
+		}
+		rest = rest[min(size+size&1, uint64(len(rest))):] // chunks start at even places
+	}
+	return format, nil
+}
+
+// isFLAC is the mark of the format and its first block, which is always the 34 bytes of STREAMINFO (RFC 9639).
+func isFLAC(b []byte) bool {
+	return len(b) >= 42 && string(b[:4]) == "fLaC" && b[4]&0x7f == 0 && b[5] == 0 && b[6] == 0 && b[7] == 34
+}
+
+// isMP4 is a file that starts with a whole "ftyp" box.
+func isMP4(b []byte) bool {
+	if len(b) < 16 || string(b[4:8]) != "ftyp" {
+		return false
+	}
+	size := binary.BigEndian.Uint32(b)
+	return size >= 16 && size <= 1024 && size%4 == 0 && uint64(size) <= uint64(len(b))
+}
+
+// isWebM is an EBML header (RFC 8794) that names the document type of WebM or Matroska.
+func isWebM(b []byte) bool {
+	if len(b) < 8 || string(b[:4]) != "\x1a\x45\xdf\xa3" {
+		return false
+	}
+	head := b[4:min(len(b), 64)]
+	// The element DocType: its number, its length in one or eight bytes, its value.
+	_, doc, found := bytes.Cut(head, []byte{0x42, 0x82})
+	if !found || len(doc) == 0 {
+		return false
+	}
+	switch {
+	case doc[0]&0x80 != 0:
+		doc = doc[1:]
+	case doc[0] == 0x01 && len(doc) >= 8:
+		doc = doc[8:]
+	default:
+		return false
+	}
+	return bytes.HasPrefix(doc, []byte("webm")) || bytes.HasPrefix(doc, []byte("matroska"))
 }
 
 // silentWAV is half a second of silence, 16 kHz mono.
