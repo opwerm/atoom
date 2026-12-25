@@ -1,0 +1,124 @@
+// Package host is what the thin mains of the search drivers share: the flags of the declaration and of the two guarded sockets, and the
+// serving of the two sides. A host that links a driver needs none of it.
+package host
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"runtime/debug"
+
+	"connectrpc.com/connect"
+	"golang.org/x/sync/errgroup"
+
+	"atoom.id/search"
+	"atoom.id/search/engine"
+	"atoom.id/search/words"
+	"atoom.id/socket"
+)
+
+// maxWrite is the largest request message of the write side: an Apply holds the texts of up to 1,000 documents.
+const maxWrite = 64 << 20
+
+// Flags are the flags of a thin main.
+type Flags struct {
+	Declaration string
+	write, read string
+	guard       socket.Flags
+	readUIDs    []string
+}
+
+// Register adds the flags to fs.
+func (f *Flags) Register(fs *flag.FlagSet) {
+	fs.StringVar(&f.Declaration, "declaration", "", "the JSON file of the declaration: the fields and the languages (required)")
+	fs.StringVar(&f.write, "socket", "", "the UNIX socket of the write side (required)")
+	fs.StringVar(&f.read, "read-socket", "", "the UNIX socket of the read side (required)")
+	f.guard.Register(fs)
+	fs.Func("read-allow-uid", "a uid that may call the read side (repeatable); without it the callers of the write side may", func(s string) error {
+		f.readUIDs = append(f.readUIDs, s)
+		var probe socket.Flags
+		check := flag.NewFlagSet("", flag.ContinueOnError)
+		probe.Register(check)
+		return check.Set("allow-uid", s)
+	})
+}
+
+// sockets are the configurations of the two sockets, or what is wrong with the flags: a usage error.
+func (f *Flags) sockets() (write, read socket.Config, err error) {
+	if f.Declaration == "" || f.write == "" || f.read == "" {
+		return write, read, errors.New("--declaration, --socket and --read-socket are required")
+	}
+	if f.write == f.read {
+		return write, read, errors.New("--socket and --read-socket are two sockets")
+	}
+	if write, err = f.guard.Config(f.write); err != nil {
+		return write, read, err
+	}
+	write.ReadMaxBytes = maxWrite
+	if read, err = f.guard.Config(f.read); err != nil || len(f.readUIDs) == 0 {
+		return write, read, err
+	}
+	var own socket.Flags
+	fs := flag.NewFlagSet("", flag.ContinueOnError)
+	own.Register(fs)
+	for _, u := range f.readUIDs {
+		if err := fs.Set("allow-uid", u); err != nil {
+			return write, read, err
+		}
+	}
+	c, err := own.Config(f.read)
+	read.Allow = c.Allow
+	return write, read, err
+}
+
+// Host is a declaration, its words library and the two sockets, ready to serve a driver.
+type Host struct {
+	Schema      *search.Schema
+	Words       search.Words
+	write, read socket.Config
+}
+
+// New reads the declaration of the flags. Its error is a usage error.
+func (f *Flags) New() (*Host, error) {
+	h := &Host{}
+	var err error
+	if h.write, h.read, err = f.sockets(); err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(f.Declaration)
+	if err != nil {
+		return nil, fmt.Errorf("read the declaration: %w", err)
+	}
+	if h.Schema, err = search.ParseDeclaration(b); err != nil {
+		return nil, err
+	}
+	h.Words, err = words.New(words.Options{Languages: h.Schema.Languages(), Digest: h.Schema.WordLists()})
+	return h, err
+}
+
+// Serve serves the two sides of a driver, each on its socket, until ctx ends or one of them fails.
+func (h *Host) Serve(ctx context.Context, s *engine.Service, o ...connect.HandlerOption) error {
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		path, handler := s.WriteHandler(o...)
+		return socket.Serve(ctx, h.write, path, handler)
+	})
+	g.Go(func() error {
+		path, handler := s.ReadHandler(o...)
+		return socket.Serve(ctx, h.read, path, handler)
+	})
+	return g.Wait()
+}
+
+// Version is the version that was stamped at build time, or the module's.
+func Version(stamped string) string {
+	if stamped != "" {
+		return stamped
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
+		return bi.Main.Version
+	}
+	return "(devel)"
+}

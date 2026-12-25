@@ -1,0 +1,302 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"math"
+	"slices"
+	"strings"
+
+	"connectrpc.com/connect"
+
+	"atoom.id/search"
+	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
+)
+
+// change is what a request leaves of one document. The changes of a request are applied in their order, so only the last put or removal
+// counts, with the sets after it; that no statement needs an answer before it follows from this.
+type change struct {
+	id string
+	// put is the document to write, with the sets after it already in its fields. gone is true when the document before is removed: by the
+	// put, or by a removal. Without either, fields are set on the document that is there.
+	put    *searchv1alpha1.Document
+	places []place
+	gone   bool
+	fields map[string]*searchv1alpha1.FieldValue
+	// early is the first set that came before any put or removal: it misses when the document was not there. late is the first set that
+	// came after a removal: it misses whatever was there. Both are places in the request; -1 is none.
+	early, late int
+	// probe is the statement whose count says whether the document was there.
+	probe int
+}
+
+// Apply implements the port.
+func (s *Service) Apply(ctx context.Context, r *connect.Request[searchv1alpha1.ApplyRequest]) (*connect.Response[searchv1alpha1.ApplyResponse], error) {
+	if err := s.schema.CheckApply(r.Msg); err != nil {
+		return nil, err
+	}
+	changes, err := s.changes(r.Msg.GetChanges())
+	if err != nil {
+		return nil, err
+	}
+	if r.Msg.GetExpectRevision() >= math.MaxInt64 {
+		return nil, search.Moved()
+	}
+	expect, scope := int64(r.Msg.GetExpectRevision()), r.Msg.GetScope() //nolint:gosec // checked above
+	state := slices.Clip(append([]byte{}, r.Msg.GetNextState()...))     // never nil
+	var w []Statement
+	if expect == 0 {
+		w = append(w, Statement{SQL: `insert into cursor(scope, rev, state) values (?, 1, ?) on conflict do nothing`, Args: []any{scope, state}, Must: true})
+	} else {
+		w = append(w, Statement{SQL: `update cursor set rev = rev + 1, state = ? where scope = ? and rev = ?`, Args: []any{state, scope, expect}, Must: true})
+	}
+	w = append(w, s.dropAll(scope, changes)...)
+	var last []Statement
+	for _, c := range changes {
+		c.probe = len(w)
+		if c.gone {
+			w = append(w, Statement{SQL: `delete from doc where scope = ? and id = ?`, Args: []any{scope, c.id}})
+		} else {
+			w = append(w, s.update(scope, c))
+		}
+		if c.put != nil {
+			w = append(w, s.insert(scope, c.put))
+			for i, p := range c.places {
+				now, end := s.x.put(int64(i), p)
+				for _, list := range [][]Statement{now, end} {
+					for j := range list {
+						list[j].Args = append(list[j].Args, scope, c.id)
+					}
+				}
+				w, last = append(w, now...), append(last, end...)
+			}
+			w = append(w, s.values(scope, c.id, c.put.GetFields())...)
+		}
+		if c.fields != nil {
+			w = append(w, s.values(scope, c.id, c.fields)...)
+		}
+	}
+	counts, err := s.db.Write(ctx, append(w, last...))
+	if errors.Is(err, ErrNoRow) {
+		return nil, search.Moved()
+	}
+	if err != nil {
+		return nil, s.failed(ctx, "Apply", err)
+	}
+	return connect.NewResponse(&searchv1alpha1.ApplyResponse{Revision: r.Msg.GetExpectRevision() + 1, AbsentIds: absent(changes, counts)}), nil
+}
+
+// changes brings the changes of a request to one for each document, in the order in which the documents are named first.
+func (s *Service) changes(all []*searchv1alpha1.Change) (out []*change, err error) {
+	byID := map[string]*change{}
+	of := func(id string) *change {
+		c := byID[id]
+		if c == nil {
+			c = &change{id: id, early: -1, late: -1}
+			byID[id] = c
+			out = append(out, c)
+		}
+		return c
+	}
+	for i, x := range all {
+		switch k := x.GetKind().(type) {
+		case *searchv1alpha1.Change_Put:
+			c := of(k.Put.GetId())
+			c.gone, c.fields, c.places = true, nil, nil
+			c.put = &searchv1alpha1.Document{Id: k.Put.GetId(), Tenant: k.Put.GetTenant(), TimeMs: k.Put.GetTimeMs(), Fields: map[string]*searchv1alpha1.FieldValue{}}
+			merge(c.put.Fields, k.Put.GetFields())
+			for _, p := range k.Put.GetParts() {
+				if c.places = append(c.places, cut(s.words, p)...); len(c.places) > search.MaxPlaces {
+					return nil, search.Refuse("changes.put.parts")
+				}
+			}
+		case *searchv1alpha1.Change_RemoveId:
+			c := of(k.RemoveId)
+			c.gone, c.put, c.fields, c.places = true, nil, nil, nil
+		case *searchv1alpha1.Change_Set:
+			c := of(k.Set.GetId())
+			switch {
+			case c.put != nil:
+				merge(c.put.Fields, k.Set.GetFields())
+			case c.gone:
+				if c.late < 0 {
+					c.late = i
+				}
+			default:
+				if c.early < 0 {
+					c.early, c.fields = i, map[string]*searchv1alpha1.FieldValue{}
+				}
+				merge(c.fields, k.Set.GetFields())
+			}
+		}
+	}
+	return out, nil
+}
+
+func merge(to, from map[string]*searchv1alpha1.FieldValue) {
+	for n, v := range from {
+		to[n] = v
+	}
+}
+
+// absent names the documents that a set did not find, in the order of the sets.
+func absent(changes []*change, counts []int64) (out []string) {
+	type miss struct {
+		at int
+		id string
+	}
+	var all []miss
+	for _, c := range changes {
+		switch {
+		case c.early >= 0 && counts[c.probe] == 0:
+			all = append(all, miss{c.early, c.id})
+		case c.late >= 0:
+			all = append(all, miss{c.late, c.id})
+		}
+	}
+	slices.SortFunc(all, func(a, b miss) int { return a.at - b.at })
+	for _, m := range all {
+		out = append(out, m.id)
+	}
+	return out
+}
+
+// marksOf gives n question marks.
+func marksOf(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), ", ") }
+
+// dropAll removes the words and the values of every document that is removed or replaced, and the fields that are set.
+func (s *Service) dropAll(scope string, changes []*change) (out []Statement) {
+	var gone []any
+	set := map[string][]any{}
+	for _, c := range changes {
+		if c.gone {
+			gone = append(gone, c.id)
+			continue
+		}
+		for n := range c.fields {
+			set[n] = append(set[n], c.id)
+		}
+	}
+	in := func(ids []any) (string, []any) {
+		return `d.scope = ? and d.id in (` + marksOf(len(ids)) + `))`, append([]any{scope}, ids...)
+	}
+	if len(gone) > 0 {
+		cond, args := in(gone)
+		for _, q := range s.x.drop {
+			out = append(out, Statement{SQL: q + cond, Args: args})
+		}
+	}
+	for _, f := range s.schema.Fields() {
+		ids := slices.Concat(gone, set[f.GetName()])
+		single, several, _ := kind(f)
+		if single || len(ids) == 0 {
+			continue
+		}
+		table := group(f)
+		if several {
+			table = many(f)
+		}
+		cond, args := in(ids)
+		out = append(out, Statement{SQL: `delete from ` + table + ` where doc in (select d.n from doc d where ` + cond, Args: args})
+	}
+	return out
+}
+
+func value(v *searchv1alpha1.Value) any {
+	switch k := v.GetKind().(type) {
+	case *searchv1alpha1.Value_Text:
+		return k.Text
+	case *searchv1alpha1.Value_Int:
+		return k.Int
+	}
+	return nil
+}
+
+// one is the value of a field that has one, or nil.
+func one(v *searchv1alpha1.FieldValue) any {
+	if len(v.GetValues()) == 0 {
+		return nil
+	}
+	return value(v.GetValues()[0])
+}
+
+// update sets the fields of one value on a document that is there; its count says whether it is.
+func (s *Service) update(scope string, c *change) Statement {
+	set, args := `t = t`, []any{}
+	for _, f := range s.schema.Fields() {
+		if single, _, _ := kind(f); !single {
+			continue
+		}
+		if v, ok := c.fields[f.GetName()]; ok {
+			set += `, ` + column(f) + ` = ?`
+			args = append(args, one(v))
+		}
+	}
+	return Statement{SQL: `update doc set ` + set + ` where scope = ? and id = ?`, Args: append(args, scope, c.id)}
+}
+
+func (s *Service) insert(scope string, d *searchv1alpha1.Document) Statement {
+	columns, args := `scope, id, tenant, t`, []any{scope, d.GetId(), d.GetTenant(), d.GetTimeMs()}
+	for _, f := range s.schema.Fields() {
+		if single, _, _ := kind(f); single {
+			if v := one(d.GetFields()[f.GetName()]); v != nil {
+				columns += `, ` + column(f)
+				args = append(args, v)
+			}
+		}
+	}
+	return Statement{SQL: `insert into doc(` + columns + `) values (` + marksOf(len(args)) + `)`, Args: args}
+}
+
+// values writes the fields of several values and the groups of a document.
+func (s *Service) values(scope, id string, fields map[string]*searchv1alpha1.FieldValue) (out []Statement) {
+	rows := func(table string, types []string, args []any) {
+		row := `(`
+		columns := ``
+		for i, t := range types {
+			if i > 0 {
+				row += `, `
+			}
+			row += `cast(? as ` + t + `)`
+			columns += `, x.column` + string(rune('1'+i))
+		}
+		n := len(args) / len(types)
+		out = append(out, Statement{SQL: `insert into ` + table + ` select d.n` + columns + ` from doc d cross join (values ` +
+			strings.TrimSuffix(strings.Repeat(row+`), `, n), `, `) + `) x where ` + at, Args: append(args, scope, id)})
+	}
+	for _, f := range s.schema.Fields() {
+		v := fields[f.GetName()]
+		switch _, several, grouped := kind(f); {
+		case several && len(v.GetValues()) > 0:
+			var args []any
+			for _, x := range v.GetValues() {
+				if y := value(x); !slices.Contains(args, y) {
+					args = append(args, y)
+				}
+			}
+			rows(many(f)+`(doc, v)`, []string{s.x.cast(f)}, args)
+		case grouped && len(v.GetElements()) > 0:
+			columns, types := `(doc, ord`, []string{s.x.integer}
+			for _, m := range f.GetMembers() {
+				columns += `, ` + member(m.GetName())
+				types = append(types, s.x.cast(m))
+			}
+			var args []any
+			for i, e := range v.GetElements() {
+				args = append(args, int64(i))
+				for _, m := range f.GetMembers() {
+					args = append(args, value(e.GetMembers()[m.GetName()]))
+				}
+			}
+			rows(group(f)+columns+`)`, types, args)
+		}
+	}
+	return out
+}
+
+func (x *Dialect) cast(f *searchv1alpha1.FieldDeclaration) string {
+	if f.GetType() == searchv1alpha1.FieldType_FIELD_TYPE_TEXT {
+		return "text"
+	}
+	return x.integer
+}
