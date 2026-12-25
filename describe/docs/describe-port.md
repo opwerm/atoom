@@ -55,7 +55,7 @@ A host never asks a model anything. The driver holds the model, the instructions
 | `quota` | `resource_exhausted` | waits (`Attempt.retry_after_ms`) and slows down |
 | `busy` | `resource_exhausted` | tries later; not counted |
 | `denied` | `permission_denied` | stops using the driver and tells a person |
-| `engine` | `unavailable` | waits; never counted against the picture |
+| `engine` | `unavailable` | waits; counts the `engine` answers for each picture and stops after a few: a picture can be what makes a server fail |
 | `reach`, `schema` | `failed_precondition`, `invalid_argument` | a bug of the host, or of its wiring |
 
 A refusal holds no byte of the picture, of the hints or of an answer. When the request left the driver for the model, the error also has an `Attempt` detail (`describe.AttemptOf`): the service may bill it. An error with no reason (a cut connection, the caller's own deadline) blames nobody, and the model may have been asked. `describe.Classify` sorts an error so.
