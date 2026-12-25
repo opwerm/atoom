@@ -151,10 +151,11 @@ func TestAHostThatLacksAPart(t *testing.T) {
 		"no-landlock": {false, true, []string{"read-a-file"}, []string{
 			"made-a-file", "ran-a-program", "forked", "connected-to-a-socket", "sent-udp", "changed-a-mode", "could-signal-the-driver",
 		}},
-		// Landlock alone leaves processes, UNIX sockets, UDP and modes.
-		"no-seccomp": {true, false, []string{"forked", "left-the-group", "connected-to-a-socket", "sent-udp", "changed-a-mode"}, []string{
-			"made-a-file", "read-a-file", "ran-a-program",
-		}},
+		// Landlock alone leaves processes, UNIX sockets, UDP, modes, shared memory and the calls of the message families.
+		"no-seccomp": {true, false, []string{
+			"forked", "left-the-group", "connected-to-a-socket", "sent-udp", "changed-a-mode", "shared-memory", "became-dumpable",
+			"called-msgrcv", "called-mq_unlink",
+		}, []string{"made-a-file", "read-a-file", "ran-a-program"}},
 	} {
 		t.Run(host, func(t *testing.T) {
 			d := start(t, standInBin, func(o *pdf.Options) { o.Child = []string{standInBin, host} })
@@ -177,6 +178,31 @@ func TestAHostThatLacksAPart(t *testing.T) {
 					t.Errorf("the child could: %s (%q)", what, got)
 				}
 			}
+		})
+	}
+}
+
+// A child that cannot put up a wall that the driver's children had at start does not read the file.
+func TestAChildThatLosesAWall(t *testing.T) {
+	for _, host := range []string{"no-seccomp", "no-landlock"} {
+		t.Run(host, func(t *testing.T) {
+			lost := filepath.Join(t.TempDir(), "lost")
+			d := start(t, standInBin, func(o *pdf.Options) { o.Child = []string{standInBin, "later", lost, host} })
+			if landlock, seccomp := d.Confinement(); !landlock || !seccomp {
+				t.Skipf("this host gives Landlock %v, seccomp %v", landlock, seccomp)
+			}
+			d.answered(t, goodFile())
+			if err := os.WriteFile(lost, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			d.refused(t, goodFile(), convert.ReasonEngine)
+			if !strings.Contains(d.logs.String(), "walls") {
+				t.Errorf("the log does not say why: %s", d.logs)
+			}
+			if err := os.Remove(lost); err != nil {
+				t.Fatal(err)
+			}
+			d.answered(t, goodFile())
 		})
 	}
 }

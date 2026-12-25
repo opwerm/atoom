@@ -92,6 +92,8 @@ func (d *Driver) command(ctx context.Context, verb, cache string) *exec.Cmd {
 		TextBytes: l.GetTextBytes(),
 		// Below what the driver reads, so that a child that keeps to it is never cut off.
 		OutputByte: d.opts.OutputBytes - outputRoom,
+		// Nothing until the self-test at start has said what this host gives; from then on no child reads with less.
+		Walls: uint64(d.confined),
 	}
 	args := append(append(append([]string{}, argv[1:]...), verb), cfg.Args()...)
 	cmd := exec.CommandContext(ctx, argv[0], args...) //nolint:gosec // the host's own setting

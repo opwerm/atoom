@@ -45,6 +45,7 @@ type Config struct {
 	Pages      uint64 // the pages that are read; 0 is all
 	TextBytes  uint64 // the text that is kept: reading stops once it is passed
 	OutputByte uint64 // the most bytes of text the child writes
+	Walls      uint64 // the walls (wire.Landlock, wire.Seccomp) without which the child does not read the file
 }
 
 // Args are the arguments that say c.
@@ -53,6 +54,7 @@ func (c Config) Args() []string {
 		"--cache", c.Cache, "--module-memory", strconv.FormatUint(c.ModuleMax, 10), "--data-memory", strconv.FormatUint(c.Bounds.Data, 10),
 		"--cpu", strconv.FormatUint(c.Bounds.CPU, 10), "--pages", strconv.FormatUint(c.Pages, 10),
 		"--text-bytes", strconv.FormatUint(c.TextBytes, 10), "--output-bytes", strconv.FormatUint(c.OutputByte, 10),
+		"--walls", strconv.FormatUint(c.Walls, 10),
 	}
 }
 
@@ -68,6 +70,7 @@ func Parse(args []string) (Config, error) {
 	fs.Uint64Var(&c.Pages, "pages", 0, "")
 	fs.Uint64Var(&c.TextBytes, "text-bytes", 0, "")
 	fs.Uint64Var(&c.OutputByte, "output-bytes", 0, "")
+	fs.Uint64Var(&c.Walls, "walls", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -109,6 +112,9 @@ func Run(args []string) int {
 	confined, err := Lock(c.Cache)
 	if err != nil {
 		return setup("Landlock", err)
+	}
+	if missing := c.Walls &^ uint64(confined); missing != 0 {
+		return setup("walls", fmt.Errorf("the driver's children had walls %d at start, this one has %d", c.Walls, confined))
 	}
 	var exhausted atomic.Bool
 	instance, err := start(c, allocator(c.ModuleMax, &exhausted))
