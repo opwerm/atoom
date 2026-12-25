@@ -9,6 +9,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Added
 
+- **`describe`: a new port, a picture in and a description of it for search out** ([record 0071](docs/decisions/0071-ai-is-a-port-for-each-task.md); `atoom.describe.v1alpha1.DescribeService`), with its conformance kit. **`describe/openai`**, its driver for a model server with the OpenAI shape, is a new executable, package and image, `atoom-describe-openai`. Its instructions are not measured. See [the describe port](describe/docs/describe-port.md).
 - **`model`: a new library, what the drivers of AI tasks share when they ask a model** ([record 0071](docs/decisions/0071-ai-is-a-port-for-each-task.md), section 1). The gate of a call (reach, limits, pictures, the check of the answer, costs), a client of servers with the OpenAI shape (llama.cpp, vLLM) and a stand-in for tests. No port, program or image yet. The draft contract of `model` that 0.30.0 carried with record 0069 is removed; nothing was built from it. The client was tried against the llama.cpp server on a processor; not yet against vLLM. See [its page](model/README.md).
 
 ### Fixed

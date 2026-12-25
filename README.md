@@ -37,7 +37,7 @@ Each product keeps its own repository and pins the atoom version it uses. What e
 
 ## Status
 
-The repository moved here from `truvity/atoom`, with the same commits and tags ([record 0063](docs/decisions/0063-the-repository-moves-to-opwerm.md)); the releases and images made before the move stay [there](https://github.com/truvity/atoom/releases). The current version is the latest tag on the [releases page](https://github.com/opwerm/atoom/releases); the [changelog](CHANGELOG.md) says what each release holds and what is on `master` since. Ten ports with kits and their drivers are built, one version for the whole repository:
+The repository moved here from `truvity/atoom`, with the same commits and tags ([record 0063](docs/decisions/0063-the-repository-moves-to-opwerm.md)); the releases and images made before the move stay [there](https://github.com/truvity/atoom/releases). The current version is the latest tag on the [releases page](https://github.com/opwerm/atoom/releases); the [changelog](CHANGELOG.md) says what each release holds and what is on `master` since. Eleven ports with kits and their drivers are built, one version for the whole repository:
 
 | Port | What it abstracts | Drivers built |
 | --- | --- | --- |
@@ -50,6 +50,7 @@ The repository moved here from `truvity/atoom`, with the same commits and tags (
 | [search](search/README.md) | documents that change, found by their words and fields | [sqlite](search/sqlite/README.md), [postgres](search/postgres/README.md) ([record 0067](docs/decisions/0067-search-is-a-port-of-its-own-beside-index.md)) |
 | [destination](destination/README.md) | where a published document goes | [dir](destination/dir/README.md) |
 | [convert](convert/README.md) | a file in, its text out ([record 0068](docs/decisions/0068-convert-is-a-port.md)) | [pdf](convert/pdf/README.md) |
+| [describe](describe/README.md) | a picture in, a description for search out ([record 0071](docs/decisions/0071-ai-is-a-port-for-each-task.md)) | [openai](describe/openai/README.md) |
 | [directory](directory/README.md) | a company directory, read only | [google](directory/google/README.md), [entra](directory/entra/README.md), [memory](directory/memory/README.md) ([record 0062](docs/decisions/0062-the-directory-is-a-connectrpc-port.md)) |
 
 Three blocks are built: [seal](blocks/seal/README.md), data keys per purpose and scope, sealing, keyed hashes and signing by purpose, over the key and store ports; [token](blocks/token/README.md), compact JWS signed by purpose through `seal`, with a rotation ring of keys kept in the store; and [state](blocks/state/README.md), in Rust, a registry of kinds that each product declares over the store and source ports (items, config and secrets, counters, with a thin main `block-state`). The block `export` is designed ([record 0035](docs/decisions/0035-the-export-block.md)) and is built when a second consumer is named.
