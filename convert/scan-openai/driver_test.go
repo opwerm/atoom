@@ -3,7 +3,9 @@ package scanopenai_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -212,5 +214,22 @@ func TestTheInstructionsFileReplacesTheWords(t *testing.T) {
 		if _, err := scanopenai.New(o); err == nil {
 			t.Errorf("%s: started", name)
 		}
+	}
+}
+
+// An answer far above text_bytes is cut and marked.
+func TestAVeryLongAnswerIsCut(t *testing.T) {
+	long := strings.Repeat("word ", 40_000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{ //nolint:errchkjson // a test
+			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": long}}},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	o := newStand(t).options()
+	o.Client.Address, o.TextBytes = srv.URL, 1<<10
+	res, err := send(t, serve(t, o), nil, scantest.PNG("a"))
+	if err != nil || !res.GetExtent().GetTextCut() || len(res.GetPieces()) != 1 || len(res.GetPieces()[0].GetText()) > 1<<10 {
+		t.Fatalf("%v %v", res.GetExtent(), err)
 	}
 }
