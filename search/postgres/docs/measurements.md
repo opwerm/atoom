@@ -1,0 +1,30 @@
+# Measurements of search/postgres
+
+Measured on 2026-12-25 with PostgreSQL 19.0 on the same computer (`shared_buffers` 1 GB, `max_wal_size` 512 MB, the rest as it comes), which has 32 cores and was busy: the load average was 13 to 31, and the disk was in use by others. Read the numbers as an upper bound and not as a promise.
+
+**The data:** 1,000,000 made-up documents of 20 to 100 words, drawn from 200,000 made-up words where few are common and most are rare; 8 scopes, 100 tenants, three fields. Languages en, nl and ru, with word lists. Queries go through the Connect handler in the same process, over all scopes and all tenants if not said otherwise, 200 of each kind (5 of the most common word), a page of 50.
+
+| | |
+| --- | --- |
+| Loading, 8 feeders, 1,000 documents in an `Apply` | 9 min 7 s, 1,829 documents a second (7 min 21 s in another run) |
+| The schema after it | 3.5 GB, of which the word index 1.0 GB (6.2 GB and 3.4 GB in the other run) |
+| `reindex index concurrently part_words` | 1 min 12 s; the index is 0.5 GB afterwards and the schema 3.0 GB |
+
+| Query | Median | 95 of 100 below | The same just after the load | Documents that match (median) |
+| --- | --- | --- | --- | --- |
+| one word | 6.9 ms | 89 ms | 20 ms, 365 ms | 565 |
+| one word, one scope and one tenant | 4.9 ms | 47 ms | 6.9 ms, 103 ms | 0 |
+| two words of one document | 5.6 ms | 260 ms | 6.3 ms, 288 ms | 49 |
+| a phrase of two words | 3.1 ms | 230 ms | 3.6 ms, 316 ms | 1 |
+| `begin*`, 5 letters | 8.5 ms | 55 ms | 9.8 ms, 58 ms | 713 |
+| `word -word` | 8.7 ms | 49 ms | 9.3 ms, 54 ms | 596 |
+| one of the three most common words | 2.9 s | 3.1 s | 3.3 s, 3.6 s | 575,706 |
+| no words, one scope and one tenant | 0.4 ms | 0.6 ms | 0.5 ms, 0.8 ms | 1,235 |
+| no words, one label | 8.9 ms | 14 ms | 13 ms, 17 ms | 19,935 |
+
+- **After a large load the first queries are slow and the index is large.** GIN puts new words in a pending list that each query reads whole, and many feeders at once fill it faster than it is emptied; one first query took 42 s in the other run. Autovacuum empties the list. `vacuum part` does it at once, and `reindex index concurrently part_words` gives the space back. Without the list (`fastupdate = off`) 200,000 documents took 4 min 11 s and not 2 min, and the queries were as fast as with an empty list, so the driver keeps it.
+- **Several writers:** 8 writers wrote 400 requests of 20 documents to one scope, each trying again when it was refused. Every request went in once: revision 400, 8,000 documents, and 8,000 by a word they share. It took 17 s with 2,724 tries.
+- **A new build beside the running one:** 100,000 documents in 1 min 25 s, while a feeder changed documents in both. Afterwards both had the same 1,363 changed documents, and 200 of 200 queries had the same count. One word took 7.6 ms at the median meanwhile, and 127 ms at the 95th.
+- **`Erase`** after 1,000 removals: 2 min 8 s. Writes wait meanwhile.
+
+**The largest query** (64 words, 23 languages declared with their lists and none named: 2,547 base forms) over 20,000 documents: 0.2 s when all words must hold, 0.3 s for any of them. With one language named, 0.2 s.
