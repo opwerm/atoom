@@ -28,7 +28,7 @@ PDFium gives the text in the order that the file stores it. A file that stores i
 
 ## Forms and annotations
 
-PDFium's text of a page does not hold what annotations show. The driver reads that from the file's dictionaries and puts it **after the text of its page**, one line for each value, from the top of the page to its foot and from left to right. So a value does not stand beside its label. Nothing is flattened or drawn into the page, and no JavaScript runs.
+PDFium's text of a page does not hold what annotations show. The driver reads that from the file's dictionaries and puts it **after the text of its page**, one line for each value, from the top of the page to its foot and from left to right. So a value does not stand beside its label. At the text limit, the text of the pages comes first: values get only what the text of all pages that are read leaves of `--text-bytes`, and `text_cut` is set when some do not fit. Nothing is flattened or drawn into the page, and no JavaScript runs.
 
 | In the file | In the text |
 | --- | --- |
