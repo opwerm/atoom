@@ -292,7 +292,7 @@ type CapabilitiesResponse struct {
 	Languages           []string               `protobuf:"bytes,4,rep,name=languages,proto3" json:"languages,omitempty"`                                                   // the languages in force
 	DocumentBesideBytes uint64                 `protobuf:"varint,5,opt,name=document_beside_bytes,json=documentBesideBytes,proto3" json:"document_beside_bytes,omitempty"` // the bytes of words kept beside all places of one document; what is over is left out and the
 	// document is partly searchable
-	RequestBytes  uint64 `protobuf:"varint,6,opt,name=request_bytes,json=requestBytes,proto3" json:"request_bytes,omitempty"` // the bytes of words that an Apply of several documents writes, own and beside; more is refused,
+	RequestBytes  uint64 `protobuf:"varint,6,opt,name=request_bytes,json=requestBytes,proto3" json:"request_bytes,omitempty"` // what an Apply of several documents writes at most, counted in bytes over its words as written,
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

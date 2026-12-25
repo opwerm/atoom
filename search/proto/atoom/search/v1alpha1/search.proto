@@ -68,8 +68,9 @@ message CapabilitiesResponse {
   repeated string languages = 4; // the languages in force
   uint64 document_beside_bytes = 5;  // the bytes of words kept beside all places of one document; what is over is left out and the
                                      // document is partly searchable
-  uint64 request_bytes = 6;          // the bytes of words that an Apply of several documents writes, own and beside; more is refused,
-                                     // and the feeder sends fewer documents. An Apply of one document is not held to it
+  uint64 request_bytes = 6;          // what an Apply of several documents writes at most, counted in bytes over its words as written,
+                                     // their base forms, the words beside, places and values (docs/search-port.md, "Limits"); more
+                                     // is refused, and the feeder sends fewer documents. An Apply of one document is not held to it
 }
 
 // Value is one value.

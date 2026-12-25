@@ -41,7 +41,8 @@ func (d *taken) Write(_ context.Context, statements iter.Seq2[Statement, error])
 
 // The bound of a request holds an Apply of several documents, taken together; one document alone is accepted whatever it writes.
 func TestOneDocumentAloneIsAccepted(t *testing.T) {
-	schema, err := search.NewSchema(&searchv1alpha1.Declaration{Languages: []string{"en"}})
+	schema, err := search.NewSchema(&searchv1alpha1.Declaration{Languages: []string{"en"},
+		Fields: []*searchv1alpha1.FieldDeclaration{{Name: "label", Type: searchv1alpha1.FieldType_FIELD_TYPE_TEXT, Many: true}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,13 @@ func TestOneDocumentAloneIsAccepted(t *testing.T) {
 			Parts: []*searchv1alpha1.Part{{Name: "page", Text: "one two three four five"}}}}}
 	}
 	removal := &searchv1alpha1.Change{Kind: &searchv1alpha1.Change_RemoveId{RemoveId: "gone"}}
-	// Each document writes 69 bytes: five words of 19 letters in all, and 10 bytes for each.
+	set := func(id string) *searchv1alpha1.Change {
+		return &searchv1alpha1.Change{Kind: &searchv1alpha1.Change_Set{Set: &searchv1alpha1.FieldUpdate{Id: id, Fields: map[string]*searchv1alpha1.FieldValue{
+			"label": {Values: []*searchv1alpha1.Value{{Kind: &searchv1alpha1.Value_Text{Text: "ab"}}, {Kind: &searchv1alpha1.Value_Text{Text: "cd"}}}}}}}}
+	}
+	// A document counts 409 bytes: 256 for its one place; five words of 19 letters, and their five base forms of 34 bytes with the
+	// mark of the language, with 10 bytes more for each. A set of two values of 2 letters counts 260.
+	const one, fields = 409, 260
 	for _, c := range []struct {
 		bound   int
 		changes []*searchv1alpha1.Change
@@ -63,8 +70,13 @@ func TestOneDocumentAloneIsAccepted(t *testing.T) {
 	}{
 		{1, []*searchv1alpha1.Change{put("a")}, false},
 		{1, []*searchv1alpha1.Change{removal, put("a"), put("a")}, false}, // the puts of one id are one document
-		{138, []*searchv1alpha1.Change{put("a"), put("b")}, false},
-		{137, []*searchv1alpha1.Change{put("a"), put("b")}, true}, // each is within it, both are not
+		{1, []*searchv1alpha1.Change{set("a"), set("a")}, false},
+		{2 * one, []*searchv1alpha1.Change{put("a"), put("b")}, false},
+		{2*one - 1, []*searchv1alpha1.Change{put("a"), put("b")}, true}, // each is within it, both are not
+		{2 * fields, []*searchv1alpha1.Change{set("a"), set("b")}, false},
+		{2*fields - 1, []*searchv1alpha1.Change{set("a"), set("b")}, true},
+		{one + fields, []*searchv1alpha1.Change{put("a"), set("b")}, false},
+		{one + fields - 1, []*searchv1alpha1.Change{put("a"), set("b")}, true},
 		{1, []*searchv1alpha1.Change{put("a"), put("b")}, true},
 	} {
 		s.requestBytes = c.bound

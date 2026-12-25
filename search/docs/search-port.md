@@ -158,7 +158,16 @@ A new declaration, a new words library, new word lists or new tables are a new b
 
 Those of a request are above. Besides: a scope, a tenant and an id have from 1 to 512 bytes and no control character, and a document's tenant is not `*`; a part's name has at most 128 bytes; a document has at most 65,536 places; a text to mark has at most 1 MiB.
 
-**An `Apply` of several documents writes at most 64 MiB of words** (`Capabilities.request_bytes`): those of all their places and those beside them, each as its bytes and 10 more. It bounds how long one `Apply` holds the database's writer, which in SQLite everything else waits for. Over it the request is refused (`invalid_argument`, reason `argument`, path `changes`) and nothing of it is written: the feeder sends fewer documents. **An `Apply` of one document is never held to it**, so that every document can be written, and a very large one holds the writer as long as it takes: a text of 60 MiB took SQLite from 35 to 60 s. The words are known only as the places are made, so the refusal comes inside the transaction, which is rolled back.
+**An `Apply` of several documents writes at most 64 MiB** (`Capabilities.request_bytes`), counted over the documents that it puts or sets fields on, as this is what takes a database time:
+
+- each place: 256;
+- each word of a place as written, and each different base form of its words once for the place: its bytes and 10 more. With many languages the base forms are most of it;
+- each word beside a place: the same;
+- each value of a field, or of a member of an element: its text's bytes and 128 more.
+
+It bounds how long one `Apply` holds the database's writer, which in SQLite everything else waits for. Over it the request is refused (`invalid_argument`, reason `argument`, path `changes`) and nothing of it is written: the feeder sends fewer documents. **An `Apply` of one document is never held to it**, so that every document can be written, and a very large one holds the writer as long as it takes: a text of 60 MiB took SQLite from 35 to 60 s. The words are known only as the places are made, so the refusal comes inside the transaction, which is rolled back. Removals are not counted, nor are the values that a put or a set replaces.
+
+A put that a later put or a removal of the same id supersedes is not written, and is not held to the limit of places. The revision is checked before the places are made: a stale one is `aborted`, also when a document has too many places.
 
 The largest message is the server's: a thin main reads one of up to 64 MiB on the write side.
 

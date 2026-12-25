@@ -97,14 +97,21 @@ func (s *Service) statements(ctx context.Context, scope string, cursor Statement
 			last, held = last[:0], 0
 			return ok
 		}
-		// An Apply of several documents is held to a bound of the words it writes; one of one document never is, so that each document
-		// can be written. The words are known only when the places are made, so what is over the bound ends the transaction, and nothing
-		// of it stays.
-		puts, total := 0, 0
+		// An Apply of several documents is held to a bound of what it writes; one of one document never is, so that each document can be
+		// written. The words are known only when the places are made, so what is over the bound ends the transaction, and nothing of it
+		// stays.
+		documents, total := 0, 0
 		for _, c := range changes {
-			if c.put != nil {
-				puts++
+			if c.put != nil || c.fields != nil {
+				documents++
 			}
+		}
+		over := func(n int) bool {
+			if total += n; documents <= 1 || total <= s.requestBytes {
+				return false
+			}
+			yield(Statement{}, search.Refuse("changes"))
+			return true
 		}
 		emit(cursor)
 		emit(s.dropAll(scope, changes)...)
@@ -125,8 +132,7 @@ func (s *Service) statements(ctx context.Context, scope string, cursor Statement
 					return
 				}
 				c.partly = partly
-				if total += wordBytes(places); puts > 1 && total > s.requestBytes {
-					yield(Statement{}, search.Refuse("changes"))
+				if over(wordBytes(places) + valueBytes(c.put.GetFields())) {
 					return
 				}
 				emit(s.insert(scope, c.put, partly))
@@ -149,6 +155,9 @@ func (s *Service) statements(ctx context.Context, scope string, cursor Statement
 				emit(s.values(scope, c.id, c.put.GetFields())...)
 			}
 			if c.fields != nil {
+				if over(valueBytes(c.fields)) {
+					return
+				}
 				emit(s.values(scope, c.id, c.fields)...)
 			}
 		}
@@ -156,15 +165,42 @@ func (s *Service) statements(ctx context.Context, scope string, cursor Statement
 	}
 }
 
-// wordBytes is what the places of a document count for search.RequestBytes.
+// wordBytes is what the places of a document count for search.RequestBytes: search.PlaceCount for each, and what is written of its words.
+// That is each word as written, each different base form of the words of a place, once for the place, and the words beside it.
 func wordBytes(places []place) (n int) {
+	forms := map[string]bool{}
 	for _, p := range places {
+		n += search.PlaceCount
+		clear(forms)
 		for _, t := range p.words {
 			n += len(t.Exact) + search.WordBytes
+			for _, f := range t.Forms {
+				if !forms[f] {
+					forms[f] = true
+					n += len(f) + search.WordBytes
+				}
+			}
 		}
 		for _, list := range [][]string{p.beside.written, p.beside.forms} {
 			for _, k := range list {
 				n += len(k) + search.WordBytes
+			}
+		}
+	}
+	return n
+}
+
+// valueBytes is what the values of fields count for search.RequestBytes: search.ValueCount for each value, of a field or of a member of
+// an element, and the bytes of its text.
+func valueBytes(fields map[string]*searchv1alpha1.FieldValue) (n int) {
+	count := func(v *searchv1alpha1.Value) { n += search.ValueCount + len(v.GetText()) }
+	for _, f := range fields {
+		for _, v := range f.GetValues() {
+			count(v)
+		}
+		for _, e := range f.GetElements() {
+			for _, v := range e.GetMembers() {
+				count(v)
 			}
 		}
 	}

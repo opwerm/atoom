@@ -24,7 +24,15 @@ An `Apply` becomes a list of statements that runs in one transaction. The first 
 
 The statements are made as the driver takes them: the places of one document at a time, with the statements that run last written whenever they reach 8 MiB. So a write holds the request, the places of one document and a few MiB of statements, not all that the request becomes. A refusal that only the making of the places finds (a document of too many places, or a request of several documents that writes over `search.RequestBytes`) ends the transaction with nothing written.
 
-That bound is on time. An `Apply` of 180 documents, 61 MiB, whose places take the most words beside them, held at most 538 MiB of heap, and took SQLite half an hour before the bound: it is now refused at its second document. The longest writes of several documents that the bound lets through took SQLite from 10 to 18 s on a shared computer of 32 cores under a load of 15 to 40 (24 documents of 1 MiB as 420 parts each; 3 documents of 1 MiB as one part each), into an empty file.
+That bound is on time. An `Apply` of 180 documents, 61 MiB, whose places take the most words beside them, held at most 538 MiB of heap, and took SQLite half an hour before the bound: it is now refused at its second document. The bound counts what takes the time: the words as written, their base forms, the words beside, and 256 for a place and 128 for a value of a field. Without the last two and the base forms, a request within it took SQLite 4 minutes (23 languages), 100 s (2.6 million places of one word) and 210 s (13 million values).
+
+The longest writes of several documents that the bound lets through took SQLite up to 15 s, into an empty file, on a shared computer of 32 cores under a load of 30 to 40: with English alone and with all 23 languages, over mails of 5 KB, texts of 1 MiB, texts of made-up words, documents of 65,536 places and documents full of values. What fits one request:
+
+| Documents, of made-up words | English | all 23 languages |
+| --- | --- | --- |
+| mails of 5 KB with their names | 1,000 (the most changes of a request) | 365 |
+| texts of 1 MiB as one part | 4 | 1 |
+| texts of 1 MiB as 420 parts | 15 | 1 |
 
 ## Words
 
