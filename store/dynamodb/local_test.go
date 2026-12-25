@@ -128,7 +128,7 @@ func startKeys(t *testing.T, n int) *env {
 	}
 	t.Cleanup(func() { _, _ = raw.DeleteTable(ctx, &awsdynamodb.DeleteTableInput{TableName: aws.String(table)}) })
 	h := &hooked{Client: raw}
-	svc, err := dynamodb.New(dynamodb.Options{DynamoDB: h, Table: table, IdempotencyKeys: n})
+	svc, err := dynamodb.New(dynamodb.Options{DynamoDB: h, Table: table, IdempotencyKeys: n, AllowRestore: true})
 	if err != nil {
 		t.Fatal(err)
 	}
