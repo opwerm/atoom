@@ -24,6 +24,11 @@ func Answer(schema *Schema, text string, cut bool, answerBytes uint64) (string, 
 		if cut {
 			return "", ReasonCut
 		}
+		// No escape is longer than six bytes a byte, so a text above this is not worth parsing: it could fit answer_bytes only
+		// through space, and a tree of its values takes many times its size. The division rounds up and does not overflow.
+		if (uint64(len(text))+5)/6 > answerBytes {
+			return "", ReasonBound
+		}
 		v, err := parseJSON(text)
 		if err != nil {
 			return "", ReasonUnfit
