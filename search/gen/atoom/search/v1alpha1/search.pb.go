@@ -88,9 +88,10 @@ func (FieldType) EnumDescriptor() ([]byte, []int) {
 // --declaration flag. Another declaration is another build of the search.
 type Declaration struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Fields        []*FieldDeclaration    `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty"`                        // at most 32
-	Languages     []string               `protobuf:"bytes,2,rep,name=languages,proto3" json:"languages,omitempty"`                  // BCP 47 tags of the languages the words library knows, such as "nl"; from 1 to 32
-	WordLists     string                 `protobuf:"bytes,3,opt,name=word_lists,json=wordLists,proto3" json:"word_lists,omitempty"` // the SHA-384 of the word lists' manifest.json, in hex; empty: the stemming rules alone
+	Fields        []*FieldDeclaration    `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty"`                           // at most 32
+	Languages     []string               `protobuf:"bytes,2,rep,name=languages,proto3" json:"languages,omitempty"`                     // BCP 47 tags of the languages the words library knows, such as "nl"; from 1 to 32
+	WordLists     string                 `protobuf:"bytes,3,opt,name=word_lists,json=wordLists,proto3" json:"word_lists,omitempty"`    // the SHA-384 of the word lists' manifest.json, in hex; empty: the stemming rules alone
+	ExactParts    []string               `protobuf:"bytes,4,rep,name=exact_parts,json=exactParts,proto3" json:"exact_parts,omitempty"` // names of parts whose words are found as written only, never by another form: names of people,
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -144,6 +145,13 @@ func (x *Declaration) GetWordLists() string {
 		return x.WordLists
 	}
 	return ""
+}
+
+func (x *Declaration) GetExactParts() []string {
+	if x != nil {
+		return x.ExactParts
+	}
+	return nil
 }
 
 // FieldDeclaration is one declared field. Every field is reached by a filter; no field is reached by words.
@@ -2098,6 +2106,7 @@ type MarkRequest struct {
 	Languages     []string               `protobuf:"bytes,2,rep,name=languages,proto3" json:"languages,omitempty"` // as in Query.languages
 	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`           // the text to mark, at most 1 MiB
 	Language      string                 `protobuf:"bytes,4,opt,name=language,proto3" json:"language,omitempty"`   // a hint, as in Part.language
+	Part          string                 `protobuf:"bytes,5,opt,name=part,proto3" json:"part,omitempty"`           // the name of the part that the text is; one of Declaration.exact_parts is marked as written only
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2156,6 +2165,13 @@ func (x *MarkRequest) GetText() string {
 func (x *MarkRequest) GetLanguage() string {
 	if x != nil {
 		return x.Language
+	}
+	return ""
+}
+
+func (x *MarkRequest) GetPart() string {
+	if x != nil {
+		return x.Part
 	}
 	return ""
 }
@@ -2261,12 +2277,14 @@ var File_atoom_search_v1alpha1_search_proto protoreflect.FileDescriptor
 
 const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"\n" +
-	"\"atoom/search/v1alpha1/search.proto\x12\x15atoom.search.v1alpha1\"\x8b\x01\n" +
+	"\"atoom/search/v1alpha1/search.proto\x12\x15atoom.search.v1alpha1\"\xac\x01\n" +
 	"\vDeclaration\x12?\n" +
 	"\x06fields\x18\x01 \x03(\v2'.atoom.search.v1alpha1.FieldDeclarationR\x06fields\x12\x1c\n" +
 	"\tlanguages\x18\x02 \x03(\tR\tlanguages\x12\x1d\n" +
 	"\n" +
-	"word_lists\x18\x03 \x01(\tR\twordLists\"\xc9\x01\n" +
+	"word_lists\x18\x03 \x01(\tR\twordLists\x12\x1f\n" +
+	"\vexact_parts\x18\x04 \x03(\tR\n" +
+	"exactParts\"\xc9\x01\n" +
 	"\x10FieldDeclaration\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x124\n" +
 	"\x04type\x18\x02 \x01(\x0e2 .atoom.search.v1alpha1.FieldTypeR\x04type\x12\x12\n" +
@@ -2397,12 +2415,13 @@ const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"\n" +
 	"ValueCount\x122\n" +
 	"\x05value\x18\x01 \x01(\v2\x1c.atoom.search.v1alpha1.ValueR\x05value\x12\x1c\n" +
-	"\tdocuments\x18\x02 \x01(\x03R\tdocuments\"q\n" +
+	"\tdocuments\x18\x02 \x01(\x03R\tdocuments\"\x85\x01\n" +
 	"\vMarkRequest\x12\x14\n" +
 	"\x05query\x18\x01 \x01(\tR\x05query\x12\x1c\n" +
 	"\tlanguages\x18\x02 \x03(\tR\tlanguages\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x1a\n" +
-	"\blanguage\x18\x04 \x01(\tR\blanguage\"A\n" +
+	"\blanguage\x18\x04 \x01(\tR\blanguage\x12\x12\n" +
+	"\x04part\x18\x05 \x01(\tR\x04part\"A\n" +
 	"\fMarkResponse\x121\n" +
 	"\x05spans\x18\x01 \x03(\v2\x1b.atoom.search.v1alpha1.SpanR\x05spans\".\n" +
 	"\x04Span\x12\x14\n" +

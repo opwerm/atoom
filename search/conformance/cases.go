@@ -36,7 +36,9 @@ var cases = []testCase{
 	{"a_query_with_nothing_to_look_for", nothingToLookFor},
 	{"signs_in_a_query_mean_nothing_to_the_database", signs},
 	{"a_long_part_is_cut", cuts},
+	{"a_word_that_is_there_a_thousand_times", manyTimes},
 	{"word_forms_and_languages", languages},
+	{"an_exact_part_is_found_as_written", exactParts},
 	{"filters_on_fields", filtersOnFields},
 	{"filters_on_groups", filtersOnGroups},
 	{"what_is_not_declared_is_refused", undeclared},
@@ -655,6 +657,47 @@ func cuts(r *run) {
 	r.refused("65,537 parts", err, connect.CodeInvalidArgument, search.ReasonArgument, "changes.put.parts")
 }
 
+// manyTimes holds what a database that keeps few positions of a word gets wrong: phrases and counts far into a text.
+func manyTimes(r *run) {
+	var b strings.Builder
+	for i := range 1200 {
+		fmt.Fprintf(&b, "cell n%d ", i)
+	}
+	b.WriteString("the closing cell balance is nineteen")
+	r.apply("s", put(doc("a", 2, fields{"kind": texts("x")}, b.String())), put(doc("b", 1, fields{"kind": texts("x")}, "cell balance, closing the cell")))
+	for q, want := range map[string]string{
+		`"closing cell balance"`: "a", `"cell balance"`: "a b", `"cell balance is nineteen"`: "a", `"balance cell"`: "", `"closing balance"`: "", `"cell n1199"`: "a", `"n1198 cell n1199 the"`: "a", `"cell n1198 n1199"`: "",
+		`"n700 cell n701"`: "a", "cell": "a b", "cells": "a b", "cell nineteen": "a", "nineteen -cell": "", `cell -"closing cell"`: "b", `cell -"cell closing"`: "a b",
+	} {
+		r.finds(q, want)
+	}
+	f := r.sameFacets(&searchv1alpha1.FacetsRequest{Query: r.query("cell", []string{"*"}, "s"), Fields: []*searchv1alpha1.FacetField{{Field: "kind"}}})
+	if f.GetDocuments() != 2 || len(f.GetFacets()) != 1 || len(f.GetFacets()[0].GetValues()) != 1 || f.GetFacets()[0].GetValues()[0].GetDocuments() != 2 {
+		r.errorf("the counts of a word that is there 1,201 times: %v", f)
+	}
+}
+
+func exactParts(r *run) {
+	mail := func(id string, time int64, from, text string) *searchv1alpha1.Change {
+		d := doc(id, time, nil, from, text)
+		d.Parts[0].Name, d.Parts[1].Name = "from", "text"
+		d.Parts[0].Language, d.Parts[1].Language = "en", "en"
+		return put(d)
+	}
+	r.apply("s", mail("a", 3, "Carl Contract <carl@example.org>", "two invoices"), mail("b", 2, "Zoë Müller", "the contracts of Carl"), mail("c", 1, "Contracts Department", "nothing"))
+	for q, want := range map[string]string{
+		"carl": "a b", "carls": "b", "CARL": "a b", "carl*": "a b", `"carl contract"`: "a", `"contract carl"`: "a", "contract": "a b", "contracts": "b c", "contract*": "a b c", "zoe": "b", "muller": "b",
+		"mullers": "", "invoice": "a", "invoice -carls": "a", "invoice -carl": "", "nothing -contract": "c", "nothing -contracts": "", `"müller the"`: "", "department OR carls": "b c",
+	} {
+		r.finds(q, want)
+	}
+	for part, want := range map[string]int{"from": 1, "text": 2, "": 2} {
+		if got := r.sameMark(&searchv1alpha1.MarkRequest{Query: "contract", Text: "contracts, contract", Language: "en", Part: part}); len(got) != want {
+			r.errorf("Mark in the part %q: %v, want %d", part, got, want)
+		}
+	}
+}
+
 func languages(r *run) {
 	in := func(id, language, s string) *searchv1alpha1.Change {
 		d := doc(id, 1, nil, s)
@@ -986,6 +1029,7 @@ func marks(r *run) {
 	refuse("Mark of a short beginning", "query", &searchv1alpha1.MarkRequest{Query: "co*"})
 	refuse("Mark in a language that is not declared", "languages", &searchv1alpha1.MarkRequest{Languages: []string{"xx"}})
 	refuse("Mark in a long text", "text", &searchv1alpha1.MarkRequest{Text: strings.Repeat("a", search.MaxMarkText+1)})
+	refuse("Mark in a part with a long name", "part", &searchv1alpha1.MarkRequest{Part: strings.Repeat("p", search.MaxPartName+1)})
 	refuse("Mark with a hint that is no tag", "language", &searchv1alpha1.MarkRequest{Language: "Dutch!"})
 }
 

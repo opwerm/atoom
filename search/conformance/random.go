@@ -68,7 +68,7 @@ func random(r *run) {
 			case 1: // over the cut by the repeats of one word
 				t = some(5) + " " + strings.Repeat(word()+" ", 250+g.IntN(20)) + some(20)
 			}
-			d.Parts = append(d.Parts, &searchv1alpha1.Part{Name: pick("page", "second"), Position: int64(p), Text: t, Language: pick("", "", "en", "nl", "ru", "xx")})
+			d.Parts = append(d.Parts, &searchv1alpha1.Part{Name: pick("page", "second", "from"), Position: int64(p), Text: t, Language: pick("", "", "en", "nl", "ru", "xx")})
 		}
 		return d
 	}
@@ -190,7 +190,7 @@ func random(r *run) {
 		n := len(r.same(q, []int32{3, 0, 200}[g.IntN(3)]))
 		f := r.sameFacets(&searchv1alpha1.FacetsRequest{Query: q, Limit: []int32{0, 2, 100}[g.IntN(3)], Fields: []*searchv1alpha1.FacetField{{Field: "kind"}, {Field: "size"}, {Field: "label"},
 			{Field: "number"}, {Field: "membership", Member: "folder"}, {Field: "membership", Member: "seen"}}})
-		r.sameMark(&searchv1alpha1.MarkRequest{Query: q.GetText(), Languages: q.GetLanguages(), Text: some(30), Language: pick("", "en", "nl")})
+		r.sameMark(&searchv1alpha1.MarkRequest{Query: q.GetText(), Languages: q.GetLanguages(), Text: some(30), Language: pick("", "en", "nl"), Part: pick("", "page", "from")})
 		if hits += n; n == 0 {
 			without++
 		}

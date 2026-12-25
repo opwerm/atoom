@@ -14,14 +14,15 @@ Two services, which a host puts on two sockets, so that a driver serves the read
 | `SearchWriteService` | `Erase` | the host | frees what removed and replaced documents left in the driver's storage (optional) |
 | `SearchReadService` | `Search` | the reader | documents that match, newest first |
 | `SearchReadService` | `Facets` | the reader | how many match, in all and for each value of a field |
-| `SearchReadService` | `Mark` | the reader | where the words of a query are in a text the caller has; reads no data |
+| `SearchReadService` | `Mark` | the reader | where the words of a query are in a text the caller has (`part` names the part it is); reads no data |
 
 ## Documents, parts and places
 
 - **A document** has an id, a tenant, a time, declared fields, and parts. Its id is unique in its **scope**, the host's partition key.
 - **A part** is one text and where it is: a name and a number, such as `page` 12 or `second` 221. Words reach parts only. A subject or a file name that words must reach is a part.
+- **An exact part** has a name that the declaration lists (`exact_parts`), such as `from`. Its words are found as they are written only, without case and accents, and never by another form: `carls` does not find Carl there, and `-carl` does not hide Carla. In every other part the forms count. Give each name a part of its own: no phrase runs from one part into the next.
 - **A place is what words are matched in.** A part is one place. A part that is longer than the cut is several places, all with the name and the number of the part; a part without a word is none.
-- **The cut:** a place ends before the word that would be its 4,001st, or the 256th that is written the same, or that would take the place over 500,000 bytes (each word as written, and each different base form once, each with 10 bytes more for what a database keeps with it). The databases cannot hold more in one row and still give the same answers. Two words on two sides of a cut are not found together, nor is a phrase across it. A page of a book is far below the cut; a table with 300 equal cells is above it. A host that has long texts cuts them where it makes sense.
+- **The cut:** a place ends before the word that would be its 4,001st, or the 256th that is written the same, or that would take the place over 500,000 bytes (each word as written, and each different base form once, each with 10 bytes more for what a database keeps with it). The databases cannot hold more in one row and still give the same answers. **Two words on two sides of a cut are not found together, nor is a phrase across it.** A page of a book is far below the cut; a table with 300 equal cells is above it. A host that has long texts cuts them where it makes sense.
 
 ## The declaration
 
@@ -38,13 +39,15 @@ The host declares its fields and its languages when it starts the driver (`atoom
       {"name": "seen", "type": "FIELD_TYPE_INT"}
     ]}
   ],
-  "languages": ["en", "ru", "nl"]
+  "languages": ["en", "ru", "nl"],
+  "exact_parts": ["from", "to"]
 }
 ```
 
 - **Fields:** at most 32; a name of `[a-z][a-z0-9_]{0,31}`, not `scope`, `id`, `tenant`, `time_ms`, `fields`, `parts` or `text`, none twice. A type: text (at most 1024 bytes, no NUL, compared as it is), int (a signed 64-bit integer; a time is one, in milliseconds), or group. `many`: several values, at most 1,000, each once. `facet`: counted by `Facets`.
 - **A group** is a list of elements whose members belong together, such as a folder and the flags a mail has in it: from 1 to 8 members, text or int, one value each. A filter on a group asks for **one element** that satisfies every condition.
 - **Languages:** from 1 to 32 tags that the words library knows ([23 today](../words/README.md)). `word_lists` is the SHA-384 of the `manifest.json` of a release of word lists, or empty for the rules alone. The driver is given the directory of that release, and refuses another one or a file that was changed.
+- **Exact parts:** at most 32 names of parts, each once.
 - **A declaration is part of the build.** A driver keeps a digest of the declaration, of the words library and of its own tables with its data (`Capabilities.build`), and refuses data of another build at its start. The way is a new build beside the running one (below), not a migration.
 - The checks are `search.ParseDeclaration` and `search.NewSchema`, held to the vectors in `search/testdata/declarations`.
 
