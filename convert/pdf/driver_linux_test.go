@@ -72,6 +72,21 @@ func TestRefusals(t *testing.T) {
 }
 
 // A page that PDFium cannot load is left out; the others keep their numbers, and no mark says so.
+// The conformance kit puts no very long page in its files: the driver tests that itself, with its default limits. What is read
+// of such a page and what is bound is what README.md says.
+func TestOneVeryLongPage(t *testing.T) {
+	d := start(t, driverBin, nil)
+	res := d.answered(t, pdftest.Text(strings.Repeat("abcd ", 900_000/5)))
+	var total int
+	for _, p := range res.GetPieces() {
+		total += len(p.GetText())
+	}
+	if !res.GetExtent().GetTextCut() || total < 128<<10 {
+		t.Errorf("a page of 900,000 characters: %d bytes, extent %v", total, res.GetExtent())
+	}
+	d.refused(t, pdftest.Text(strings.Repeat("abcd ", 2_000_000/5)), convert.ReasonBound)
+}
+
 func TestAPageThatFails(t *testing.T) {
 	d := start(t, driverBin, nil)
 	res := d.answered(t, pdftest.BrokenPage())

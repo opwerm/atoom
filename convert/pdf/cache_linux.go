@@ -4,6 +4,7 @@ package pdf
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -48,7 +49,8 @@ func (d *Driver) build(ctx context.Context) (e *engineDir, err error) {
 			e.remove()
 		}
 	}()
-	if e.lock, err = lockDir(root); err != nil {
+	// Waited for: the sweep of another driver may hold it for the moment in which it looks for a cache.
+	if e.lock, err = lockDir(root, true); err != nil {
 		return e, fmt.Errorf("pdf: the scratch: %w", err)
 	}
 	// Made after the lock: the sweep takes only a directory that has it (see sweep).
@@ -60,20 +62,36 @@ func (d *Driver) build(ctx context.Context) (e *engineDir, err error) {
 	if err := d.command(cctx, prepareArg, e.cache).Run(); err != nil {
 		return e, fmt.Errorf("pdf: PDFium cannot be compiled: %w", err)
 	}
-	return e, writable(e.cache, false)
+	if err := writable(e.cache, false); err != nil {
+		return e, fmt.Errorf("pdf: the cache: %w", err)
+	}
+	// What was just made must pass for untouched, or every file would find it lost and make it again.
+	if !e.intact() {
+		return e, fmt.Errorf("pdf: the scratch %s does not keep file modes: a directory made there with mode 0700 does not stay "+
+			"one that its user alone can enter and read", d.opts.Scratch)
+	}
+	return e, nil
 }
 
-// lockDir opens a directory, not through a link, and locks it. It fails when another holds the lock.
-func lockDir(path string) (*os.File, error) {
+// lockDir opens a directory, not through a link, and locks it. When another holds the lock it waits, or fails.
+func lockDir(path string, wait bool) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0) //nolint:gosec // below the scratch
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		_ = f.Close()
-		return nil, err
+	how := unix.LOCK_EX
+	if !wait {
+		how |= unix.LOCK_NB
 	}
-	return f, nil
+	for {
+		switch err := unix.Flock(int(f.Fd()), how); {
+		case err == nil:
+			return f, nil
+		case !errors.Is(err, unix.EINTR):
+			_ = f.Close()
+			return nil, err
+		}
+	}
 }
 
 // ownDir reports whether path is a directory, not a link, of this user that no other user can enter.
@@ -106,11 +124,15 @@ func (e *engineDir) remove() {
 	}
 }
 
-// writable gives or takes the owner's right to write below dir.
+// writable gives or takes the owner's right to write below dir. A link is left alone: a change of its mode would change what it
+// names.
 func writable(dir string, on bool) error {
 	return filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if e.Type()&fs.ModeSymlink != 0 {
+			return nil
 		}
 		mode := os.FileMode(0o400)
 		if e.IsDir() {
@@ -135,7 +157,7 @@ func sweep(scratch string) {
 		if !strings.HasPrefix(entry.Name(), rootPrefix) || !ownDir(root) {
 			continue
 		}
-		lock, err := lockDir(root)
+		lock, err := lockDir(root, false)
 		if err != nil {
 			continue
 		}

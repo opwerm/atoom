@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -98,6 +99,34 @@ func reach(socket, udp, file string) (found []string) {
 	if os.Chmod(file, 0o777) == nil { //nolint:gosec // the test's own file
 		found = append(found, "changed-a-mode")
 	}
+	return append(found, beyondItsLimits()...)
+}
+
+// beyondItsLimits is what worked of the ways around the memory limit, of becoming dumpable again and of the calls of the two
+// families of messages, semaphores and shared memory: none of these calls makes anything, with what they are given here.
+func beyondItsLimits() (found []string) {
+	for name, flags := range map[string]int{
+		"shared-memory":  unix.MAP_SHARED | unix.MAP_ANONYMOUS,
+		"growing-memory": unix.MAP_PRIVATE | unix.MAP_ANONYMOUS | unix.MAP_GROWSDOWN,
+	} {
+		if b, err := unix.Mmap(-1, 0, 4096, unix.PROT_READ|unix.PROT_WRITE, flags); err == nil {
+			found = append(found, name)
+			_ = unix.Munmap(b)
+		}
+	}
+	if unix.Prctl(unix.PR_SET_DUMPABLE, 1, 0, 0, 0) == nil {
+		found = append(found, "became-dumpable")
+	}
+	for name, number := range map[string]uintptr{
+		"msgrcv": unix.SYS_MSGRCV, "semtimedop": unix.SYS_SEMTIMEDOP, "shmdt": unix.SYS_SHMDT, "mq_unlink": unix.SYS_MQ_UNLINK,
+		"mq_timedsend": unix.SYS_MQ_TIMEDSEND, "mq_timedreceive": unix.SYS_MQ_TIMEDRECEIVE, "mq_notify": unix.SYS_MQ_NOTIFY,
+		"mq_getsetattr": unix.SYS_MQ_GETSETATTR, "fallocate": unix.SYS_FALLOCATE,
+	} {
+		none := ^uintptr(0) // no queue, no set, no address
+		if _, _, errno := syscall.Syscall6(number, none, 0, 0, 0, 0, 0); errno != syscall.EPERM {
+			found = append(found, "called-"+name)
+		}
+	}
 	return found
 }
 
@@ -108,6 +137,24 @@ func run(args []string) int {
 			time.Sleep(5 * time.Second)
 		}
 		args = args[2:]
+	}
+	// "later", a path and a host: the children that read files are on that host while there is a file at the path.
+	if args[0] == "later" {
+		path, host := args[1], args[2]
+		args = args[3:]
+		if _, err := os.Stat(path); err == nil && args[0] == "atoom-pdf-child" {
+			args = append([]string{host}, args...)
+		}
+	}
+	// "loose": the directory of the compiled PDFium ends up with a mode that others can enter, as on a file system that does not
+	// keep modes.
+	if args[0] == "loose" {
+		args = args[1:]
+		status, _ := pdf.RunChild(args)
+		if cfg, err := child.Parse(args[1:]); err == nil && args[0] == "atoom-pdf-prepare" {
+			_ = os.Chmod(filepath.Dir(cfg.Cache), 0o755) //nolint:gosec // that is the point
+		}
+		return status
 	}
 	if calls, ok := hosts[args[0]]; ok {
 		if err := without(calls); err != nil {

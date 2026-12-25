@@ -18,6 +18,7 @@ const (
 	dataArg0   = 16
 	dataArg1   = 24
 	dataArg2   = 32
+	dataArg3   = 40
 )
 
 // writing are the flags of open that would write or make a file.
@@ -48,8 +49,12 @@ var refused = []uint32{
 	unix.SYS_BPF, unix.SYS_PERF_EVENT_OPEN, unix.SYS_USERFAULTFD, unix.SYS_UNSHARE, unix.SYS_SETNS, unix.SYS_MOUNT,
 	unix.SYS_UMOUNT2, unix.SYS_PIVOT_ROOT, unix.SYS_CHROOT, unix.SYS_OPEN_TREE, unix.SYS_MOVE_MOUNT, unix.SYS_FSOPEN,
 	unix.SYS_FSMOUNT, unix.SYS_FSCONFIG, unix.SYS_FSPICK, unix.SYS_MOUNT_SETATTR, unix.SYS_FANOTIFY_INIT, unix.SYS_QUOTACTL,
-	unix.SYS_KEYCTL, unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY, unix.SYS_SHMGET, unix.SYS_SHMAT, unix.SYS_SHMCTL, unix.SYS_MSGGET,
-	unix.SYS_MSGSND, unix.SYS_MSGCTL, unix.SYS_SEMGET, unix.SYS_SEMOP, unix.SYS_SEMCTL, unix.SYS_MQ_OPEN, unix.SYS_IOCTL,
+	unix.SYS_KEYCTL, unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY, unix.SYS_IOCTL, unix.SYS_FALLOCATE,
+
+	// Both families of shared memory, message queues and semaphores, whole.
+	unix.SYS_SHMGET, unix.SYS_SHMAT, unix.SYS_SHMDT, unix.SYS_SHMCTL, unix.SYS_MSGGET, unix.SYS_MSGSND, unix.SYS_MSGRCV,
+	unix.SYS_MSGCTL, unix.SYS_SEMGET, unix.SYS_SEMOP, unix.SYS_SEMTIMEDOP, unix.SYS_SEMCTL, unix.SYS_MQ_OPEN, unix.SYS_MQ_UNLINK,
+	unix.SYS_MQ_TIMEDSEND, unix.SYS_MQ_TIMEDRECEIVE, unix.SYS_MQ_NOTIFY, unix.SYS_MQ_GETSETATTR,
 }
 
 // filter is the program: a deny list, with a few calls judged by an argument.
@@ -89,8 +94,16 @@ func filter(pid uint32) []unix.SockFilter {
 	judged(unix.SYS_KILL, dataArg0, unix.BPF_JEQ, pid, allow, no)                 // the Go runtime signals itself
 	judged(unix.SYS_TGKILL, dataArg0, unix.BPF_JEQ, pid, allow, no)
 	judged(unix.SYS_PRLIMIT64, dataArg0, unix.BPF_JEQ, 0, allow, no) // its own limits, not the driver's
-	judged(unix.SYS_PRCTL, dataArg0, unix.BPF_JEQ, unix.PR_SET_PDEATHSIG, no, allow)
 	judged(unix.SYS_OPENAT, dataArg2, unix.BPF_JSET, writing, no, allow)
+	// Not to be cleared: the signal at the driver's death. Not to be set again: that the process is not dumpable.
+	p = append(p, jump(unix.BPF_JEQ, unix.SYS_PRCTL, 0, 5), load(dataArg0),
+		jump(unix.BPF_JEQ, unix.PR_SET_PDEATHSIG, 2, 0), jump(unix.BPF_JEQ, unix.PR_SET_DUMPABLE, 1, 0),
+		allow, no)
+	// Memory that the data limit of the process does not count: shared anonymous memory, and memory that grows as a stack.
+	p = append(p, jump(unix.BPF_JEQ, unix.SYS_MMAP, 0, 6), load(dataArg3),
+		jump(unix.BPF_JSET, unix.MAP_GROWSDOWN, 3, 0), jump(unix.BPF_JSET, unix.MAP_SHARED, 0, 1),
+		jump(unix.BPF_JSET, unix.MAP_ANONYMOUS, 1, 0),
+		allow, no)
 	// A file's owner is who gets a signal when the file can be read or written: not to be set.
 	p = append(p, jump(unix.BPF_JEQ, unix.SYS_FCNTL, 0, 6), load(dataArg1),
 		jump(unix.BPF_JEQ, unix.F_SETOWN, 3, 0), jump(unix.BPF_JEQ, unix.F_SETSIG, 2, 0), jump(unix.BPF_JEQ, unix.F_SETOWN_EX, 1, 0),
