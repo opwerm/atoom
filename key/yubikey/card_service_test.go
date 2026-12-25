@@ -264,7 +264,7 @@ func TestANewValueThatTheCardDoesNotTake(t *testing.T) {
 	}
 }
 
-// A changed PIN locks the driver, a refused change does not take the PIN from it, and the key port goes on with the new PIN.
+// A changed PIN locks the driver, as a refused change does, and the key port goes on after the next Unlock.
 func TestTheKeyPortAndTheCardServiceShareOneSession(t *testing.T) {
 	w := newWorld(t)
 	c := w.addCard(pivtest.Options{}, attestAs{})
@@ -288,8 +288,9 @@ func TestTheKeyPortAndTheCardServiceShareOneSession(t *testing.T) {
 		t.Fatalf("after CheckManagementKey: %v", err)
 	}
 	wantOutcome(t, "a wrong PIN", r.changePin("000000", testPIN, false), connect.CodePermissionDenied, reasonPIN, wasAnswered, partPINTries)
-	if err := r.sign("a", ES384); err != nil {
-		t.Fatalf("after a refused change: %v", err)
+	wantRefusal(t, "sign after a refused change", r.sign("a", ES384), connect.CodeFailedPrecondition, reasonLocked)
+	if err := r.doUnlock(factoryPIN, holdOperation); err != nil {
+		t.Fatal(err)
 	}
 	if err := r.changePin(factoryPIN, testPIN, false); err != nil {
 		t.Fatal(err)
