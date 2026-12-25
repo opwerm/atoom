@@ -9,7 +9,45 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Added
 
+- **`blob/s3`: run by hand against S3 itself**, on a plain bucket and on one with Object Lock: the kit passes on both ([what was tested](blob/s3/docs/s3.md#not-tested-here)). The test against a real server now takes `AWS_REGION` and `AWS_SESSION_TOKEN`.
 - **`search`: a new port, full-text search over documents that change** (record 0067, proposed; `atoom.search.v1alpha1`: `SearchWriteService`, `SearchReadService`), with fields, filters, counts, marks and `Erase`. New libraries `search`, `search/words` (the language work, 23 languages; the word lists are not in this repository), `search/engine` and `search/conformance` with `search-conformance`, and the drivers `search/sqlite` and `search/postgres`. See [the search port](search/docs/search-port.md). A query holds for one text together with all the names of its document, also over the pieces of a long text; the words beside a place have a budget, and a document that lost some is marked partly searchable.
+
+## v0.27.1 - 2026-12-25
+
+One version for the whole repository: every library is tagged 0.27.1, changed or not.
+
+Libraries that changed since v0.27.0:
+- `blob/conformance`
+- `blob/s3`
+- `blocks/seal`
+- `blocks/state`
+- `blocks/token`
+- `common`
+- `destination/conformance`
+- `directory`
+- `directory/conformance`
+- `index/conformance`
+- `key/awskms`
+- `key/conformance`
+- `key/software`
+- `key/yubikey`
+- `key/yubikeypiv`
+- `socket`
+- `source/appconfig`
+- `source/conformance`
+- `source/file`
+- `source/ssm`
+- `store`
+- `store/conformance`
+- `store/dynamodb`
+- `store/memory`
+- `store/postgres`
+- `transport/conformance`
+- `transport/nats`
+- `transport/sqs`
+
+A fix for programs that log errors: a server no longer repeats an unreadable value of a JSON request, such as a PIN, in its error. The
+contracts do not change. A driver outside atoom that repeats such a value now fails its conformance kit.
 
 ### Changed
 
