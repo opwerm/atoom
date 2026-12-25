@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,38 @@ func (uploadService) Generate(_ context.Context, stream *connect.ClientStream[mo
 		return nil, err
 	}
 	return connect.NewResponse(&modelv1alpha1.GenerateResponse{}), nil
+}
+
+// A message over ReadMaxBytes is not read, also when it arrives compressed and small; an option of the host's may say otherwise.
+func TestAMessageOverTheReadLimitIsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		text    int
+		handler []connect.HandlerOption
+		client  []connect.ClientOption
+		code    connect.Code
+	}{
+		"under":           {text: model.ReadMaxBytes - 1024},
+		"over":            {text: model.ReadMaxBytes + 1, code: connect.CodeResourceExhausted},
+		"over, gzip":      {text: model.ReadMaxBytes + 1, client: []connect.ClientOption{connect.WithSendGzip()}, code: connect.CodeResourceExhausted},
+		"under, gzip":     {text: model.ReadMaxBytes - 1024, client: []connect.ClientOption{connect.WithSendGzip()}},
+		"the host's word": {text: model.ReadMaxBytes + 1, handler: []connect.HandlerOption{connect.WithReadMaxBytes(2 * model.ReadMaxBytes)}},
+	} {
+		path, h := model.NewHandler(uploadService{}, model.Upload{}, c.handler...)
+		mux := http.NewServeMux()
+		mux.Handle(path, h)
+		server := httptest.NewServer(mux)
+		client := modelv1alpha1connect.NewModelServiceClient(server.Client(), server.URL, c.client...)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		_, err := model.Send(ctx, client, model.NewRequest("i", "v", 1, modelv1alpha1.Reach_REACH_MACHINE).Text(strings.Repeat("a", c.text)))
+		cancel()
+		server.Close()
+		switch {
+		case c.code == 0 && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case c.code != 0 && connect.CodeOf(err) != c.code:
+			t.Errorf("%s: %v, want %v", name, err, c.code)
+		}
+	}
 }
 
 // A host that sends its task and then nothing does not keep its place: the handler gives the read up after Upload.Idle.
