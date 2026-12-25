@@ -1,0 +1,201 @@
+// Package speechtest is test support of the driver: files that carry a text where a recording has its sound, and a stand-in for a
+// speech server with the OpenAI shape that reads it back. It calls no model, and no file of it holds real speech.
+//
+// Each part of the text, split at the byte 0x1e, is a segment of one second. A text that starts with "!" and the name of a
+// behaviour makes the stand-in do that instead.
+package speechtest
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"atoom.id/convert/conformance"
+	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
+)
+
+// Separator splits a text into segments.
+const Separator = "\x1e"
+
+var magic = map[string]string{
+	"audio/ogg": "OggS", "audio/mpeg": "ID3", "audio/flac": "fLaC", "audio/mp4": "\x00\x00\x00\x18ftyp", "audio/webm": "\x1a\x45\xdf\xa3",
+}
+
+// File is a file of the media type that holds text.
+func File(mediaType, text string) []byte {
+	if mediaType == "audio/wav" {
+		b := []byte("RIFF")
+		b = binary.LittleEndian.AppendUint32(b, uint32(36+len(text))) //nolint:gosec // a test's text
+		b = append(b, "WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data"...)
+		b = binary.LittleEndian.AppendUint32(b, uint32(len(text))) //nolint:gosec // as above
+		return append(b, text...)
+	}
+	b := binary.BigEndian.AppendUint32([]byte(magic[mediaType]), uint32(len(text))) //nolint:gosec // as above
+	return append(b, text...)
+}
+
+// read is the text of a file that [File] made; false for a file that is damaged.
+func read(data []byte) (string, bool) {
+	// The samples of silence a driver sends to see that the server works.
+	if bytes.HasPrefix(data, []byte("OggS")) && bytes.Contains(data, []byte("OpusHead")) {
+		return "", true
+	}
+	var head int
+	var size uint32
+	switch {
+	case bytes.HasPrefix(data, []byte("RIFF")) && len(data) >= 44:
+		head, size = 44, binary.LittleEndian.Uint32(data[40:])
+		if len(data) == head+int(size) && len(bytes.Trim(data[head:], "\x00")) == 0 {
+			return "", true
+		}
+	default:
+		for _, m := range magic {
+			if bytes.HasPrefix(data, []byte(m)) && len(data) >= len(m)+4 {
+				head, size = len(m)+4, binary.BigEndian.Uint32(data[len(m):])
+			}
+		}
+	}
+	if head == 0 || uint64(len(data)) != uint64(head)+uint64(size) {
+		return "", false
+	}
+	return string(data[head:]), true
+}
+
+// Files are the kit's test files of one media type.
+func Files(mediaType string) conformance.Files { return files(mediaType) }
+
+type files string
+
+func (f files) MediaType() string { return string(f) }
+
+func (f files) Text(texts []string) (conformance.File, error) {
+	out := conformance.File{Data: File(string(f), strings.Join(texts, Separator))}
+	for i := range texts {
+		start := uint64(i) * 1000
+		out.Places = append(out.Places, &convertv1alpha1.Piece{Place: &convertv1alpha1.Piece_Time{
+			Time: &convertv1alpha1.TimeSpan{StartMs: start, EndMs: start + 1000},
+		}})
+	}
+	return out, nil
+}
+
+func (f files) Blank() ([]byte, error) { return File(string(f), ""), nil }
+
+func (f files) Truncated(marker string) ([]byte, error) {
+	whole := File(string(f), marker+strings.Repeat(" ", 100))
+	return whole[:len(whole)-50], nil
+}
+
+func (f files) Garbled(marker string) ([]byte, error) {
+	start := File(string(f), marker)[:12]
+	return append(append(start, marker...), bytes.Repeat([]byte{0x9c, 0x01, 0x00, 0xf0}, 64)...), nil
+}
+
+func (files) Encrypted(string) ([]byte, error) { return nil, nil }
+
+// Request is what the stand-in got.
+type Request struct {
+	Path, Name     string
+	Model, Format  string
+	Language       string
+	HasLanguage    bool
+	Text           string // read back from the file
+	Size           int
+	ContentIsAFile bool
+}
+
+// Server is the stand-in.
+type Server struct {
+	// NoConverter is a server that cannot read Opus, Ogg, MP4 or WebM, as the whisper.cpp server without its conversion.
+	NoConverter bool
+
+	mu   sync.Mutex
+	seen []Request
+}
+
+// Seen are the requests so far.
+func (s *Server) Seen() []Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Request(nil), s.seen...)
+}
+
+// ServeHTTP answers POST /v1/audio/transcriptions.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
+	if r.URL.Path != "/v1/audio/transcriptions" || r.ParseMultipartForm(32<<20) != nil { //nolint:gosec // bounded above
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	f, header, err := r.FormFile("file")
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return
+	}
+	_, has := r.MultipartForm.Value["language"]
+	seen := Request{
+		Path: r.URL.Path, Name: header.Filename, Model: r.FormValue("model"), Format: r.FormValue("response_format"),
+		Language: r.FormValue("language"), HasLanguage: has, Size: len(data),
+	}
+	text, ok := read(data)
+	if s.NoConverter && (bytes.HasPrefix(data, []byte("OggS")) || bytes.HasPrefix(data, []byte("\x1a\x45\xdf\xa3"))) {
+		ok = false
+	}
+	seen.Text, seen.ContentIsAFile = text, ok
+	s.mu.Lock()
+	s.seen = append(s.seen, seen)
+	s.mu.Unlock()
+	if !ok {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":"failed to read audio data"}`)
+		return
+	}
+	answer(w, r, text)
+}
+
+func answer(w http.ResponseWriter, r *http.Request, text string) {
+	behaviour, rest, _ := strings.Cut(text, " ")
+	switch behaviour {
+	case "!429", "!401", "!503", "!500":
+		w.WriteHeader(map[string]int{"!429": 429, "!401": 401, "!503": 503, "!500": 500}[behaviour])
+		_, _ = io.WriteString(w, `{"error":"`+rest+`"}`)
+		return
+	case "!garbage":
+		_, _ = io.WriteString(w, "<html>"+rest)
+		return
+	case "!redirect":
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+		return
+	case "!stall":
+		select {
+		case <-r.Context().Done():
+		case <-time.After(time.Minute):
+		}
+		return
+	}
+	segments := []map[string]any{}
+	n := 0
+	if text != "" {
+		for i, part := range strings.Split(text, Separator) {
+			segments = append(segments, map[string]any{
+				"id": i, "start": float64(i), "end": float64(i + 1), "text": " " + part, "avg_logprob": -0.5, "no_speech_prob": 0.25,
+			})
+			n++
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{ //nolint:errchkjson // a test
+		"task": "transcribe", "language": "dutch", "duration": float64(max(n, 1)), "text": "the whole text is not read",
+		"segments": segments,
+	})
+}

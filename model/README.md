@@ -1,12 +1,12 @@
 # model
 
-What the drivers of AI tasks share when they ask a language or vision model ([record 0071](../docs/decisions/0071-ai-is-a-port-for-each-task.md)). It is a library and no port: it has no contract of its own, no program and no image. A program never asks "a model". It asks a task, and the driver of the task holds the model, the instructions, the form of the answer and the checks. No driver of a task is built yet.
+What the drivers of AI tasks share when they ask a language or vision model ([record 0071](../docs/decisions/0071-ai-is-a-port-for-each-task.md)). It is a library and no port: it has no contract of its own, no program and no image. A program never asks "a model". It asks a task, and the driver of the task holds the model, the instructions, the form of the answer and the checks. The drivers that use it are `describe/openai`, `convert/scan-openai` and `convert/speech-openai` (the last for its client only).
 
 | Package | What it has |
 | --- | --- |
 | `atoom.id/model` | `Task` and `Result`; `Gate` and `Do`, which hold the reach of the data, the limits and the places for calls at once; `ParseSchema`, `Answer`, `Clean`; `Refuse` and `Classify`; `SetCost`; the walls of an upload (`HandlerOptions`, `LimitUpload`, `SendChunks`) |
 | `atoom.id/model/picture` | a picture is judged by its own bytes, and made smaller |
-| `atoom.id/model/openai` | the client of a server with the OpenAI shape (llama.cpp, vLLM) |
+| `atoom.id/model/openai` | the client of a server with the OpenAI shape (llama.cpp, vLLM), and `Speech` for its transcripts (a Whisper server) |
 | `atoom.id/model/modeltest` | a stand-in for such a server, for tests |
 
 ## The rules

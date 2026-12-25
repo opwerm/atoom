@@ -15,6 +15,7 @@ use (
 	./convert/conformance
 	./convert/pdf
 	./convert/scan-openai
+	./convert/speech-openai
 	./describe
 	./describe/conformance
 	./describe/openai
@@ -79,6 +80,8 @@ replace atoom.id/convert/conformance v0.30.0 => ./convert/conformance
 replace atoom.id/convert/pdf v0.30.0 => ./convert/pdf
 
 replace atoom.id/convert/scan-openai v0.30.0 => ./convert/scan-openai
+
+replace atoom.id/convert/speech-openai v0.30.0 => ./convert/speech-openai
 
 replace atoom.id/describe v0.30.0 => ./describe
 

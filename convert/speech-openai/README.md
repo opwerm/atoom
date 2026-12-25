@@ -1,0 +1,64 @@
+# convert/speech-openai
+
+The driver of the [convert port](../docs/convert-port.md) that writes down speech, voice messages first, with a Whisper model on a server with the OpenAI shape (`POST /v1/audio/transcriptions`). The library is `atoom.id/convert/speech-openai`, the program `atoom-convert-speech-openai`.
+
+**It has not been run against a real Whisper server.** It was tried against a stand-in only. The rules come from [record 0068](../../docs/decisions/0068-convert-is-a-port.md) and from reading the source of the whisper.cpp server.
+
+A recording gives one piece for each segment the server heard: its text, its time, the language, `confidence` (`exp(avg_logprob)`) and `no_speech` (`no_speech_prob`), as far as the server says. The whole-text field of the answer is not read. The text is a model's: it can hold words that were not said.
+
+The driver parses no audio. It looks at the first bytes, refuses anything that is not the kind the host named (`kind`), so that a playlist or a list of files never reaches a converter, and sends the file. It goes to the address of the settings and nowhere else: no redirect is followed and no proxy is taken from the environment. One request, no retry. No text of a transcript and no byte of a recording is logged or put into an error.
+
+```sh
+atoom-convert-speech-openai --socket /run/atoom/speech --address http://127.0.0.1:8081 \
+  --model large-v3-turbo --engine-name whisper.cpp --engine-version 1.8.2 --service local --reach machine
+```
+
+## The server
+
+The whisper.cpp server needs:
+
+- `--inference-path /v1/audio/transcriptions`;
+- `--convert`, with `ffmpeg` on its machine, to read voice messages (Ogg Opus), MP4 and WebM. Without it, it reads WAV, FLAC and MP3;
+- voice detection (`--vad`, `--vad-model`), or silence can give invented text.
+
+It has no login: a network rule is its only wall. It does one recording after another. The version and the model in every answer are your settings: the HTTP shape does not report them.
+
+## Media types
+
+`audio/ogg`, `audio/wav`, `audio/mpeg`, `audio/flac`, `audio/mp4`, `audio/webm`.
+
+## What the host reads
+
+| What happened | The answer |
+| --- | --- |
+| speech | one piece for each segment |
+| nothing heard | no piece |
+| longer than `--duration-ms` | the segments that start within it, with `input_cut`. The server still works through the whole file |
+| more text than `--text-bytes` | cut, with `text_cut` |
+| the server refuses the file (400, 415, 500) and then takes a known sample of silence | `broken` |
+| it refuses the file and the sample too | `engine`: the server cannot work, such as one without `--convert` for a voice message |
+| no more calls, a refused credential, too slow, too large | `quota`, `denied`, `slow`, `bound` |
+| the first bytes are not of the kind named | `kind` |
+
+The sample is Ogg Opus for a voice message, MP4 and WebM, and WAV for the others. A refusal of a call that reached the server has an `Attempt` detail; a speech server counts no tokens, so its `usage` is unset.
+
+## Settings
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--address` | required | `http://host:port`, `https://...` or `unix:/path` |
+| `--reach` | required | `machine` (a Unix socket or loopback only), `network` or `hosted` |
+| `--allow-plain-http` | off | http without TLS to an address that is not loopback |
+| `--model`, `--model-version` | required, none | the model |
+| `--engine-name`, `--engine-version` | `openai-compatible`, required | the serving program |
+| `--service` | required | where the model runs, as every answer says |
+| `--region`, `--token-file` | none | as in [describe/openai](../../describe/openai/README.md) |
+| `--temperature` | 0 | of the sampling |
+| `--language` | `auto` | sent when the host names no one language the driver knows. `auto` is for whisper.cpp, whose own default is English; empty sends none, as for a server that does not take `auto` |
+| `--input-bytes` | 25 MiB | the largest file |
+| `--duration-ms` | 1 hour | the part of a recording that is kept |
+| `--text-bytes` | 256 KiB | the text that is kept |
+| `--wall` | 15 min | the longest one recording may take |
+| `--concurrency` | 1 | recordings at once; a busy driver answers `busy` |
+
+The socket flags are those of [the socket guard](../../docs/socket-guard.md).

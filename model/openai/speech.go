@@ -1,0 +1,230 @@
+package openai
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptrace"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"atoom.id/model"
+)
+
+// speechRules is the version of what the client itself does to a request for a transcript and to its answer.
+const speechRules = "1"
+
+// maxTranscriptBytes is the most that is read of a transcript: the verbose answer of a server names every token.
+const maxTranscriptBytes = 64 << 20
+
+// Speech asks one server with the OpenAI shape for the transcript of audio, such as the whisper.cpp server. It has the walls of
+// [Client]: one request once, no redirect, no proxy, no connection beyond the address of the settings.
+type Speech struct{ c *Client }
+
+// NewSpeech makes it from the settings of a client. It adds /v1/audio/transcriptions, or /audio/transcriptions to an address that
+// ends in /v1. Limits, Thinking, ServerShrinking and Price are not used. It opens no connection.
+func NewSpeech(o Options) (*Speech, error) {
+	o.TextOnly, o.Limits, o.Thinking, o.ServerShrinking, o.Price = true, nil, ThinkingServer, "", nil
+	o, err := o.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	e, err := o.endpoint()
+	if err != nil {
+		return nil, err
+	}
+	e.url = strings.TrimSuffix(e.url, "/chat/completions") + "/audio/transcriptions"
+	if o.TokenFile != "" {
+		if _, err := readToken(o.TokenFile); err != nil {
+			return nil, err
+		}
+	}
+	c := &Client{o: o, endpoint: e, client: client(e)}
+	made, err := json.Marshal([]any{speechRules, o.EngineName, o.EngineVersion, o.Model, o.ModelVersion, o.Temperature})
+	if err != nil {
+		return nil, fmt.Errorf("openai: the build: %w", err)
+	}
+	sum := sha256.Sum256(made)
+	c.build = "speech-" + speechRules + "-" + hex.EncodeToString(sum[:8])
+	return &Speech{c}, nil
+}
+
+// Info says which model is asked and where the audio goes. It asks the server nothing.
+func (s *Speech) Info() Info {
+	o := s.c.o
+	return Info{
+		Engine: s.c.engine(""), Build: s.c.build,
+		Data: model.DataFlow{Reach: o.Reach, Destination: s.c.endpoint.destination, Regions: slices.Clone(o.Regions)},
+	}
+}
+
+// Audio is one recording to transcribe.
+type Audio struct {
+	Data []byte
+	// Name is the file name the server is given, such as "audio.ogg". It says the kind and holds nothing of the host's.
+	Name string
+	// Language is the code of the recording's language, as the server takes it; "" sends none.
+	Language string
+}
+
+// Segment is a stretch of a transcript. The times are in seconds from the start of the recording.
+type Segment struct {
+	Start, End float64
+	Text       string
+	// The mean log probability of the tokens and the probability that nobody spoke, when the server says.
+	AvgLogprob, NoSpeech *float64
+}
+
+// Transcript is what the server heard.
+type Transcript struct {
+	Segments []Segment
+	Duration float64 // of the recording, in seconds; 0 when the server does not say
+	Language string  // as the server names it: a code or an English name
+}
+
+// Heard is what a [Speech.Transcribe] gives, with or without an error.
+type Heard struct {
+	Transcript Transcript
+	Status     int  // the HTTP status, 0 when there was no answer
+	Sent       bool // the recording left the client for the server
+}
+
+// Transcribe asks for the transcript of one recording: one request, no retry. An error is a refusal made with [model.Refuse]
+// (engine, quota, denied, slow or bound), with no attempt. When Status says that the server would not take the file (400, 415 or
+// 500), the reason is engine: the caller decides whose fault it is.
+func (s *Speech) Transcribe(ctx context.Context, a Audio) (Heard, error) {
+	var h Heard
+	fail := func(reason, cause string, start time.Time) (Heard, error) {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			reason = model.ReasonSlow
+		}
+		s.log(ctx, reason, cause, h, len(a.Data), start)
+		return h, model.Refuse(reason, nil)
+	}
+	start := time.Now()
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	file, err := w.CreateFormFile("file", a.Name)
+	if err != nil {
+		return fail(model.ReasonEngine, "request", start)
+	}
+	if _, err := file.Write(a.Data); err != nil {
+		return fail(model.ReasonEngine, "request", start)
+	}
+	fields := [][2]string{{"model", s.c.o.Model}, {"response_format", "verbose_json"}, {"temperature", fmt.Sprint(s.c.o.Temperature)}}
+	if a.Language != "" {
+		fields = append(fields, [2]string{"language", a.Language})
+	}
+	for _, f := range fields {
+		if err := w.WriteField(f[0], f[1]); err != nil {
+			return fail(model.ReasonEngine, "request", start)
+		}
+	}
+	if err := w.Close(); err != nil {
+		return fail(model.ReasonEngine, "request", start)
+	}
+	token, err := s.c.token(ctx)
+	if err != nil {
+		return fail(model.ReasonEngine, "token", start)
+	}
+
+	var wrote atomic.Bool
+	tctx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { wrote.Store(true) }})
+	req, err := http.NewRequestWithContext(tctx, http.MethodPost, s.c.endpoint.url, bytes.NewReader(body.Bytes()))
+	if err != nil {
+		return fail(model.ReasonEngine, "request", start)
+	}
+	req.GetBody = nil // never sent again
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := s.c.client.Do(req)
+	if err != nil {
+		h.Sent = wrote.Load()
+		return fail(model.ReasonEngine, "connection", start)
+	}
+	defer func() { _ = res.Body.Close() }()
+	h.Sent, h.Status = true, res.StatusCode
+	switch res.StatusCode {
+	case http.StatusOK:
+	case http.StatusTooManyRequests:
+		return fail(model.ReasonQuota, "status", start)
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return fail(model.ReasonDenied, "status", start)
+	case http.StatusRequestEntityTooLarge:
+		return fail(model.ReasonBound, "status", start)
+	case http.StatusRequestTimeout:
+		return fail(model.ReasonSlow, "status", start)
+	default:
+		return fail(model.ReasonEngine, "status", start)
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxTranscriptBytes+1))
+	switch {
+	case err != nil:
+		return fail(model.ReasonEngine, "read", start)
+	case len(raw) > maxTranscriptBytes:
+		return fail(model.ReasonBound, "size", start)
+	}
+	t, ok := transcript(raw)
+	if !ok {
+		return fail(model.ReasonEngine, "body", start)
+	}
+	h.Transcript = t
+	s.log(ctx, "ok", "", h, len(a.Data), start)
+	return h, nil
+}
+
+// transcript reads a verbose_json answer. The field with the whole text is not read: the segments are the text.
+func transcript(raw []byte) (Transcript, bool) {
+	var res struct {
+		Duration float64 `json:"duration"`
+		Language string  `json:"language"`
+		Segments *[]struct {
+			Start        float64  `json:"start"`
+			End          float64  `json:"end"`
+			Text         string   `json:"text"`
+			AvgLogprob   *float64 `json:"avg_logprob"`
+			NoSpeechProb *float64 `json:"no_speech_prob"`
+		} `json:"segments"`
+	}
+	if json.Unmarshal(raw, &res) != nil || res.Segments == nil {
+		return Transcript{}, false
+	}
+	// A time beyond any recording is none.
+	seconds := func(f float64) float64 {
+		if !(f > 0) {
+			return 0
+		}
+		return min(f, math.MaxInt32)
+	}
+	t := Transcript{Duration: seconds(res.Duration), Language: res.Language}
+	for _, g := range *res.Segments {
+		start := seconds(g.Start)
+		t.Segments = append(t.Segments, Segment{
+			Start: start, End: max(seconds(g.End), start), Text: g.Text, AvgLogprob: g.AvgLogprob, NoSpeech: g.NoSpeechProb,
+		})
+	}
+	return t, true
+}
+
+func (s *Speech) log(ctx context.Context, outcome, failedAt string, h Heard, sent int, start time.Time) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		outcome = "cancelled"
+	}
+	s.c.o.Logger.LogAttrs(ctx, slog.LevelInfo, "model: a transcription",
+		slog.String("outcome", outcome), slog.Bool("sent", h.Sent), slog.Int("status", h.Status), slog.String("failed_at", failedAt),
+		slog.Int("audio_bytes", sent), slog.Int("segments", len(h.Transcript.Segments)), slog.Int64("ms", time.Since(start).Milliseconds()))
+}

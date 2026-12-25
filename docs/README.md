@@ -78,6 +78,7 @@ Each driver has a README and a docs folder.
 | destination | dir | [README](../destination/dir/README.md) | [docs](../destination/dir/docs/) |
 | convert | pdf | [README](../convert/pdf/README.md) | none |
 | convert | scan-openai | [README](../convert/scan-openai/README.md) | none |
+| convert | speech-openai | [README](../convert/speech-openai/README.md) | none |
 | describe | openai | [README](../describe/openai/README.md) | none |
 
 ## Shared libraries
