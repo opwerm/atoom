@@ -5,16 +5,19 @@
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use atoom_common::refusal::reason as refusal_reason;
 use atoom_socket::{InProcessConfig, in_process_with};
 use atoom_store::atoom::store::v1alpha1::{ExportRequest, ItemServiceClient, Put, TransactRequest};
 use connectrpc::error::ErrorCode;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use crate::Driver;
 use crate::client::{Level, Rq, Stmt, rows};
 use crate::sql::Ns;
+use crate::{Driver, export};
 
 /// A one-node rqlited that dies with the test.
 struct Node {
@@ -212,4 +215,110 @@ async fn an_export_that_loses_its_hold_ends_with_a_refusal() {
     assert_eq!(ended.code, ErrorCode::Unavailable);
     assert_eq!(refusal_reason(&ended).as_deref(), Some("engine"));
     assert_eq!(left(&node.url).await, Vec::<String>::new());
+}
+
+/// A proxy before rqlited that keeps back the answer of the write that makes a copy, as a copy slower than the driver's request
+/// timeout does. With `lose_drops` the statements that drop a copy do not reach rqlited either. Returns its address.
+async fn late_copy_proxy(url: &str, lose_drops: bool) -> String {
+    let upstream = url.strip_prefix("http://").unwrap().to_owned();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let server = tokio::net::TcpStream::connect(&upstream).await.unwrap();
+            tokio::spawn(forward(client, server, lose_drops));
+        }
+    });
+    addr
+}
+
+/// Forwards one connection; what a request says decides what its answer does.
+async fn forward(client: tokio::net::TcpStream, server: tokio::net::TcpStream, lose_drops: bool) {
+    let (mut from_client, mut to_client) = client.into_split();
+    let (mut from_server, mut to_server) = server.into_split();
+    let late = Arc::new(AtomicBool::new(false));
+    let mark = late.clone();
+    let requests = tokio::spawn(async move {
+        let mut buf = vec![0; 1 << 16];
+        while let Ok(n @ 1..) = from_client.read(&mut buf).await {
+            let said = String::from_utf8_lossy(&buf[..n]);
+            if lose_drops && said.contains("DROP TABLE IF EXISTS durable_export_") {
+                break;
+            }
+            if said.contains("CREATE TABLE durable_export_") {
+                mark.store(true, Ordering::SeqCst);
+            }
+            if to_server.write_all(&buf[..n]).await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut buf = vec![0; 1 << 16];
+    while let Ok(n @ 1..) = from_server.read(&mut buf).await {
+        if late.load(Ordering::SeqCst) || requests.is_finished() {
+            // The answer never comes; the connection stays until the driver gives it up.
+            let _ = requests.await;
+            return;
+        }
+        if to_client.write_all(&buf[..n]).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// The write of the copy is applied and its answer does not come within the request timeout: the export is refused before anything
+/// is sent, and the copy is dropped. When the drop does not reach rqlite either, the copy stays until the row's time has passed,
+/// and the next start of a driver (or the next export, or the sweeper) drops it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_slower_than_the_request_timeout_is_refused_and_dropped() {
+    let Some(node) = node().await else { return };
+    let direct = driver(&node.url, export::HELD, export::RENEW);
+    direct.ensure_schema().await.unwrap();
+    let rpc_of = client(&direct);
+    ItemServiceClient::new(rpc_of.transport(), rpc_of.config())
+        .transact(TransactRequest {
+            puts: vec![Put {
+                key: "k".into(),
+                ..Put::default()
+            }],
+            ..TransactRequest::default()
+        })
+        .await
+        .unwrap();
+    for lose_drops in [false, true] {
+        let proxy = late_copy_proxy(&node.url, lose_drops).await;
+        let hold = Duration::from_secs(20);
+        let mut rq = Rq::new(&proxy, None).unwrap();
+        rq.call_timeout = Duration::from_secs(3);
+        let mut slow = Driver::new(rq, Ns::new("durable").unwrap());
+        slow.export_hold = hold;
+        let began = std::time::Instant::now();
+        let c = client(&slow);
+        let rpc = ItemServiceClient::new(c.transport(), c.config());
+        let refused = match rpc.export(ExportRequest::default()).await {
+            Err(e) => e,
+            Ok(mut stream) => stream
+                .message()
+                .await
+                .map(|m| m.is_some())
+                .expect_err("nothing is sent"),
+        };
+        assert_eq!(refused.code, ErrorCode::Unavailable);
+        assert_eq!(refusal_reason(&refused).as_deref(), Some("engine"));
+        if lose_drops {
+            assert!(
+                !left(&node.url).await.is_empty(),
+                "the copy stays for its time"
+            );
+            tokio::time::sleep(hold.saturating_sub(began.elapsed()) + Duration::from_secs(1)).await;
+            direct.ensure_schema().await.unwrap();
+        }
+        for _ in 0..100 {
+            if left(&node.url).await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(left(&node.url).await, Vec::<String>::new());
+    }
 }

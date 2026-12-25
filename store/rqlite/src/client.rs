@@ -110,6 +110,8 @@ pub struct Rq {
     http: Client<HttpConnector, Full<Bytes>>,
     base: String,
     auth: Option<HeaderValue>,
+    /// How long one call may take: [`CALL`]; shorter in a test of this crate.
+    pub(crate) call_timeout: Duration,
 }
 
 impl Rq {
@@ -144,6 +146,7 @@ impl Rq {
             http: Client::builder(TokioExecutor::new()).build(connector),
             base: base.to_owned(),
             auth,
+            call_timeout: CALL,
         })
     }
 
@@ -162,7 +165,7 @@ impl Rq {
             None => Bytes::new(),
         };
         let req = req.body(Full::new(payload))?;
-        let (status, bytes) = tokio::time::timeout(CALL, async {
+        let (status, bytes) = tokio::time::timeout(self.call_timeout, async {
             let res = self
                 .http
                 .request(req)
