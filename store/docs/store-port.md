@@ -2,7 +2,7 @@
 
 `atoom.store.v1alpha1.ItemService`: a store of **items**. An item is a key, a version, bytes, an optional expiry and the index entries its writer computed. A driver sees items and nothing else; it never knows what the bytes mean. The contract is [item.proto](../proto/atoom/store/v1alpha1/item.proto); this page is its rules in prose, and the conformance kit ([README](../conformance/README.md), [the suite](../conformance/docs/suite.md)) holds every driver to them.
 
-The port has six calls:
+The port has seven calls:
 
 | Call | What it does |
 | --- | --- |
@@ -12,11 +12,12 @@ The port has six calls:
 | `Transact` | conditions, puts and deletes, all or none |
 | `TailLog` | the change log from a sequence, as a stream; optional (see Capabilities) |
 | `Add` | adds to the counter of a key in one conditional write, up to a ceiling, once for an idempotency key; optional (see Capabilities and [Counters](#counters)) |
+| `Restore` | writes items at the versions they had, each only where the driver holds nothing; optional, and off until the host turns it on (see Capabilities and [Restore](#restore)) |
 
 ## The contract
 
 - **A key** is printable ASCII without a space, at most 512 bytes. Anything else is `invalid_argument` with the reason `address`.
-- **A version** is set by the driver: 1 when an item is created, plus 1 at each change. An item that is removed and made again starts at 1 again; the driver keeps no counter for a key that is gone. A consumer that needs a version that only grows (a fencing token) keeps one item that it never deletes and gives it no expiry, and changes it by conditional update. The state block's lease form ([record 0042](../../docs/decisions/0042-the-lease-form-of-a-temp-kind.md)) gives a temp kind the same guarantee without that item, by keeping the expired item for a hold the declaration names.
+- **A version** is set by the driver: 1 when an item is created, plus 1 at each change. Only [`Restore`](#restore) names the version of an item that it makes, and the next change adds one to it. An item that is removed and made again starts at 1 again; the driver keeps no counter for a key that is gone. A consumer that needs a version that only grows (a fencing token) keeps one item that it never deletes and gives it no expiry, and changes it by conditional update. The state block's lease form ([record 0042](../../docs/decisions/0042-the-lease-form-of-a-temp-kind.md)) gives a temp kind the same guarantee without that item, by keeping the expired item for a hold the declaration names.
 - **`Transact`** applies conditions, then deletes, then puts, and all or none. A condition expects `absent: true` or a version; a condition that expects neither is `invalid_argument` with the reason `batch`. A failed condition aborts the call with `aborted`, the reason `version` and the field path `conditions[i]` for the first that failed. A key may be written or deleted once per request. A put with no condition writes the next version.
 - **One put with one condition is one conditional update**, not a transaction. A counter that many callers change depends on it, and a driver must not turn it into something slower.
 - **An index** is a set of `(name, value)` entries that the writer computes and sends with the put. `Query` by `index` and `index_value` lists the items that have the entry, in key order, under the key prefix. The driver never computes an index.
@@ -31,6 +32,7 @@ The port has six calls:
 - `counter`: whether the driver serves `Add`, each add as one conditional write ([Counters](#counters));
 - `counter_idempotent`: whether the driver serves the idempotency key of `Add` ([record 0044](../../docs/decisions/0044-an-idempotency-key-on-add-and-count.md); [Counters](#counters)). It is true only where `counter` is;
 - `counter_idempotent_keys`: the number N of the newest idempotency keys of an item that the driver keeps for sure (1 to 4096; 128 by default, 16 for `store/dynamodb`), set when `counter_idempotent` is true. The driver keeps no more than 2N, forgets the oldest, and never refuses an add for the number of keys it holds ([Counters](#counters)).
+- `restore`: whether the driver serves `Restore`. It is false unless the host turned the call on ([Restore](#restore));
 - `durability` ([records 0012](../../docs/decisions/0012-store-durability.md) and [0017](../../docs/decisions/0017-the-memory-store-is-lossy.md)): what an acknowledged write survives. `DURABILITY_STRICT`: it survives a crash and a failover. `DURABILITY_LOSSY`: a failover or a restart can lose it. Unset (`DURABILITY_UNSPECIFIED`): the driver declares none, which is a driver from before the field. `store/dynamodb`, `store/postgres` and `store/rqlite` declare `strict`, `store/memory` declares `lossy`. A consumer refuses a binding that is weaker than its data needs, and one that declares nothing where its data needs a durability.
 
 The kit holds a driver to a value of the record, and the conformance run of this repository to the value in the table of drivers below; it cannot crash an engine behind a socket, so a driver's own test does (the rqlite driver kills `rqlited` and finds every acknowledged write after the restart, with the kit's `durability_before_crash` and `durability_after_restart`).
@@ -47,7 +49,9 @@ A driver with `counter: false` answers `Add` with `unimplemented` and writes not
 
 A driver with `counter_idempotent: false` answers an `Add` that names an idempotency key with `unimplemented` and the reason `idempotency_key`, and writes nothing; it never adds without the key's protection. A caller that sends keys must not send one to a driver that has not declared it: a driver from before the field would ignore it and count a repeat twice.
 
-A driver that does not serve `Capabilities` (it answers `unimplemented`) is taken to offer every call. Drivers may also be stricter than the contract in the size of a `Transact` (`store/dynamodb` takes 100 writes, not 256) and say so in their documentation.
+A driver with `restore: false` answers `Restore` with `unimplemented` and the reason `restore`, whatever the request holds, and writes nothing.
+
+A driver that does not serve `Capabilities` (it answers `unimplemented`) is taken to offer every call but `Restore`, which is younger. Drivers may also be stricter than the contract in the size of a `Transact` (`store/dynamodb` takes 100 writes, not 256) and say so in their documentation.
 
 A Go host that binds a store driver by name has the start hold it to these answers: the registry of [`driver`](../../driver/README.md) calls `Capabilities` after it opens the driver and refuses the start when the host's `driver.Require` (a `Durability` of `strict` or `lossy`, `TailLog`, `Counter`) asks for more than the driver declared ([record 0037](../../docs/decisions/0037-driver-selection-and-registration.md)).
 
@@ -84,6 +88,34 @@ The exact shape was chosen in the pull request of the port call, to be settled a
 - **Retention: the newest N keys.** A key is kept no longer than the counter it was added to: not past the counter's `expires_at`, and not past the item's put, delete, sweep or making again. Within that life a driver keeps the newest N keys of an item and forgets the oldest; N is `Capabilities.counter_idempotent_keys` (128 by default, 16 for `store/dynamodb`). It keeps at least N and never more than 2N, so a key is forgotten for certain once 2N newer keys have been recorded. **An add is never refused because the item holds many keys.** A repeat of a key that was forgotten adds again: a counter is approximate, and a repeat is answered for the retries of one operation, which come soon.
 - **One write.** The look for the key, the ceiling, the add and the record of the key are one conditional write. Callers that send one key at once add once, and each is answered the same.
 
+## Restore
+
+`Restore(items)` writes items at the versions they had: into a store that was lost, from a backup, or into another engine, for a move. It is the design of the record on reading and restoring a store. A `StoredItem` is a `DriverItem`, as `Get` and `Query` show it, and the mark `logged`.
+
+- **Only where nothing is.** A key that the engine still holds, live or expired, is never written. So a restore changes no item that is there and lowers no version. No other call names a version: `Put` has no field for it.
+- **Off until the host turns it on**: `Options.AllowRestore` (Go), `with_allow_restore(true)` (Rust), `--allow-restore` on a thin main, `allowRestore` in the entry of a Go driver. Whoever can call it chooses versions, so a host turns it on for the restore and off again. `Capabilities.restore` says which it is.
+- **The whole request is checked first**, and a bad item refuses it with nothing written: at most 100 items (`batch` at `items`), each key once (`batch`), a good key (`address`), a version of 1 to 2^62 (`version`), a counter that is not negative (`counter`), and index entries that have a name (`index`). The field paths begin with `items[i].item`. An empty request has an empty answer.
+- **Then one outcome for each item, in the order of the request:**
+
+| Outcome | When |
+| --- | --- |
+| `RESTORED` | the key was free: the item is written with its version, expiry, index entries, counter and `logged` mark |
+| `SAME` | the engine holds exactly this item: an earlier call wrote it |
+| `TAKEN` | the engine holds something else at the key, which is left as it is |
+| `EXPIRED` | the item's expiry has passed: nothing is written, whatever the engine holds |
+
+- **Each item is all or none; the call is not.** A call that ended `unavailable` may have written some of its items. Send the same request again: what was written answers `SAME`. The comparison is of the whole item: the version, the value, the expiry in milliseconds, the index entries as a set, the counter and the mark.
+- **A `TAKEN` is a finding.** It means that someone wrote to the target. Keep ordinary writers out until the restore is complete: if a user deletes an item between two runs, the second run brings it back.
+- **The change log is the target's.** Its epoch and sequences are not copied, so a watcher with a saved position lists again. An item with `logged` leaves a put row in the transaction that writes it, so a watcher that already follows the target misses nothing, and its removal is logged later. A driver that keeps no change log refuses such an item (`unimplemented`, reason `log`, at `items[i].logged`): send it without the mark.
+- **No read shows the mark.** The writer knows which of its items it writes with a log row. The state block takes it from the kind.
+- **The idempotency keys are not restored**, as after a put: an `Add` that is repeated across a restore adds again.
+- **An item can fit one engine and not another.** `store/dynamodb` takes 380 KiB of value and at most 99 index entries, and `store/postgres` bounds the name and the value of an index entry. Such an item refuses the request with its field path. Try a move on an empty target before the day it counts.
+- **Mind the size of a message.** The sockets of this repository read a message of 4 MiB at most, so a caller with large values sends fewer items in a call.
+
+The traps of a restore for a consumer (versions that repeat after a backup, ETags, fencing tokens, the order of reading and writing) are on the page of the [state block](../../blocks/state/docs/state-block.md#restore). One trap is of the port:
+
+- **An engine's own copy brings the epoch along.** After a load of an rqlite backup, a `pg_restore` or a recovery to a point in time, the log has its old epoch and gives the same sequences to other changes. A watcher that saved a later position goes on without a word once the log has passed it. A store that is filled with `Restore` has a log and an epoch of its own, and does not have this trap.
+
 ## The change log
 
 - **A put or a delete with `log: true` writes a change-log row in the same transaction.** No change that asked for a row is missed, and none is invented. A row holds the key, the version after the change and whether it was a delete; it holds no value, so a watcher reads the value when the row is delivered. A delete's row holds the version the item had when it was removed, and the delete of an absent key logs nothing.
@@ -101,12 +133,14 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 | --- | --- | --- |
 | `not_found` | `absent` | `Get` of a key that is absent or expired |
 | `invalid_argument` | `address` | a bad key, or a page token that is not a key under the prefix (`page_token`) |
-| `invalid_argument` | `batch` | a bad `Transact` (a condition that expects nothing, a key written or deleted twice, more than 256 operations), a bad `page_size` |
-| `invalid_argument` | `index` | an `index_value` with no `index`, or an index entry of a put with no name |
+| `invalid_argument` | `batch` | a bad `Transact` (a condition that expects nothing, a key written or deleted twice, more than 256 operations), a `Restore` of more than 100 items or with a key twice, a bad `page_size` |
+| `invalid_argument` | `index` | an `index_value` with no `index`, or an index entry of a put or of a restored item with no name |
 | `aborted` | `version` | a failed condition, with `conditions[i]` |
+| `invalid_argument` | `version` | a `Restore` of an item with version 0 or above 2^62 (`items[i].item.version`) |
 | `failed_precondition` | `sequence_expired` | a sequence or an epoch the log does not hold (`from_sequence`) |
-| `unimplemented` | `log` | a put or a delete asks for a log row of a driver that keeps no change log (`puts[i].log`, `deletes[i].log`) |
-| `invalid_argument` | `counter` | an `Add` with a `delta` below 1 or a `ceiling` below 0 (`delta`, `ceiling`) |
+| `unimplemented` | `log` | a put, a delete or a restored item asks for a log row of a driver that keeps no change log (`puts[i].log`, `deletes[i].log`, `items[i].logged`) |
+| `unimplemented` | `restore` | `Restore` on a driver whose host did not turn it on (`restore: false`) |
+| `invalid_argument` | `counter` | an `Add` with a `delta` below 1 or a `ceiling` below 0 (`delta`, `ceiling`), or a `Restore` of an item with a counter below 0 (`items[i].item.counter`) |
 | `invalid_argument` | `idempotency_key` | an `Add` with an idempotency key that is not 1 to 64 bytes of printable ASCII without a space (`idempotency_key`) |
 | `unimplemented` | `idempotency_key` | an `Add` with an idempotency key on a driver that declares `counter_idempotent: false` |
 | `resource_exhausted` | `ceiling` | an `Add` whose sum would pass its ceiling (`ceiling`); nothing is written |
@@ -122,6 +156,8 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 | [store/dynamodb](../dynamodb/README.md) | DynamoDB | strict | yes | yes, the newest 16 keys of an item by default, up to 128 (N to 2N) | AWS, serverless; a Go library that links into a Lambda function; no change log |
 | [store/postgres](../postgres/README.md) | PostgreSQL | strict: an acknowledged commit survives a crash; a failover keeps it with a synchronous standby, which is the host's | yes | yes, a table of keys, the newest 128 of an item (an option) | Kubernetes on CloudNativePG, or any PostgreSQL; a Go library or a sidecar |
 
+All four serve `Restore` when their host turns it on.
+
 ## A scoped handler
 
 A host that keeps several tenants in one store gives each a key prefix. The Go package `atoom.id/store/scoped` ([record 0043](../../docs/decisions/0043-a-scoped-handler-of-the-item-port.md)) does it once and tests it: `scoped.New(inner, "site-a/")` is a handler of this port over a client `inner` of any driver, and `Handler()` mounts it as a driver is mounted (a socket, or an in-memory transport); the tenant's client is the generated one, and its keys carry no prefix.
@@ -129,6 +165,7 @@ A host that keeps several tenants in one store gives each a key prefix. The Go p
 - **Keys.** `Get`, `Add`, and the keys of the conditions, puts and deletes of `Transact` get the prefix; the keys of an answer lose it. The empty key is `invalid_argument` with the reason `address`, as at a driver. A key that spells another tenant's prefix, `..` or a rooted path is only bytes of the tenant's own key: the driver keeps `site-a/` + those bytes.
 - **`Query`.** The request's prefix (empty too) and page token get the prefix, so a listing never leaves the scope; the next page token and the keys lose it. An index entry is left as it is: the driver lists it "under the key prefix", which is now the tenant's.
 - **`TailLog`.** The rows of keys outside the scope are dropped and the others lose the prefix. The sequence of a row is the driver's, so a tenant sees gaps where other tenants wrote, and the log head and epoch of a `Query` are the store's.
+- **`Restore`** is refused (`unimplemented`, reason `restore`) unless the host turns it on for the scope, `scoped.New(inner, "site-a/", scoped.AllowRestore())`, also when the driver serves it: a tenant that can name versions could bring back its old ones. `Capabilities` says `restore: false` then. The host that restores a tenant makes a handler of its own for that work and does not give it to the tenant.
 - **The prefix** is 2 to 256 bytes of printable ASCII without a space and ends in `/`, so that `a/` is never a prefix of `ab/`. Two scopes must not nest.
 - **Refusal.** A driver's answer that names a key outside the scope is `internal` with the reason `scope`, and nothing of it is passed on. Every other refusal is the driver's.
 - **Not an access control.** Whoever holds the client of the driver reads every scope; a boundary the engine enforces is another question (#144).
