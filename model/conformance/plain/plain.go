@@ -45,6 +45,7 @@ type Faults struct {
 	NoWallTime         bool
 	DirtyText          bool // gives the model's text as it is
 	NoCost             bool
+	ReadsAnyResponse   bool // reads a response of any size
 }
 
 // Options are the settings of the driver.
@@ -194,6 +195,8 @@ func (d *Driver) ask(ctx context.Context, q *model.Question) (*modelv1alpha1.Gen
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return nil, model.Refuse(model.ReasonSlow, attempt(nil))
+	case errors.Is(err, errTooLarge):
+		return nil, model.Refuse(model.ReasonBound, attempt(nil))
 	case err != nil:
 		return nil, model.Refuse(model.ReasonEngine, attempt(nil))
 	}
@@ -281,6 +284,15 @@ func (d *Driver) post(ctx context.Context, body []byte) (int, http.Header, []byt
 		return 0, nil, nil, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+	limit := int64(6*d.o.Limits.GetAnswerBytes()) + 8<<20 //nolint:gosec // answer_bytes is at most 3 MiB
+	if d.o.Faults.ReadsAnyResponse {
+		limit = 128 << 20
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err == nil && int64(len(raw)) > limit {
+		err = errTooLarge
+	}
 	return res.StatusCode, res.Header, raw, err
 }
+
+var errTooLarge = errors.New("plain: the response is too large")
