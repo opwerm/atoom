@@ -25,6 +25,7 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `words_of_a_long_text_meet_across_its_cuts` | words and phrases of two pieces of one text; no phrase over a cut |
 | `a_budget_marks_a_document_partly_searchable` | at the edge of `beside_names` and `beside_text`; the mark in `Apply` and in hits; it goes with the text and stays over a `set` |
 | `many_names_stay_whole` | names that take several places: each stays whole, and names alone find the document |
+| `a_phrase_beside_a_document_of_many_places` | a phrase of names beside a word that 16,000 places of one document hold is answered in a time that does not grow with the square of the places |
 | `a_minus_hides_the_whole_document` | a word in another part, over the cut, in another form; phrases, beginnings, and words of several parts |
 | `a_query_with_nothing_to_look_for` | a blank text asks the filters only; signs only or `-word` only is refused; 64 words are the most |
 | `signs_in_a_query_mean_nothing_to_the_database` | more than 40 texts with FTS5, tsquery and SQL signs, alone, hidden and in quotes; the same as ids, tenants, scopes and values |

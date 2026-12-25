@@ -70,7 +70,7 @@ func Open(ctx context.Context, o Options) (*Service, error) {
 		}
 		return out
 	}
-	if _, err := s.db.Write(ctx, statements([]string{fmt.Sprintf(`create table if not exists build(one %s primary key, digest %s not null)`, s.x.integer, s.x.bytes)})); err != nil {
+	if _, err := s.db.Write(ctx, Statements(statements([]string{fmt.Sprintf(`create table if not exists build(one %s primary key, digest %s not null)`, s.x.integer, s.x.bytes)})...)); err != nil {
 		return nil, fmt.Errorf("search: make the table of the build: %w", err)
 	}
 	// The build is written with the tables, so a database that has one has all of its tables.
@@ -80,7 +80,7 @@ func Open(ctx context.Context, o Options) (*Service, error) {
 	}
 	if have == nil {
 		create := append(statements(s.x.schema(s.schema)), Statement{SQL: `insert into build(one, digest) values (1, ?) on conflict do nothing`, Args: []any{s.build}, Must: true})
-		if _, err := s.db.Write(ctx, create); err != nil && !errors.Is(err, ErrNoRow) {
+		if _, err := s.db.Write(ctx, Statements(create...)); err != nil && !errors.Is(err, ErrNoRow) {
 			return nil, fmt.Errorf("search: make the tables: %w", err)
 		}
 		if have, err = s.readBuild(ctx); err != nil {

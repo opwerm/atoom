@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -23,6 +24,10 @@ import (
 
 // DefaultSchema is the PostgreSQL schema of a search when the host names none.
 const DefaultSchema = "atoom_search"
+
+// A write goes to the server in parts of at most so many statements and about so many bytes, all in one transaction: a large request is
+// not held whole.
+const batchStatements, batchBytes = 1000, 8 << 20
 
 var schemaName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
@@ -162,10 +167,10 @@ func numbered(q string) string {
 }
 
 // Write implements engine.Database.
-func (d *database) Write(ctx context.Context, statements []engine.Statement) ([]int64, error) {
-	counts := make([]int64, 0, len(statements))
+func (d *database) Write(ctx context.Context, statements iter.Seq2[engine.Statement, error]) ([]int64, error) {
+	var counts []int64
 	err := pgx.BeginFunc(ctx, d.writer, func(tx pgx.Tx) error {
-		batch := &pgx.Batch{}
+		batch, held := &pgx.Batch{}, 0 // held: the bytes of the texts of the batch
 		send := func() error {
 			if batch.Len() == 0 {
 				return nil
@@ -178,12 +183,25 @@ func (d *database) Write(ctx context.Context, statements []engine.Statement) ([]
 				}
 				counts = append(counts, t.RowsAffected())
 			}
-			batch = &pgx.Batch{}
+			batch, held = &pgx.Batch{}, 0
 			return r.Close()
 		}
-		for _, s := range statements {
+		for s, err := range statements {
+			if err != nil {
+				return err
+			}
 			if len(s.Args) > 0 && !s.Must {
 				batch.Queue(numbered(s.SQL), s.Args...)
+				for _, a := range s.Args {
+					if t, ok := a.(string); ok {
+						held += len(t)
+					}
+				}
+				if batch.Len() >= batchStatements || held >= batchBytes {
+					if err := send(); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 			// One that others depend on, or that makes a table, goes alone.

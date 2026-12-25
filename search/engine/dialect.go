@@ -25,9 +25,13 @@ type Dialect struct {
 	drop []string
 	// table is the word index, its row named c; doc and first are the document and the place of that row, and match its condition with one ?.
 	doc, first, table, match string
-	// holds says that the row c itself matches one ?, and near that a place that is beside it does, or itself: one of the names of its
-	// document, or one of the same text. Both are conditions beside match, which they do not widen.
-	holds, near string
+	// holds says that the row c itself matches one ?: a condition beside match, which it does not widen.
+	holds string
+	// A phrase of one ? stands near the row c when it stands in a place that is beside it, or in itself: one of the names of its document,
+	// or one of the same text. stands selects, one column k, the documents and texts where the phrase stands, once for the statement:
+	// the number of the document times 131,072, plus 0 for the names and 1 plus the number of the text otherwise. near is then the
+	// condition on c, with joins added to its table. In near and joins, {p} is the name of the list that stands fills.
+	stands, joins, near string
 	// documents reads the document d of each row of the list m, by its number and in no other way: a planner that knows nothing of the words
 	// may think that reading every document is cheaper.
 	documents string
@@ -60,15 +64,20 @@ func SQLite() *Dialect {
 		},
 		put: func(ord int64, p place) (now, last []Statement) {
 			var written, forms, near strings.Builder
-			for _, w := range p.beside {
-				if w.Exact != "" {
-					besideKey(&near, w.Exact)
-					near.WriteByte(' ')
+			size := 0
+			for _, list := range [][]string{p.beside.written, p.beside.forms} {
+				for _, k := range list {
+					size += len(k) + len("\uE0FD? ")
 				}
-				for _, f := range w.Forms {
-					besideFormKey(&near, f)
-					near.WriteByte(' ')
-				}
+			}
+			near.Grow(size)
+			for _, w := range p.beside.written {
+				besideKey(&near, w)
+				near.WriteByte(' ')
+			}
+			for _, f := range p.beside.forms {
+				besideFormKey(&near, f)
+				near.WriteByte(' ')
 			}
 			seen := map[string]bool{}
 			breaks := p.breaks
@@ -104,10 +113,10 @@ func SQLite() *Dialect {
 		// The rows of a phrase are listed once for the statement, and then each candidate is looked for among them. To ask FTS5 for one row
 		// at a time begins the phrase anew at each, and took seconds for common words.
 		holds: `c.rowid in (select rowid from words where words match ?)`,
-		// The places of the document are walked and each is looked up in the list: the plus keeps SQLite from walking the list, which can
-		// be long, once for every candidate.
-		near: `exists (select 1 from part p where p.n >= c.rowid / 65536 * 65536 and p.n < (c.rowid / 65536 + 1) * 65536
-			and p.txt in (-1, (select txt from part where n = c.rowid)) and +p.n in (select rowid from words where words match ?))`,
+		// Each candidate is looked up in the list by two numbers, whatever the number of places of its document: SQLite builds an index of
+		// the list once.
+		stands:    `select n / 65536 * 131072 + txt + 1 from part where n in (select rowid from words where words match ?)`,
+		near:      `c.rowid / 65536 * 131072 in (select k from {p}) or c.rowid / 65536 * 131072 + 1 + (select txt from part where n = c.rowid) in (select k from {p})`,
 		documents: `m cross join doc d where d.n = m.doc and `,
 		hidden:    `d.n not in (select doc from h)`,
 		place:     `p.n = r.first`,
@@ -137,8 +146,10 @@ func Postgres() *Dialect {
 		drop: []string{`delete from part where doc in (select d.n from doc d where `},
 		doc:  `c.doc`, first: `c.ord`, table: `part c`, match: `c.words @@ cast(cast(? as text) as tsquery)`,
 		holds: `c.words @@ cast(cast(? as text) as tsquery)`,
-		// offset 0: the places of the document are found by its number, and then asked, never the other way round.
-		near:      `exists (select 1 from (select q.words from part q where q.doc = c.doc and q.txt in (-1, c.txt) offset 0) x where x.words @@ cast(cast(? as text) as tsquery))`,
+		// The list is joined, not asked for each candidate: a join keeps one cost whatever the planner guesses of the size of the list.
+		stands:    `select distinct doc * 131072 + txt + 1 from part where words @@ cast(cast(? as text) as tsquery)`,
+		joins:     ` left join {p} {p}_names on {p}_names.k = c.doc * 131072 left join {p} {p}_text on {p}_text.k = c.doc * 131072 + c.txt + 1`,
+		near:      `{p}_names.k is not null or {p}_text.k is not null`,
 		documents: `m cross join lateral (select * from doc x where x.n = m.doc offset 0) d where `,
 		hidden:    `not exists (select 1 from h where h.doc = d.n)`,
 		place:     `p.doc = r.n and p.ord = r.first`,
@@ -197,17 +208,15 @@ func vector(p place) string {
 			}
 		}
 	}
-	for _, w := range p.beside {
-		if w.Exact != "" {
-			b.WriteByte('\'')
-			besideKey(&b, w.Exact)
-			b.WriteString("' ")
-		}
-		for _, f := range w.Forms {
-			b.WriteByte('\'')
-			besideFormKey(&b, f)
-			b.WriteString("' ")
-		}
+	for _, w := range p.beside.written {
+		b.WriteByte('\'')
+		besideKey(&b, w)
+		b.WriteString("' ")
+	}
+	for _, f := range p.beside.forms {
+		b.WriteByte('\'')
+		besideFormKey(&b, f)
+		b.WriteString("' ")
 	}
 	return b.String()
 }
