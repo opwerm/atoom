@@ -48,6 +48,9 @@ const noText = "NONE"
 
 const maxInstructionsBytes = 16 << 10
 
+// maxSystemBytes bounds the system message: a text that names the language many times grows with it.
+const maxSystemBytes = 64 << 10
+
 // languagePlace in an instructions text is replaced by the language of the answer.
 const languagePlace = "{language}"
 
@@ -135,6 +138,15 @@ func (i instructions) system(language string, hints bool) string {
 		s += "\n" + i.hints
 	}
 	return strings.ReplaceAll(s, languagePlace, language)
+}
+
+// longest is the length of the longest system message of these instructions.
+func (i instructions) longest() int {
+	n := 0
+	for _, l := range i.languages {
+		n = max(n, len(i.system(l, true)))
+	}
+	return n
 }
 
 var errNoPictures = errors.New("openai: a model that takes no pictures cannot describe one")

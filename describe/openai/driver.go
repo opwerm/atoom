@@ -107,10 +107,13 @@ func New(o Options) (*Driver, error) {
 	if o.Client.Limits != nil {
 		*l = *o.Client.Limits
 	}
-	// One picture, the hints and the schema; an answer with both fields, or a scan of the most text_seen.
 	l.Pictures, l.OutputTokens = 1, o.OutputTokens
-	l.TextBytes = 4 * describe.MaxHintsBytes
-	l.AnswerBytes = min(o.DescriptionBytes+o.TextSeenBytes+1<<10, model.MaxAnswerBytes)
+	// The instructions of the longest language, the schema, and the hints with the words that stand before them.
+	system := words.longest()
+	if system > maxSystemBytes {
+		return nil, fmt.Errorf("openai: the instructions with a language are over %d bytes", maxSystemBytes)
+	}
+	l.TextBytes = uint64(system + len(fieldsSchema) + 2*describe.MaxHintsBytes) //nolint:gosec // at most maxSystemBytes
 	o.Client.Limits = l
 	c, err := client.New(o.Client)
 	if err != nil {
