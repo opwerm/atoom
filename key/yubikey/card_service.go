@@ -17,7 +17,7 @@ import (
 	"atoom.id/key/yubikey/internal/piv"
 )
 
-// CardOptions turns on the card service (record 0064, docs/card-service.md) and says who may use it.
+// CardOptions turns on the card service (record 0066, docs/card-service.md) and says who may use it.
 type CardOptions struct {
 	// Allow is the host's rule: it is asked first in every call, before the request is read and before the card, and an error refuses the
 	// call. Required: there is no default. The driver logs that a call was refused and never the text of the error.

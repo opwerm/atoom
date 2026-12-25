@@ -13,7 +13,7 @@
 // included, and is locked again; the next call finds the card again by its serial.
 //
 // CardService of atoom.key.card.v1alpha1 sets up the card itself: its PIN, PUK and management key, its keys and their certificate
-// objects (record 0064, docs/card-service.md). It is off unless the host turns it on with a rule that decides each call
+// objects (record 0066,docs/card-service.md). It is off unless the host turns it on with a rule that decides each call
 // (Options.Card, CardHandler). It uses the same card, session and queue as the key port.
 //
 // It is a library: a host mounts Handler and UnlockHandler in its process (record 0009) or on servers of its own. It knows no

@@ -4,7 +4,7 @@
 //
 // What it sends, and nothing else: SELECT, GET VERSION, GET SERIAL, VERIFY (with the PIN, empty to read the counter, and with P1 FF to end
 // the verification), GET METADATA, GET DATA of a certificate object, GET RESPONSE, GENERAL AUTHENTICATE (the management key, a signature
-// and a key agreement), GENERATE ASYMMETRIC KEY PAIR and ATTEST; and for the administration of the card (admin.go, record 0064) CHANGE
+// and a key agreement), GENERATE ASYMMETRIC KEY PAIR and ATTEST; and for the administration of the card (admin.go, record 0066) CHANGE
 // REFERENCE DATA, RESET RETRY COUNTER, SET MANAGEMENT KEY, DELETE KEY and PUT DATA of the certificate object of a key slot. It never sends
 // the reset of the application (INS FB), the setting of the retry counters (INS FA) or an import of a key (INS FE), writes nothing to the
 // attestation slot f9 and to no object but those certificates, selects no other application, and has no function that could.

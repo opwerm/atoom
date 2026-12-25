@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// The commands of the administration of the card (record 0064). Each has the shape of the vendor's page or of SP 800-73-4, which
+// The commands of the administration of the card (record 0066). Each has the shape of the vendor's page or of SP 800-73-4, which
 // key/yubikey/docs/card-service.md cites. What a function cannot say, no caller can send: a slot is a key slot and never f9, an object is
 // the certificate object of a key slot, and a management key is AES-192 with a touch.
 

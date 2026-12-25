@@ -1,4 +1,4 @@
-// The card contract: what a host does to a card beyond the key port (records 0026, 0033 and 0064). One driver serves it (key/yubikey), and
+// The card contract: what a host does to a card beyond the key port (records 0026, 0033 and 0066). One driver serves it (key/yubikey), and
 // only when its host turns it on and gives a rule that decides each call. The page is key/yubikey/docs/card-service.md.
 //
 // No call resets the application, writes the attestation slot f9, sets a configuration lock, or stores a management key on the card.
