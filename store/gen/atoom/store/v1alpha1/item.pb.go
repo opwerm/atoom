@@ -76,6 +76,63 @@ func (Durability) EnumDescriptor() ([]byte, []int) {
 	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{0}
 }
 
+// RestoreOutcome is what became of one item of a Restore. A key that the driver still holds, live or expired, is never written, so a
+// restore changes no item and lowers no version.
+type RestoreOutcome int32
+
+const (
+	RestoreOutcome_RESTORE_OUTCOME_UNSPECIFIED RestoreOutcome = 0 // never sent
+	RestoreOutcome_RESTORE_OUTCOME_RESTORED    RestoreOutcome = 1 // the key was free: the item is written with its version, expiry, index entries, counter and logged mark
+	RestoreOutcome_RESTORE_OUTCOME_SAME        RestoreOutcome = 2 // the driver holds exactly this item: an earlier call wrote it
+	RestoreOutcome_RESTORE_OUTCOME_TAKEN       RestoreOutcome = 3 // the driver holds something else at the key, which is left as it is
+	RestoreOutcome_RESTORE_OUTCOME_EXPIRED     RestoreOutcome = 4 // the item's expiry has passed: nothing is written
+)
+
+// Enum value maps for RestoreOutcome.
+var (
+	RestoreOutcome_name = map[int32]string{
+		0: "RESTORE_OUTCOME_UNSPECIFIED",
+		1: "RESTORE_OUTCOME_RESTORED",
+		2: "RESTORE_OUTCOME_SAME",
+		3: "RESTORE_OUTCOME_TAKEN",
+		4: "RESTORE_OUTCOME_EXPIRED",
+	}
+	RestoreOutcome_value = map[string]int32{
+		"RESTORE_OUTCOME_UNSPECIFIED": 0,
+		"RESTORE_OUTCOME_RESTORED":    1,
+		"RESTORE_OUTCOME_SAME":        2,
+		"RESTORE_OUTCOME_TAKEN":       3,
+		"RESTORE_OUTCOME_EXPIRED":     4,
+	}
+)
+
+func (x RestoreOutcome) Enum() *RestoreOutcome {
+	p := new(RestoreOutcome)
+	*p = x
+	return p
+}
+
+func (x RestoreOutcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RestoreOutcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_atoom_store_v1alpha1_item_proto_enumTypes[1].Descriptor()
+}
+
+func (RestoreOutcome) Type() protoreflect.EnumType {
+	return &file_atoom_store_v1alpha1_item_proto_enumTypes[1]
+}
+
+func (x RestoreOutcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RestoreOutcome.Descriptor instead.
+func (RestoreOutcome) EnumDescriptor() ([]byte, []int) {
+	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{1}
+}
+
 // CapabilitiesRequest asks what the driver offers.
 type CapabilitiesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -115,7 +172,8 @@ func (*CapabilitiesRequest) Descriptor() ([]byte, []int) {
 
 // CapabilitiesResponse says what the driver offers. A call that a driver does not offer answers unimplemented, and the driver says so
 // here, so that a caller and the conformance kit know without trying (plan R4). A driver that does not serve Capabilities (it answers
-// unimplemented) is taken to offer every optional call, as the drivers did before this call existed.
+// unimplemented) is taken to offer every optional call of that time, as the drivers did before this call existed; it never offers Restore,
+// which is younger.
 type CapabilitiesResponse struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Store      string                 `protobuf:"bytes,1,opt,name=store,proto3" json:"store,omitempty"`                                                 // the engine behind the driver: "memory", "rqlite", "dynamodb" or "postgres"
@@ -130,8 +188,11 @@ type CapabilitiesResponse struct {
 	// true. The driver never keeps more than 2N keys of an item and never refuses an add because it holds many: it forgets the oldest, and a
 	// repeat of a key it forgot adds again.
 	CounterIdempotentKeys uint32 `protobuf:"varint,6,opt,name=counter_idempotent_keys,json=counterIdempotentKeys,proto3" json:"counter_idempotent_keys,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Field 7 is kept free for the call that reads a whole store.
+	// true when the driver serves Restore: its host turned the call on. false, the default of every driver: Restore answers unimplemented.
+	Restore       bool `protobuf:"varint,8,opt,name=restore,proto3" json:"restore,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CapabilitiesResponse) Reset() {
@@ -206,11 +267,18 @@ func (x *CapabilitiesResponse) GetCounterIdempotentKeys() uint32 {
 	return 0
 }
 
+func (x *CapabilitiesResponse) GetRestore() bool {
+	if x != nil {
+		return x.Restore
+	}
+	return false
+}
+
 // DriverItem is an item as a driver keeps it; the driver never knows what a kind means.
 type DriverItem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           []byte                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`                              // the address as text
-	Version       uint64                 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`                     // set by the driver: 1 at creation, plus 1 at each change
+	Version       uint64                 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`                     // set by the driver: 1 at creation, plus 1 at each change; Restore alone names the version of an item it makes
 	Value         []byte                 `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`                          // the bytes the consumer gave
 	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // set by the consumer, never by the engine
 	Indexes       []*v1alpha1.IndexEntry `protobuf:"bytes,5,rep,name=indexes,proto3" json:"indexes,omitempty"`                      // the declared indexes
@@ -1148,12 +1216,157 @@ func (x *AddResponse) GetReplayed() bool {
 	return false
 }
 
+// StoredItem is an item with the one mark that a driver keeps for it and no read shows.
+type StoredItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Item          *DriverItem            `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`      // the item, with the version it had
+	Logged        bool                   `protobuf:"varint,2,opt,name=logged,proto3" json:"logged,omitempty"` // written with a change-log row, so its removal is logged too; refused by a driver that keeps no log
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StoredItem) Reset() {
+	*x = StoredItem{}
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StoredItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StoredItem) ProtoMessage() {}
+
+func (x *StoredItem) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StoredItem.ProtoReflect.Descriptor instead.
+func (*StoredItem) Descriptor() ([]byte, []int) {
+	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *StoredItem) GetItem() *DriverItem {
+	if x != nil {
+		return x.Item
+	}
+	return nil
+}
+
+func (x *StoredItem) GetLogged() bool {
+	if x != nil {
+		return x.Logged
+	}
+	return false
+}
+
+// RestoreRequest writes items at the versions they had, each only where the driver holds nothing (docs/store-port.md "Restore"). The
+// request is checked whole first, and a bad item refuses it with nothing written. Then each item is written all or none, and the call is
+// not: after a call that ended unavailable some items may be there, and the same request is sent again.
+type RestoreRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*StoredItem          `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"` // at most 100, each key once
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestoreRequest) Reset() {
+	*x = RestoreRequest{}
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestoreRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreRequest) ProtoMessage() {}
+
+func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestoreRequest.ProtoReflect.Descriptor instead.
+func (*RestoreRequest) Descriptor() ([]byte, []int) {
+	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *RestoreRequest) GetItems() []*StoredItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+// RestoreResponse says what became of each item.
+type RestoreResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Outcomes      []RestoreOutcome       `protobuf:"varint,1,rep,packed,name=outcomes,proto3,enum=atoom.store.v1alpha1.RestoreOutcome" json:"outcomes,omitempty"` // one for each item of the request, in its order
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestoreResponse) Reset() {
+	*x = RestoreResponse{}
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestoreResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreResponse) ProtoMessage() {}
+
+func (x *RestoreResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestoreResponse.ProtoReflect.Descriptor instead.
+func (*RestoreResponse) Descriptor() ([]byte, []int) {
+	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *RestoreResponse) GetOutcomes() []RestoreOutcome {
+	if x != nil {
+		return x.Outcomes
+	}
+	return nil
+}
+
 var File_atoom_store_v1alpha1_item_proto protoreflect.FileDescriptor
 
 const file_atoom_store_v1alpha1_item_proto_rawDesc = "" +
 	"\n" +
 	"\x1fatoom/store/v1alpha1/item.proto\x12\x14atoom.store.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\"atoom/common/v1alpha1/common.proto\"\x15\n" +
-	"\x13CapabilitiesRequest\"\x8a\x02\n" +
+	"\x13CapabilitiesRequest\"\xa4\x02\n" +
 	"\x14CapabilitiesResponse\x12\x14\n" +
 	"\x05store\x18\x01 \x01(\tR\x05store\x12\x19\n" +
 	"\btail_log\x18\x02 \x01(\bR\atailLog\x12@\n" +
@@ -1162,7 +1375,8 @@ const file_atoom_store_v1alpha1_item_proto_rawDesc = "" +
 	"durability\x12\x18\n" +
 	"\acounter\x18\x04 \x01(\bR\acounter\x12-\n" +
 	"\x12counter_idempotent\x18\x05 \x01(\bR\x11counterIdempotent\x126\n" +
-	"\x17counter_idempotent_keys\x18\x06 \x01(\rR\x15counterIdempotentKeys\"\xe0\x01\n" +
+	"\x17counter_idempotent_keys\x18\x06 \x01(\rR\x15counterIdempotentKeys\x12\x18\n" +
+	"\arestore\x18\b \x01(\bR\arestore\"\xe0\x01\n" +
 	"\n" +
 	"DriverItem\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\fR\x03key\x12\x18\n" +
@@ -1233,19 +1447,34 @@ const file_atoom_store_v1alpha1_item_proto_rawDesc = "" +
 	"\vAddResponse\x12\x18\n" +
 	"\acounter\x18\x01 \x01(\x03R\acounter\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x1a\n" +
-	"\breplayed\x18\x03 \x01(\bR\breplayed*U\n" +
+	"\breplayed\x18\x03 \x01(\bR\breplayed\"Z\n" +
+	"\n" +
+	"StoredItem\x124\n" +
+	"\x04item\x18\x01 \x01(\v2 .atoom.store.v1alpha1.DriverItemR\x04item\x12\x16\n" +
+	"\x06logged\x18\x02 \x01(\bR\x06logged\"H\n" +
+	"\x0eRestoreRequest\x126\n" +
+	"\x05items\x18\x01 \x03(\v2 .atoom.store.v1alpha1.StoredItemR\x05items\"S\n" +
+	"\x0fRestoreResponse\x12@\n" +
+	"\boutcomes\x18\x01 \x03(\x0e2$.atoom.store.v1alpha1.RestoreOutcomeR\boutcomes*U\n" +
 	"\n" +
 	"Durability\x12\x1a\n" +
 	"\x16DURABILITY_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11DURABILITY_STRICT\x10\x01\x12\x14\n" +
-	"\x10DURABILITY_LOSSY\x10\x022\x9b\x04\n" +
+	"\x10DURABILITY_LOSSY\x10\x02*\xa1\x01\n" +
+	"\x0eRestoreOutcome\x12\x1f\n" +
+	"\x1bRESTORE_OUTCOME_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18RESTORE_OUTCOME_RESTORED\x10\x01\x12\x18\n" +
+	"\x14RESTORE_OUTCOME_SAME\x10\x02\x12\x19\n" +
+	"\x15RESTORE_OUTCOME_TAKEN\x10\x03\x12\x1b\n" +
+	"\x17RESTORE_OUTCOME_EXPIRED\x10\x042\xf3\x04\n" +
 	"\vItemService\x12e\n" +
 	"\fCapabilities\x12).atoom.store.v1alpha1.CapabilitiesRequest\x1a*.atoom.store.v1alpha1.CapabilitiesResponse\x12R\n" +
 	"\x03Get\x12$.atoom.store.v1alpha1.ItemGetRequest\x1a%.atoom.store.v1alpha1.ItemGetResponse\x12P\n" +
 	"\x05Query\x12\".atoom.store.v1alpha1.QueryRequest\x1a#.atoom.store.v1alpha1.QueryResponse\x12Y\n" +
 	"\bTransact\x12%.atoom.store.v1alpha1.TransactRequest\x1a&.atoom.store.v1alpha1.TransactResponse\x12X\n" +
 	"\aTailLog\x12$.atoom.store.v1alpha1.TailLogRequest\x1a%.atoom.store.v1alpha1.TailLogResponse0\x01\x12J\n" +
-	"\x03Add\x12 .atoom.store.v1alpha1.AddRequest\x1a!.atoom.store.v1alpha1.AddResponseB\xce\x01\n" +
+	"\x03Add\x12 .atoom.store.v1alpha1.AddRequest\x1a!.atoom.store.v1alpha1.AddResponse\x12V\n" +
+	"\aRestore\x12$.atoom.store.v1alpha1.RestoreRequest\x1a%.atoom.store.v1alpha1.RestoreResponseB\xce\x01\n" +
 	"\x18com.atoom.store.v1alpha1B\tItemProtoP\x01Z5atoom.id/store/gen/atoom/store/v1alpha1;storev1alpha1\xa2\x02\x03ASX\xaa\x02\x14Atoom.Store.V1alpha1\xca\x02\x14Atoom\\Store\\V1alpha1\xe2\x02 Atoom\\Store\\V1alpha1\\GPBMetadata\xea\x02\x16Atoom::Store::V1alpha1b\x06proto3"
 
 var (
@@ -1260,59 +1489,68 @@ func file_atoom_store_v1alpha1_item_proto_rawDescGZIP() []byte {
 	return file_atoom_store_v1alpha1_item_proto_rawDescData
 }
 
-var file_atoom_store_v1alpha1_item_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_atoom_store_v1alpha1_item_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_atoom_store_v1alpha1_item_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_atoom_store_v1alpha1_item_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_atoom_store_v1alpha1_item_proto_goTypes = []any{
 	(Durability)(0),               // 0: atoom.store.v1alpha1.Durability
-	(*CapabilitiesRequest)(nil),   // 1: atoom.store.v1alpha1.CapabilitiesRequest
-	(*CapabilitiesResponse)(nil),  // 2: atoom.store.v1alpha1.CapabilitiesResponse
-	(*DriverItem)(nil),            // 3: atoom.store.v1alpha1.DriverItem
-	(*ItemGetRequest)(nil),        // 4: atoom.store.v1alpha1.ItemGetRequest
-	(*ItemGetResponse)(nil),       // 5: atoom.store.v1alpha1.ItemGetResponse
-	(*QueryRequest)(nil),          // 6: atoom.store.v1alpha1.QueryRequest
-	(*QueryResponse)(nil),         // 7: atoom.store.v1alpha1.QueryResponse
-	(*TransactRequest)(nil),       // 8: atoom.store.v1alpha1.TransactRequest
-	(*Condition)(nil),             // 9: atoom.store.v1alpha1.Condition
-	(*Put)(nil),                   // 10: atoom.store.v1alpha1.Put
-	(*Delete)(nil),                // 11: atoom.store.v1alpha1.Delete
-	(*TransactResponse)(nil),      // 12: atoom.store.v1alpha1.TransactResponse
-	(*TailLogRequest)(nil),        // 13: atoom.store.v1alpha1.TailLogRequest
-	(*TailLogResponse)(nil),       // 14: atoom.store.v1alpha1.TailLogResponse
-	(*AddRequest)(nil),            // 15: atoom.store.v1alpha1.AddRequest
-	(*AddResponse)(nil),           // 16: atoom.store.v1alpha1.AddResponse
-	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
-	(*v1alpha1.IndexEntry)(nil),   // 18: atoom.common.v1alpha1.IndexEntry
+	(RestoreOutcome)(0),           // 1: atoom.store.v1alpha1.RestoreOutcome
+	(*CapabilitiesRequest)(nil),   // 2: atoom.store.v1alpha1.CapabilitiesRequest
+	(*CapabilitiesResponse)(nil),  // 3: atoom.store.v1alpha1.CapabilitiesResponse
+	(*DriverItem)(nil),            // 4: atoom.store.v1alpha1.DriverItem
+	(*ItemGetRequest)(nil),        // 5: atoom.store.v1alpha1.ItemGetRequest
+	(*ItemGetResponse)(nil),       // 6: atoom.store.v1alpha1.ItemGetResponse
+	(*QueryRequest)(nil),          // 7: atoom.store.v1alpha1.QueryRequest
+	(*QueryResponse)(nil),         // 8: atoom.store.v1alpha1.QueryResponse
+	(*TransactRequest)(nil),       // 9: atoom.store.v1alpha1.TransactRequest
+	(*Condition)(nil),             // 10: atoom.store.v1alpha1.Condition
+	(*Put)(nil),                   // 11: atoom.store.v1alpha1.Put
+	(*Delete)(nil),                // 12: atoom.store.v1alpha1.Delete
+	(*TransactResponse)(nil),      // 13: atoom.store.v1alpha1.TransactResponse
+	(*TailLogRequest)(nil),        // 14: atoom.store.v1alpha1.TailLogRequest
+	(*TailLogResponse)(nil),       // 15: atoom.store.v1alpha1.TailLogResponse
+	(*AddRequest)(nil),            // 16: atoom.store.v1alpha1.AddRequest
+	(*AddResponse)(nil),           // 17: atoom.store.v1alpha1.AddResponse
+	(*StoredItem)(nil),            // 18: atoom.store.v1alpha1.StoredItem
+	(*RestoreRequest)(nil),        // 19: atoom.store.v1alpha1.RestoreRequest
+	(*RestoreResponse)(nil),       // 20: atoom.store.v1alpha1.RestoreResponse
+	(*timestamppb.Timestamp)(nil), // 21: google.protobuf.Timestamp
+	(*v1alpha1.IndexEntry)(nil),   // 22: atoom.common.v1alpha1.IndexEntry
 }
 var file_atoom_store_v1alpha1_item_proto_depIdxs = []int32{
 	0,  // 0: atoom.store.v1alpha1.CapabilitiesResponse.durability:type_name -> atoom.store.v1alpha1.Durability
-	17, // 1: atoom.store.v1alpha1.DriverItem.expires_at:type_name -> google.protobuf.Timestamp
-	18, // 2: atoom.store.v1alpha1.DriverItem.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
-	3,  // 3: atoom.store.v1alpha1.ItemGetResponse.item:type_name -> atoom.store.v1alpha1.DriverItem
-	3,  // 4: atoom.store.v1alpha1.QueryResponse.items:type_name -> atoom.store.v1alpha1.DriverItem
-	9,  // 5: atoom.store.v1alpha1.TransactRequest.conditions:type_name -> atoom.store.v1alpha1.Condition
-	10, // 6: atoom.store.v1alpha1.TransactRequest.puts:type_name -> atoom.store.v1alpha1.Put
-	11, // 7: atoom.store.v1alpha1.TransactRequest.deletes:type_name -> atoom.store.v1alpha1.Delete
-	17, // 8: atoom.store.v1alpha1.Put.expires_at:type_name -> google.protobuf.Timestamp
-	18, // 9: atoom.store.v1alpha1.Put.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
-	3,  // 10: atoom.store.v1alpha1.TransactResponse.items:type_name -> atoom.store.v1alpha1.DriverItem
-	17, // 11: atoom.store.v1alpha1.AddRequest.expires_at:type_name -> google.protobuf.Timestamp
-	1,  // 12: atoom.store.v1alpha1.ItemService.Capabilities:input_type -> atoom.store.v1alpha1.CapabilitiesRequest
-	4,  // 13: atoom.store.v1alpha1.ItemService.Get:input_type -> atoom.store.v1alpha1.ItemGetRequest
-	6,  // 14: atoom.store.v1alpha1.ItemService.Query:input_type -> atoom.store.v1alpha1.QueryRequest
-	8,  // 15: atoom.store.v1alpha1.ItemService.Transact:input_type -> atoom.store.v1alpha1.TransactRequest
-	13, // 16: atoom.store.v1alpha1.ItemService.TailLog:input_type -> atoom.store.v1alpha1.TailLogRequest
-	15, // 17: atoom.store.v1alpha1.ItemService.Add:input_type -> atoom.store.v1alpha1.AddRequest
-	2,  // 18: atoom.store.v1alpha1.ItemService.Capabilities:output_type -> atoom.store.v1alpha1.CapabilitiesResponse
-	5,  // 19: atoom.store.v1alpha1.ItemService.Get:output_type -> atoom.store.v1alpha1.ItemGetResponse
-	7,  // 20: atoom.store.v1alpha1.ItemService.Query:output_type -> atoom.store.v1alpha1.QueryResponse
-	12, // 21: atoom.store.v1alpha1.ItemService.Transact:output_type -> atoom.store.v1alpha1.TransactResponse
-	14, // 22: atoom.store.v1alpha1.ItemService.TailLog:output_type -> atoom.store.v1alpha1.TailLogResponse
-	16, // 23: atoom.store.v1alpha1.ItemService.Add:output_type -> atoom.store.v1alpha1.AddResponse
-	18, // [18:24] is the sub-list for method output_type
-	12, // [12:18] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	21, // 1: atoom.store.v1alpha1.DriverItem.expires_at:type_name -> google.protobuf.Timestamp
+	22, // 2: atoom.store.v1alpha1.DriverItem.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
+	4,  // 3: atoom.store.v1alpha1.ItemGetResponse.item:type_name -> atoom.store.v1alpha1.DriverItem
+	4,  // 4: atoom.store.v1alpha1.QueryResponse.items:type_name -> atoom.store.v1alpha1.DriverItem
+	10, // 5: atoom.store.v1alpha1.TransactRequest.conditions:type_name -> atoom.store.v1alpha1.Condition
+	11, // 6: atoom.store.v1alpha1.TransactRequest.puts:type_name -> atoom.store.v1alpha1.Put
+	12, // 7: atoom.store.v1alpha1.TransactRequest.deletes:type_name -> atoom.store.v1alpha1.Delete
+	21, // 8: atoom.store.v1alpha1.Put.expires_at:type_name -> google.protobuf.Timestamp
+	22, // 9: atoom.store.v1alpha1.Put.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
+	4,  // 10: atoom.store.v1alpha1.TransactResponse.items:type_name -> atoom.store.v1alpha1.DriverItem
+	21, // 11: atoom.store.v1alpha1.AddRequest.expires_at:type_name -> google.protobuf.Timestamp
+	4,  // 12: atoom.store.v1alpha1.StoredItem.item:type_name -> atoom.store.v1alpha1.DriverItem
+	18, // 13: atoom.store.v1alpha1.RestoreRequest.items:type_name -> atoom.store.v1alpha1.StoredItem
+	1,  // 14: atoom.store.v1alpha1.RestoreResponse.outcomes:type_name -> atoom.store.v1alpha1.RestoreOutcome
+	2,  // 15: atoom.store.v1alpha1.ItemService.Capabilities:input_type -> atoom.store.v1alpha1.CapabilitiesRequest
+	5,  // 16: atoom.store.v1alpha1.ItemService.Get:input_type -> atoom.store.v1alpha1.ItemGetRequest
+	7,  // 17: atoom.store.v1alpha1.ItemService.Query:input_type -> atoom.store.v1alpha1.QueryRequest
+	9,  // 18: atoom.store.v1alpha1.ItemService.Transact:input_type -> atoom.store.v1alpha1.TransactRequest
+	14, // 19: atoom.store.v1alpha1.ItemService.TailLog:input_type -> atoom.store.v1alpha1.TailLogRequest
+	16, // 20: atoom.store.v1alpha1.ItemService.Add:input_type -> atoom.store.v1alpha1.AddRequest
+	19, // 21: atoom.store.v1alpha1.ItemService.Restore:input_type -> atoom.store.v1alpha1.RestoreRequest
+	3,  // 22: atoom.store.v1alpha1.ItemService.Capabilities:output_type -> atoom.store.v1alpha1.CapabilitiesResponse
+	6,  // 23: atoom.store.v1alpha1.ItemService.Get:output_type -> atoom.store.v1alpha1.ItemGetResponse
+	8,  // 24: atoom.store.v1alpha1.ItemService.Query:output_type -> atoom.store.v1alpha1.QueryResponse
+	13, // 25: atoom.store.v1alpha1.ItemService.Transact:output_type -> atoom.store.v1alpha1.TransactResponse
+	15, // 26: atoom.store.v1alpha1.ItemService.TailLog:output_type -> atoom.store.v1alpha1.TailLogResponse
+	17, // 27: atoom.store.v1alpha1.ItemService.Add:output_type -> atoom.store.v1alpha1.AddResponse
+	20, // 28: atoom.store.v1alpha1.ItemService.Restore:output_type -> atoom.store.v1alpha1.RestoreResponse
+	22, // [22:29] is the sub-list for method output_type
+	15, // [15:22] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_atoom_store_v1alpha1_item_proto_init() }
@@ -1329,8 +1567,8 @@ func file_atoom_store_v1alpha1_item_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_store_v1alpha1_item_proto_rawDesc), len(file_atoom_store_v1alpha1_item_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   16,
+			NumEnums:      2,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

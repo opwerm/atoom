@@ -343,8 +343,8 @@ mod tests {
 
     use atoom_store::atoom::store::v1alpha1::{
         AddRequest, AddResponse, CapabilitiesRequest, CapabilitiesResponse, ItemGetRequest,
-        ItemGetResponse, ItemService, ItemServiceExt, QueryRequest, QueryResponse, TailLogRequest,
-        TailLogResponse, TransactRequest, TransactResponse,
+        ItemGetResponse, ItemService, ItemServiceExt, QueryRequest, QueryResponse, RestoreRequest,
+        RestoreResponse, TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
     };
     use connectrpc::{
         ConnectError, RequestContext, Response, Router, ServiceRequest, ServiceResult,
@@ -415,6 +415,14 @@ mod tests {
             _ctx: RequestContext,
             _request: ServiceRequest<'_, AddRequest>,
         ) -> ServiceResult<AddResponse> {
+            Err(stub())
+        }
+
+        async fn restore(
+            &self,
+            _ctx: RequestContext,
+            _request: ServiceRequest<'_, RestoreRequest>,
+        ) -> ServiceResult<RestoreResponse> {
             Err(stub())
         }
 

@@ -1,5 +1,5 @@
 use atoom_store::atoom::store::v1alpha1::Durability;
-use atoom_store_conformance::{Claims, item_suite, item_suite_expecting, report};
+use atoom_store_conformance::{Claims, item_suite, item_suite_expecting, move_suite, report};
 
 use super::*;
 
@@ -8,7 +8,7 @@ async fn the_memory_engine_passes_the_item_suite() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("durable.sock");
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let engine = MemoryEngine::new();
+    let engine = MemoryEngine::new().with_allow_restore(true);
     let path = socket.clone();
     let server = tokio::spawn(async move {
         engine
@@ -27,6 +27,7 @@ async fn the_memory_engine_passes_the_item_suite() {
     let expect = Claims {
         durability: Some(Durability::DURABILITY_LOSSY),
         counter_idempotent: true,
+        restore: true,
     };
     let cases = item_suite_expecting(atoom_socket::dial(&socket), expect).await;
     let mut out = Vec::new();
@@ -36,6 +37,50 @@ async fn the_memory_engine_passes_the_item_suite() {
     server.await.unwrap().unwrap();
     verdict.unwrap();
     assert!(cases.len() >= 10, "the suite ran {} cases", cases.len());
+}
+
+/// Serves an engine on a socket in `dir` for the rest of the test.
+async fn dialled(engine: MemoryEngine, dir: &Path, name: &str) -> atoom_socket::Client {
+    let socket = dir.join(name);
+    let path = socket.clone();
+    tokio::spawn(async move { engine.serve(&path, std::future::pending()).await });
+    for _ in 0..100 {
+        if socket.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    atoom_socket::dial(&socket)
+}
+
+/// An engine whose host did not turn `Restore` on refuses it, and passes the rest of the suite; two that serve it carry a set of items
+/// there and back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restore_is_off_by_default_and_moves_items_between_two_engines_when_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = item_suite(dialled(MemoryEngine::new(), dir.path(), "off.sock").await).await;
+    let mut out = Vec::new();
+    let verdict = report(&cases, &mut out);
+    let out = String::from_utf8_lossy(&out);
+    assert!(verdict.is_ok(), "{out}");
+    assert!(out.contains("PASS no_restore_is_refused"), "{out}");
+
+    let on = || MemoryEngine::new().with_allow_restore(true);
+    let from = dialled(on(), dir.path(), "from.sock").await;
+    let to = dialled(on(), dir.path(), "to.sock").await;
+    let mut out = Vec::new();
+    let verdict = report(&move_suite(from.clone(), to).await, &mut out);
+    assert!(verdict.is_ok(), "{}", String::from_utf8_lossy(&out));
+
+    // Into a driver that does not serve it nothing moves, and the kit says so.
+    let off = dialled(MemoryEngine::new(), dir.path(), "off-too.sock").await;
+    let mut out = Vec::new();
+    let verdict = report(&move_suite(from, off).await, &mut out);
+    let out = String::from_utf8_lossy(&out);
+    assert!(
+        verdict.is_err() && out.contains("does not declare restore"),
+        "{out}"
+    );
 }
 
 /// A log made again (a reset, or a restore into a new engine) has another epoch, and a position saved before it is

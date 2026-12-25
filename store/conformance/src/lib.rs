@@ -3,6 +3,8 @@
 //! - [`item_suite`] runs the cases against any engine behind `atoom.store.v1alpha1.ItemService`,
 //!   over a client of the kit. "A driver passes the suite or it is not a driver." The binary `store-conformance --socket P` runs it
 //!   against the driver that serves on the socket P, whatever the driver's language.
+//! - [`move_suite`] moves a set of items between two drivers and back with `Restore`, and compares them; the binary runs it as
+//!   `store-conformance move --from P --to Q`.
 //! - [`rules`] holds what every Rust engine decides in the same way (keys, page sizes, timestamps,
 //!   the checks of a `Transact`), so the engines and the suite cannot drift.
 
@@ -32,6 +34,11 @@
 //!   expired one) with the call's expiry, a live one keeps its value, indexes and expiry, and a put starts the counter at 0. An
 //!   add that names an idempotency key (record 0044) is added once for the item and the key: a repeat answers the first answer
 //!   with `replayed`, judged after the arguments and before the ceiling, and a put or an expiry forgets the keys.
+//! - **`Restore`**, for a driver whose host turned it on, takes at most 100 items, each key once, at versions from 1 to 2^62
+//!   ([`rules::check_restore`]). The request is checked whole first. Then an item past its expiry is `EXPIRED`; one at a key the
+//!   engine holds, live or expired, is `SAME` when the whole item is equal and `TAKEN` when it is not; any other is written as it
+//!   is, with a put row in the log when it is logged. An engine compares the expiry in milliseconds and the index entries as a set, and
+//!   never the idempotency keys, which no restore carries.
 
 pub mod rules;
 mod suite;
@@ -41,7 +48,7 @@ use std::io::Write;
 
 pub use suite::{
     Claims, Survivors, durability_after_restart, durability_before_crash, item_suite,
-    item_suite_expecting,
+    item_suite_expecting, move_suite,
 };
 
 /// The result of one case.
