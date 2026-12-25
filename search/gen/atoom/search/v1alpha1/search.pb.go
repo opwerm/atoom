@@ -285,11 +285,14 @@ func (*CapabilitiesRequest) Descriptor() ([]byte, []int) {
 }
 
 type CapabilitiesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Engine        string                 `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`       // the engine behind the driver: "sqlite", "rqlite", "postgres" or "memory"
-	Build         []byte                 `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`         // a digest of the declaration, the version of the words library and the driver's schema
-	Erase         bool                   `protobuf:"varint,3,opt,name=erase,proto3" json:"erase,omitempty"`        // Erase is served
-	Languages     []string               `protobuf:"bytes,4,rep,name=languages,proto3" json:"languages,omitempty"` // the languages in force
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Engine              string                 `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`                                                         // the engine behind the driver: "sqlite", "rqlite", "postgres" or "memory"
+	Build               []byte                 `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`                                                           // a digest of the declaration, the version of the words library and the driver's schema
+	Erase               bool                   `protobuf:"varint,3,opt,name=erase,proto3" json:"erase,omitempty"`                                                          // Erase is served
+	Languages           []string               `protobuf:"bytes,4,rep,name=languages,proto3" json:"languages,omitempty"`                                                   // the languages in force
+	DocumentBesideBytes uint64                 `protobuf:"varint,5,opt,name=document_beside_bytes,json=documentBesideBytes,proto3" json:"document_beside_bytes,omitempty"` // the bytes of words kept beside all places of one document; what is over is left out and the
+	// document is partly searchable
+	RequestBytes  uint64 `protobuf:"varint,6,opt,name=request_bytes,json=requestBytes,proto3" json:"request_bytes,omitempty"` // the bytes of words that an Apply of several documents writes, own and beside; more is refused,
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -350,6 +353,20 @@ func (x *CapabilitiesResponse) GetLanguages() []string {
 		return x.Languages
 	}
 	return nil
+}
+
+func (x *CapabilitiesResponse) GetDocumentBesideBytes() uint64 {
+	if x != nil {
+		return x.DocumentBesideBytes
+	}
+	return 0
+}
+
+func (x *CapabilitiesResponse) GetRequestBytes() uint64 {
+	if x != nil {
+		return x.RequestBytes
+	}
+	return 0
 }
 
 // Value is one value.
@@ -2328,12 +2345,14 @@ const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"\x04many\x18\x03 \x01(\bR\x04many\x12\x14\n" +
 	"\x05facet\x18\x04 \x01(\bR\x05facet\x12A\n" +
 	"\amembers\x18\x05 \x03(\v2'.atoom.search.v1alpha1.FieldDeclarationR\amembers\"\x15\n" +
-	"\x13CapabilitiesRequest\"x\n" +
+	"\x13CapabilitiesRequest\"\xd1\x01\n" +
 	"\x14CapabilitiesResponse\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x14\n" +
 	"\x05build\x18\x02 \x01(\fR\x05build\x12\x14\n" +
 	"\x05erase\x18\x03 \x01(\bR\x05erase\x12\x1c\n" +
-	"\tlanguages\x18\x04 \x03(\tR\tlanguages\"9\n" +
+	"\tlanguages\x18\x04 \x03(\tR\tlanguages\x122\n" +
+	"\x15document_beside_bytes\x18\x05 \x01(\x04R\x13documentBesideBytes\x12#\n" +
+	"\rrequest_bytes\x18\x06 \x01(\x04R\frequestBytes\"9\n" +
 	"\x05Value\x12\x14\n" +
 	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x12\x12\n" +
 	"\x03int\x18\x02 \x01(\x03H\x00R\x03intB\x06\n" +

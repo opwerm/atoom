@@ -41,6 +41,8 @@ type Service struct {
 	build   []byte
 	noErase bool
 	log     *slog.Logger
+	// requestBytes is search.RequestBytes; a test makes it small.
+	requestBytes int
 }
 
 var (
@@ -60,7 +62,7 @@ func Open(ctx context.Context, o Options) (*Service, error) {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	s := &Service{db: o.Database, x: o.Dialect, schema: o.Words.schema, words: o.Words, noErase: o.NoErase, log: o.Log}
+	s := &Service{db: o.Database, x: o.Dialect, schema: o.Words.schema, words: o.Words, noErase: o.NoErase, log: o.Log, requestBytes: search.RequestBytes}
 	d := sha256.Sum256([]byte(s.x.name + " " + s.x.version + "\n" + s.words.words.Build() + "\n" + s.schema.Canonical()))
 	s.build = d[:]
 
@@ -129,7 +131,8 @@ func (s *Service) failed(ctx context.Context, call string, err error) error {
 
 // Capabilities implements the port.
 func (s *Service) Capabilities(context.Context, *connect.Request[searchv1alpha1.CapabilitiesRequest]) (*connect.Response[searchv1alpha1.CapabilitiesResponse], error) {
-	return connect.NewResponse(&searchv1alpha1.CapabilitiesResponse{Engine: s.x.name, Build: s.build, Erase: !s.noErase, Languages: s.schema.Languages()}), nil
+	return connect.NewResponse(&searchv1alpha1.CapabilitiesResponse{Engine: s.x.name, Build: s.build, Erase: !s.noErase, Languages: s.schema.Languages(),
+		DocumentBesideBytes: uint64(s.words.besideBytes), RequestBytes: uint64(s.requestBytes)}), nil //nolint:gosec // bounds of ours
 }
 
 // GetCursor implements the port.

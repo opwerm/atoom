@@ -24,6 +24,7 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `the_place_and_the_count_of_a_hit` | the first place with a word of the query itself; the names count as one place |
 | `words_of_a_long_text_meet_across_its_cuts` | words and phrases of two pieces of one text; no phrase over a cut |
 | `a_budget_marks_a_document_partly_searchable` | at the edge of `beside_names` and `beside_text`; the mark in `Apply` and in hits; it goes with the text and stays over a `set` |
+| `a_document_and_a_request_are_bounded` | a document over what is kept beside its places is written and marked; two such in one request are refused and nothing of them stays; one alone is written |
 | `many_names_stay_whole` | names that take several places: each stays whole, and names alone find the document |
 | `a_phrase_beside_a_document_of_many_places` | a phrase of names beside a word that 16,000 places of one document hold is answered in a time that does not grow with the square of the places |
 | `a_minus_hides_the_whole_document` | a word in another part, over the cut, in another form; phrases, beginnings, and words of several parts |

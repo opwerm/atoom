@@ -50,7 +50,9 @@ A document with From `Anna Vogel`, To `Bert Smit`, a subject `invoice of May` an
 | `annas invoice` | no | a name has no other forms |
 | `invoices anna` | yes | a text has them |
 
-**The words beside a place.** To answer this with one question to the word index, each place keeps, apart from its own words, the different words *beside* it: those of the names, and for a piece of a text those of the other pieces. This room has a budget for each place, set by the declaration: `beside_names` (default 2,000 different words) and `beside_text` (default 8,000). The names are taken in the order of the parts and their words, so that a long list of recipients loses its last ones; the pieces in their order. A word that the place has already costs nothing. Beside a place there are also at most 500,000 bytes, and in one document at most 64 MiB.
+**The words beside a place.** To answer this with one question to the word index, each place keeps, apart from its own words, the different words *beside* it: those of the names, and for a piece of a text those of the other pieces. This room has a budget for each place, set by the declaration: `beside_names` (default 2,000 different words) and `beside_text` (default 8,000). The names are taken in the order of the parts and their words, so that a long list of recipients loses its last ones; the pieces in their order. A word that the place has already costs nothing. Beside a place there are also at most 500,000 bytes, and in one document at most 64 MiB (`Capabilities.document_beside_bytes`), each word counted as its bytes and 10 more.
+
+Words beside are many times the text they come from: with the defaults and three languages, a text of 1 MiB in one part takes some 15 MiB of them, with 23 languages some 30, and a sheet of numbers of 5 MiB or a text of 5 MiB takes the whole 64. A book put as a part for each page, and a mail with 50 attachment names, take next to none. A declaration that names `beside_text` 2,000 takes about a quarter.
 
 **A document that lost words this way is partly searchable.** `Apply` names it in `partly_searchable_ids`, and each hit of it has `partly_searchable`. Each of its words is still found, alone and with the words of the same place; what may be missed is a combination of two places, and a `-word` misses nothing. The mark goes away when the document is put again with fewer words.
 
@@ -154,7 +156,11 @@ A new declaration, a new words library, new word lists or new tables are a new b
 
 ## Limits
 
-Those of a request are above. Besides: a scope, a tenant and an id have from 1 to 512 bytes and no control character, and a document's tenant is not `*`; a part's name has at most 128 bytes; a document has at most 65,536 places; a text to mark has at most 1 MiB. The largest message is the server's: a thin main reads one of up to 64 MiB on the write side.
+Those of a request are above. Besides: a scope, a tenant and an id have from 1 to 512 bytes and no control character, and a document's tenant is not `*`; a part's name has at most 128 bytes; a document has at most 65,536 places; a text to mark has at most 1 MiB.
+
+**An `Apply` of several documents writes at most 64 MiB of words** (`Capabilities.request_bytes`): those of all their places and those beside them, each as its bytes and 10 more. It bounds how long one `Apply` holds the database's writer, which in SQLite everything else waits for. Over it the request is refused (`invalid_argument`, reason `argument`, path `changes`) and nothing of it is written: the feeder sends fewer documents. **An `Apply` of one document is never held to it**, so that every document can be written, and a very large one holds the writer as long as it takes: a text of 60 MiB took SQLite from 35 to 60 s. The words are known only as the places are made, so the refusal comes inside the transaction, which is rolled back.
+
+The largest message is the server's: a thin main reads one of up to 64 MiB on the write side.
 
 ## Refusals
 
@@ -162,7 +168,7 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 
 | Code | Reason | When |
 | --- | --- | --- |
-| `invalid_argument` | `argument` | a field that is not acceptable; the path says which (`query.scopes`, `query.tenants`, `query.text`, `query.filters.field`, `changes.put.fields`, `page_token`, ...) |
+| `invalid_argument` | `argument` | a field that is not acceptable; the path says which (`query.scopes`, `query.tenants`, `query.text`, `query.filters.field`, `changes.put.fields`, `page_token`, ...); `changes` is also an `Apply` of several documents that writes too much (Limits) |
 | `aborted` | `version` | `Apply` at a revision that is not the scope's (`expect_revision`) |
 | `unimplemented` | `rule` | `Erase` of a driver that does not serve it |
 | `unavailable` | `engine` | the database failed; the message is the reason only |

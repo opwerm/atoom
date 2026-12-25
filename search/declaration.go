@@ -45,6 +45,10 @@ const (
 	DefaultBesideText  = 8000     // words of the other places of a text, when the declaration names no number
 	MaxBeside          = 100_000  // the largest number a declaration may name
 	BesideBytes        = 64 << 20 // bytes of the words beside all places of one document, counted as PlaceBytes are
+
+	// RequestBytes bounds how long one Apply of several documents holds a database's writer: the bytes of the words of all their places,
+	// as written and beside them, each with WordBytes more. An Apply of one document is not held to it.
+	RequestBytes = 64 << 20
 )
 
 // fixed are the names of what every document has, which no declared field may take.

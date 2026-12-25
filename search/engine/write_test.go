@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/refusal"
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
 )
@@ -37,6 +39,42 @@ func (d *taken) Write(_ context.Context, statements iter.Seq2[Statement, error])
 	return counts, nil
 }
 
+// The bound of a request holds an Apply of several documents, taken together; one document alone is accepted whatever it writes.
+func TestOneDocumentAloneIsAccepted(t *testing.T) {
+	schema, err := search.NewSchema(&searchv1alpha1.Declaration{Languages: []string{"en"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := OpenWords(schema, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{db: &taken{}, x: SQLite(), schema: schema, words: w, log: slog.Default()}
+	put := func(id string) *searchv1alpha1.Change {
+		return &searchv1alpha1.Change{Kind: &searchv1alpha1.Change_Put{Put: &searchv1alpha1.Document{Id: id, Tenant: "t",
+			Parts: []*searchv1alpha1.Part{{Name: "page", Text: "one two three four five"}}}}}
+	}
+	removal := &searchv1alpha1.Change{Kind: &searchv1alpha1.Change_RemoveId{RemoveId: "gone"}}
+	// Each document writes 69 bytes: five words of 19 letters in all, and 10 bytes for each.
+	for _, c := range []struct {
+		bound   int
+		changes []*searchv1alpha1.Change
+		refused bool
+	}{
+		{1, []*searchv1alpha1.Change{put("a")}, false},
+		{1, []*searchv1alpha1.Change{removal, put("a"), put("a")}, false}, // the puts of one id are one document
+		{138, []*searchv1alpha1.Change{put("a"), put("b")}, false},
+		{137, []*searchv1alpha1.Change{put("a"), put("b")}, true}, // each is within it, both are not
+		{1, []*searchv1alpha1.Change{put("a"), put("b")}, true},
+	} {
+		s.requestBytes = c.bound
+		_, err := s.Apply(t.Context(), connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: "s", NextState: []byte("x"), Changes: c.changes}))
+		if path, _ := refusal.FieldPath(err); (err != nil) != c.refused || c.refused && (connect.CodeOf(err) != connect.CodeInvalidArgument || path != "changes") {
+			t.Errorf("a bound of %d bytes, %d changes: %v", c.bound, len(c.changes), err)
+		}
+	}
+}
+
 // An Apply holds the places of one document at a time, not of the whole request: each of these documents of some 360 KB becomes tens of
 // MiB of words beside its places, and the last is made with no more on the heap than the first.
 func TestAnApplyHoldsOneDocumentAtATime(t *testing.T) {
@@ -49,7 +87,7 @@ func TestAnApplyHoldsOneDocumentAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := &taken{}
-	s := &Service{db: db, x: SQLite(), schema: schema, words: w, log: slog.Default()}
+	s := &Service{db: db, x: SQLite(), schema: schema, words: w, log: slog.Default(), requestBytes: math.MaxInt}
 	var text strings.Builder
 	for i := range 4000 {
 		fmt.Fprintf(&text, "q%dz k%dz ", i, i)

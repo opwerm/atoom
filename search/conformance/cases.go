@@ -37,6 +37,7 @@ var cases = []testCase{
 	{"the_place_and_the_count_of_a_hit", placesOfAHit},
 	{"words_of_a_long_text_meet_across_its_cuts", longTexts},
 	{"a_budget_marks_a_document_partly_searchable", budgets},
+	{"a_document_and_a_request_are_bounded", bounds},
 	{"many_names_stay_whole", manyNames},
 	{"a_phrase_beside_a_document_of_many_places", manyPlaces},
 	{"a_minus_hides_the_whole_document", minus},
@@ -65,6 +66,12 @@ func capabilities(r *run) {
 		r.errorf("the engine is %q and the build has %d bytes", c.Msg.GetEngine(), len(c.Msg.GetBuild()))
 	}
 	want, _ := r.m.Capabilities(r.ctx, nil)
+	if got, bound := c.Msg.GetDocumentBesideBytes(), want.Msg.GetDocumentBesideBytes(); got != bound {
+		r.errorf("a document keeps %d bytes beside its places, want %d", got, bound)
+	}
+	if got, bound := c.Msg.GetRequestBytes(), want.Msg.GetRequestBytes(); got != bound {
+		r.errorf("an Apply of several documents writes %d bytes of words, want %d", got, bound)
+	}
 	if !slices.Equal(slices.Sorted(slices.Values(c.Msg.GetLanguages())), slices.Sorted(slices.Values(want.Msg.GetLanguages()))) {
 		r.errorf("the languages are %v: is the driver started under the kit's declaration?", c.Msg.GetLanguages())
 	}
@@ -875,6 +882,45 @@ func budgets(r *run) {
 		if h.GetPartlySearchable() != (h.GetId() == "text") {
 			r.errorf("%s after a change: partly searchable is %v", h.GetId(), h.GetPartlySearchable())
 		}
+	}
+}
+
+// bounds holds the two bounds of what an Apply writes. A document of 1,600 pieces of one text, each with 120 words of some 390 bytes
+// beside it (the kit's declaration names beside_text 120), takes more than a document keeps beside its places: alone it is written and
+// marked. Two of them in one request are more than a request writes: nothing of them stays.
+func bounds(r *run) {
+	var text strings.Builder
+	for i := range 120 {
+		fmt.Fprintf(&text, "%s%05d ", strings.Repeat("w", 385), i)
+	}
+	text.WriteString(strings.Repeat("a ", words.MaxRepeat*1600))
+	apply := func(ids ...string) (*connect.Response[searchv1alpha1.ApplyResponse], error) {
+		var changes []*searchv1alpha1.Change
+		for _, id := range ids {
+			r.ids["s"][id] = true
+			changes = append(changes, put(doc(id, 1, nil, text.String())))
+		}
+		// The model is not asked: it takes too long over documents of this size.
+		return r.c.Write.Apply(r.ctx, connect.NewRequest(&searchv1alpha1.ApplyRequest{Scope: r.scope("s"), NextState: []byte("state"), Changes: changes}))
+	}
+	r.ids["s"] = map[string]bool{}
+	_, err := apply("one", "two")
+	r.refused("two documents over the bound of a request", err, connect.CodeInvalidArgument, search.ReasonArgument, "changes")
+	cur, err := r.c.Write.GetCursor(r.ctx, connect.NewRequest(&searchv1alpha1.GetCursorRequest{Scope: r.scope("s")}))
+	r.must("GetCursor", err)
+	if rev := cur.Msg.GetCursor().GetRevision(); rev != 0 {
+		r.errorf("after a refused request the revision is %d", rev)
+	}
+	got, err := apply("one")
+	r.must("Apply of one document", err)
+	if ids := fmt.Sprint(got.Msg.GetPartlySearchableIds()); ids != "[one]" {
+		r.errorf("the partly searchable documents are %s", ids)
+	}
+	r.revision["s"] = 1
+	res, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: r.query(strings.Repeat("w", 385)+"00001 a", []string{"*"}, "s")}))
+	r.must("Search", err)
+	if hits := res.Msg.GetHits(); len(hits) != 1 || hits[0].GetId() != "one" {
+		r.errorf("the words of one document: %s", brief(hits))
 	}
 }
 
