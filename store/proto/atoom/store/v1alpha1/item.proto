@@ -253,5 +253,9 @@ message ExportEnd {
   //   the number of index entries (4 bytes), then for each in the order sent: L(name, UTF-8), L(value),
   //   counter (8 bytes, signed), and the byte 1 when logged, else 0.
   // The hash of no item is the SHA-256 of nothing.
+  // A later field of an item (of StoredItem or of a message it holds) is not added to these bytes: it changes the digest only through a
+  // new field number here, for a new digest, and sha256 stays as it is. A checker that meets an item field it does not know must say that
+  // it cannot check the export. One that reads the JSON form may lose such a field before it can see it, and so does not pass for a check
+  // of a newer store.
   bytes sha256 = 3;
 }

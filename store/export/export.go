@@ -22,8 +22,10 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	commonv1alpha1 "atoom.id/common/gen/atoom/common/v1alpha1"
 	"atoom.id/common/refusal"
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
 )
@@ -207,7 +209,18 @@ var (
 	ErrCount = errors.New("export: another number of items than the end names")
 	// ErrDigest is an end message that names another SHA-256 than that of what came.
 	ErrDigest = errors.New("export: other items than the end names")
+	// ErrUnknown is an item with a field this package does not know, so the digest does not cover it: the export cannot be checked. The
+	// protobuf form keeps such a field; the JSON form drops it while it is read, so Read does not see it there.
+	ErrUnknown = errors.New("export: an item with a field this check does not know: it cannot be checked")
 )
+
+// hasUnknown says whether the item, or a message it holds, has a field this build does not know.
+func hasUnknown(stored *storev1alpha1.StoredItem) bool {
+	unknown := func(m proto.Message) bool { return len(m.ProtoReflect().GetUnknown()) > 0 }
+	it := stored.GetItem()
+	return unknown(stored) || unknown(it) || unknown(it.GetExpiresAt()) ||
+		slices.ContainsFunc(it.GetIndexes(), func(e *commonv1alpha1.IndexEntry) bool { return unknown(e) })
+}
 
 // Stream is the client's side of an Export: what *connect.ServerStreamForClient is.
 type Stream interface {
@@ -244,6 +257,9 @@ func Read(stream Stream, start func(*storev1alpha1.ExportStart) error, item func
 				return nil, ErrOrder
 			}
 			for _, it := range part.Batch.GetItems() {
+				if hasUnknown(it) {
+					return nil, ErrUnknown
+				}
 				digest.Item(it)
 				if err := item(it); err != nil {
 					return nil, err

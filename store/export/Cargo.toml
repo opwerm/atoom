@@ -16,6 +16,7 @@ name = "atoom_store_export"
 
 [dependencies]
 atoom-store = { path = ".." }
+buffa = { version = "=0.9.2", features = ["json"] }
 # The SHA-256 of an export, as the state block's digests are.
 aws-lc-rs = "1"
 buffa-types = { version = "=0.9.2", features = ["json"] }

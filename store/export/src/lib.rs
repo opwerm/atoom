@@ -6,6 +6,7 @@
 use atoom_store::atoom::store::v1alpha1::__buffa::oneof::export_response::Part;
 use atoom_store::atoom::store::v1alpha1::{ExportGuarantee, ExportResponse, StoredItem};
 use aws_lc_rs::digest::{Context, SHA256};
+use buffa::ExtensionSet as _;
 use buffa_types::google::protobuf::Timestamp;
 
 /// The count and the SHA-256 of the items of an export, in the order sent. The encoding of an item is the one the proto comment of
@@ -100,6 +101,8 @@ pub enum Broken {
     Count,
     /// `end` names another SHA-256 than that of what came.
     Digest,
+    /// An item has a field this check does not know, so the digest does not cover it: the export cannot be checked.
+    Unknown,
 }
 
 impl std::fmt::Display for Broken {
@@ -109,11 +112,28 @@ impl std::fmt::Display for Broken {
             Self::Unfinished => "the export stopped before its end message",
             Self::Count => "the export has another number of items than its end names",
             Self::Digest => "the export has other items than its end names",
+            Self::Unknown => {
+                "the export has an item with a field this check does not know: it cannot be checked"
+            }
         })
     }
 }
 
 impl std::error::Error for Broken {}
+
+/// Whether the item, or a message it holds, has a field this build does not know. The protobuf form keeps such a field; the JSON form
+/// drops it while it is read, so this does not see it there.
+fn has_unknown(stored: &StoredItem) -> bool {
+    !stored.unknown_fields().is_empty()
+        || stored.item.as_option().is_some_and(|item| {
+            !item.unknown_fields().is_empty()
+                || item
+                    .expires_at
+                    .as_option()
+                    .is_some_and(|at| !at.unknown_fields().is_empty())
+                || item.indexes.iter().any(|e| !e.unknown_fields().is_empty())
+        })
+}
 
 /// What a complete export said of itself.
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +192,9 @@ impl Check {
             }
             Some(Part::Batch(b)) if self.start.is_some() => {
                 for item in &b.items {
+                    if has_unknown(item) {
+                        return Err(Broken::Unknown);
+                    }
                     self.digest.item(item);
                 }
                 Ok(b.items)
@@ -307,6 +330,47 @@ mod tests {
             check.take(m)?;
         }
         check.finish()
+    }
+
+    #[test]
+    fn an_item_with_an_unknown_field_cannot_be_checked() {
+        let new = || {
+            let mut fields = buffa::UnknownFields::new();
+            fields.push(buffa::UnknownField {
+                number: 99,
+                data: buffa::UnknownFieldData::Varint(1),
+            });
+            fields
+        };
+        let spoil: [fn(&mut StoredItem, buffa::UnknownFields); 4] = [
+            |s, f| s.__buffa_unknown_fields = f,
+            |s, f| {
+                if let Some(i) = s.item.as_option_mut() {
+                    i.__buffa_unknown_fields = f;
+                }
+            },
+            |s, f| {
+                if let Some(at) = s
+                    .item
+                    .as_option_mut()
+                    .and_then(|i| i.expires_at.as_option_mut())
+                {
+                    at.__buffa_unknown_fields = f;
+                }
+            },
+            |s, f| {
+                if let Some(e) = s.item.as_option_mut().and_then(|i| i.indexes.first_mut()) {
+                    e.__buffa_unknown_fields = f;
+                }
+            },
+        ];
+        for spoil in spoil {
+            let mut items = two_items();
+            if let Some(first) = items.first_mut() {
+                spoil(first, new());
+            }
+            assert_eq!(checked(vec![start(), batch(items)]), Err(Broken::Unknown));
+        }
     }
 
     #[test]
