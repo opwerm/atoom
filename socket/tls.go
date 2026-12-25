@@ -70,28 +70,48 @@ type TLSConfig struct {
 // It returns an error at once when the configuration is incomplete, when cfg.Allow decides by uid, when cfg.ReadMaxBytes is negative,
 // or when the certificate cannot be read.
 func ServeTLS(ctx context.Context, cfg TLSConfig, path string, h http.Handler) error {
+	b, err := ListenTLS(cfg)
+	if err != nil {
+		return err
+	}
+	return b.Serve(ctx, path, h)
+}
+
+// ListenTLS checks cfg, reads the certificate and binds cfg.Listen, and does not serve yet: [Bound.Serve] does, as [ServeTLS] would.
+// It returns an error for everything that ServeTLS returns one for at once.
+func ListenTLS(cfg TLSConfig) (*Bound, error) {
 	switch {
 	case cfg.Listen == "":
-		return errors.New("socket: ServeTLS needs an address to listen on")
+		return nil, errors.New("socket: ServeTLS needs an address to listen on")
 	case cfg.CertFile == "" || cfg.KeyFile == "":
-		return errors.New("socket: ServeTLS needs a certificate file and a key file")
+		return nil, errors.New("socket: ServeTLS needs a certificate file and a key file")
 	case cfg.Authenticator == nil:
-		return errors.New("socket: ServeTLS needs an authenticator")
+		return nil, errors.New("socket: ServeTLS needs an authenticator")
 	case cfg.Allow.kind != callerRule:
-		return errors.New("socket: ServeTLS takes only AllowCaller: a rule that decides by uid does not serve the network listener")
+		return nil, errors.New("socket: ServeTLS takes only AllowCaller: a rule that decides by uid does not serve the network listener")
 	}
 	limit, err := readMaxBytes(cfg.ReadMaxBytes)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	certs := &certReloader{certFile: cfg.CertFile, keyFile: cfg.KeyFile, kick: make(chan struct{}, 1)}
 	if err := certs.load(); err != nil {
-		return fmt.Errorf("socket: the server certificate: %w", err)
+		return nil, fmt.Errorf("socket: the server certificate: %w", err)
 	}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return &Bound{
+		addr: ln.Addr(),
+		serve: func(ctx context.Context, path string, h http.Handler) error {
+			return serveTLS(ctx, cfg, ln, certs, limit, path, h)
+		},
+		close: ln.Close,
+	}, nil
+}
+
+func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certReloader, limit int64, path string, h http.Handler) error {
 	tc := &tls.Config{
 		MinVersion:     tls.VersionTLS13,
 		GetCertificate: certs.get,
