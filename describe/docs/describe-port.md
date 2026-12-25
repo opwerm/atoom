@@ -34,7 +34,7 @@ A host never asks a model anything. The driver holds the model, the instructions
 
 | Field | What it says |
 | --- | --- |
-| `description` | never empty; no control character but line feed and tab |
+| `description` | never empty; no control character but line feed and tab, none that turns the direction of text or shows as nothing |
 | `text_seen` | text visible in the picture, as the model read it; may be empty. It is no transcript: who wants the text of a scan uses [`convert`](../../convert/README.md) |
 | `text_seen_cut` | there was more |
 | `language`, `engine`, `build` | who made it, in which language |

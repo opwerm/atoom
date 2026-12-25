@@ -7,12 +7,12 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"atoom.id/common/cleantext"
 	"atoom.id/common/refusal"
 	"atoom.id/convert"
 	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
@@ -361,26 +361,15 @@ func moreBytes(r *run) {
 }
 
 func controls(r *run) {
-	res := r.good("text with control characters", r.file("be\x00fo\x07re\x1b[31m \x7f\u0085af\fter\rwards \u202etxet\u202c \u2066in\u2069 \ufeffline\u2028para\u2029").Data)
+	res := r.good("text with control characters", r.file("be\x00fo\x07re\x1b[31m \x7f\u0085af\fter\rwards \u202etxet\u202c \u2066in\u2069 \ufeffline\u2028para\u2029 wo\u2060rd\u2064 ta\U000e0041\U000e007fg se\U000e0100l").Data)
 	for _, p := range res.GetPieces() {
 		for _, c := range p.GetText() {
-			if forbidden(c) {
+			if cleantext.Forbidden(c) {
 				r.errorf("the text holds the control character %U", c)
 				return
 			}
 		}
 	}
-}
-
-// forbidden reports whether no piece may hold c.
-func forbidden(c rune) bool {
-	switch {
-	case c == '\n' || c == '\t':
-		return false
-	case c >= '\u2028' && c <= '\u202e', c >= '\u2066' && c <= '\u2069', c == '\ufeff':
-		return true
-	}
-	return unicode.IsControl(c)
 }
 
 // holds reports whether anything of the error holds word.

@@ -925,8 +925,9 @@ func (x *ConvertResponse) GetUsage() *Usage {
 }
 
 // Piece is one text and where it is. The text is UTF-8 with no control characters but line feed and tab, no character that turns the
-// direction of text (U+202A to U+202E, U+2066 to U+2069), no byte order mark and no line or paragraph separator (U+2028, U+2029). It
-// comes from a file that may be hostile: a host treats it as data.
+// direction of text (U+202A to U+202E, U+2066 to U+2069), none that shows as nothing (U+FEFF, U+2060 to U+2064, the tags U+E0000 to
+// U+E007F, the variation selectors U+E0100 to U+E01EF) and no line or paragraph separator (U+2028, U+2029). It comes from a file
+// that may be hostile: a host treats it as data.
 type Piece struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"` // never empty
