@@ -12,6 +12,7 @@ use (
 	./blocks/token
 	./common
 	./convert
+	./convert/conformance
 	./destination
 	./directory
 	./directory/conformance
@@ -59,6 +60,8 @@ replace atoom.id/blocks/token v0.28.0 => ./blocks/token
 replace atoom.id/common v0.28.0 => ./common
 
 replace atoom.id/convert v0.28.0 => ./convert
+
+replace atoom.id/convert/conformance v0.28.0 => ./convert/conformance
 
 replace atoom.id/destination v0.28.0 => ./destination
 
