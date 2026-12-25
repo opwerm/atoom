@@ -20,7 +20,7 @@ const TAKEN: RestoreOutcome = RestoreOutcome::RESTORE_OUTCOME_TAKEN;
 const EXPIRED: RestoreOutcome = RestoreOutcome::RESTORE_OUTCOME_EXPIRED;
 
 /// The names of the cases a driver that declares `restore` runs, for the skips of one that does not.
-const CASES: [&str; 9] = [
+const CASES: [&str; 10] = [
     "restore_keeps_the_item",
     "restore_counter_goes_on",
     "restore_touches_nothing_held",
@@ -30,6 +30,7 @@ const CASES: [&str; 9] = [
     "restore_is_checked_whole_first",
     "restore_logs_a_logged_item",
     "restore_concurrent",
+    "restore_races_a_write",
 ];
 
 /// The cases of `Restore`, by what the driver declares. A driver that does not serve `Capabilities` is older than the call and does not
@@ -114,6 +115,8 @@ pub(super) async fn cases(
         cases.push(run_case("restore_logged_is_refused", s.restore_logged_is_refused()).await);
     }
     cases.push(run_case("restore_concurrent", s.restore_concurrent()).await);
+    let counter = caps.is_none_or(|c| c.counter);
+    cases.push(run_case("restore_races_a_write", s.restore_races_a_write(counter)).await);
     cases
 }
 
@@ -359,19 +362,39 @@ impl Suite {
             self.restores("a restore over a live item", vec![stored(item)], &[TAKEN])
                 .await?;
             self.holds("a restore over a live item", &held).await?;
+            // Nor do the refused item's index entries: an engine may keep them apart from the item.
+            for value in [&b"\x00\xff"[..], b"b"] {
+                let (found, _) = self
+                    .query(&k, Some(("owner", value)), 0, Vec::new())
+                    .await?;
+                ensure!(
+                    found.is_empty(),
+                    "a refused restore left an index entry: a query by it finds the held item"
+                );
+            }
         }
-        // An engine may free an expired item at any moment, and the key is free then: another run tells that from a driver that writes over
-        // a row it holds.
+        // Every run must answer TAKEN. An engine may free an expired item at any moment (a sweeper, a native time to live), and the key
+        // is free then, so each run has a witness that expires with its item: a put over the witness after the restore goes on from its
+        // version 2 while the engine still holds it, and starts at 1 once it is freed. A sweeper frees both or neither. An engine that
+        // frees item by item could free the one and not yet the other in the moment between the two writes; that fails this case, and
+        // it is rare enough to run again.
+        let mut taken = 0;
         for run in 0..SWEPT_RUNS {
             let k = self.key("restore", &format!("expired-{run}"));
+            let witness = self.key("restore", &format!("witness-{run}"));
             let end = soon();
-            let expiring = Put {
+            let expiring = |key: &[u8]| Put {
                 expires_at: ms_to_ts(end).into(),
-                ..put(&k, b"held")
+                ..put(key, b"held")
             };
-            self.transact(vec![], vec![put(&k, b"held")], vec![])
+            self.transact(
+                vec![],
+                vec![put(&k, b"held"), put(&witness, b"held")],
+                vec![],
+            )
+            .await?;
+            self.transact(vec![], vec![expiring(&k), expiring(&witness)], vec![])
                 .await?;
-            self.transact(vec![], vec![expiring], vec![]).await?;
             wait_past(end).await;
             let item = DriverItem {
                 key: k.clone(),
@@ -381,22 +404,114 @@ impl Suite {
             };
             let got = self.restore(vec![stored(item)]).await?;
             if got == [TAKEN] {
+                taken += 1;
                 ensure!(
                     is_absent(self.get(&k, true).await),
                     "a restore over an expired item was TAKEN and made the key readable"
                 );
                 // The clean-up at the end finds what a query shows, which an expired item is not.
-                self.transact(vec![], vec![], vec![del(&k)]).await?;
-                return Ok(());
+                self.transact(vec![], vec![], vec![del(&k), del(&witness)])
+                    .await?;
+                continue;
             }
             ensure!(
                 got == [RESTORED],
                 "a restore over an expired item answered {got:?}, want TAKEN"
             );
+            let wrote = self
+                .transact(vec![], vec![put(&witness, b"next")], vec![])
+                .await?;
+            ensure!(
+                wrote.first().map(|i| i.version) == Some(1),
+                "run {run}: a restore wrote over an expired item that the driver still held, and so lowers a version"
+            );
         }
-        bail!(
-            "a restore wrote over an expired item on each of {SWEPT_RUNS} runs: the driver lowers the version of an item it still holds"
-        )
+        ensure!(
+            taken > 0,
+            "the engine freed the expired item before the restore on each of {SWEPT_RUNS} runs"
+        );
+        Ok(())
+    }
+
+    /// A restore at once with a create, and with an `Add` of the counter, at the same address: one of the two makes the item, and its
+    /// version is that one's.
+    async fn restore_races_a_write(&self, counter: bool) -> anyhow::Result<()> {
+        const ROUNDS: usize = 40;
+        for round in 0..ROUNDS {
+            let k = self.key("restore", &format!("against-create-{round}"));
+            let restore = self.restore(vec![stored(DriverItem {
+                key: k.clone(),
+                version: 7,
+                value: b"restored".to_vec(),
+                ..DriverItem::default()
+            })]);
+            let create = self.transact(vec![absent(&k)], vec![put(&k, b"made")], vec![]);
+            // Each begins first in every other round.
+            let (restored, created) = if round % 2 == 0 {
+                futures::future::join(restore, create).await
+            } else {
+                let (created, restored) = futures::future::join(create, restore).await;
+                (restored, created)
+            };
+            let restored = restored.context("a restore beside a create")?;
+            let created = match created {
+                Ok(_) => true,
+                Err(e) if e.code == ErrorCode::Aborted => false,
+                Err(e) => return Err(e).context("a create beside a restore"),
+            };
+            let (version, value): (u64, &[u8]) = match (restored.as_slice(), created) {
+                ([RESTORED], false) => (7, b"restored"),
+                ([TAKEN], true) => (1, b"made"),
+                _ => bail!(
+                    "round {round}: a restore answered {restored:?} and the create beside it succeeded: {created}; want one winner"
+                ),
+            };
+            let got = self.get(&k, true).await?;
+            ensure!(
+                got.version == version && got.value == value,
+                "round {round}: the item is at version {}, the winner wrote version {version}",
+                got.version
+            );
+        }
+        if !counter {
+            return Ok(());
+        }
+        for round in 0..ROUNDS {
+            let k = self.key("restore", &format!("against-add-{round}"));
+            let restore = self.restore(vec![stored(DriverItem {
+                key: k.clone(),
+                version: 7,
+                counter: 40,
+                ..DriverItem::default()
+            })]);
+            let add = self.add(&k, 1, i64::MAX, None);
+            let (restored, added) = if round % 2 == 0 {
+                futures::future::join(restore, add).await
+            } else {
+                let (added, restored) = futures::future::join(add, restore).await;
+                (restored, added)
+            };
+            let restored = restored.context("a restore beside an add")?;
+            let added = added.context("an add beside a restore")?;
+            // The add goes on from the restored item, or it made the item and the restore left it.
+            let want = match restored.as_slice() {
+                [RESTORED] => (41, 8),
+                [TAKEN] => (1, 1),
+                _ => bail!("round {round}: a restore beside an add answered {restored:?}"),
+            };
+            let got = self.get(&k, true).await?;
+            ensure!(
+                added == want && (got.counter, got.version) == want,
+                "round {round}: the restore answered {restored:?}, the add counter {} at version {}, the item holds {} at {}, want {} at {}",
+                added.0,
+                added.1,
+                got.counter,
+                got.version,
+                want.0,
+                want.1
+            );
+        }
+        Ok(())
     }
 
     /// A restore that broke is started again from the beginning: what was written answers `SAME`, the rest is written. Items are the same
