@@ -20,13 +20,15 @@
 //   - Query: the prefix of the request, whatever it is (empty too), gets the scope in front, so a listing never leaves it; the page token
 //     of the request gets it and the next page token of the answer loses it; index entries are left as they are (the driver lists an
 //     index entry "under the key prefix", which is now the tenant's).
-//   - Export: every prefix of the request gets the scope in front, and a request with none exports the scope; every key loses the scope,
-//     and the end message counts and hashes the items as the tenant gets them. It holds what the driver holds for an export while it
-//     runs, so one tenant's export can keep another's waiting (a driver that runs one at a time refuses with busy).
+//   - Export: refused, unimplemented, unless the host turns it on for the scope with AllowExport. A driver may run one export at a
+//     time (rqlite, PostgreSQL), so a tenant that reads slowly would hold the only place and keep the backups of the others waiting.
+//     Turned on, every prefix of the request gets the scope in front, and a request with none exports the scope; every key loses the
+//     scope, and the end message counts and hashes the items as the tenant gets them.
 //   - TailLog: the rows of keys outside the scope are dropped, and the others lose the prefix.
 //   - Restore: refused, unimplemented, unless the host turns it on for the scope with AllowRestore. Whoever can restore can name the
 //     version of an item, so a tenant that had the call could bring back its old ones. Turned on, the key of every item gets the prefix.
-//   - Capabilities: the driver's answer, but restore is true only when the driver serves it and the host turned it on for the scope.
+//   - Capabilities: the driver's answer, but restore and export are offered only when the driver serves them and the host turned them
+//     on for the scope.
 //
 // A key a tenant sends cannot name a key outside its scope: the prefix is bytes put in front, a driver takes a key as it is, and a key
 // is flat, so "..", "/" and the name of another tenant's prefix are only bytes of the tenant's own key. The one key that a prefix would
@@ -70,6 +72,7 @@ type Service struct {
 	inner   storev1alpha1connect.ItemServiceClient
 	prefix  []byte
 	restore bool
+	export  bool
 }
 
 var _ storev1alpha1connect.ItemServiceHandler = (*Service)(nil)
@@ -80,6 +83,11 @@ type Option func(*Service)
 // AllowRestore turns Restore on for the scope: whoever calls the handler can then write items at versions of its own choice, where the
 // scope holds nothing. The driver must serve the call too. It is for the host's restore job, not for the handler that a tenant is given.
 func AllowRestore() Option { return func(s *Service) { s.restore = true } }
+
+// AllowExport turns Export on for the scope. An export holds what the driver holds for it while its caller reads, and a driver that
+// runs one at a time is then closed to every other scope of the store. It is for the host's backup job, not for the handler that a
+// tenant is given.
+func AllowExport() Option { return func(s *Service) { s.export = true } }
 
 // New returns the handler of the scope prefix over a client of a driver. The prefix is 1 to 256 bytes of printable ASCII without a
 // space, ends in "/", and is the host's: the name of a tenant and a slash. The client should be made with call.ClientOptions() so that
@@ -136,13 +144,16 @@ func empty(key []byte, path string) error {
 	return nil
 }
 
-// Capabilities is the driver's answer, with restore false unless the host turned it on for the scope.
+// Capabilities is the driver's answer, with no restore and no export unless the host turned them on for the scope.
 func (s *Service) Capabilities(ctx context.Context, req *connect.Request[storev1alpha1.CapabilitiesRequest]) (*connect.Response[storev1alpha1.CapabilitiesResponse], error) {
 	res, err := s.inner.Capabilities(ctx, connect.NewRequest(req.Msg))
 	if err != nil {
 		return nil, err
 	}
 	res.Msg.Restore = res.Msg.GetRestore() && s.restore
+	if !s.export {
+		res.Msg.Export = storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_UNSPECIFIED
+	}
 	return res, nil
 }
 
@@ -270,11 +281,14 @@ func (s *Service) Restore(ctx context.Context, req *connect.Request[storev1alpha
 	return connect.NewResponse(res.Msg), nil
 }
 
-// Export streams the items under the scope, as the driver gives them, with the keys as the tenant knows them. The prefixes of the
-// request are put under the scope, and none is the scope itself, so it never leaves it. The driver's stream is read as an export
+// Export streams the items under the scope, when the host turned it on, as the driver gives them, with the keys as the tenant knows
+// them. The prefixes of the request are put under the scope, and none is the scope itself, so it never leaves it. The driver's stream is read as an export
 // (export.Read: a stream that is not complete ends this one with an error and no end message), and the count and the digest of the end
 // are those of what the tenant gets. The guarantee and the two times are the driver's.
 func (s *Service) Export(ctx context.Context, req *connect.Request[storev1alpha1.ExportRequest], stream *connect.ServerStream[storev1alpha1.ExportResponse]) error {
+	if !s.export {
+		return refusal.New(connect.CodeUnimplemented, "export", "")
+	}
 	prefixes := req.Msg.GetPrefixes()
 	if len(prefixes) > export.MaxPrefixes {
 		return refusal.New(connect.CodeInvalidArgument, "batch", "prefixes")
