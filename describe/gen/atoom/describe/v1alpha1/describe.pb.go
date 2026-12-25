@@ -724,7 +724,7 @@ func (x *Source) GetHints() string {
 // DescribeResponse is what the model said. The text may repeat words of a hostile picture: a host treats it as data.
 type DescribeResponse struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
-	Description string                 `protobuf:"bytes,1,opt,name=description,proto3" json:"description,omitempty"`                       // never empty; no control, direction or invisible character but line feed and tab
+	Description string                 `protobuf:"bytes,1,opt,name=description,proto3" json:"description,omitempty"`                       // never empty; cleaned as the text of a piece of convert is (see atoom.convert.v1alpha1.Piece)
 	TextSeen    string                 `protobuf:"bytes,2,opt,name=text_seen,json=textSeen,proto3" json:"text_seen,omitempty"`             // text visible in the picture, as the model read it; may be empty. No transcript
 	TextSeenCut bool                   `protobuf:"varint,3,opt,name=text_seen_cut,json=textSeenCut,proto3" json:"text_seen_cut,omitempty"` // text_seen was longer and was cut
 	Language    string                 `protobuf:"bytes,4,opt,name=language,proto3" json:"language,omitempty"`                             // of the description, one of Capabilities.languages
