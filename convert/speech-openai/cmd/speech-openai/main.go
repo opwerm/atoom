@@ -23,6 +23,7 @@ import (
 	"strings"
 	"syscall"
 
+	"atoom.id/common/nodump"
 	speechopenai "atoom.id/convert/speech-openai"
 	"atoom.id/model"
 	client "atoom.id/model/openai"
@@ -121,6 +122,11 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "speech-openai serve:", err)
 		return 2
+	}
+	// No core dump holds a file, and no other process of this user reads this one's memory or open files.
+	if err := nodump.Process(); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
 	}
 	d, err := speechopenai.New(o)
 	if err != nil {
