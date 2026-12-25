@@ -110,9 +110,13 @@ func (j *job) Close() error {
 
 // Convert parses the file.
 func (j *job) Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, error) {
-	pages, err := parse(ctx, j.String())
+	parsed, err := Parse(ctx, j.String(), "plain1", func(kind string) bool { return kind == "" })
 	if err != nil {
 		return nil, err
+	}
+	pages := make([][]string, len(parsed))
+	for i, p := range parsed {
+		pages[i] = p.Lines
 	}
 	extent := &convertv1alpha1.Extent{PagesTotal: uint32(len(pages))} //nolint:gosec // at most the lines of the input
 	if limit := int(j.limits.GetPages()); limit > 0 && len(pages) > limit {
@@ -128,9 +132,16 @@ func (j *job) Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, er
 	return &convertv1alpha1.ConvertResponse{Pieces: pieces, Extent: extent, Engine: engine(), Build: build}, nil
 }
 
-// parse returns the lines of text of every page.
-func parse(ctx context.Context, file string) (pages [][]string, err error) {
-	rest, ok := strings.CutPrefix(file, "plain1\n")
+// Page is one page of a parsed file: the word after "page", if any, and its lines of text.
+type Page struct {
+	Kind  string
+	Lines []string
+}
+
+// Parse reads the format under the first line magic, for this driver and for the one that draws (package drawn): a page line may
+// name a kind, which kinds must know. A refusal it returns is one of the port's.
+func Parse(ctx context.Context, file, magic string, kinds func(string) bool) (pages []Page, err error) {
+	rest, ok := strings.CutPrefix(file, magic+"\n")
 	if !ok {
 		return nil, convert.Refuse(convert.ReasonKind)
 	}
@@ -144,15 +155,19 @@ func parse(ctx context.Context, file string) (pages [][]string, err error) {
 		line, after, ok := strings.Cut(rest, "\n")
 		rest = after
 		text, isText := strings.CutPrefix(line, "text ")
+		kind, isPage := strings.CutPrefix(line, "page ")
 		switch {
 		case !ok:
 			return nil, convert.Refuse(convert.ReasonBroken)
 		case line == "end" && rest == "":
 			return pages, nil
-		case line == "page":
-			pages = append(pages, nil)
+		case (line == "page" && kinds("")) || (isPage && kind != "" && kinds(kind)):
+			if line == "page" {
+				kind = ""
+			}
+			pages = append(pages, Page{Kind: kind})
 		case isText && len(pages) > 0:
-			pages[len(pages)-1] = append(pages[len(pages)-1], text)
+			pages[len(pages)-1].Lines = append(pages[len(pages)-1].Lines, text)
 		default:
 			return nil, convert.Refuse(convert.ReasonBroken)
 		}

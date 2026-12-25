@@ -68,6 +68,8 @@ const (
 	ConvertServiceCapabilitiesProcedure = "/atoom.convert.v1alpha1.ConvertService/Capabilities"
 	// ConvertServiceConvertProcedure is the fully-qualified name of the ConvertService's Convert RPC.
 	ConvertServiceConvertProcedure = "/atoom.convert.v1alpha1.ConvertService/Convert"
+	// ConvertServiceDrawProcedure is the fully-qualified name of the ConvertService's Draw RPC.
+	ConvertServiceDrawProcedure = "/atoom.convert.v1alpha1.ConvertService/Draw"
 )
 
 // ConvertServiceClient is a client for the atoom.convert.v1alpha1.ConvertService service.
@@ -77,6 +79,10 @@ type ConvertServiceClient interface {
 	// Convert takes one file: first a message with the source, then its bytes in chunks. The answer is whole or an error. A driver
 	// may refuse after the first message, before the bytes arrive.
 	Convert(context.Context) *connect.ClientStreamForClient[v1alpha1.ConvertRequest, v1alpha1.ConvertResponse]
+	// Draw draws pages of one file as pictures, for a scan driver to read (record 0075): first a message with the source and the
+	// pages, then the bytes of the file in chunks. The answer covers a first part of the pages asked, at least one; the host asks for
+	// the rest in another call. A driver that draws no pages (CapabilitiesResponse.drawing unset) answers unimplemented.
+	Draw(context.Context) *connect.ClientStreamForClient[v1alpha1.DrawRequest, v1alpha1.DrawResponse]
 }
 
 // NewConvertServiceClient constructs a client for the atoom.convert.v1alpha1.ConvertService
@@ -102,6 +108,12 @@ func NewConvertServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(convertServiceMethods.ByName("Convert")),
 			connect.WithClientOptions(opts...),
 		),
+		draw: connect.NewClient[v1alpha1.DrawRequest, v1alpha1.DrawResponse](
+			httpClient,
+			baseURL+ConvertServiceDrawProcedure,
+			connect.WithSchema(convertServiceMethods.ByName("Draw")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -109,6 +121,7 @@ func NewConvertServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 type convertServiceClient struct {
 	capabilities *connect.Client[v1alpha1.CapabilitiesRequest, v1alpha1.CapabilitiesResponse]
 	convert      *connect.Client[v1alpha1.ConvertRequest, v1alpha1.ConvertResponse]
+	draw         *connect.Client[v1alpha1.DrawRequest, v1alpha1.DrawResponse]
 }
 
 // Capabilities calls atoom.convert.v1alpha1.ConvertService.Capabilities.
@@ -121,6 +134,11 @@ func (c *convertServiceClient) Convert(ctx context.Context) *connect.ClientStrea
 	return c.convert.CallClientStream(ctx)
 }
 
+// Draw calls atoom.convert.v1alpha1.ConvertService.Draw.
+func (c *convertServiceClient) Draw(ctx context.Context) *connect.ClientStreamForClient[v1alpha1.DrawRequest, v1alpha1.DrawResponse] {
+	return c.draw.CallClientStream(ctx)
+}
+
 // ConvertServiceHandler is an implementation of the atoom.convert.v1alpha1.ConvertService service.
 type ConvertServiceHandler interface {
 	// Capabilities says what the driver takes, which engine it runs and which limits hold.
@@ -128,6 +146,10 @@ type ConvertServiceHandler interface {
 	// Convert takes one file: first a message with the source, then its bytes in chunks. The answer is whole or an error. A driver
 	// may refuse after the first message, before the bytes arrive.
 	Convert(context.Context, *connect.ClientStream[v1alpha1.ConvertRequest]) (*connect.Response[v1alpha1.ConvertResponse], error)
+	// Draw draws pages of one file as pictures, for a scan driver to read (record 0075): first a message with the source and the
+	// pages, then the bytes of the file in chunks. The answer covers a first part of the pages asked, at least one; the host asks for
+	// the rest in another call. A driver that draws no pages (CapabilitiesResponse.drawing unset) answers unimplemented.
+	Draw(context.Context, *connect.ClientStream[v1alpha1.DrawRequest]) (*connect.Response[v1alpha1.DrawResponse], error)
 }
 
 // NewConvertServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -149,12 +171,20 @@ func NewConvertServiceHandler(svc ConvertServiceHandler, opts ...connect.Handler
 		connect.WithSchema(convertServiceMethods.ByName("Convert")),
 		connect.WithHandlerOptions(opts...),
 	)
+	convertServiceDrawHandler := connect.NewClientStreamHandler(
+		ConvertServiceDrawProcedure,
+		svc.Draw,
+		connect.WithSchema(convertServiceMethods.ByName("Draw")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/atoom.convert.v1alpha1.ConvertService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ConvertServiceCapabilitiesProcedure:
 			convertServiceCapabilitiesHandler.ServeHTTP(w, r)
 		case ConvertServiceConvertProcedure:
 			convertServiceConvertHandler.ServeHTTP(w, r)
+		case ConvertServiceDrawProcedure:
+			convertServiceDrawHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -170,4 +200,8 @@ func (UnimplementedConvertServiceHandler) Capabilities(context.Context, *connect
 
 func (UnimplementedConvertServiceHandler) Convert(context.Context, *connect.ClientStream[v1alpha1.ConvertRequest]) (*connect.Response[v1alpha1.ConvertResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.convert.v1alpha1.ConvertService.Convert is not implemented"))
+}
+
+func (UnimplementedConvertServiceHandler) Draw(context.Context, *connect.ClientStream[v1alpha1.DrawRequest]) (*connect.Response[v1alpha1.DrawResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.convert.v1alpha1.ConvertService.Draw is not implemented"))
 }
