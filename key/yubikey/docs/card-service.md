@@ -1,0 +1,199 @@
+# The card service
+
+`CardService` of `atoom.key.card.v1alpha1` sets up the PIV application of the card that the driver holds: its PIN, its PUK, its management key, its keys and their certificate objects ([record 0066](../../../docs/decisions/0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md)). The contract is [card.proto](../../proto/atoom/key/card/v1alpha1/card.proto).
+
+It is written and tested against a simulated card. No call of it has run against a real card yet: [what is not confirmed](#what-is-not-confirmed) lists what a run must show.
+
+## Turning it on
+
+```go
+s, err := yubikey.New(yubikey.Options{
+	Serial:   serial,
+	Purposes: purposes, // each with its slot, PIN policy and touch policy
+	Card: &yubikey.CardOptions{
+		Allow: func(ctx context.Context, call yubikey.CardCall) error { return rule(ctx, call) },
+	},
+})
+path, handler, err := s.CardHandler()
+```
+
+- **Off by default.** Without `Options.Card`, `CardHandler` is `ErrCardOff`. A start with `Options.Card` and no `Allow` is `ErrCardRule`.
+- **The host's rule decides every call.** `Allow` is asked first, before the request is read and before the card. It is given the verb, the slot and the purpose as they were sent, and whether the caller asks to use the last try. An error refuses the call (`caller`); its text is not logged.
+- **The handler is apart** from `Handler` and `UnlockHandler`. A host mounts it where only the people who set up cards reach it. The requests carry a PIN, a PUK and a management key.
+- **`StartWithRefusedKeys`** starts the driver although a declared slot holds a key that it does not adopt. That purpose is then absent on the key port. It is for the host that wants to look at such a card and delete the key. By default the start fails.
+
+The start needs what the key port needs: the card with the given serial, firmware 5.7 or later, and the attestation certificate of the maker in slot f9.
+
+## The calls
+
+| Call | The card before | The card after | Read it back with |
+| --- | --- | --- | --- |
+| `Describe` | any | the same; no try is spent | |
+| `ChangePin` | the current PIN, a try left | the new PIN, all tries | `Describe`: `pin.factory`, `pin.tries_left` |
+| `ChangePuk` | the current PUK, a try left | the new PUK, all tries | `Describe`: `puk.factory`, `puk.tries_left` |
+| `UnblockPin` | the PIN blocked; the PUK, a try left | the new PIN, all tries | `Describe`: `pin.tries_left` |
+| `SetManagementKey` | an AES-192 management key that the host knows | the host's AES-192 key, touch needed for each use | `Describe`: `management_key`; `CheckManagementKey` |
+| `CheckManagementKey` | any AES-192 management key | the same | |
+| `MakeKey` | the declared slot is empty | the slot holds a new key with the declared policies | `Describe`: the slot; `KeyStoreService.Attest` |
+| `DeleteKey` | the slot holds the expected key | the slot is empty; its certificate object stays | `Describe`: the slot |
+| `WriteCertificate` | no object, or `replace`; with `remove`, an object | the object holds the given octets, or is gone | `ReadCertificate` |
+| `ReadCertificate` | any | the same | |
+
+**`Describe`** gives the serial, the firmware, the state of the PIN, the PUK and the management key, and the 24 key slots 9a, 9c, 9d, 9e and 82 to 95. For a slot with a key it gives the algorithm, the PIN policy, the touch policy, the origin (made on the card or imported), the public key of a P-256 or P-384 key, the declared purpose, and whether the driver serves it. What the card does not tell is `ANSWER_NOT_REPORTED`, an absent number or the word `not_reported`, and never a guess.
+
+**A new PIN or PUK** is 6 to 8 printable ASCII characters, and neither the current nor the factory value. The factory values are PIN `123456` and PUK `12345678`.
+
+**The last try.** The driver reads the counter first. With one try left, or when the card does not say how many are left, the call is refused (`pin_retries`, `puk_retries`), unless the request sets `allow_last_try` and the rule, which is told so, allows it. Each value is sent once.
+
+**`UnblockPin`** is refused (`pin_not_blocked`) while the PIN has a try left: with the PIN known, `ChangePin` does it, and the PUK is not used without need.
+
+**`SetManagementKey`** takes and sets only AES-192 keys, always with touch. The host makes the value from 24 random octets and keeps it. The driver refuses the factory key, the current key and a key of one repeated octet; it cannot tell whether a value is random. A card whose management key is of another type is refused (`management_key_type`).
+
+**`CheckManagementKey`** tells which of two keys is on the card after a stop. The card has no counter of tries for this key. When the key of the card needs a touch, a refusal is `WRONG_OR_NOT_TOUCHED`, because the card gives one status word for both ([below](#touch-and-a-caller-that-goes)).
+
+**`MakeKey`** makes the key that the host declared for the purpose: the slot, the algorithm and both policies come from the declaration and not from the request. A root key is a purpose declared `ES384` with PIN `always` and touch `always`. A slot is empty only when the card says so; any key in it is `occupied`. The driver then checks the attestation as at every start and serves the key on the key port. `Ensure` is unchanged: it makes a key only with `AllowFactoryDefaults` and the factory management key.
+
+**The attestation of a key** is a second call, `KeyStoreService.Attest`. It works as well for a key made in an earlier session or by an earlier process, since the driver adopts its declared keys again in every session. The answer has both certificates that the host needs for the chain to the maker's root: `attestation`, the certificate of the slot's key, and `attestation_signer`, the card's own attestation certificate, read from slot f9.
+
+**`DeleteKey`** takes the slot and the public key that the caller expects there, as SubjectPublicKeyInfo. Another key is refused (`expected_key`), and so is a key whose public part the driver cannot read from the card, such as an RSA key. The command needs firmware 5.7. The driver refuses an older card at the start (`card.firmware: below the floor of 5.7.0`), and a card that does not know the command is refused with the reason `firmware`.
+
+### Which layer of the certificate object the host sees
+
+A certificate object is wrapped twice on the card:
+
+```text
+PUT DATA   5C 03 <object id>   53 <length> {  70 <length> <the host's octets>   71 01 00   FE 00  }
+```
+
+- **The host sees the value of the tag 70, and nothing else.** `WriteCertificate` takes those octets and `ReadCertificate` returns the same octets. The driver adds and removes `53`, `70`, `71` and `FE`.
+- **The driver checks the size only:** 1 to 3054 octets. It does not read them as a certificate, so a placeholder can be anything. Other tools do read them: they show an error for a slot whose octets are not an X.509 certificate.
+- An object that another tool wrote compressed, or in another shape, is refused by `ReadCertificate` (`certificate`). It still counts as an object, so `WriteCertificate` needs `replace` or `remove`.
+- Removing writes an empty `53 00`, as the vendor's library does. The objects of the card other than the 24 of the key slots cannot be named.
+
+## Refusals
+
+Each refusal is a Connect error with two details: `atoom.common.v1alpha1.Refusal` (a reason and the path of a field, as on [the key port](../../docs/key-port.md#refusals)) and `CardOutcome` ([below](#what-became-of-the-card)).
+
+| Reason | Code | When |
+| --- | --- | --- |
+| `caller` | `permission_denied` | the host's rule refused the call |
+| `slot` | `invalid_argument` | not one of the 24 key slots, in two lower-case hex digits; f9 is none |
+| `purpose` | `invalid_argument` | `MakeKey` of a purpose that the host did not declare |
+| `value` | `invalid_argument`, `failed_precondition` | a new PIN, PUK or management key that the driver does not take, or a new PIN or PUK that the card does not take |
+| `pin`, `puk` | `invalid_argument`, `permission_denied` | the current value has a wrong length, or the card refused it; `tries_left` says what is left |
+| `pin_retries`, `puk_retries` | `failed_precondition` | one try is left, or the card does not say how many, and the request does not allow the last one |
+| `pin_blocked`, `puk_blocked` | `failed_precondition` | no try is left |
+| `pin_not_blocked` | `failed_precondition` | `UnblockPin` while the PIN has a try left |
+| `management_key` | `invalid_argument`, `permission_denied` | the value is not 24 octets, or it is wrong on a card whose key needs no touch |
+| `management_key_or_touch` | `failed_precondition` | it is wrong, or nobody touched the card; `waited_ms` says how long the card took |
+| `management_key_type` | `failed_precondition` | the management key of the card is not AES-192 |
+| `occupied` | `already_exists` | the slot holds a key (`MakeKey`) or a certificate object (`WriteCertificate`) |
+| `absent` | `not_found` | the slot holds no key (`DeleteKey`) or no certificate object |
+| `expected_key` | `invalid_argument`, `failed_precondition` | no expected key was given, or the slot holds another |
+| `certificate` | `invalid_argument`, `failed_precondition` | the octets do not fit, or the object of the card is not of the plain form |
+| `firmware` | `failed_precondition` | the card does not know the command |
+| `attestation` | `failed_precondition` | `MakeKey` made a key whose attestation the driver does not accept: the slot holds it, and it is not served |
+| `memory` | `failed_precondition` | a secret cannot be held in locked memory |
+| `busy`, `canceled` | `resource_exhausted`, `canceled` | the queue is full; the caller went before the command was sent |
+| `card`, `interface_busy` | `unavailable` | the card is gone or the transport failed; another process holds the reader |
+| `store` | `internal` | the card gave a status word that the call has no reason for; the journal names it |
+
+## What became of the card
+
+`CardOutcome.change` is one of three:
+
+| Change | What it means | What the host does |
+| --- | --- | --- |
+| `NOT_SENT` | no command that changes the card was sent | repeats the call when it wants |
+| `ANSWERED` | the card answered; exactly `parts` changed, often none, or only a counter of tries | reads the reason |
+| `UNKNOWN` | the command was given to the reader and no usable answer came: each of `parts` is as before the call or as after it | reads the card back first, with the last column of [the calls](#the-calls) |
+
+- **Nothing is repeated.** One call sends the command that changes the card at most once.
+- **A card pulled out or a lost transport ends the session.** The PIN and the management key are wiped, and the driver is locked. The next call finds the card again by its serial. A card with another serial gets the commands of the search and nothing else.
+- **`UNKNOWN` is wide on purpose.** A card pulled out just before it took the command and one pulled out just after look the same to the driver.
+- **`ANSWERED` with the part `KEY`** is a refusal of `MakeKey` after the card made the key: the attestation failed (`attestation`), or the card went before it could be read (`card`). In the second case the next session adopts the key.
+- **No answer at all.** A remote caller whose own connection broke has no detail. It treats the call as `UNKNOWN`, with all the parts of that call.
+- **What `Describe` cannot tell:** after an `UNKNOWN` change from one PIN or PUK to another, both not factory values, it does not say which one is on the card. Trying the new value with `Unlock` or `ChangePin` tells, and a wrong guess costs a try.
+
+## One card, one session
+
+The key port and the card service of one `Service` share one claimed USB interface, one session, one queue (`Options.Queue`) and one token for the card. A call holds the token from its first command to its last, so no call of either service comes between two commands of another. The interface is claimed for the process: another process gets `interface_busy`.
+
+After a call that sent a secret, the driver powers the card on anew and selects PIV. This ends the PIN verification and the authentication of the management key, so no later call can use them. Selecting PIV again without it would not do: SP 800-73-4 part 2 (section 3.1.1) leaves the security status as it is when the selected application is selected again.
+
+A PIN that `Unlock` gave stays held through the calls of the card service, and the driver sends it to the card again when a key needs it. `ChangePin` and `UnblockPin` wipe it: the driver is locked until the next `Unlock`. `DeleteKey` takes the key off the key port at once.
+
+## Touch and a caller that goes
+
+A management key with touch needs one touch per call: at its authentication, before the command that changes the card.
+
+- **The driver waits for the card,** up to `Options.TouchTimeout` (30 s). Other calls wait in the queue. The driver cannot stop a card that waits.
+- **Nobody touches it:** the card gives up by itself, and the call is refused with `management_key_or_touch`, `NOT_SENT` and `waited_ms`. The session goes on.
+- **One reason for two causes.** The card answers `6982` to a wrong key and to a missing touch. On older cards with a touch key, a wrong key was refused after about 2.7 s in one run, and a missing touch after about 15 s ([research](../../yubikeypiv/docs/research/yubikey-piv-pin-touch-and-reset-2026-11-13.md)). [Record 0026](../../../docs/decisions/0026-one-yubikey-driver-over-direct-usb.md) keeps one reason until this is measured at firmware 5.7 or later. Until then a person reads `waited_ms`.
+- **The caller goes** (a cancelled context or a deadline): a call in the queue leaves it. A call that waits for a touch goes on until the card answers, and then sends nothing more: `canceled`, `NOT_SENT`. Once the command that changes the card is sent, the driver waits for its answer whatever the caller does.
+
+## Secrets
+
+- **In memory.** Each PIN, PUK and management key of a request is copied to a page of its own that is locked in RAM and left out of core dumps ([record 0049](../../../docs/decisions/0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md)). The slice of the request is cleared at once, and the page is wiped and given back when the call ends. Without locked memory the call is refused (`memory`).
+- **What the driver cannot wipe.** The command that carries a secret to the card, and the key schedule of AES, are on the Go heap. The command is cleared after it is sent; the key schedule, and the buffers of Connect and Protobuf that read the request, are not. The host locks its heap with `harden.Process`, and prefers to call the service in its own process.
+- **In no text.** No error, log line or detail holds a secret or a piece of one. The fields are marked `debug_redact`. Do not print a request with `%v`: Go's Protobuf does not follow that mark.
+
+## What is never sent
+
+No request can lead to one of these, and `TestNoCallSendsAForbiddenCommand` holds the driver to it:
+
+- the reset of the application (`FB`), the setting of the number of tries (`FA`) or the import of a key (`FE`);
+- a write of any kind to the attestation slot f9: its key cannot be replaced, moved or deleted, nor its certificate;
+- a configuration lock: it belongs to the management application of the card, and the driver never selects that;
+- a management key kept on the card: other tools store one in the objects `5FC109` and `5FFF00`, and the driver writes only the certificate objects of the key slots;
+- a management key without touch, or of another type than AES-192.
+
+A card whose PIN and PUK are both blocked can only be reset, with another tool. All its keys go with that.
+
+## The commands and their sources
+
+Read on 2026-12-25. "SDK" is Yubico's .NET SDK user's manual, "yubikit" is the library of [yubikey-manager 5.8.0](https://github.com/Yubico/yubikey-manager/tree/5.8.0), and "the standard" is [NIST SP 800-73-4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-73-4.pdf), part 2.
+
+| Command | Octets | Status words the driver reads | Source |
+| --- | --- | --- | --- |
+| GET METADATA | `00 F7 00 <slot, 80, 81 or 9B>` | `9000`; `6A88` or `6A82`: no key | [SDK](https://docs.yubico.com/yesdk/users-manual/application-piv/apdu/metadata.html); the page names no status word for an empty slot: `6A88` was measured at firmware 5.8.0 |
+| VERIFY, empty | `00 20 00 80` | `63Cx`: x tries left; `6983` | [SDK](https://docs.yubico.com/yesdk/users-manual/application-piv/apdu/verify.html); the standard |
+| CHANGE REFERENCE DATA | `00 24 00 <80 or 81> 10 <old> <new>`, each padded with `FF` to 8 | `9000`; `63Cx`; `6983`; `6985`: the new value breaks a rule of the card | [SDK](https://docs.yubico.com/yesdk/users-manual/application-piv/apdu/change-ref.html) |
+| RESET RETRY COUNTER | `00 2C 00 80 10 <PUK> <new PIN>` | the same, for the PUK | [SDK](https://docs.yubico.com/yesdk/users-manual/application-piv/apdu/reset-retry.html) |
+| GENERAL AUTHENTICATE with the management key | `00 87 0A 9B ...`, in two steps, each side proving the key | `9000`; `6982` | [SDK](https://docs.yubico.com/yesdk/users-manual/application-piv/apdu/auth-mgmt.html), which does not mention the touch |
+| SET MANAGEMENT KEY | `00 FF FF FE 1B 0A 9B 18 <key>`; `FE` asks for touch | `9000`; `6982` | [SDK](https://docs.yubico.com/yesdk/users-manual/application-piv/apdu/set-mgmt-key.html) |
+| GENERATE ASYMMETRIC | `00 47 00 <slot> ... AC { 80, AA, AB }` | `9000`; `6982` | [SDK](https://docs.yubico.com/yesdk/users-manual/application-piv/apdu/generate-pair.html) |
+| DELETE KEY | `00 F6 FF <slot>` | `9000`; `6982`; `6D00` | [PIV extensions](https://developers.yubico.com/PIV/Introduction/Yubico_extensions.html); [technical manual](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-apps-piv.html) |
+| PUT DATA | `00 DB 3F FF`, parts before the last with `10` | `9000`; `6982`; `6A84`: no room | [SDK](https://docs.yubico.com/yesdk/users-manual/application-piv/apdu/put-data.html); the standard, section 3.3.1 |
+
+- **The values of the policies** (PIN 1 never, 2 once, 3 always; touch 1 never, 2 always, 3 cached), of the origin and of the algorithms are those of the metadata page. The numbers of RSA-3072, RSA-4096, Ed25519 and X25519 are from yubikit.
+- **The default tries** are 3 for the PIN and for the PUK, and a blocked PUK cannot be unblocked ([SDK](https://docs.yubico.com/yesdk/users-manual/application-piv/pin-puk-mgmt-key.html)). The driver uses the numbers that the card states.
+- **3054 octets** for a certificate comes from the buffer of the vendor's library [ykpiv](https://github.com/Yubico/yubico-piv-tool) (`internal.h`). It is a limit of that library and not a stated limit of the card.
+
+## What is not confirmed
+
+No public source settles these. The driver is written so that each stays safe if the guess is wrong, and the hand test measures the ones marked "measured by the test".
+
+| Assumption | Why it matters | |
+| --- | --- | --- |
+| a power cycle over the reader (`IccPowerOn`) ends the authentication of the management key | nothing after a call can use it. For the PIN it was measured | measured by the test |
+| `6982` for a wrong management key with touch, and how long each of the two causes takes | whether `management_key_or_touch` can become two reasons | measured by the test |
+| whether a wrong management key asks for a touch at all | what the person is told | seen in the test |
+| the "factory" answer is about the value, or only about whether it was ever changed | a host that reads "factory" after the values are set back | measured by the test |
+| whether `UnblockPin` also restores the tries of the PUK | the number that `Describe` shows; the standard leaves it open | measured by the test |
+| whether a refused new value (`6985`) spends a try | the driver reads the counter again and reports it | not tested |
+| DELETE KEY works from 5.7.0: the vendor's library says 5.7.0, its technical manual 5.7.4 | the reason `firmware` on 5.7.0 to 5.7.3 | needs such a card |
+| the card takes an object of 3063 octets | the largest certificate | tried by the test |
+| the certificate object stays when the key is deleted | the host removes it with a call of its own | not tested |
+
+## The hand test
+
+`TestRealCardService` (`realcard_service_test.go`, build tag `atoom_card`) runs the calls against a real card in factory state with slot 95 empty. **It was not run yet.** It needs a person at the card, who follows what it prints:
+
+```sh
+cd key/yubikey
+ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_SETUP=1 go test -tags atoom_card -count=1 -v -run 'TestRealCardService$' .
+```
+
+- **What it leaves:** the factory PIN, PUK and management key without touch, and slot 95 with no key and no certificate object, also when a step fails. The card may from then on answer "not factory" for values that are the factory ones.
+- **When the test itself is stopped** (the process killed, the card pulled out), the card holds the values that the test declares as constants: PIN `7391-pin`, PUK `8264-puk` and the management key `hostKey`. Use a card that holds nothing of value.

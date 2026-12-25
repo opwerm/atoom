@@ -53,7 +53,7 @@ Each driver has a README and a docs folder.
 | key | software | [README](../key/software/README.md) | [docs](../key/software/docs/) |
 | key | yubikeypiv | [README](../key/yubikeypiv/README.md) | [docs](../key/yubikeypiv/docs/) |
 | key | awskms | [README](../key/awskms/README.md) | [docs](../key/awskms/docs/) |
-| key | yubikey | [README](../key/yubikey/README.md) | none yet |
+| key | yubikey | [README](../key/yubikey/README.md) | [docs](../key/yubikey/docs/) |
 | store | rqlite | [README](../store/rqlite/README.md) | [docs](../store/rqlite/docs/) |
 | store | memory | [README](../store/memory/README.md) | [docs](../store/memory/docs/) |
 | store | dynamodb | [README](../store/dynamodb/README.md) | [docs](../store/dynamodb/docs/) |
