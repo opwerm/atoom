@@ -2,14 +2,16 @@
 //! the durability a binding must declare. Moved from sluis store@ (`engine.rs`).
 
 use std::future::Future;
+use std::pin::Pin;
 
 use atoom_socket::{Client, Transport};
 use atoom_store::atoom::store::v1alpha1::{
-    AddRequest, AddResponse, CapabilitiesRequest, DriverItem, Durability, ItemGetRequest,
-    ItemServiceClient, QueryRequest, QueryResponse, RestoreOutcome, RestoreRequest, StoredItem,
-    TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
+    AddRequest, AddResponse, CapabilitiesRequest, DriverItem, Durability, ExportRequest,
+    ExportResponse, ItemGetRequest, ItemServiceClient, QueryRequest, QueryResponse, RestoreOutcome,
+    RestoreRequest, StoredItem, TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
 };
 use connectrpc::error::ErrorCode;
+use futures::Stream;
 
 /// A driver of the store port that holds one storage class (durable or temp), as the host binds it.
 #[derive(Clone)]
@@ -79,6 +81,28 @@ pub(crate) enum RestoreError {
     Unavailable,
 }
 
+/// Why an `Export` of the driver gave no rows, or stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExportError {
+    /// The driver does not serve `Export`.
+    Unsupported,
+    /// The driver does not give the guarantee the caller asks for.
+    Guarantee,
+    /// The driver runs as many exports as it takes.
+    Busy,
+    /// The export took longer than the driver lets one take.
+    TooLong,
+    /// The caller's deadline passed.
+    Deadline,
+    /// The driver is down, slow or answered something outside its contract.
+    Unavailable,
+}
+
+/// The messages of an export as the driver sends them. Dropping it ends the driver's export. Nothing reads ahead: a slow caller holds
+/// the driver back.
+pub(crate) type ExportRows =
+    Pin<Box<dyn Stream<Item = Result<ExportResponse, ExportError>> + Send>>;
+
 /// The rows of the change log as a task reads them from the driver: bounded, so a slow consumer stops the read and the driver's stream
 /// waits (flow control is the only buffer). The channel closing without an error is a driver that ended its stream.
 pub(crate) type LogRows = tokio::sync::mpsc::Receiver<Result<TailLogResponse, StoreError>>;
@@ -118,6 +142,9 @@ pub(crate) struct Declared {
     pub(crate) counter_idempotent: bool,
     /// Whether the driver serves `Restore`. A driver that does not serve `Capabilities` does not.
     pub(crate) restore: bool,
+    /// Whether the driver serves `Export` (`Capabilities.export` names a guarantee). A driver that does not serve `Capabilities` does
+    /// not.
+    pub(crate) export: bool,
 }
 
 /// The store of one class.
@@ -129,6 +156,8 @@ pub(crate) struct Store {
     counter_idempotent: bool,
     /// Whether the driver declared at the start that it serves `Restore`; false until the block has asked.
     restore: bool,
+    /// The same of `Export`.
+    export: bool,
 }
 
 /// The index in a `conditions[N]` field path.
@@ -146,13 +175,55 @@ impl Store {
             class,
             counter_idempotent: false,
             restore: false,
+            export: false,
         }
     }
 
-    /// Takes what the driver declared: whether it serves the idempotency key of `Add`, and `Restore`.
+    /// Takes what the driver declared: whether it serves the idempotency key of `Add`, `Restore` and `Export`.
     pub(crate) fn declare(&mut self, d: &Declared) {
         self.counter_idempotent = d.counter_idempotent;
         self.restore = d.restore;
+        self.export = d.export;
+    }
+
+    /// Starts an export of the driver.
+    pub(crate) async fn export(&self, request: ExportRequest) -> Result<ExportRows, ExportError> {
+        if !self.export {
+            return Err(ExportError::Unsupported);
+        }
+        let stream = self
+            .client
+            .export(request)
+            .await
+            .map_err(|e| self.export_error(&e))?;
+        let this = self.clone();
+        Ok(Box::pin(futures::stream::unfold(
+            Some(stream),
+            move |stream| {
+                let this = this.clone();
+                async move {
+                    let mut stream = stream?;
+                    match stream.message().await {
+                        Ok(Some(m)) => Some((Ok(m.to_owned_message()), Some(stream))),
+                        Ok(None) => None,
+                        Err(e) => Some((Err(this.export_error(&e)), None)),
+                    }
+                }
+            },
+        )))
+    }
+
+    fn export_error(&self, e: &connectrpc::ConnectError) -> ExportError {
+        self.down(e);
+        let reason = atoom_common::refusal::reason(e);
+        match (e.code, reason.as_deref()) {
+            (ErrorCode::Unimplemented, _) => ExportError::Unsupported,
+            (ErrorCode::FailedPrecondition, Some("guarantee")) => ExportError::Guarantee,
+            (ErrorCode::ResourceExhausted, Some("busy")) => ExportError::Busy,
+            (ErrorCode::DeadlineExceeded, Some("duration")) => ExportError::TooLong,
+            (ErrorCode::DeadlineExceeded, _) => ExportError::Deadline,
+            _ => ExportError::Unavailable,
+        }
     }
 
     fn down(&self, e: &connectrpc::ConnectError) -> StoreError {
@@ -185,6 +256,7 @@ impl Store {
                     counter: c.counter,
                     counter_idempotent: c.counter_idempotent,
                     restore: c.restore,
+                    export: c.export.to_i32() != 0,
                 })
             }
             Err(e) if e.code == ErrorCode::Unimplemented => Ok(Declared {
@@ -194,6 +266,7 @@ impl Store {
                 counter: false,
                 counter_idempotent: false,
                 restore: false,
+                export: false,
             }),
             Err(e) => Err(self.down(&e)),
         }
@@ -494,6 +567,14 @@ mod tests {
             _ctx: RequestContext,
             _request: ServiceRequest<'_, RestoreRequest>,
         ) -> ServiceResult<RestoreResponse> {
+            Err(stub())
+        }
+
+        async fn export(
+            &self,
+            _ctx: RequestContext,
+            _request: ServiceRequest<'_, ExportRequest>,
+        ) -> ServiceResult<ServiceStream<ExportResponse>> {
             Err(stub())
         }
 

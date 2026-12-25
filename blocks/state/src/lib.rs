@@ -19,7 +19,8 @@
 //! in the temp or the durable store by its TTL, and `Count`, one conditional `Add` of the store per call. Then the lease form (record
 //! 0042): a temp kind whose version only grows, kept after the lease ends for the time its declaration names. Then `ListTenants` (record
 //! 0064): the tenants that hold items of a kind. Then `Restore` (record 0065): items written back at the versions they had, each only
-//! where the store holds none (docs/state-block.md, "Restore").
+//! where the store holds none (docs/state-block.md, "Restore"). Then `Export`: the items of some kinds as `Restore` takes them, from one
+//! export of the driver (docs/state-block.md, "Export").
 
 #[allow(clippy::all, missing_docs, unreachable_pub, unused_qualifications)]
 mod generated {
@@ -31,6 +32,7 @@ pub mod address;
 pub mod client;
 pub mod config;
 pub mod conformance;
+mod export;
 pub mod files;
 pub mod hooks;
 mod lease;
