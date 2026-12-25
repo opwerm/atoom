@@ -136,6 +136,23 @@ func (f fakeServer) answer(be *pgproto3.Backend, q string) {
 	}
 	noItem := make([][]byte, len(itemCols))
 	switch {
+	// An Export: its transaction, the look for a standby in it, and the read of the items, of which there are none.
+	case strings.HasPrefix(q, "begin"):
+		be.Send(&pgproto3.CommandComplete{CommandTag: []byte("BEGIN")})
+		be.Send(&pgproto3.ReadyForQuery{TxStatus: 'T'})
+	case strings.HasPrefix(q, "SET LOCAL"):
+		be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SET")})
+		be.Send(&pgproto3.ReadyForQuery{TxStatus: 'T'})
+	case strings.TrimSpace(q) == "SELECT pg_is_in_recovery()":
+		result(be, []column{{"pg_is_in_recovery", oidBool}}, [][]byte{rec})
+	case strings.Contains(q, "i.logged FROM"):
+		fields := []pgproto3.FieldDescription{}
+		for _, c := range append(append([]column{}, itemCols...), column{"logged", oidBool}) {
+			fields = append(fields, pgproto3.FieldDescription{Name: []byte(c.name), DataTypeOID: c.oid, DataTypeSize: -1, TypeModifier: -1})
+		}
+		be.Send(&pgproto3.RowDescription{Fields: fields})
+		be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 0")})
+		be.Send(&pgproto3.ReadyForQuery{TxStatus: 'T'})
 	case strings.Contains(q, "-- ping"):
 		be.Send(&pgproto3.EmptyQueryResponse{})
 		be.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
