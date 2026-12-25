@@ -1,17 +1,27 @@
 package speechopenai
 
-// An MP3 file is sent from its first audio frame: the ID3v2 tags in front of it are taken off, and two frames must follow one
-// another there. A tag is room for any bytes, and a converter that skips it reads what is behind it as whatever it looks like,
+// An MP3 file is sent from its first audio frame: the ID3v2 tags in front of it are taken off, with zeros that pad them, and two
+// frames must follow one another there. A tag is room for any bytes, and a converter that skips it reads what is behind it as whatever it looks like,
 // a playlist of other files included.
 
-// mpegFrames returns the file from its first frame on; false when no two frames follow the tags.
+// maxPadding is the most bytes of zeros, in all, that some taggers leave after a tag, beyond the length it says.
+const maxPadding = 64 << 10
+
+// mpegFrames returns the file from its first frame on; false when no two frames follow the tags and their padding.
 func mpegFrames(b []byte) ([]byte, bool) {
+	padding := 0
 	for len(b) >= 10 && string(b[:3]) == "ID3" {
 		n, ok := tagLength(b)
 		if !ok || n > len(b) {
 			return nil, false
 		}
 		b = b[n:]
+		for len(b) > 0 && b[0] == 0 && padding <= maxPadding {
+			b, padding = b[1:], padding+1
+		}
+		if padding > maxPadding {
+			return nil, false
+		}
 	}
 	first, ok := frameAt(b)
 	if !ok || first.length > len(b) {
