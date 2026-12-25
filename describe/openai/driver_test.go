@@ -324,3 +324,37 @@ func TestSettings(t *testing.T) {
 		}
 	}
 }
+
+// Instructions of the size a file may have leave room for the picture and its hints; a text that grows past the bound with a
+// language stops the start.
+func TestLongInstructions(t *testing.T) {
+	write := func(body string) string {
+		p := filepath.Join(t.TempDir(), "instructions.json")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	s := newStand(t)
+	for _, ask2 := range []string{openai.AskText, openai.AskFields} {
+		o := s.options()
+		o.Ask = ask2
+		o.InstructionsFile = write(`{"languages":["en"],"describe":"` + strings.Repeat("d", 8<<10) + `","hints":"` +
+			strings.Repeat("h", 7<<10) + `"}`)
+		content := "A sign."
+		if ask2 == openai.AskFields {
+			content = `{"description":"A sign.","text_seen":""}`
+		}
+		hints := modeltest.Mark(modeltest.OK, content)
+		hints += strings.Repeat(" ", describe.MaxHintsBytes-len(hints))
+		if _, err := ask(t, serve(t, o), func(src *describev1alpha1.Source) { src.Hints = hints }); err != nil {
+			t.Errorf("%s: %v", ask2, err)
+		}
+	}
+	o := s.options()
+	o.InstructionsFile = write(`{"languages":["en","nl-` + strings.Repeat("abcdefgh-", 100) + `x"],"describe":"` +
+		strings.Repeat("{language}", 200) + `"}`)
+	if _, err := openai.New(o); err == nil {
+		t.Error("started")
+	}
+}
