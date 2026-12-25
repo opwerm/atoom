@@ -207,20 +207,25 @@ systemctl stop "atoom-aws@$long" "atoom-aws@${long}v"
 systemctl reset-failed
 
 echo "=== a start that always fails"
-# The settings are accepted and the bind fails: /usr is read-only to the unit. Ten starts, 10 seconds apart.
+# The settings are accepted and the bind fails: /usr is read-only to the unit. It is tried again without an end, after 5, about 10,
+# 20 and 40 seconds and so on.
 data_json '' | sed "s|$data_socket|/usr/atoom-nowhere.sock|" >/etc/atoom/aws/always.json
 atoom-aws check --config /etc/atoom/aws/always.json
 systemctl start atoom-aws@always || true
 for _ in $(seq 1 60); do
-    [ "$(show always ActiveState)" = failed ] && break
-    sleep 5
+    [ "$(show always NRestarts)" -ge 4 ] && break
+    sleep 3
 done
-[ "$(show always ActiveState)" = failed ] || die "a start that always fails is still $(show always ActiveState) after 300 seconds"
 restarts=$(show always NRestarts)
-[ "$restarts" -ge 5 ] && [ "$restarts" -le 10 ] || die "it was restarted $restarts times"
-sleep 25
-[ "$(show always NRestarts)" = "$restarts" ] || die "it is still restarted"
-ok "a start that always fails ends as failed after $restarts restarts (Result=$(show always Result))"
+[ "$restarts" -ge 4 ] || die "a start that always fails was tried again only $restarts times in 180 seconds"
+[ "$(show always ActiveState)" != failed ] || die "a start that always fails is given up after $restarts restarts"
+# The times at which systemd started it again, in whole seconds, and the pauses between them.
+mapfile -t times < <(journalctl --no-pager -o short-unix -u atoom-aws@always | awk '/Scheduled restart job/{print int($1)}')
+[ "${#times[@]}" -ge 4 ] || die "the journal has ${#times[@]} restarts"
+first=$((times[1] - times[0])) last=$((times[${#times[@]} - 1] - times[${#times[@]} - 2]))
+[ "$last" -ge $((2 * first)) ] || die "the pause did not grow: $first seconds, then $last"
+ok "a start that always fails is still tried after $restarts restarts, and the pause grew from $first to $last seconds"
+systemctl stop atoom-aws@always
 systemctl reset-failed
 
 echo "=== update"

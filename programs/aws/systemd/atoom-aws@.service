@@ -10,17 +10,19 @@ Documentation=https://github.com/opwerm/atoom/tree/master/programs/aws
 ConditionPathExists=/etc/atoom/aws/%i.json
 Wants=network-online.target
 After=network-online.target
-# A start that always fails ends as failed after ten tries, not in a loop for ever. `systemctl reset-failed atoom-aws@NAME` allows
-# it again. The interval is long, so that a start that takes long to fail is counted too.
-StartLimitIntervalSec=1200
-StartLimitBurst=10
+# No start limit: after a long outage of AWS the service comes back by itself.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 # `serve` refuses everything that `check` refuses before it makes or binds anything, so there is no ExecStartPre.
 ExecStart=/usr/bin/atoom-aws serve --config /etc/atoom/aws/%i.json
 Restart=on-failure
-RestartSec=10
+# A failure is tried again without an end, with growing pauses: from 5 seconds to 5 minutes in six steps. systemd before 254 does not
+# know RestartSteps= and RestartMaxDelaySec=: it warns, ignores them and retries every RestartSec=, which is harmless.
+RestartSec=5
+RestartSteps=6
+RestartMaxDelaySec=5min
 # Status 2 is a refused configuration: a restart cannot mend it.
 RestartPreventExitStatus=2
 # A user per instance. Without User=, DynamicUser= would name the user after the unit's prefix, and every instance would run as

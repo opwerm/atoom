@@ -8,21 +8,23 @@ import (
 	"testing"
 )
 
-// A start of the program's template unit that always fails ends as failed, and a refused configuration is not tried again. What this
+// A start of the program's template unit that fails is tried again without an end, and a refused configuration is not tried again. What this
 // does under a systemd is tools/scripts/systemd-atoom-aws.sh.
-func TestTheProgramUnitStopsAStartThatAlwaysFails(t *testing.T) {
+func TestTheProgramUnitRetriesAFailedStartAndNotARefusedOne(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(root, programUnit))
 	if err != nil {
 		t.Fatal(err)
 	}
 	unit, _, _ := strings.Cut(string(b), "[Service]")
 	lines := strings.Split(string(b), "\n")
-	for _, want := range []string{"StartLimitIntervalSec=1200", "StartLimitBurst=10"} {
+	for _, want := range []string{"StartLimitIntervalSec=0"} {
 		if !slices.Contains(strings.Split(unit, "\n"), want) {
 			t.Errorf("%s has no line %q in [Unit]", programUnit, want)
 		}
 	}
-	if !slices.Contains(lines, "RestartPreventExitStatus=2") {
-		t.Errorf("%s restarts a refused configuration", programUnit)
+	for _, want := range []string{"Restart=on-failure", "RestartSec=5", "RestartSteps=6", "RestartMaxDelaySec=5min", "RestartPreventExitStatus=2"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("%s has no line %q", programUnit, want)
+		}
 	}
 }
