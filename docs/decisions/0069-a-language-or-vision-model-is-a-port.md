@@ -43,7 +43,7 @@ A photo needs few pixels and a scan of a page many, so a task may set `picture_s
 
 **A server may shrink too** (llama.cpp has `--image-max-tokens`), and a driver cannot see it. The host states it as a setting of the driver, which `Capabilities` shows and `build` covers. `shrunk` covers only the driver's own work: an empty list does not say that the model saw every pixel.
 
-**Formats** are JPEG and PNG at first. They are 99 % of the first consumer's pictures, and it converts the rest. Some are over 4 MiB, up to 22 MB, hence the chunks and the shrinking. WebP has a decoder in pure Go and can be added.
+**Formats** are JPEG and PNG at first. They are nearly all of the first consumer's pictures, and it converts the rest. Some are over 4 MiB, hence the chunks and the shrinking. WebP has a decoder in pure Go and can be added.
 
 ### Outcomes, kept apart
 
@@ -184,7 +184,7 @@ What only a real model shows (real error shapes, limits and quality) is a small 
 | Cut answers | free text: an answer with `cut`; schema: a refusal | a part of a description is useful, a part of JSON is not | two shapes for one cause |
 | `allowed_reach` on every call | yes | a wrong wire fails instead of leaking | every host must fill it |
 | Price | a setting of the driver, the cost an estimate | a host gets money facts in one place | a price can be out of date |
-| HEIC, WebP and other formats | JPEG, PNG only at first; WebP can follow | 99 % of the first consumer's pictures, decoders in pure Go | a consumer converts the rest |
+| HEIC, WebP and other formats | JPEG, PNG only at first; WebP can follow | nearly all of the first consumer's pictures, decoders in pure Go | a consumer converts the rest |
 
 ## Consequences
 
