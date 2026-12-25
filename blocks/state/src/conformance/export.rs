@@ -14,15 +14,15 @@ use connectrpc::ConnectError;
 use connectrpc::error::ErrorCode;
 
 use super::cases::{
-    ALICE, BOB, Host, READER, Setup, TUNER, WATCHER, addr, get, op, refused, write,
+    ALICE, BOB, Host, READER, Setup, TUNER, WATCHER, addr, get, kind_decl, op, refused, write,
 };
 use super::list_watch::rig;
 use super::{Case, restore, run_case};
 use crate::atoom::common::v1alpha1::IndexEntry;
 use crate::atoom::state::v1alpha1::__buffa::oneof::export_response::Part;
 use crate::atoom::state::v1alpha1::{
-    CountRequest, ExportGuarantee, ExportRequest, Item, Operation, RestoreOutcome,
-    StateServiceClient, Verb as WireVerb,
+    Class, CountRequest, Declaration, ExportGuarantee, ExportRequest, Item, Operation,
+    RestoreOutcome, Scope, StateServiceClient, Verb as WireVerb,
 };
 use crate::hooks::{self, Verb};
 use crate::service::{BATCH_MAX, from_timestamp};
@@ -72,6 +72,11 @@ pub(super) async fn suite(store: &Client) -> Vec<Case> {
             )
             .await,
             run_case("export_of_many_batches", Box::pin(batches(store))).await,
+            run_case(
+                "export_drops_an_index_no_longer_declared",
+                Box::pin(dropped_index(store)),
+            )
+            .await,
         ]);
         if restore::served(store).await {
             cases.push(run_case("export_then_restore_moves", Box::pin(moves(store))).await);
@@ -356,6 +361,66 @@ async fn batches(store: &Client) -> anyhow::Result<()> {
         "{} batches",
         got.batches
     );
+    Ok(())
+}
+
+/// An index that the declaration no longer has is not in the export, though the item was written with it, so `Restore` takes the item.
+async fn dropped_index(store: &Client) -> anyhow::Result<()> {
+    let memo = |indexes: &[&str]| {
+        let mut kind = kind_decl("Memo", "memo", Class::CLASS_DURABLE, Scope::SCOPE_TENANT);
+        kind.indexes = indexes.iter().map(|i| (*i).to_owned()).collect();
+        Declaration {
+            name: "memo-kit".into(),
+            kinds: vec![kind],
+            ..Declaration::default()
+        }
+    };
+    let host = |scope: Option<String>, declare| Setup {
+        scope,
+        declare: Some(declare),
+        allow_all: true,
+        ..Setup::default()
+    };
+    let before = Host::start_with(store, host(None, memo(&["by-tag", "by-day"]))).await?;
+    let entry = |name: &str| IndexEntry {
+        name: name.into(),
+        value: b"x".to_vec(),
+        ..IndexEntry::default()
+    };
+    let written = Operation {
+        indexes: vec![entry("by-tag"), entry("by-day")],
+        ..op(WireVerb::CREATE, addr(ACME, "memo", "m"), b"v", 0)
+    };
+    write(&before.writer(), vec![written], AUTH)
+        .await
+        .context("the write")?;
+
+    let after = host(Some(before.scope.clone()), memo(&["by-day"]));
+    let after = Host::start_with(store, after).await?;
+    let got = export(
+        &after.writer(),
+        &["memo"],
+        ExportGuarantee::EXPORT_GUARANTEE_INTERVAL,
+    )
+    .await?;
+    let [item] = got.items.as_slice() else {
+        anyhow::bail!("the items: {:?}", names(&got.items));
+    };
+    ensure!(
+        item.indexes == [entry("by-day")],
+        "the entries: {:?}",
+        item.indexes
+    );
+    if restore::served(store).await {
+        let to = Host::start_with(store, host(None, memo(&["by-day"]))).await?;
+        let done = restore::restore(&to.writer(), got.items.clone(), AUTH)
+            .await
+            .context("restore")?;
+        ensure!(
+            done == [RestoreOutcome::RESTORE_OUTCOME_RESTORED],
+            "{done:?}"
+        );
+    }
     Ok(())
 }
 
