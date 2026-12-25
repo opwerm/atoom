@@ -1,4 +1,4 @@
-`atoom.search.v1alpha1`: a **search** finds documents by their words and their fields. The documents change: they are replaced, relabelled and removed. The search is derived data: whatever it holds can be built again from the host's own store ([record 0063](../../docs/decisions/0063-search-is-a-port-of-its-own-beside-index.md)). To make an append-only log searchable, use the [index port](../../index/docs/index-port.md).
+`atoom.search.v1alpha1`: a **search** finds documents by their words and their fields. The documents change: they are replaced, relabelled and removed. The search is derived data: whatever it holds can be built again from the host's own store ([record 0067](../../docs/decisions/0067-search-is-a-port-of-its-own-beside-index.md)). To make an append-only log searchable, use the [index port](../../index/docs/index-port.md).
 
 > **The search holds the text in all but form.** It keeps no text, but the word index holds every word, folded, with its place, and ids, tenants, times and fields are in clear. Who can read the database can put a text together again. Protect the database as you protect the texts: an encrypted disk, a file mode or a role for the driver alone. Do not back it up: a backup keeps what was removed. A document that may not be in clear text on that machine is not sent to the search.
 
@@ -133,7 +133,7 @@ Nothing of a text, a query or a word is logged.
 | --- | --- | --- | --- |
 | [search/sqlite](../sqlite/README.md) | one SQLite file with FTS5 | yes | a search that fits on one disk and one writer |
 | [search/postgres](../postgres/README.md) | one PostgreSQL schema | yes | a server that several processes reach |
-| `search/rqlite` | rqlite, replicated SQLite | not found yet | planned (record 0063) |
+| `search/rqlite` | rqlite, replicated SQLite | not found yet | planned (record 0067) |
 
 The SQL of the drivers is in one place, [`search/engine`](../engine/README.md): a driver gives it a database that runs a list of statements in one transaction.
 

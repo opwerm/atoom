@@ -1,4 +1,4 @@
-// The search port: full-text search over documents that change (docs/search-port.md, record 0063).
+// The search port: full-text search over documents that change (docs/search-port.md, record 0067).
 //
 // A document has fields, which a filter and a count reach, and parts, which words reach. The port keeps no copy of a text: an answer
 // names documents and places, and the host reads its own store for the rest. All of it is derived data and can be built again.
