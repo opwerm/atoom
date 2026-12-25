@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -46,11 +47,9 @@ func LambdaArgsEnv(id string) string {
 // LambdaExtensionArgs reads the flags of the extension atoom-<id> from ATOOM_<ID>_ARGS (unset or empty is no flag) and adds
 // --socket /tmp/atoom/<id>.sock when they name no socket. It returns the flags and the socket they serve on.
 func LambdaExtensionArgs(id string, getenv func(string) string) ([]string, string, error) {
-	var args []string
-	if raw := strings.TrimSpace(getenv(LambdaArgsEnv(id))); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &args); err != nil {
-			return nil, "", fmt.Errorf("%s is not a JSON array of strings", LambdaArgsEnv(id))
-		}
+	args, err := lambdaArgs(id, getenv)
+	if err != nil {
+		return nil, "", err
 	}
 	if path, ok := socketFlag(args); ok {
 		if path == "" {
@@ -60,6 +59,17 @@ func LambdaExtensionArgs(id string, getenv func(string) string) ([]string, strin
 	}
 	path := filepath.Join(LambdaSocketDir, id+".sock")
 	return append(args, "--socket", path), path, nil
+}
+
+// lambdaArgs is the JSON array of ATOOM_<ID>_ARGS, as it is.
+func lambdaArgs(id string, getenv func(string) string) ([]string, error) {
+	var args []string
+	if raw := strings.TrimSpace(getenv(LambdaArgsEnv(id))); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			return nil, fmt.Errorf("%s is not a JSON array of strings", LambdaArgsEnv(id))
+		}
+	}
+	return args, nil
 }
 
 // socketFlag finds --socket (or -socket, as Go's flag package also reads it) in args, with its value.
@@ -89,10 +99,8 @@ func LambdaMain(argv, command []string, stderr io.Writer, run func(args []string
 	if len(argv) != 1 || api == "" {
 		return run(argv[1:])
 	}
-	name := filepath.Base(argv[0])
-	id, ok := strings.CutPrefix(name, "atoom-")
-	if !ok || id == "" {
-		_, _ = fmt.Fprintf(stderr, "%s: a Lambda extension is named atoom-<id>\n", name)
+	name, id, ok := extensionName(argv[0], stderr)
+	if !ok {
 		return 2
 	}
 	args, path, err := LambdaExtensionArgs(id, os.Getenv)
@@ -100,24 +108,84 @@ func LambdaMain(argv, command []string, stderr io.Writer, run func(args []string
 		_, _ = fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return 2
 	}
-	if filepath.Dir(path) == LambdaSocketDir {
-		if err := os.MkdirAll(LambdaSocketDir, 0o700); err != nil {
-			_, _ = fmt.Fprintf(stderr, "%s: %s: %v\n", name, LambdaSocketDir, err)
-			return 1
+	if filepath.Dir(path) == LambdaSocketDir && !makeSocketDir(name, stderr) {
+		return 1
+	}
+	return runExtension(api, name, stderr, func(ctx context.Context) error { return waitSocket(ctx, path) }, func() int {
+		return run(append(append([]string{}, command...), args...))
+	})
+}
+
+// LambdaProgramMain is LambdaMain for a program that makes its own listeners, as its configuration says: no --socket is added to the
+// flags of ATOOM_<ID>_ARGS, and the program says itself when it is ready. run is the program given its arguments and ready, which it
+// calls once every listener is bound (a second call does nothing); it returns its exit status. Started with arguments, or with no
+// Extensions API, it is run(argv[1:], ready) with a ready that does nothing. Started by Lambda as an extension, the extension registers
+// when ready is called, and stops the program on SHUTDOWN; /tmp/atoom is made for its sockets before it runs.
+func LambdaProgramMain(argv, command []string, stderr io.Writer, run func(args []string, ready func()) int) int {
+	api := os.Getenv(LambdaRuntimeAPIEnv)
+	if len(argv) != 1 || api == "" {
+		return run(argv[1:], func() {})
+	}
+	name, id, ok := extensionName(argv[0], stderr)
+	if !ok {
+		return 2
+	}
+	args, err := lambdaArgs(id, os.Getenv)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return 2
+	}
+	if !makeSocketDir(name, stderr) {
+		return 1
+	}
+	ready := make(chan struct{})
+	var once sync.Once
+	wait := func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ready:
+			return nil
 		}
 	}
+	return runExtension(api, name, stderr, wait, func() int {
+		return run(append(append([]string{}, command...), args...), func() { once.Do(func() { close(ready) }) })
+	})
+}
+
+// extensionName splits the name of the executable into itself and the id after "atoom-".
+func extensionName(argv0 string, stderr io.Writer) (name, id string, ok bool) {
+	name = filepath.Base(argv0)
+	id, ok = strings.CutPrefix(name, "atoom-")
+	if !ok || id == "" {
+		_, _ = fmt.Fprintf(stderr, "%s: a Lambda extension is named atoom-<id>\n", name)
+		return name, "", false
+	}
+	return name, id, true
+}
+
+func makeSocketDir(name string, stderr io.Writer) bool {
+	if err := os.MkdirAll(LambdaSocketDir, 0o700); err != nil {
+		_, _ = fmt.Fprintf(stderr, "%s: %s: %v\n", name, LambdaSocketDir, err)
+		return false
+	}
+	return true
+}
+
+// runExtension runs the program beside the extension's side of the API, which registers once wait returns.
+func runExtension(api, name string, stderr io.Writer, wait func(context.Context) error, program func() int) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	failed := make(chan error, 1)
 	go func() {
-		err := RunLambdaExtension(ctx, api, name, path, terminate)
+		err := extensionLoop(ctx, api, name, wait, terminate)
 		if err != nil && ctx.Err() == nil {
 			failed <- err
 			// The extension cannot go on: the program stops as on SHUTDOWN, and exits with a failure below.
 			terminate()
 		}
 	}()
-	code := run(append(append([]string{}, command...), args...))
+	code := program()
 	select {
 	case err := <-failed:
 		_, _ = fmt.Fprintf(stderr, "%s: the Lambda extension: %v\n", name, err)
@@ -140,17 +208,28 @@ func terminate() {
 // registers as name for the SHUTDOWN event, and waits for the next event; on SHUTDOWN it calls stop and returns nil. It returns an
 // error when the API refuses or cannot be reached, and ctx's error when ctx ends first.
 func RunLambdaExtension(ctx context.Context, api, name, path string, stop func()) error {
+	return extensionLoop(ctx, api, name, func(ctx context.Context) error { return waitSocket(ctx, path) }, stop)
+}
+
+// waitSocket returns once the socket at path answers.
+func waitSocket(ctx context.Context, path string) error {
 	for {
 		c, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 		if err == nil {
 			_ = c.Close()
-			break
+			return nil
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(lambdaPoll):
 		}
+	}
+}
+
+func extensionLoop(ctx context.Context, api, name string, wait func(context.Context) error, stop func()) error {
+	if err := wait(ctx); err != nil {
+		return err
 	}
 	base := "http://" + api + "/2020-01-01/extension"
 	// No timeout: the next event comes when Lambda shuts the environment down, which may be hours away, and the process is frozen
