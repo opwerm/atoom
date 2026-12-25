@@ -13,6 +13,8 @@
 pub mod client;
 pub mod config;
 pub mod export;
+#[cfg(test)]
+mod export_tests;
 pub mod service;
 pub mod sql;
 pub mod sweeper;
