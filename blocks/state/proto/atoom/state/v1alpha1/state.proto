@@ -21,6 +21,7 @@ service StateService {
   rpc Count(CountRequest) returns (CountResponse);          // adds to a counter of a counter kind, up to a ceiling, in one conditional write
   rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse);  // the tenants that hold items of a kind
   rpc Restore(RestoreRequest) returns (RestoreResponse);    // items at the versions they had, each only where the store holds none
+  rpc Export(ExportRequest) returns (stream ExportResponse);  // every item of some kinds, over all tenants, as one stream: for a backup or a move
 }
 
 // Address names an item: the text form at a store driver is <scope>/<tenant | ->/<kind>/<id>, and the scope is the instance's, never a
@@ -242,6 +243,64 @@ enum RestoreOutcome {
   RESTORE_OUTCOME_SAME = 2;         // the store holds exactly this item; for a lease kind, an ended lease at this version
   RESTORE_OUTCOME_TAKEN = 3;        // the store holds something else at the address, live or expired; it is left as it is
   RESTORE_OUTCOME_EXPIRED = 4;      // the item's expiry has passed; nothing is written
+}
+
+// ExportGuarantee is what an Export says of the moment its items were read at (docs/state-block.md, "Export").
+enum ExportGuarantee {
+  EXPORT_GUARANTEE_UNSPECIFIED = 0;  // in a request: the same as SNAPSHOT
+  EXPORT_GUARANTEE_SNAPSHOT = 1;     // every item as it was at one moment
+  EXPORT_GUARANTEE_INTERVAL = 2;     // every item right by itself, read between started_at and ended_at; items written in one batch can be torn
+}
+
+// ExportRequest asks for every item of some kinds, over all their tenants, as one stream (docs/state-block.md, "Export"). The rules hook is
+// asked for a verb of its own, export, once for each kind; a caller that it allows its own ids only is refused, because a backup that is
+// silently narrowed is a wrong backup.
+message ExportRequest {
+  // The kinds' segments: 1 to 64, each once, of one storage class (durable or temp; a counter kind is held by one of them). A config or a
+  // secret kind is refused (invalid_argument, reason address): its source holds it.
+  repeated string kinds = 1;
+  // The least guarantee the caller accepts. SNAPSHOT (and unset): a store that cannot give a snapshot is refused (failed_precondition,
+  // reason guarantee). INTERVAL: either will do.
+  ExportGuarantee at_least = 2;
+  bytes authorization = 3;  // opaque to the block: the host's rules hook reads it, as for a write
+}
+
+// ExportResponse is one message of the stream: first `start`, then any number of `batch`, then `end`. A stream that stops before `end` is
+// not an export, however it stopped.
+message ExportResponse {
+  oneof part {
+    ExportStart start = 1;
+    ExportBatch batch = 2;
+    ExportEnd end = 3;
+  }
+}
+
+// ExportStart is the first message.
+message ExportStart {
+  ExportGuarantee guarantee = 1;                 // SNAPSHOT or INTERVAL; never less than the request asked
+  google.protobuf.Timestamp started_at = 2;      // the store's clock when it began to read
+}
+
+// ExportBatch is some items, as Restore takes them: a batch is one Restore request at most (64 items, about 1 MiB, or one larger item). The
+// items come in the order of their keys in the store: by tenant, then kind, then id. A sealed value stays sealed. An item of a lease kind
+// whose lease has ended, and that the store still holds, comes with an empty value and the lease's end as its expiry, so that a move by
+// Export and Restore keeps the fencing tokens growing.
+message ExportBatch {
+  repeated Item items = 1;
+}
+
+// ExportEnd is the last message. The caller counts and hashes what it received, and takes the export only when both agree.
+message ExportEnd {
+  google.protobuf.Timestamp ended_at = 1;        // the store's clock when it had read the last item
+  uint64 items = 2;                              // the number of items sent, over all batches
+  // SHA-256 of the items in the order sent. Each item is the bytes below, one after another, with every number big endian, and L(x) being
+  // the length of x as 4 bytes and then x:
+  //   L(tenant), L(kind), L(id), version (8 bytes), L(value),
+  //   the expiry: the byte 0 when there is none; else the byte 1, seconds (8 bytes, signed), nanos (4 bytes),
+  //   the number of index entries (4 bytes), then for each in the order sent: L(name, UTF-8), L(value),
+  //   counter (8 bytes, signed).
+  // The hash of no item is the SHA-256 of nothing.
+  bytes sha256 = 3;
 }
 
 // DescribeRequest asks for the registry in force.

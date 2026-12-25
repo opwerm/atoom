@@ -518,6 +518,7 @@ dependencies = [
 name = "atoom-store"
 version = "0.27.1"
 dependencies = [
+ "aws-lc-rs",
  "buffa",
  "buffa-types",
  "connectrpc",

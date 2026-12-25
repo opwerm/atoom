@@ -133,6 +133,56 @@ func (RestoreOutcome) EnumDescriptor() ([]byte, []int) {
 	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{1}
 }
 
+// ExportGuarantee is what an Export says of the moment its items were read at (docs/store-port.md "Export").
+type ExportGuarantee int32
+
+const (
+	ExportGuarantee_EXPORT_GUARANTEE_UNSPECIFIED ExportGuarantee = 0 // in Capabilities: no Export. In a request: the same as SNAPSHOT
+	ExportGuarantee_EXPORT_GUARANTEE_SNAPSHOT    ExportGuarantee = 1 // every item as it was at one moment
+	ExportGuarantee_EXPORT_GUARANTEE_INTERVAL    ExportGuarantee = 2 // every item right by itself, read between started_at and ended_at; items written in one transaction can be torn
+)
+
+// Enum value maps for ExportGuarantee.
+var (
+	ExportGuarantee_name = map[int32]string{
+		0: "EXPORT_GUARANTEE_UNSPECIFIED",
+		1: "EXPORT_GUARANTEE_SNAPSHOT",
+		2: "EXPORT_GUARANTEE_INTERVAL",
+	}
+	ExportGuarantee_value = map[string]int32{
+		"EXPORT_GUARANTEE_UNSPECIFIED": 0,
+		"EXPORT_GUARANTEE_SNAPSHOT":    1,
+		"EXPORT_GUARANTEE_INTERVAL":    2,
+	}
+)
+
+func (x ExportGuarantee) Enum() *ExportGuarantee {
+	p := new(ExportGuarantee)
+	*p = x
+	return p
+}
+
+func (x ExportGuarantee) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ExportGuarantee) Descriptor() protoreflect.EnumDescriptor {
+	return file_atoom_store_v1alpha1_item_proto_enumTypes[2].Descriptor()
+}
+
+func (ExportGuarantee) Type() protoreflect.EnumType {
+	return &file_atoom_store_v1alpha1_item_proto_enumTypes[2]
+}
+
+func (x ExportGuarantee) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ExportGuarantee.Descriptor instead.
+func (ExportGuarantee) EnumDescriptor() ([]byte, []int) {
+	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{2}
+}
+
 // CapabilitiesRequest asks what the driver offers.
 type CapabilitiesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -188,7 +238,8 @@ type CapabilitiesResponse struct {
 	// true. The driver never keeps more than 2N keys of an item and never refuses an add because it holds many: it forgets the oldest, and a
 	// repeat of a key it forgot adds again.
 	CounterIdempotentKeys uint32 `protobuf:"varint,6,opt,name=counter_idempotent_keys,json=counterIdempotentKeys,proto3" json:"counter_idempotent_keys,omitempty"`
-	// Field 7 is kept free for the call that reads a whole store.
+	// The guarantee of the driver's Export. Unset (EXPORT_GUARANTEE_UNSPECIFIED): the driver does not serve Export.
+	Export ExportGuarantee `protobuf:"varint,7,opt,name=export,proto3,enum=atoom.store.v1alpha1.ExportGuarantee" json:"export,omitempty"`
 	// true when the driver serves Restore: its host turned the call on. false, the default of every driver: Restore answers unimplemented.
 	Restore       bool `protobuf:"varint,8,opt,name=restore,proto3" json:"restore,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -265,6 +316,13 @@ func (x *CapabilitiesResponse) GetCounterIdempotentKeys() uint32 {
 		return x.CounterIdempotentKeys
 	}
 	return 0
+}
+
+func (x *CapabilitiesResponse) GetExport() ExportGuarantee {
+	if x != nil {
+		return x.Export
+	}
+	return ExportGuarantee_EXPORT_GUARANTEE_UNSPECIFIED
 }
 
 func (x *CapabilitiesResponse) GetRestore() bool {
@@ -1361,12 +1419,336 @@ func (x *RestoreResponse) GetOutcomes() []RestoreOutcome {
 	return nil
 }
 
+// ExportRequest asks for every live item of the store, or of the keys under some prefixes, as one stream (docs/store-port.md "Export").
+type ExportRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Key prefixes, at most 64, each a good key. None: the whole store. A key that two of them hold is sent once.
+	Prefixes [][]byte `protobuf:"bytes,1,rep,name=prefixes,proto3" json:"prefixes,omitempty"`
+	// The least guarantee the caller accepts. SNAPSHOT (and unset): a driver that cannot give a snapshot refuses the call
+	// (failed_precondition, reason guarantee) and sends nothing. INTERVAL: either guarantee will do.
+	AtLeast       ExportGuarantee `protobuf:"varint,2,opt,name=at_least,json=atLeast,proto3,enum=atoom.store.v1alpha1.ExportGuarantee" json:"at_least,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportRequest) Reset() {
+	*x = ExportRequest{}
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportRequest) ProtoMessage() {}
+
+func (x *ExportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportRequest.ProtoReflect.Descriptor instead.
+func (*ExportRequest) Descriptor() ([]byte, []int) {
+	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ExportRequest) GetPrefixes() [][]byte {
+	if x != nil {
+		return x.Prefixes
+	}
+	return nil
+}
+
+func (x *ExportRequest) GetAtLeast() ExportGuarantee {
+	if x != nil {
+		return x.AtLeast
+	}
+	return ExportGuarantee_EXPORT_GUARANTEE_UNSPECIFIED
+}
+
+// ExportResponse is one message of the stream: first `start`, then any number of `batch`, then `end`. A stream that stops before `end` is
+// not an export, however it stopped: what it carried is thrown away.
+type ExportResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Part:
+	//
+	//	*ExportResponse_Start
+	//	*ExportResponse_Batch
+	//	*ExportResponse_End
+	Part          isExportResponse_Part `protobuf_oneof:"part"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportResponse) Reset() {
+	*x = ExportResponse{}
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportResponse) ProtoMessage() {}
+
+func (x *ExportResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportResponse.ProtoReflect.Descriptor instead.
+func (*ExportResponse) Descriptor() ([]byte, []int) {
+	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ExportResponse) GetPart() isExportResponse_Part {
+	if x != nil {
+		return x.Part
+	}
+	return nil
+}
+
+func (x *ExportResponse) GetStart() *ExportStart {
+	if x != nil {
+		if x, ok := x.Part.(*ExportResponse_Start); ok {
+			return x.Start
+		}
+	}
+	return nil
+}
+
+func (x *ExportResponse) GetBatch() *ExportBatch {
+	if x != nil {
+		if x, ok := x.Part.(*ExportResponse_Batch); ok {
+			return x.Batch
+		}
+	}
+	return nil
+}
+
+func (x *ExportResponse) GetEnd() *ExportEnd {
+	if x != nil {
+		if x, ok := x.Part.(*ExportResponse_End); ok {
+			return x.End
+		}
+	}
+	return nil
+}
+
+type isExportResponse_Part interface {
+	isExportResponse_Part()
+}
+
+type ExportResponse_Start struct {
+	Start *ExportStart `protobuf:"bytes,1,opt,name=start,proto3,oneof"`
+}
+
+type ExportResponse_Batch struct {
+	Batch *ExportBatch `protobuf:"bytes,2,opt,name=batch,proto3,oneof"`
+}
+
+type ExportResponse_End struct {
+	End *ExportEnd `protobuf:"bytes,3,opt,name=end,proto3,oneof"`
+}
+
+func (*ExportResponse_Start) isExportResponse_Part() {}
+
+func (*ExportResponse_Batch) isExportResponse_Part() {}
+
+func (*ExportResponse_End) isExportResponse_Part() {}
+
+// ExportStart is the first message.
+type ExportStart struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Guarantee     ExportGuarantee        `protobuf:"varint,1,opt,name=guarantee,proto3,enum=atoom.store.v1alpha1.ExportGuarantee" json:"guarantee,omitempty"` // what the driver gives, SNAPSHOT or INTERVAL; never less than the request asked
+	StartedAt     *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`                           // the driver's clock when it began to read
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportStart) Reset() {
+	*x = ExportStart{}
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportStart) ProtoMessage() {}
+
+func (x *ExportStart) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportStart.ProtoReflect.Descriptor instead.
+func (*ExportStart) Descriptor() ([]byte, []int) {
+	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ExportStart) GetGuarantee() ExportGuarantee {
+	if x != nil {
+		return x.Guarantee
+	}
+	return ExportGuarantee_EXPORT_GUARANTEE_UNSPECIFIED
+}
+
+func (x *ExportStart) GetStartedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedAt
+	}
+	return nil
+}
+
+// ExportBatch is some items, in the order of their keys, over the batches as within one. Each is a StoredItem as Restore takes it: the key,
+// the version, the value, the expiry, the index entries, the counter and the logged mark. A batch holds 1 to 100 items and about 1 MiB of
+// them at most, or one item that is larger alone, so it goes into one Restore.
+type ExportBatch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*StoredItem          `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportBatch) Reset() {
+	*x = ExportBatch{}
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportBatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportBatch) ProtoMessage() {}
+
+func (x *ExportBatch) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportBatch.ProtoReflect.Descriptor instead.
+func (*ExportBatch) Descriptor() ([]byte, []int) {
+	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ExportBatch) GetItems() []*StoredItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+// ExportEnd is the last message. The caller counts and hashes what it received, and takes the export only when both agree.
+type ExportEnd struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	EndedAt *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=ended_at,json=endedAt,proto3" json:"ended_at,omitempty"` // the driver's clock when it had read the last item
+	Items   uint64                 `protobuf:"varint,2,opt,name=items,proto3" json:"items,omitempty"`                   // the number of items sent, over all batches
+	// SHA-256 of the items in the order sent. Each item is the bytes below, one after another, with every number big endian, and L(x) being
+	// the length of x as 4 bytes and then x:
+	//   L(key), version (8 bytes), L(value),
+	//   the expiry: the byte 0 when there is none; else the byte 1, seconds (8 bytes, signed), nanos (4 bytes),
+	//   the number of index entries (4 bytes), then for each in the order sent: L(name, UTF-8), L(value),
+	//   counter (8 bytes, signed), and the byte 1 when logged, else 0.
+	// The hash of no item is the SHA-256 of nothing.
+	Sha256        []byte `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportEnd) Reset() {
+	*x = ExportEnd{}
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportEnd) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportEnd) ProtoMessage() {}
+
+func (x *ExportEnd) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_store_v1alpha1_item_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportEnd.ProtoReflect.Descriptor instead.
+func (*ExportEnd) Descriptor() ([]byte, []int) {
+	return file_atoom_store_v1alpha1_item_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ExportEnd) GetEndedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EndedAt
+	}
+	return nil
+}
+
+func (x *ExportEnd) GetItems() uint64 {
+	if x != nil {
+		return x.Items
+	}
+	return 0
+}
+
+func (x *ExportEnd) GetSha256() []byte {
+	if x != nil {
+		return x.Sha256
+	}
+	return nil
+}
+
 var File_atoom_store_v1alpha1_item_proto protoreflect.FileDescriptor
 
 const file_atoom_store_v1alpha1_item_proto_rawDesc = "" +
 	"\n" +
 	"\x1fatoom/store/v1alpha1/item.proto\x12\x14atoom.store.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\"atoom/common/v1alpha1/common.proto\"\x15\n" +
-	"\x13CapabilitiesRequest\"\xa4\x02\n" +
+	"\x13CapabilitiesRequest\"\xe3\x02\n" +
 	"\x14CapabilitiesResponse\x12\x14\n" +
 	"\x05store\x18\x01 \x01(\tR\x05store\x12\x19\n" +
 	"\btail_log\x18\x02 \x01(\bR\atailLog\x12@\n" +
@@ -1375,7 +1757,8 @@ const file_atoom_store_v1alpha1_item_proto_rawDesc = "" +
 	"durability\x12\x18\n" +
 	"\acounter\x18\x04 \x01(\bR\acounter\x12-\n" +
 	"\x12counter_idempotent\x18\x05 \x01(\bR\x11counterIdempotent\x126\n" +
-	"\x17counter_idempotent_keys\x18\x06 \x01(\rR\x15counterIdempotentKeys\x12\x18\n" +
+	"\x17counter_idempotent_keys\x18\x06 \x01(\rR\x15counterIdempotentKeys\x12=\n" +
+	"\x06export\x18\a \x01(\x0e2%.atoom.store.v1alpha1.ExportGuaranteeR\x06export\x12\x18\n" +
 	"\arestore\x18\b \x01(\bR\arestore\"\xe0\x01\n" +
 	"\n" +
 	"DriverItem\x12\x10\n" +
@@ -1455,7 +1838,25 @@ const file_atoom_store_v1alpha1_item_proto_rawDesc = "" +
 	"\x0eRestoreRequest\x126\n" +
 	"\x05items\x18\x01 \x03(\v2 .atoom.store.v1alpha1.StoredItemR\x05items\"S\n" +
 	"\x0fRestoreResponse\x12@\n" +
-	"\boutcomes\x18\x01 \x03(\x0e2$.atoom.store.v1alpha1.RestoreOutcomeR\boutcomes*U\n" +
+	"\boutcomes\x18\x01 \x03(\x0e2$.atoom.store.v1alpha1.RestoreOutcomeR\boutcomes\"m\n" +
+	"\rExportRequest\x12\x1a\n" +
+	"\bprefixes\x18\x01 \x03(\fR\bprefixes\x12@\n" +
+	"\bat_least\x18\x02 \x01(\x0e2%.atoom.store.v1alpha1.ExportGuaranteeR\aatLeast\"\xc3\x01\n" +
+	"\x0eExportResponse\x129\n" +
+	"\x05start\x18\x01 \x01(\v2!.atoom.store.v1alpha1.ExportStartH\x00R\x05start\x129\n" +
+	"\x05batch\x18\x02 \x01(\v2!.atoom.store.v1alpha1.ExportBatchH\x00R\x05batch\x123\n" +
+	"\x03end\x18\x03 \x01(\v2\x1f.atoom.store.v1alpha1.ExportEndH\x00R\x03endB\x06\n" +
+	"\x04part\"\x8d\x01\n" +
+	"\vExportStart\x12C\n" +
+	"\tguarantee\x18\x01 \x01(\x0e2%.atoom.store.v1alpha1.ExportGuaranteeR\tguarantee\x129\n" +
+	"\n" +
+	"started_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\"E\n" +
+	"\vExportBatch\x126\n" +
+	"\x05items\x18\x01 \x03(\v2 .atoom.store.v1alpha1.StoredItemR\x05items\"p\n" +
+	"\tExportEnd\x125\n" +
+	"\bended_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\x12\x14\n" +
+	"\x05items\x18\x02 \x01(\x04R\x05items\x12\x16\n" +
+	"\x06sha256\x18\x03 \x01(\fR\x06sha256*U\n" +
 	"\n" +
 	"Durability\x12\x1a\n" +
 	"\x16DURABILITY_UNSPECIFIED\x10\x00\x12\x15\n" +
@@ -1466,7 +1867,11 @@ const file_atoom_store_v1alpha1_item_proto_rawDesc = "" +
 	"\x18RESTORE_OUTCOME_RESTORED\x10\x01\x12\x18\n" +
 	"\x14RESTORE_OUTCOME_SAME\x10\x02\x12\x19\n" +
 	"\x15RESTORE_OUTCOME_TAKEN\x10\x03\x12\x1b\n" +
-	"\x17RESTORE_OUTCOME_EXPIRED\x10\x042\xf3\x04\n" +
+	"\x17RESTORE_OUTCOME_EXPIRED\x10\x04*q\n" +
+	"\x0fExportGuarantee\x12 \n" +
+	"\x1cEXPORT_GUARANTEE_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19EXPORT_GUARANTEE_SNAPSHOT\x10\x01\x12\x1d\n" +
+	"\x19EXPORT_GUARANTEE_INTERVAL\x10\x022\xca\x05\n" +
 	"\vItemService\x12e\n" +
 	"\fCapabilities\x12).atoom.store.v1alpha1.CapabilitiesRequest\x1a*.atoom.store.v1alpha1.CapabilitiesResponse\x12R\n" +
 	"\x03Get\x12$.atoom.store.v1alpha1.ItemGetRequest\x1a%.atoom.store.v1alpha1.ItemGetResponse\x12P\n" +
@@ -1474,7 +1879,8 @@ const file_atoom_store_v1alpha1_item_proto_rawDesc = "" +
 	"\bTransact\x12%.atoom.store.v1alpha1.TransactRequest\x1a&.atoom.store.v1alpha1.TransactResponse\x12X\n" +
 	"\aTailLog\x12$.atoom.store.v1alpha1.TailLogRequest\x1a%.atoom.store.v1alpha1.TailLogResponse0\x01\x12J\n" +
 	"\x03Add\x12 .atoom.store.v1alpha1.AddRequest\x1a!.atoom.store.v1alpha1.AddResponse\x12V\n" +
-	"\aRestore\x12$.atoom.store.v1alpha1.RestoreRequest\x1a%.atoom.store.v1alpha1.RestoreResponseB\xce\x01\n" +
+	"\aRestore\x12$.atoom.store.v1alpha1.RestoreRequest\x1a%.atoom.store.v1alpha1.RestoreResponse\x12U\n" +
+	"\x06Export\x12#.atoom.store.v1alpha1.ExportRequest\x1a$.atoom.store.v1alpha1.ExportResponse0\x01B\xce\x01\n" +
 	"\x18com.atoom.store.v1alpha1B\tItemProtoP\x01Z5atoom.id/store/gen/atoom/store/v1alpha1;storev1alpha1\xa2\x02\x03ASX\xaa\x02\x14Atoom.Store.V1alpha1\xca\x02\x14Atoom\\Store\\V1alpha1\xe2\x02 Atoom\\Store\\V1alpha1\\GPBMetadata\xea\x02\x16Atoom::Store::V1alpha1b\x06proto3"
 
 var (
@@ -1489,68 +1895,85 @@ func file_atoom_store_v1alpha1_item_proto_rawDescGZIP() []byte {
 	return file_atoom_store_v1alpha1_item_proto_rawDescData
 }
 
-var file_atoom_store_v1alpha1_item_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_atoom_store_v1alpha1_item_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_atoom_store_v1alpha1_item_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_atoom_store_v1alpha1_item_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_atoom_store_v1alpha1_item_proto_goTypes = []any{
 	(Durability)(0),               // 0: atoom.store.v1alpha1.Durability
 	(RestoreOutcome)(0),           // 1: atoom.store.v1alpha1.RestoreOutcome
-	(*CapabilitiesRequest)(nil),   // 2: atoom.store.v1alpha1.CapabilitiesRequest
-	(*CapabilitiesResponse)(nil),  // 3: atoom.store.v1alpha1.CapabilitiesResponse
-	(*DriverItem)(nil),            // 4: atoom.store.v1alpha1.DriverItem
-	(*ItemGetRequest)(nil),        // 5: atoom.store.v1alpha1.ItemGetRequest
-	(*ItemGetResponse)(nil),       // 6: atoom.store.v1alpha1.ItemGetResponse
-	(*QueryRequest)(nil),          // 7: atoom.store.v1alpha1.QueryRequest
-	(*QueryResponse)(nil),         // 8: atoom.store.v1alpha1.QueryResponse
-	(*TransactRequest)(nil),       // 9: atoom.store.v1alpha1.TransactRequest
-	(*Condition)(nil),             // 10: atoom.store.v1alpha1.Condition
-	(*Put)(nil),                   // 11: atoom.store.v1alpha1.Put
-	(*Delete)(nil),                // 12: atoom.store.v1alpha1.Delete
-	(*TransactResponse)(nil),      // 13: atoom.store.v1alpha1.TransactResponse
-	(*TailLogRequest)(nil),        // 14: atoom.store.v1alpha1.TailLogRequest
-	(*TailLogResponse)(nil),       // 15: atoom.store.v1alpha1.TailLogResponse
-	(*AddRequest)(nil),            // 16: atoom.store.v1alpha1.AddRequest
-	(*AddResponse)(nil),           // 17: atoom.store.v1alpha1.AddResponse
-	(*StoredItem)(nil),            // 18: atoom.store.v1alpha1.StoredItem
-	(*RestoreRequest)(nil),        // 19: atoom.store.v1alpha1.RestoreRequest
-	(*RestoreResponse)(nil),       // 20: atoom.store.v1alpha1.RestoreResponse
-	(*timestamppb.Timestamp)(nil), // 21: google.protobuf.Timestamp
-	(*v1alpha1.IndexEntry)(nil),   // 22: atoom.common.v1alpha1.IndexEntry
+	(ExportGuarantee)(0),          // 2: atoom.store.v1alpha1.ExportGuarantee
+	(*CapabilitiesRequest)(nil),   // 3: atoom.store.v1alpha1.CapabilitiesRequest
+	(*CapabilitiesResponse)(nil),  // 4: atoom.store.v1alpha1.CapabilitiesResponse
+	(*DriverItem)(nil),            // 5: atoom.store.v1alpha1.DriverItem
+	(*ItemGetRequest)(nil),        // 6: atoom.store.v1alpha1.ItemGetRequest
+	(*ItemGetResponse)(nil),       // 7: atoom.store.v1alpha1.ItemGetResponse
+	(*QueryRequest)(nil),          // 8: atoom.store.v1alpha1.QueryRequest
+	(*QueryResponse)(nil),         // 9: atoom.store.v1alpha1.QueryResponse
+	(*TransactRequest)(nil),       // 10: atoom.store.v1alpha1.TransactRequest
+	(*Condition)(nil),             // 11: atoom.store.v1alpha1.Condition
+	(*Put)(nil),                   // 12: atoom.store.v1alpha1.Put
+	(*Delete)(nil),                // 13: atoom.store.v1alpha1.Delete
+	(*TransactResponse)(nil),      // 14: atoom.store.v1alpha1.TransactResponse
+	(*TailLogRequest)(nil),        // 15: atoom.store.v1alpha1.TailLogRequest
+	(*TailLogResponse)(nil),       // 16: atoom.store.v1alpha1.TailLogResponse
+	(*AddRequest)(nil),            // 17: atoom.store.v1alpha1.AddRequest
+	(*AddResponse)(nil),           // 18: atoom.store.v1alpha1.AddResponse
+	(*StoredItem)(nil),            // 19: atoom.store.v1alpha1.StoredItem
+	(*RestoreRequest)(nil),        // 20: atoom.store.v1alpha1.RestoreRequest
+	(*RestoreResponse)(nil),       // 21: atoom.store.v1alpha1.RestoreResponse
+	(*ExportRequest)(nil),         // 22: atoom.store.v1alpha1.ExportRequest
+	(*ExportResponse)(nil),        // 23: atoom.store.v1alpha1.ExportResponse
+	(*ExportStart)(nil),           // 24: atoom.store.v1alpha1.ExportStart
+	(*ExportBatch)(nil),           // 25: atoom.store.v1alpha1.ExportBatch
+	(*ExportEnd)(nil),             // 26: atoom.store.v1alpha1.ExportEnd
+	(*timestamppb.Timestamp)(nil), // 27: google.protobuf.Timestamp
+	(*v1alpha1.IndexEntry)(nil),   // 28: atoom.common.v1alpha1.IndexEntry
 }
 var file_atoom_store_v1alpha1_item_proto_depIdxs = []int32{
 	0,  // 0: atoom.store.v1alpha1.CapabilitiesResponse.durability:type_name -> atoom.store.v1alpha1.Durability
-	21, // 1: atoom.store.v1alpha1.DriverItem.expires_at:type_name -> google.protobuf.Timestamp
-	22, // 2: atoom.store.v1alpha1.DriverItem.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
-	4,  // 3: atoom.store.v1alpha1.ItemGetResponse.item:type_name -> atoom.store.v1alpha1.DriverItem
-	4,  // 4: atoom.store.v1alpha1.QueryResponse.items:type_name -> atoom.store.v1alpha1.DriverItem
-	10, // 5: atoom.store.v1alpha1.TransactRequest.conditions:type_name -> atoom.store.v1alpha1.Condition
-	11, // 6: atoom.store.v1alpha1.TransactRequest.puts:type_name -> atoom.store.v1alpha1.Put
-	12, // 7: atoom.store.v1alpha1.TransactRequest.deletes:type_name -> atoom.store.v1alpha1.Delete
-	21, // 8: atoom.store.v1alpha1.Put.expires_at:type_name -> google.protobuf.Timestamp
-	22, // 9: atoom.store.v1alpha1.Put.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
-	4,  // 10: atoom.store.v1alpha1.TransactResponse.items:type_name -> atoom.store.v1alpha1.DriverItem
-	21, // 11: atoom.store.v1alpha1.AddRequest.expires_at:type_name -> google.protobuf.Timestamp
-	4,  // 12: atoom.store.v1alpha1.StoredItem.item:type_name -> atoom.store.v1alpha1.DriverItem
-	18, // 13: atoom.store.v1alpha1.RestoreRequest.items:type_name -> atoom.store.v1alpha1.StoredItem
-	1,  // 14: atoom.store.v1alpha1.RestoreResponse.outcomes:type_name -> atoom.store.v1alpha1.RestoreOutcome
-	2,  // 15: atoom.store.v1alpha1.ItemService.Capabilities:input_type -> atoom.store.v1alpha1.CapabilitiesRequest
-	5,  // 16: atoom.store.v1alpha1.ItemService.Get:input_type -> atoom.store.v1alpha1.ItemGetRequest
-	7,  // 17: atoom.store.v1alpha1.ItemService.Query:input_type -> atoom.store.v1alpha1.QueryRequest
-	9,  // 18: atoom.store.v1alpha1.ItemService.Transact:input_type -> atoom.store.v1alpha1.TransactRequest
-	14, // 19: atoom.store.v1alpha1.ItemService.TailLog:input_type -> atoom.store.v1alpha1.TailLogRequest
-	16, // 20: atoom.store.v1alpha1.ItemService.Add:input_type -> atoom.store.v1alpha1.AddRequest
-	19, // 21: atoom.store.v1alpha1.ItemService.Restore:input_type -> atoom.store.v1alpha1.RestoreRequest
-	3,  // 22: atoom.store.v1alpha1.ItemService.Capabilities:output_type -> atoom.store.v1alpha1.CapabilitiesResponse
-	6,  // 23: atoom.store.v1alpha1.ItemService.Get:output_type -> atoom.store.v1alpha1.ItemGetResponse
-	8,  // 24: atoom.store.v1alpha1.ItemService.Query:output_type -> atoom.store.v1alpha1.QueryResponse
-	13, // 25: atoom.store.v1alpha1.ItemService.Transact:output_type -> atoom.store.v1alpha1.TransactResponse
-	15, // 26: atoom.store.v1alpha1.ItemService.TailLog:output_type -> atoom.store.v1alpha1.TailLogResponse
-	17, // 27: atoom.store.v1alpha1.ItemService.Add:output_type -> atoom.store.v1alpha1.AddResponse
-	20, // 28: atoom.store.v1alpha1.ItemService.Restore:output_type -> atoom.store.v1alpha1.RestoreResponse
-	22, // [22:29] is the sub-list for method output_type
-	15, // [15:22] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	2,  // 1: atoom.store.v1alpha1.CapabilitiesResponse.export:type_name -> atoom.store.v1alpha1.ExportGuarantee
+	27, // 2: atoom.store.v1alpha1.DriverItem.expires_at:type_name -> google.protobuf.Timestamp
+	28, // 3: atoom.store.v1alpha1.DriverItem.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
+	5,  // 4: atoom.store.v1alpha1.ItemGetResponse.item:type_name -> atoom.store.v1alpha1.DriverItem
+	5,  // 5: atoom.store.v1alpha1.QueryResponse.items:type_name -> atoom.store.v1alpha1.DriverItem
+	11, // 6: atoom.store.v1alpha1.TransactRequest.conditions:type_name -> atoom.store.v1alpha1.Condition
+	12, // 7: atoom.store.v1alpha1.TransactRequest.puts:type_name -> atoom.store.v1alpha1.Put
+	13, // 8: atoom.store.v1alpha1.TransactRequest.deletes:type_name -> atoom.store.v1alpha1.Delete
+	27, // 9: atoom.store.v1alpha1.Put.expires_at:type_name -> google.protobuf.Timestamp
+	28, // 10: atoom.store.v1alpha1.Put.indexes:type_name -> atoom.common.v1alpha1.IndexEntry
+	5,  // 11: atoom.store.v1alpha1.TransactResponse.items:type_name -> atoom.store.v1alpha1.DriverItem
+	27, // 12: atoom.store.v1alpha1.AddRequest.expires_at:type_name -> google.protobuf.Timestamp
+	5,  // 13: atoom.store.v1alpha1.StoredItem.item:type_name -> atoom.store.v1alpha1.DriverItem
+	19, // 14: atoom.store.v1alpha1.RestoreRequest.items:type_name -> atoom.store.v1alpha1.StoredItem
+	1,  // 15: atoom.store.v1alpha1.RestoreResponse.outcomes:type_name -> atoom.store.v1alpha1.RestoreOutcome
+	2,  // 16: atoom.store.v1alpha1.ExportRequest.at_least:type_name -> atoom.store.v1alpha1.ExportGuarantee
+	24, // 17: atoom.store.v1alpha1.ExportResponse.start:type_name -> atoom.store.v1alpha1.ExportStart
+	25, // 18: atoom.store.v1alpha1.ExportResponse.batch:type_name -> atoom.store.v1alpha1.ExportBatch
+	26, // 19: atoom.store.v1alpha1.ExportResponse.end:type_name -> atoom.store.v1alpha1.ExportEnd
+	2,  // 20: atoom.store.v1alpha1.ExportStart.guarantee:type_name -> atoom.store.v1alpha1.ExportGuarantee
+	27, // 21: atoom.store.v1alpha1.ExportStart.started_at:type_name -> google.protobuf.Timestamp
+	19, // 22: atoom.store.v1alpha1.ExportBatch.items:type_name -> atoom.store.v1alpha1.StoredItem
+	27, // 23: atoom.store.v1alpha1.ExportEnd.ended_at:type_name -> google.protobuf.Timestamp
+	3,  // 24: atoom.store.v1alpha1.ItemService.Capabilities:input_type -> atoom.store.v1alpha1.CapabilitiesRequest
+	6,  // 25: atoom.store.v1alpha1.ItemService.Get:input_type -> atoom.store.v1alpha1.ItemGetRequest
+	8,  // 26: atoom.store.v1alpha1.ItemService.Query:input_type -> atoom.store.v1alpha1.QueryRequest
+	10, // 27: atoom.store.v1alpha1.ItemService.Transact:input_type -> atoom.store.v1alpha1.TransactRequest
+	15, // 28: atoom.store.v1alpha1.ItemService.TailLog:input_type -> atoom.store.v1alpha1.TailLogRequest
+	17, // 29: atoom.store.v1alpha1.ItemService.Add:input_type -> atoom.store.v1alpha1.AddRequest
+	20, // 30: atoom.store.v1alpha1.ItemService.Restore:input_type -> atoom.store.v1alpha1.RestoreRequest
+	22, // 31: atoom.store.v1alpha1.ItemService.Export:input_type -> atoom.store.v1alpha1.ExportRequest
+	4,  // 32: atoom.store.v1alpha1.ItemService.Capabilities:output_type -> atoom.store.v1alpha1.CapabilitiesResponse
+	7,  // 33: atoom.store.v1alpha1.ItemService.Get:output_type -> atoom.store.v1alpha1.ItemGetResponse
+	9,  // 34: atoom.store.v1alpha1.ItemService.Query:output_type -> atoom.store.v1alpha1.QueryResponse
+	14, // 35: atoom.store.v1alpha1.ItemService.Transact:output_type -> atoom.store.v1alpha1.TransactResponse
+	16, // 36: atoom.store.v1alpha1.ItemService.TailLog:output_type -> atoom.store.v1alpha1.TailLogResponse
+	18, // 37: atoom.store.v1alpha1.ItemService.Add:output_type -> atoom.store.v1alpha1.AddResponse
+	21, // 38: atoom.store.v1alpha1.ItemService.Restore:output_type -> atoom.store.v1alpha1.RestoreResponse
+	23, // 39: atoom.store.v1alpha1.ItemService.Export:output_type -> atoom.store.v1alpha1.ExportResponse
+	32, // [32:40] is the sub-list for method output_type
+	24, // [24:32] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_atoom_store_v1alpha1_item_proto_init() }
@@ -1562,13 +1985,18 @@ func file_atoom_store_v1alpha1_item_proto_init() {
 		(*Condition_Absent)(nil),
 		(*Condition_Version)(nil),
 	}
+	file_atoom_store_v1alpha1_item_proto_msgTypes[20].OneofWrappers = []any{
+		(*ExportResponse_Start)(nil),
+		(*ExportResponse_Batch)(nil),
+		(*ExportResponse_End)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_store_v1alpha1_item_proto_rawDesc), len(file_atoom_store_v1alpha1_item_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   19,
+			NumEnums:      3,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

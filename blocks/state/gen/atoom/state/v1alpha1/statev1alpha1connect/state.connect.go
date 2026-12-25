@@ -56,6 +56,8 @@ const (
 	StateServiceListTenantsProcedure = "/atoom.state.v1alpha1.StateService/ListTenants"
 	// StateServiceRestoreProcedure is the fully-qualified name of the StateService's Restore RPC.
 	StateServiceRestoreProcedure = "/atoom.state.v1alpha1.StateService/Restore"
+	// StateServiceExportProcedure is the fully-qualified name of the StateService's Export RPC.
+	StateServiceExportProcedure = "/atoom.state.v1alpha1.StateService/Export"
 )
 
 // StateServiceClient is a client for the atoom.state.v1alpha1.StateService service.
@@ -68,6 +70,7 @@ type StateServiceClient interface {
 	Count(context.Context, *connect.Request[v1alpha1.CountRequest]) (*connect.Response[v1alpha1.CountResponse], error)
 	ListTenants(context.Context, *connect.Request[v1alpha1.ListTenantsRequest]) (*connect.Response[v1alpha1.ListTenantsResponse], error)
 	Restore(context.Context, *connect.Request[v1alpha1.RestoreRequest]) (*connect.Response[v1alpha1.RestoreResponse], error)
+	Export(context.Context, *connect.Request[v1alpha1.ExportRequest]) (*connect.ServerStreamForClient[v1alpha1.ExportResponse], error)
 }
 
 // NewStateServiceClient constructs a client for the atoom.state.v1alpha1.StateService service. By
@@ -129,6 +132,12 @@ func NewStateServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(stateServiceMethods.ByName("Restore")),
 			connect.WithClientOptions(opts...),
 		),
+		export: connect.NewClient[v1alpha1.ExportRequest, v1alpha1.ExportResponse](
+			httpClient,
+			baseURL+StateServiceExportProcedure,
+			connect.WithSchema(stateServiceMethods.ByName("Export")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -142,6 +151,7 @@ type stateServiceClient struct {
 	count       *connect.Client[v1alpha1.CountRequest, v1alpha1.CountResponse]
 	listTenants *connect.Client[v1alpha1.ListTenantsRequest, v1alpha1.ListTenantsResponse]
 	restore     *connect.Client[v1alpha1.RestoreRequest, v1alpha1.RestoreResponse]
+	export      *connect.Client[v1alpha1.ExportRequest, v1alpha1.ExportResponse]
 }
 
 // Get calls atoom.state.v1alpha1.StateService.Get.
@@ -184,6 +194,11 @@ func (c *stateServiceClient) Restore(ctx context.Context, req *connect.Request[v
 	return c.restore.CallUnary(ctx, req)
 }
 
+// Export calls atoom.state.v1alpha1.StateService.Export.
+func (c *stateServiceClient) Export(ctx context.Context, req *connect.Request[v1alpha1.ExportRequest]) (*connect.ServerStreamForClient[v1alpha1.ExportResponse], error) {
+	return c.export.CallServerStream(ctx, req)
+}
+
 // StateServiceHandler is an implementation of the atoom.state.v1alpha1.StateService service.
 type StateServiceHandler interface {
 	Get(context.Context, *connect.Request[v1alpha1.GetRequest]) (*connect.Response[v1alpha1.GetResponse], error)
@@ -194,6 +209,7 @@ type StateServiceHandler interface {
 	Count(context.Context, *connect.Request[v1alpha1.CountRequest]) (*connect.Response[v1alpha1.CountResponse], error)
 	ListTenants(context.Context, *connect.Request[v1alpha1.ListTenantsRequest]) (*connect.Response[v1alpha1.ListTenantsResponse], error)
 	Restore(context.Context, *connect.Request[v1alpha1.RestoreRequest]) (*connect.Response[v1alpha1.RestoreResponse], error)
+	Export(context.Context, *connect.Request[v1alpha1.ExportRequest], *connect.ServerStream[v1alpha1.ExportResponse]) error
 }
 
 // NewStateServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -251,6 +267,12 @@ func NewStateServiceHandler(svc StateServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(stateServiceMethods.ByName("Restore")),
 		connect.WithHandlerOptions(opts...),
 	)
+	stateServiceExportHandler := connect.NewServerStreamHandler(
+		StateServiceExportProcedure,
+		svc.Export,
+		connect.WithSchema(stateServiceMethods.ByName("Export")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/atoom.state.v1alpha1.StateService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case StateServiceGetProcedure:
@@ -269,6 +291,8 @@ func NewStateServiceHandler(svc StateServiceHandler, opts ...connect.HandlerOpti
 			stateServiceListTenantsHandler.ServeHTTP(w, r)
 		case StateServiceRestoreProcedure:
 			stateServiceRestoreHandler.ServeHTTP(w, r)
+		case StateServiceExportProcedure:
+			stateServiceExportHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -308,4 +332,8 @@ func (UnimplementedStateServiceHandler) ListTenants(context.Context, *connect.Re
 
 func (UnimplementedStateServiceHandler) Restore(context.Context, *connect.Request[v1alpha1.RestoreRequest]) (*connect.Response[v1alpha1.RestoreResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.state.v1alpha1.StateService.Restore is not implemented"))
+}
+
+func (UnimplementedStateServiceHandler) Export(context.Context, *connect.Request[v1alpha1.ExportRequest], *connect.ServerStream[v1alpha1.ExportResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("atoom.state.v1alpha1.StateService.Export is not implemented"))
 }
