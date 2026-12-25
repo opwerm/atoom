@@ -97,7 +97,7 @@ The FSF's [FAQ](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation), whic
 
 **A lawyer is needed** to confirm that the MIT driver and `pdftotext` stay separate works, under which GPL version an image would be passed on, and whether pointing at a distribution's source archive is enough.
 
-**Proposed:** atoom releases the driver as it releases others (MIT binary, packages) and a Dockerfile recipe, and publishes **no image that contains Poppler**. The host builds that image, or installs `poppler-utils` from its distribution. Publishing that image is then the host's act. This is an exception to [0010](0010-distribution-per-driver-and-lambda.md) for this driver.
+**Decided on 2026-12-25:** atoom releases a Poppler driver, if there is one, as it releases others (MIT binary, packages) and a Dockerfile recipe, and publishes **no image that contains Poppler**. The binary of `pdftotext` comes from the public repository `opwerm/poppler-image`, which publishes images and packages with the complete source of each release, or from `poppler-utils` of a distribution. The host puts the two together. This is an exception to [0010](0010-distribution-per-driver-and-lambda.md) for this driver.
 
 | Other engine | Licence | In one sentence |
 | --- | --- | --- |
@@ -159,8 +159,8 @@ What the text above and the contract left open, chosen as small as possible:
 
 | Question | Proposed | Pro | Contra |
 | --- | --- | --- | --- |
-| Does atoom publish an image with Poppler? | No: the binary and a recipe | atoom ships only its MIT code; no duty to offer GPL source | each host builds an image |
-| Which PDF engine first? (A) Poppler as built, (B) PDFium at once, (C) a short comparison of Poppler and PDFium (as WebAssembly, in a Go program with no cgo) before the driver is built | C | the choice is measured; the first consumer has a working helper, so nobody waits | the driver comes later |
+| Does atoom publish an image with Poppler? | No. Images and packages of `pdftotext` come from a public repository of their own, `opwerm/poppler-image`, with the source of each release (decided by the owner on 2026-12-25) | atoom ships only its MIT code and starts Poppler as a separate program; the duty to offer GPL source is met in one place | a second repository, to be rebuilt when Poppler has a security fix |
+| Which PDF engine first? Open: PDFium, Poppler, or both with a judge, measured on real documents before the driver is built. Before that: (A) Poppler as built, (B) PDFium at once, (C) a short comparison of Poppler and PDFium (as WebAssembly, in a Go program with no cgo) before the driver is built | C | the choice is measured; the first consumer has a working helper, so nobody waits | the driver comes later |
 | How does the file reach the driver? | As a stream, which every driver takes. A signed link (a presigned URL) later, as a second way that a driver may offer | the stream works across machines and for files on a local disk, and a driver with no network can read hostile files | one copy of each file; a link saves it for large files that already are in S3 or R2 |
 | Are "never" results tried again after a change of build? | Yes, the host may | a newer engine fixes old files | rebuild work |
 
