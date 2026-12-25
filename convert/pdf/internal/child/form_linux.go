@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/klippa-app/go-pdfium"
@@ -528,7 +529,18 @@ func (a *annotations) widget(an references.FPDF_ANNOTATION, f field, found *note
 	return nil
 }
 
-// values are what a widget shows of its field: the text, the chosen options of a list, or the name of the state of a button that is on.
+// saysSomething reports whether the name of a button's state is a word of its own, as "male", and not only a sign that the button is
+// on or off: a number, or yes, no more. Those are noise to whoever searches the text.
+func saysSomething(state string) bool {
+	switch strings.ToLower(state) {
+	case "", "yes", "on", "off", "true", "false", "x", "ja":
+		return false
+	}
+	return strings.ContainsFunc(state, func(r rune) bool { return !unicode.IsDigit(r) })
+}
+
+// values are what a widget shows of its field: the text, the chosen options of a list, or the name of the state of a button that
+// is on, where that name says something.
 func (a *annotations) values(an references.FPDF_ANNOTATION, f field) ([]string, error) {
 	switch f.kind {
 	case enums.FPDF_FORMFIELD_TYPE_CHECKBOX, enums.FPDF_FORMFIELD_TYPE_RADIOBUTTON:
@@ -540,7 +552,7 @@ func (a *annotations) values(an references.FPDF_ANNOTATION, f field) ([]string, 
 			}
 			return nil, err
 		}
-		if v.Value == "Off" {
+		if !saysSomething(v.Value) {
 			return nil, nil
 		}
 		return []string{v.Value}, nil

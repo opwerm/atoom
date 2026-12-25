@@ -97,6 +97,20 @@ func TestButtonsAndLists(t *testing.T) {
 	})
 	check(t, d, buttons, "page|Agreed|green", false)
 
+	// A state that says no more than "on" is noise: a number, or yes. It is not marked as unread, hidden or not.
+	states := []string{"Yes", "yes", "ON", "Off", "True", "false", "X", "Ja", "0", "17"}
+	noise := pdftest.RawPage(func(doc *pdftest.Doc, p int) ([]int, []int) {
+		var all []int
+		for i, s := range states {
+			all = append(all, doc.Field(p, 600-20*i, fmt.Sprintf("/FT /Btn /T (b%d) /V /%s /AS /%s %s", i, s, s, doc.State(s))))
+		}
+		all = append(all, doc.Field(p, 100, "/F 2 /FT /Btn /T (hidden) /V /Yes /AS /Yes "+doc.State("Yes")))
+		all = append(all, doc.Field(p, 80, "/FT /Btn /T (sex) /V /male /AS /male "+doc.State("male")))
+		all = append(all, doc.Field(p, 60, "/FT /Btn /T (code) /V /B2 /AS /B2 "+doc.State("B2")))
+		return all, all
+	})
+	check(t, d, noise, "page|male|B2", false)
+
 	lists := pdftest.RawPage(func(doc *pdftest.Doc, p int) ([]int, []int) {
 		combo := doc.Field(p, 600, "/FT /Ch /Ff 131072 /T (country) /V (nl) /Opt [[(nl) (Netherlands)] [(be) (Belgium)]]")
 		list := doc.Field(p, 500, "/FT /Ch /Ff 2097152 /T (many) /V [(one) (two)] /Opt [(one) (two) (three)]")
