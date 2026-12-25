@@ -35,8 +35,8 @@ type Dialect struct {
 	place string
 	// The types: the number of a document, a whole number, a text that is compared byte by byte, and bytes.
 	key, integer, text, bytes string
-	// after ends the tables.
-	after []string
+	// after ends the tables, those of Tables. It may be nil.
+	after func(tables []string) []string
 	// strict ends a table that has a primary key of its own.
 	strict, strictKey string
 }
@@ -115,12 +115,16 @@ func Postgres() *Dialect {
 		place:     `p.doc = r.n and p.ord = r.first`,
 		// PostgreSQL's statistics of a column are samples of what it holds, in a catalogue that no Erase of these tables reaches: only the
 		// numbers of the documents and the places have them.
-		after: []string{`do $$ declare c record; begin
+		// The schema may hold tables of others: only those of the search are changed. Their names are words and numbers of ours.
+		after: func(tables []string) []string {
+			return []string{`do $$ declare c record; begin
 	for c in select a.attrelid::regclass as t, a.attname as n from pg_attribute a join pg_class r on r.oid = a.attrelid
-		where r.relnamespace = current_schema()::regnamespace and r.relkind = 'r' and a.attnum > 0 and a.attname not in ('n', 'doc', 'ord') loop
+		where r.relnamespace = current_schema()::regnamespace and r.relkind = 'r' and r.relname in ('` + strings.Join(tables, `', '`) + `')
+			and a.attnum > 0 and a.attname not in ('n', 'doc', 'ord') loop
 		execute format('alter table %s alter column %I set statistics 0', c.t, c.n);
 	end loop;
-end $$`},
+end $$`}
+		},
 		key: `bigint generated always as identity primary key`, integer: `bigint`, text: `text collate "C"`, bytes: `bytea`,
 	}
 }
@@ -251,5 +255,9 @@ func (x *Dialect) schema(s *search.Schema) (out []string) {
 		fmt.Sprintf(`create table if not exists doc(n %s, scope %s not null, id %s not null, tenant %s not null, t %s not null%s, unique (scope, id))%s`, x.key, x.text, x.text, x.text, i, columns.String(), x.strict),
 		`create index if not exists doc_tenant on doc(scope, tenant, t, id)`,
 		`create index if not exists doc_time on doc(scope, t, id)`)
-	return append(append(out, x.tables...), append(tables, x.after...)...)
+	out = append(append(out, x.tables...), tables...)
+	if x.after != nil {
+		out = append(out, x.after(x.Tables(s))...)
+	}
+	return out
 }

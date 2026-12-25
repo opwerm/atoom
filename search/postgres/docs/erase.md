@@ -1,6 +1,6 @@
 # Erase in PostgreSQL
 
-PostgreSQL leaves a removed row in its page. `VACUUM` frees the space and not the bytes, also not in an index, and `REINDEX` makes the indexes new and not the table: after both, words, ids and values are still in the files. `Erase` writes every table of the search again, with its indexes and its long values:
+PostgreSQL leaves a removed row in its page. `VACUUM` frees the space and not the bytes, also not in an index, and `REINDEX` makes the indexes new and not the table: after both, words, ids and values are still in the files. `Erase` writes every table of the search again, with its indexes and its long values. The tables of others in the schema are left alone, here and in the statistics below: the driver knows its own from its declaration.
 
 - **From PostgreSQL 19: `REPACK (CONCURRENTLY)`.** Queries and writes go on, but for a moment at the end of each table. It copies the rows that are there and no removed one. It needs a free replication slot (`max_repack_replication_slots`) and `wal_level` of `replica` or more; where it cannot run, the driver goes the way of the older versions.
 - **Before: `VACUUM (FULL)`.** Queries and writes of a table wait while it is written. It keeps a removed row that an older transaction can still see, and does not say so. The driver compares the age of the table with its own start and does it again until no such row can be left. The smallest table goes first, so that waiting costs nothing.
