@@ -2053,7 +2053,13 @@ impl StateBlock {
                 scope: self.scope.clone(),
                 kinds: kinds
                     .iter()
-                    .map(|k| (k.segment.clone(), k.is_lease()))
+                    .map(|k| {
+                        let wanted = export::Wanted {
+                            lease: k.is_lease(),
+                            indexes: k.indexes.clone(),
+                        };
+                        (k.segment.clone(), wanted)
+                    })
                     .collect(),
                 clock: Arc::clone(&self.clock),
                 events: self.events.clone(),

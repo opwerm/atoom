@@ -272,6 +272,8 @@ pub(super) struct Setup {
     pub(super) allow_all: bool,
     /// A declaration beside the kit's own, for kinds that only one group of cases needs.
     pub(super) declare: Option<Declaration>,
+    /// The scope of the host; None for a new one. A host of the scope of another is that host with another declaration.
+    pub(super) scope: Option<String>,
 }
 
 impl Default for Setup {
@@ -282,6 +284,7 @@ impl Default for Setup {
             config: None,
             allow_all: false,
             declare: None,
+            scope: None,
         }
     }
 }
@@ -314,7 +317,7 @@ impl Host {
 
     pub(super) async fn start_with(store: &Client, setup: Setup) -> anyhow::Result<Self> {
         let bound = setup.binding.unwrap_or_else(|| store.clone());
-        let scope = new_scope();
+        let scope = setup.scope.unwrap_or_else(new_scope);
         let heard = Heard::default();
         let later = Arc::new(AtomicU64::new(0));
         let l = later.clone();
