@@ -252,31 +252,37 @@ func (s *Service) search(of *searchv1alpha1.Query, ask words.Expr, last *positio
 		return q.statement()
 	}
 	const columns = `select d.scope as scope, d.id as id, d.tenant as tenant, d.t as t from doc d where `
+	// Pair by pair, the filters stand once in each arm: so only while the database takes that many parameters in one statement.
 	scopes, tenants := distinct(of.GetScopes()), distinct(of.GetTenants())
-	if len(scopes)*len(tenants) > arms {
-		q.add(columns)
-		grant(q, of)
-		s.where(q, of, false)
-		after()
-		return q.add(newest, limit).statement()
-	}
-	// Each pair of a scope and a tenant is read in the order of an index, and only as far as the page needs.
-	q.add(`select * from (`)
-	for i, scope := range scopes {
-		for j, tenant := range tenants {
-			if i+j > 0 {
-				q.add(` union all `)
+	if len(scopes)*len(tenants) <= arms {
+		// Each pair of a scope and a tenant is read in the order of an index, and only as far as the page needs.
+		q.add(`select * from (`)
+		for i, scope := range scopes {
+			for j, tenant := range tenants {
+				if i+j > 0 {
+					q.add(` union all `)
+				}
+				q.add(`select * from (`+columns+`d.scope = ?`, scope)
+				if tenant != search.AnyTenant {
+					q.add(` and d.tenant = ?`, tenant)
+				}
+				s.where(q, of, false)
+				after()
+				q.add(` order by d.t desc, d.id desc limit ?) a`, limit)
 			}
-			q.add(`select * from (`+columns+`d.scope = ?`, scope)
-			if tenant != search.AnyTenant {
-				q.add(` and d.tenant = ?`, tenant)
-			}
-			s.where(q, of, false)
-			after()
-			q.add(` order by d.t desc, d.id desc limit ?) a`, limit)
 		}
+		q.add(`) u`+newest, limit)
+		if len(q.args) <= s.x.params {
+			return q.statement()
+		}
+		q = &sql{}
 	}
-	return q.add(`) u`+newest, limit).statement()
+	// Once, with the filters once: the largest query of the contract has some 26,000 parameters, which every dialect takes.
+	q.add(columns)
+	grant(q, of)
+	s.where(q, of, false)
+	after()
+	return q.add(newest, limit).statement()
 }
 
 // Facets implements the port.

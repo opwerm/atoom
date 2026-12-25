@@ -15,6 +15,8 @@ type Dialect struct {
 	name    string
 	version string // of the tables; another one is another build
 	syntax  syntax
+	// params is the most parameters the database takes in one statement.
+	params int
 	// setup runs before the tables are made, and tables makes those of the places.
 	setup  []string
 	tables []string
@@ -49,6 +51,7 @@ func SQLite() *Dialect {
 		name:    "sqlite",
 		version: "1",
 		syntax:  syntax{and: " AND ", or: " OR ", next: " + ", begun: " *", quote: '"'},
+		params:  32766, // SQLITE_MAX_VARIABLE_NUMBER
 		tables: []string{
 			`create table if not exists part(n integer primary key, name text not null, pos integer not null) strict`,
 			`create virtual table if not exists words using fts5(written, forms, content='', contentless_delete=1, tokenize='ascii')`,
@@ -94,6 +97,7 @@ func Postgres() *Dialect {
 		name:    "postgres",
 		version: "1",
 		syntax:  syntax{and: " & ", or: " | ", next: " <-> ", begun: ":*", quote: '\''},
+		params:  65535, // the protocol counts them in 16 bits
 		// Two drivers that start at once make the tables one after the other.
 		setup: []string{`select pg_advisory_xact_lock(7092873391026)`},
 		tables: []string{
