@@ -1,6 +1,6 @@
 # 0007. atoom releases the driver binaries, packages and images
 
-Status: accepted, 2026-11-20. Partly superseded by [0045](0045-release-tags-are-cut-by-the-release-bot.md): from v0.16.1 the release tag is cut by the release bot, annotated and unsigned; the hand-made, signed tags stay as the break-glass way.
+Status: accepted, 2026-11-20. Partly superseded by [0045](0045-release-tags-are-cut-by-the-release-bot.md): from v0.16.1 the release tag is cut by the release bot, annotated and unsigned; the hand-made, signed tags stay as the break-glass way. Partly superseded by [0072](0072-the-aws-drivers-are-one-program.md): the package of the program `atoom-aws` ships a template unit installed disabled, an empty settings directory and maintainer scripts; a package of a driver or a block is as this record says.
 
 ## Context
 

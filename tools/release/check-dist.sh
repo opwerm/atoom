@@ -10,7 +10,8 @@
 # holds the executable, LICENSE and README.md (and THIRD_PARTY_NOTICES where the driver has one) and nothing else; every zip holds extensions/atoom-<id> alone, mode 0755, the executable of
 # the linux/arm64 tarball byte for byte (tools/release/check-lambda-zip.sh), and its name is the tarball's with .zip, so that the two
 # never take one name; every package names itself, its version and its architecture as the table says, depends on what the table says
-# and has no maintainer script; every SBOM is SPDX JSON. ATOOM_DRIVERS and ATOOM_ARCHES narrow the
+# and both packages ship no unit, configuration,
+# state or maintainer script, but for what record 0072 gives atoom-aws (tools/release/check-package.sh); every SBOM is SPDX JSON. ATOOM_DRIVERS and ATOOM_ARCHES narrow the
 # table for a trial on one machine, and nothing else does.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -92,8 +93,8 @@ for id in $(driver_ids); do
         [ "$got" = "Package: $pkg Version: $version-1 Architecture: $arch " ] || bad "$(basename "$deb") says '$got'"
         [ "$(dpkg-deb -f "$deb" Depends 2>/dev/null || true)" = "$deb_dep" ] || bad "$(basename "$deb"): Depends is '$(dpkg-deb -f "$deb" Depends 2>/dev/null || true)', the table says '$deb_dep'"
         [ "$(dpkg-deb -c "$deb" | awk '$NF ~ /\/usr\/bin\/./ { print $NF }')" = "./usr/bin/$bin" ] || bad "$(basename "$deb") does not hold /usr/bin/$bin alone in /usr/bin"
-        if dpkg-deb -I "$deb" | grep -qE '^ (preinst|postinst|prerm|postrm)'; then bad "$(basename "$deb") has a maintainer script"; fi
-        if dpkg-deb -c "$deb" | awk '{ print $NF }' | grep -q -e '/etc/' -e '/lib/systemd' -e '/var/'; then bad "$(basename "$deb") ships a unit, a configuration or state: the consumer owns them"; fi
+        "$here/check-package.sh" "$deb" "$id" || fail=1
+        "$here/check-package.sh" "$dir_/${pkg}-${version}-1.${rpmarch[$arch]}.rpm" "$id" || fail=1
     done
     if [ "$lambda" = extension ]; then
         for arch in $(lambda_arches); do
