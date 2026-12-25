@@ -5,12 +5,16 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.30.0 - 2026-12-25
+
+One version for the whole repository: every library is tagged 0.30.0, changed or not.
 
 Libraries that changed since v0.29.0:
-- `convert`, `convert/conformance`, `convert/pdf` (new)
-- `key` (the contract `atoom.key.card.v1alpha1`)
-- `key/pivattest` (`pivtest`)
+- `convert` (new)
+- `convert/conformance` (new)
+- `convert/pdf` (new)
+- `key`
+- `key/pivattest`
 - `key/yubikey`
 
 ### Added
