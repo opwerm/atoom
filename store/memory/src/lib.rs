@@ -20,9 +20,10 @@ use atoom_store::atoom::common::v1alpha1::IndexEntry;
 use atoom_store::atoom::store::v1alpha1::{
     AddRequest, AddResponse, CapabilitiesRequest, CapabilitiesResponse, DriverItem, Durability,
     ItemGetRequest, ItemGetResponse, ItemService, ItemServiceExt, QueryRequest, QueryResponse,
-    TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
+    RestoreOutcome, RestoreRequest, RestoreResponse, TailLogRequest, TailLogResponse,
+    TransactRequest, TransactResponse,
 };
-use atoom_store_conformance::rules::{self, Expected, now_ms};
+use atoom_store_conformance::rules::{self, Expected, RestoreItem, now_ms};
 use connectrpc::error::ErrorCode;
 use connectrpc::{
     ConnectError, RequestContext, Response, Router, ServiceRequest, ServiceResult, ServiceStream,
@@ -96,6 +97,16 @@ struct Row {
 impl Row {
     fn live(&self, now: i64) -> bool {
         self.expires_ms.is_none_or(|e| e > now)
+    }
+
+    /// Whether the row is exactly this item of a `Restore`. The idempotency keys are not compared: no `Restore` carries them.
+    fn is(&self, item: &RestoreItem) -> bool {
+        self.version == item.version
+            && self.value == item.value
+            && self.expires_ms == item.expires_ms
+            && self.logged == item.logged
+            && self.indexes == item.indexes
+            && self.counter == item.counter
     }
 
     fn item(&self, key: &[u8]) -> DriverItem {
@@ -248,6 +259,7 @@ pub struct MemoryEngine {
     state: Arc<Mutex<State>>,
     retention: Duration,
     sweep_every: Duration,
+    restore: bool,
 }
 
 impl Default for MemoryEngine {
@@ -256,6 +268,7 @@ impl Default for MemoryEngine {
             state: Arc::default(),
             retention: DEFAULT_LOG_RETENTION,
             sweep_every: DEFAULT_SWEEP_INTERVAL,
+            restore: false,
         }
     }
 }
@@ -280,6 +293,14 @@ impl MemoryEngine {
     #[must_use]
     pub fn with_log_retention(mut self, retention: Duration) -> Self {
         self.retention = retention.min(MAX_LOG_RETENTION);
+        self
+    }
+
+    /// Whether the engine serves `Restore` (docs/store-port.md "Restore"): off unless the host turns it on, because whoever can call
+    /// it can name the version of an item.
+    #[must_use]
+    pub fn with_allow_restore(mut self, allow: bool) -> Self {
+        self.restore = allow;
         self
     }
 
@@ -372,6 +393,7 @@ impl ItemService for MemoryEngine {
             // The key is looked up and recorded in the same step.
             counter_idempotent: true,
             counter_idempotent_keys: u32::try_from(IDEMPOTENT_KEYS).unwrap_or(u32::MAX),
+            restore: self.restore,
             ..CapabilitiesResponse::default()
         })
     }
@@ -578,6 +600,51 @@ impl ItemService for MemoryEngine {
             version,
             ..AddResponse::default()
         })
+    }
+
+    async fn restore(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, RestoreRequest>,
+    ) -> ServiceResult<RestoreResponse> {
+        if !self.restore {
+            return Err(rules::restore_unimplemented());
+        }
+        let items = rules::check_restore(request.to_owned_message())?;
+        let now = now_ms();
+        let mut st = self.lock();
+        let mut outcomes = Vec::with_capacity(items.len());
+        for item in items {
+            outcomes.push(if item.expired(now) {
+                RestoreOutcome::RESTORE_OUTCOME_EXPIRED
+            } else if let Some(held) = st.items.get(&item.key) {
+                // Whatever the map holds stays, a row past its expiry that no sweep freed too: its version must not go back.
+                if held.is(&item) {
+                    RestoreOutcome::RESTORE_OUTCOME_SAME
+                } else {
+                    RestoreOutcome::RESTORE_OUTCOME_TAKEN
+                }
+            } else {
+                st.expires(item.expires_ms);
+                if item.logged {
+                    st.append(&item.key, item.version, false);
+                }
+                st.items.insert(
+                    item.key,
+                    Row {
+                        version: item.version,
+                        value: item.value,
+                        expires_ms: item.expires_ms,
+                        logged: item.logged,
+                        indexes: item.indexes,
+                        counter: item.counter,
+                        keys: Keys::default(),
+                    },
+                );
+                RestoreOutcome::RESTORE_OUTCOME_RESTORED
+            });
+        }
+        Response::ok(rules::restored(outcomes))
     }
 
     async fn tail_log(

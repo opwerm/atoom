@@ -1,8 +1,9 @@
-//! `store-memory --socket P [--sweep-interval 30s] [--changelog-retention 1h] [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID]
-//! [--socket-mode MODE]`: serves the memory driver of the item port on the UNIX socket P until SIGINT or SIGTERM. What it holds is lost
+//! `store-memory --socket P [--sweep-interval 30s] [--changelog-retention 1h] [--allow-restore] [--allow-uid UID]... [--allow-any-uid]
+//! [--socket-gid GID] [--socket-mode MODE]`: serves the memory driver of the item port on the UNIX socket P until SIGINT or SIGTERM. What it holds is lost
 //! when it stops. The socket is made with mode 0600 and admits the callers of the process's own uid, unless the flags say otherwise
 //! (docs/socket-guard.md). The sweeper frees expired items and trims the change log every `--sweep-interval`, and the log keeps a row for
-//! `--changelog-retention` (at most 7d): the flags and their durations are those of the rqlite driver.
+//! `--changelog-retention` (at most 7d): the flags and their durations are those of the rqlite driver. `--allow-restore` turns on
+//! `Restore`, which is off by default (docs/store-port.md "Restore").
 //!
 //! Started by Lambda as the extension `atoom-store-memory` (no argument, `AWS_LAMBDA_RUNTIME_API` set), it serves with the flags of
 //! `ATOOM_STORE_MEMORY_ARGS`, a JSON array, on `/tmp/atoom/store-memory.sock` unless they name `--socket`, registers with the
@@ -31,6 +32,10 @@ struct Args {
     /// How long change-log rows are kept, e.g. 1h; at most 7d. A watcher that was away longer lists again
     #[arg(long, value_name = "DURATION", default_value = "1h", value_parser = parse_retention)]
     changelog_retention: Duration,
+    /// Serve Restore, which writes items at the versions they had. Whoever reaches the socket can then name a version: turn it on for a
+    /// restore or a move
+    #[arg(long)]
+    allow_restore: bool,
     #[command(flatten)]
     guard: GuardArgs,
 }
@@ -95,6 +100,7 @@ async fn main() -> anyhow::Result<()> {
     MemoryEngine::new()
         .with_sweep_interval(args.sweep_interval)
         .with_log_retention(args.changelog_retention)
+        .with_allow_restore(args.allow_restore)
         .serve_with(args.guard.config(&args.socket), shutdown_signal())
         .await
 }
@@ -119,6 +125,7 @@ mod tests {
         let args = Args::try_parse_from(["store-memory", "--socket", "/s"]).unwrap();
         assert_eq!(args.sweep_interval, Duration::from_secs(30));
         assert_eq!(args.changelog_retention, Duration::from_secs(3600));
+        assert!(!args.allow_restore);
         let args = Args::try_parse_from([
             "store-memory",
             "--socket",
@@ -127,8 +134,10 @@ mod tests {
             "1h",
             "--changelog-retention",
             "168h",
+            "--allow-restore",
         ])
         .unwrap();
+        assert!(args.allow_restore);
         assert_eq!(args.sweep_interval, Duration::from_secs(3600));
         assert_eq!(args.changelog_retention, MAX_LOG_RETENTION);
         assert!(

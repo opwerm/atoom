@@ -15,7 +15,8 @@ use atoom_socket::{Client, Transport};
 use atoom_store::atoom::store::v1alpha1::{
     AddRequest, AddResponse, CapabilitiesRequest, CapabilitiesResponse, ItemGetRequest,
     ItemGetResponse, ItemService, ItemServiceClient, ItemServiceExt, QueryRequest, QueryResponse,
-    TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
+    RestoreRequest as StoreRestoreRequest, RestoreResponse as StoreRestoreResponse, TailLogRequest,
+    TailLogResponse, TransactRequest, TransactResponse,
 };
 use connectrpc::error::ErrorCode;
 use connectrpc::{
@@ -647,6 +648,20 @@ impl ItemService for Rig {
         Response::ok(
             self.inner
                 .transact(request.to_owned_message())
+                .await?
+                .into_owned(),
+        )
+    }
+
+    async fn restore(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, StoreRestoreRequest>,
+    ) -> ServiceResult<StoreRestoreResponse> {
+        self.down()?;
+        Response::ok(
+            self.inner
+                .restore(request.to_owned_message())
                 .await?
                 .into_owned(),
         )

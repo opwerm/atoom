@@ -14,9 +14,10 @@ use atoom_store::atoom::common::v1alpha1::IndexEntry;
 use atoom_store::atoom::store::v1alpha1::{
     AddRequest, AddResponse, CapabilitiesRequest, CapabilitiesResponse, DriverItem, Durability,
     ItemGetRequest, ItemGetResponse, ItemService, ItemServiceExt, Put, QueryRequest, QueryResponse,
-    TailLogRequest, TailLogResponse, TransactRequest, TransactResponse,
+    RestoreOutcome, RestoreRequest, RestoreResponse, TailLogRequest, TailLogResponse,
+    TransactRequest, TransactResponse,
 };
-use atoom_store_conformance::rules::{self, now_ms};
+use atoom_store_conformance::rules::{self, RestoreItem, now_ms};
 use connectrpc::error::ErrorCode;
 use connectrpc::{
     ConnectError, RequestContext, Response, Router, ServiceRequest, ServiceResult, ServiceStream,
@@ -34,13 +35,32 @@ const TAIL_POLL: Duration = Duration::from_millis(200);
 pub struct Driver {
     rq: Rq,
     ns: Ns,
+    restore: bool,
 }
 
 impl Driver {
-    /// A driver over `rq` for the namespace `ns`.
+    /// A driver over `rq` for the namespace `ns`. It serves no `Restore` ([`Self::with_allow_restore`]).
     #[must_use]
     pub fn new(rq: Rq, ns: Ns) -> Self {
-        Self { rq, ns }
+        Self {
+            rq,
+            ns,
+            restore: false,
+        }
+    }
+
+    /// Whether the driver serves `Restore` (store/docs/store-port.md "Restore"): off unless the host turns it on, because whoever can
+    /// call it can name the version of an item.
+    #[must_use]
+    pub fn with_allow_restore(mut self, allow: bool) -> Self {
+        self.restore = allow;
+        self
+    }
+
+    /// Whether the driver serves `Restore`.
+    #[must_use]
+    pub fn allows_restore(&self) -> bool {
+        self.restore
     }
 
     /// The client of rqlite, for the sweeper.
@@ -234,6 +254,7 @@ impl ItemService for Driver {
             counter: true,
             counter_idempotent: true,
             counter_idempotent_keys: u32::try_from(IDEMPOTENT_KEYS).unwrap_or(u32::MAX),
+            restore: self.restore,
             ..CapabilitiesResponse::default()
         })
     }
@@ -470,6 +491,92 @@ impl ItemService for Driver {
         })
     }
 
+    /// One request, one transaction, one Raft entry for the call: for each item its index entries and its log row, only if the key is
+    /// free, then the item, which changes nothing at a key that is held. The items that were not made are compared in a second,
+    /// linearizable read, where the database compares the values.
+    async fn restore(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, RestoreRequest>,
+    ) -> ServiceResult<RestoreResponse> {
+        if !self.restore {
+            return Err(rules::restore_unimplemented());
+        }
+        let items = rules::check_restore(request.to_owned_message())?;
+        let now = now_ms();
+        let ns = &self.ns;
+        let mut stmts = Vec::new();
+        // The position of each item's `RETURNING` statement; none for an item past its expiry, which is not written.
+        let mut returning = Vec::with_capacity(items.len());
+        for item in &items {
+            if item.expired(now) {
+                returning.push(None);
+                continue;
+            }
+            let key = text(&item.key);
+            for (name, value) in &item.indexes {
+                stmts.push(ns.restore_index(&key, name, value));
+            }
+            if item.logged {
+                let version = i64::try_from(item.version).unwrap_or(i64::MAX);
+                stmts.push(ns.restore_log(&key, version, now));
+            }
+            returning.push(Some(stmts.len()));
+            stmts.push(ns.restore_item(item));
+        }
+        if stmts.is_empty() {
+            return Response::ok(rules::restored(vec![
+                RestoreOutcome::RESTORE_OUTCOME_EXPIRED;
+                items.len()
+            ]));
+        }
+        let out = self.rq.request(&stmts, true).await.map_err(engine_down)?;
+        if let Some((i, _, message)) = first_failure(&out) {
+            return Err(engine_down(anyhow::anyhow!(
+                "statement {i} failed: {message}"
+            )));
+        }
+        let mut outcomes = Vec::with_capacity(items.len());
+        let mut held = Vec::new();
+        for (i, at) in returning.into_iter().enumerate() {
+            outcomes.push(match at {
+                None => RestoreOutcome::RESTORE_OUTCOME_EXPIRED,
+                Some(at) if rows(&out, at).map_err(engine_down)?.is_empty() => {
+                    held.push(i);
+                    RestoreOutcome::RESTORE_OUTCOME_TAKEN
+                }
+                Some(_) => RestoreOutcome::RESTORE_OUTCOME_RESTORED,
+            });
+        }
+        if !held.is_empty() {
+            let stmts: Vec<_> = held
+                .iter()
+                .flat_map(|&i| {
+                    let item = &items[i];
+                    [
+                        ns.held_is(item),
+                        ns.held_entries(&text(&item.key), item.indexes.len() + 1),
+                    ]
+                })
+                .collect();
+            let out = self
+                .rq
+                .query(Level::Linearizable, &stmts)
+                .await
+                .map_err(engine_down)?;
+            for (n, &i) in held.iter().enumerate() {
+                let (row, entries) = (
+                    rows(&out, 2 * n).map_err(engine_down)?,
+                    rows(&out, 2 * n + 1).map_err(engine_down)?,
+                );
+                if same(&items[i], row, entries).map_err(engine_down)? {
+                    outcomes[i] = RestoreOutcome::RESTORE_OUTCOME_SAME;
+                }
+            }
+        }
+        Response::ok(rules::restored(outcomes))
+    }
+
     async fn tail_log(
         &self,
         _ctx: RequestContext,
@@ -583,6 +690,32 @@ impl Driver {
             .context("the write returned no version")?;
         Ok(u64::try_from(v)?)
     }
+}
+
+/// Whether the store holds exactly this item of a `Restore`: from the answers of [`Ns::held_is`] and [`Ns::held_entries`]. A key that
+/// was freed since the write (no row) does not hold it.
+fn same(item: &RestoreItem, row: &[Vec<Value>], entries: &[Vec<Value>]) -> anyhow::Result<bool> {
+    let Some(row) = row.first() else {
+        return Ok(false);
+    };
+    let equal = row.first().and_then(Value::as_i64).context("comparison")? == 1;
+    if !equal || entries.len() != item.indexes.len() {
+        return Ok(false);
+    }
+    // SQLite orders text and blobs byte by byte, as the item's entries are sorted.
+    for (r, (name, value)) in entries.iter().zip(&item.indexes) {
+        let [held_name, held_value] = r.as_slice() else {
+            bail!("an entry of {} columns, want 2", r.len());
+        };
+        if held_name.as_str().context("index name")? != name
+            || unhex(held_value.as_str().context("index value")?)
+                .context("index value is not hex")?
+                != *value
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The head and the epoch of the log from a row of [`Ns::log_head`]: the newest sequence or the floor, whichever is higher,

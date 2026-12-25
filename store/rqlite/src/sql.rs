@@ -8,7 +8,7 @@
 //! - Bytes travel as hex text (`unhex(?)`, `hex(x)`), keys as text.
 //! - A key range is `key >= prefix AND key < successor`, never `LIKE` with user bytes.
 
-use atoom_store_conformance::rules::{Expected, prefix_successor};
+use atoom_store_conformance::rules::{Expected, RestoreItem, prefix_successor};
 
 use crate::client::{Param, Stmt, hex};
 
@@ -634,6 +634,93 @@ impl Ns {
         )
     }
 
+    // ---- Restore (for each item: its entries, its log row, then the item, in one transaction) ----
+
+    /// One index entry of an item that a `Restore` is about to make: nothing when the key is held, live or expired. It runs before
+    /// [`Ns::restore_item`], so what it asks is whether that statement will make the item.
+    #[must_use]
+    pub fn restore_index(&self, key: &str, name: &str, value: &[u8]) -> Stmt {
+        Stmt::new(
+            format!(
+                "INSERT OR IGNORE INTO {index}(name, value, key) SELECT ?, unhex(?), ? \
+                 WHERE NOT EXISTS (SELECT 1 FROM {items} WHERE key = ?)",
+                index = self.index,
+                items = self.items
+            ),
+            vec![
+                Param::Text(name.to_owned()),
+                Param::Text(hex(value)),
+                Param::Text(key.to_owned()),
+                Param::Text(key.to_owned()),
+            ],
+        )
+    }
+
+    /// The change-log row of an item that a `Restore` is about to make, a put at its version: nothing when the key is held, as for
+    /// [`Ns::restore_index`].
+    #[must_use]
+    pub fn restore_log(&self, key: &str, version: i64, now: i64) -> Stmt {
+        Stmt::new(
+            format!(
+                "INSERT INTO {log}(key, version, deleted, logged_at) SELECT ?, ?, 0, ? \
+                 WHERE NOT EXISTS (SELECT 1 FROM {items} WHERE key = ?)",
+                log = self.log,
+                items = self.items
+            ),
+            vec![
+                Param::Text(key.to_owned()),
+                Param::Int(version),
+                Param::Int(now),
+                Param::Text(key.to_owned()),
+            ],
+        )
+    }
+
+    /// The item of a `Restore`, at the version it had. It never changes a row that is there, live or expired: `RETURNING` hands back a
+    /// row when the item was made, and none when the key is held. It is the one statement that names a version.
+    #[must_use]
+    pub fn restore_item(&self, item: &RestoreItem) -> Stmt {
+        let [key, version, value, expires, logged, counter] = restore_params(item);
+        Stmt::new(
+            format!(
+                "INSERT INTO {}(key, version, value, expires_at, logged, counter) VALUES (?, ?, unhex(?), ?, ?, ?) \
+                 ON CONFLICT(key) DO NOTHING RETURNING version",
+                self.items
+            ),
+            vec![key, version, value, expires, logged, counter],
+        )
+    }
+
+    /// Whether the row at the key is exactly this item, its index entries apart ([`Ns::held_entries`]): one row of 0 or 1, or none when
+    /// the key is free. The comparison is made here, so the value that is held never leaves the database.
+    #[must_use]
+    pub fn held_is(&self, item: &RestoreItem) -> Stmt {
+        let [key, version, value, expires, logged, counter] = restore_params(item);
+        Stmt::new(
+            format!(
+                "SELECT version = ? AND value = unhex(?) AND expires_at IS ? AND logged = ? AND counter = ? \
+                 FROM {} WHERE key = ?",
+                self.items
+            ),
+            vec![version, value, expires, logged, counter, key],
+        )
+    }
+
+    /// The first `limit` index entries of a key, by name and value: one more than an item of a `Restore` has tells whether they differ.
+    #[must_use]
+    pub fn held_entries(&self, key: &str, limit: usize) -> Stmt {
+        Stmt::new(
+            format!(
+                "SELECT name, hex(value) FROM {} WHERE key = ? ORDER BY name, value LIMIT ?",
+                self.index
+            ),
+            vec![
+                Param::Text(key.to_owned()),
+                Param::Int(i64::try_from(limit).unwrap_or(i64::MAX)),
+            ],
+        )
+    }
+
     // ---- the sweeper ------------------------------------------------------------------------
 
     /// The four statements that free one batch of expired items, their index entries and their idempotency keys, and log
@@ -700,12 +787,37 @@ impl Ns {
     }
 }
 
+/// The key, the version, the value, the expiry, the mark and the counter of an item, as parameters. The version fits: `check_restore`
+/// bounds it.
+fn restore_params(item: &RestoreItem) -> [Param; 6] {
+    [
+        Param::Text(String::from_utf8_lossy(&item.key).into_owned()),
+        Param::Int(i64::try_from(item.version).unwrap_or(i64::MAX)),
+        Param::Text(hex(&item.value)),
+        item.expires_ms.map_or(Param::Null, Param::Int),
+        Param::Int(i64::from(item.logged)),
+        Param::Int(item.counter),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn ns() -> Ns {
         Ns::new("durable").unwrap()
+    }
+
+    fn restored(key: &str, expires_ms: Option<i64>) -> RestoreItem {
+        RestoreItem {
+            key: key.as_bytes().to_vec(),
+            version: 7,
+            value: b"v".to_vec(),
+            expires_ms,
+            logged: true,
+            indexes: vec![("i".into(), b"v".to_vec())],
+            counter: 3,
+        }
     }
 
     #[test]
@@ -748,6 +860,11 @@ mod tests {
             ns().get_key("k", "i"),
             ns().add("k", 2, Some(9), 1, "i"),
             ns().add("k", 2, None, 1, ""),
+            ns().restore_index("k", "i", b"v"),
+            ns().restore_log("k", 7, 1),
+            ns().restore_item(&restored("k", None)),
+            ns().held_is(&restored("k", Some(9))),
+            ns().held_entries("k", 2),
         ] {
             assert_eq!(s.sql.matches('?').count(), s.params.len(), "{}", s.sql);
         }
@@ -759,6 +876,30 @@ mod tests {
         assert!(!s.sql.contains("DROP"));
         let g = ns().guard("k'; DROP TABLE x; --", Expected::Absent, 1);
         assert!(!g.sql.contains("DROP"));
+        for r in [
+            ns().restore_item(&restored("k'; DROP TABLE x; --", None)),
+            ns().held_is(&restored("k'; DROP TABLE x; --", None)),
+            ns().restore_index("k'; DROP TABLE x; --", "'; DROP", b"v"),
+        ] {
+            assert!(!r.sql.contains("DROP"));
+        }
+    }
+
+    /// A restore writes only where nothing is: its item changes no row, and what goes with it asks for the absence of the row first.
+    #[test]
+    fn a_restore_never_updates_a_row() {
+        let item = ns().restore_item(&restored("k", None));
+        assert!(item.sql.contains("ON CONFLICT(key) DO NOTHING RETURNING"));
+        assert!(!item.sql.contains("UPDATE"));
+        for s in [
+            ns().restore_index("k", "i", b"v"),
+            ns().restore_log("k", 7, 1),
+        ] {
+            assert!(
+                s.sql
+                    .ends_with("WHERE NOT EXISTS (SELECT 1 FROM durable_items WHERE key = ?)")
+            );
+        }
     }
 
     /// No statement of the driver, the schema included, reads a clock or a random source, and no column has a default
@@ -799,6 +940,13 @@ mod tests {
             all.push(n.add("k", 2, expiry, 1, "i"));
         }
         all.push(n.log_put("k", 1));
+        all.push(n.restore_index("k", "i", b"v"));
+        all.push(n.restore_log("k", 7, 1));
+        for expiry in [None, Some(9)] {
+            all.push(n.restore_item(&restored("k", expiry)));
+            all.push(n.held_is(&restored("k", expiry)));
+        }
+        all.push(n.held_entries("k", 2));
         all.extend(n.sweep_expired(1, 5));
         all.extend(n.trim_log(1));
         assert!(all.len() > 20, "the sweep saw {} statements", all.len());
@@ -830,6 +978,11 @@ mod tests {
             "add",
             "insert_index",
             "log_put",
+            "restore_index",
+            "restore_log",
+            "restore_item",
+            "held_is",
+            "held_entries",
             "sweep_expired",
             "trim_log",
         ];
