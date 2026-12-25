@@ -35,6 +35,8 @@ A word is never written into a query as it came. It becomes a **key**: the lette
 
 The words give a list of documents, each with its first place and the number of its places. Each document of the list is read by its number and held to the grant, the filters and the page. What a minus hides is a second list. **The grant is in every statement**, in the same condition for hits and counts; the conditions come from one function (`grant`), and a query without words asks for each pair of a scope and a tenant on its own, in the order of an index.
 
+That way is for at most 32 pairs, and only while the statement, which holds the filters once for each pair, has no more parameters than the database takes (32,766 for SQLite, 65,535 for PostgreSQL). Otherwise the scopes and the tenants are two lists and the filters stand once: the largest query of the contract (16 filters, each with 16 conditions of 100 values) then has some 26,000 parameters.
+
 Facets, the number of documents included, are one statement, so they are of one state of the data.
 
 **The time grows with the matches**, of every tenant: the list is made before the grant is applied, because neither word index can hold a tenant with a word. The port's page says what that tells a reader who measures.
