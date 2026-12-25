@@ -58,28 +58,36 @@ func isWAV(b []byte) bool {
 	return format != nil && data != nil
 }
 
-// wavChunks are the bodies of the "fmt " and the "data" chunk of a WAVE file, as far as the file holds them; nil when there is
-// none. The data is the rest of the file when its length is 0 or past the end, as a recorder that was stopped leaves it.
+// wavChunks are the body of the "fmt " chunk and of the first "data" chunk of a WAVE file, as far as the file holds them; nil
+// when there is none.
 func wavChunks(b []byte) (format, data []byte) {
+	wavWalk(b, func(id string, body []byte) {
+		switch {
+		case id == "fmt " && format == nil && data == nil:
+			format = body
+		case id == "data" && data == nil:
+			data = body
+		}
+	})
+	return format, data
+}
+
+// wavWalk calls chunk for each chunk of a WAVE file, in their order. A "data" chunk whose length is 0 or past the end holds the
+// rest of the file, as a recorder that was stopped leaves it.
+func wavWalk(b []byte, chunk func(id string, body []byte)) {
 	if len(b) < 12 || string(b[:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
-		return nil, nil
+		return
 	}
 	for rest := b[12:]; len(rest) >= 8; {
 		id, size := string(rest[:4]), uint64(binary.LittleEndian.Uint32(rest[4:]))
 		rest = rest[8:]
-		n := min(size, uint64(len(rest)))
-		switch id {
-		case "fmt ":
-			format = rest[:n]
-		case "data":
-			if size == 0 {
-				n = uint64(len(rest))
-			}
-			return format, rest[:n]
+		if id == "data" && size == 0 {
+			size = uint64(len(rest))
 		}
+		n := min(size, uint64(len(rest)))
+		chunk(id, rest[:n])
 		rest = rest[min(size+size&1, uint64(len(rest))):] // chunks start at even places
 	}
-	return format, nil
 }
 
 // isFLAC is the mark of the format and its first block, which is always the 34 bytes of STREAMINFO (RFC 9639).

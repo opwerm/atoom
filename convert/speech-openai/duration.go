@@ -31,9 +31,9 @@ func duration(mediaType string, b []byte) (uint64, bool) {
 	return uint64(min(seconds*1000, math.MaxInt64)), true
 }
 
-// wavSeconds is the length of the samples of a file of PCM, float, A-law or mu-law; 0 for another format.
+// wavSeconds is the length of the samples of all data chunks of a file of PCM, float, A-law or mu-law; 0 for another format.
 func wavSeconds(b []byte) float64 {
-	format, data := wavChunks(b)
+	format, _ := wavChunks(b)
 	if len(format) < 16 {
 		return 0
 	}
@@ -48,7 +48,13 @@ func wavSeconds(b []byte) float64 {
 	if channels*rate*width == 0 {
 		return 0
 	}
-	return float64(len(data)) / (channels * width) / rate
+	length := 0
+	wavWalk(b, func(id string, body []byte) {
+		if id == "data" {
+			length += len(body)
+		}
+	})
+	return float64(length) / (channels * width) / rate
 }
 
 // oggSeconds adds up the streams of Opus and Vorbis: the last position of a page of each (RFC 7845 section 4, the position
