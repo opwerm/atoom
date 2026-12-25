@@ -7,6 +7,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Changed
+
+- **CI runs the Go modules, the Cargo workspace and the conformance kits side by side**, the Go modules in two parts (`just go-build <part>`, `just go-test <part>`; without a part both mean every module, and `just check-go-parts`, part of `just lint`, holds that no module falls out). The jobs restore Go and Cargo caches, which runs of a push to `master` alone save; candidate and release builds restore none of them. The pull of the database images of the item-port conformance run now tries seven times over four minutes.
+
 ### Fixed
 
 - **A server quoted a malformed JSON request in its error.** A request is read before any handler, and a JSON one that could not be read was answered with the value that could not be read: a `bytes` field that is not base64 (a PIN of `UnlockService`, a plaintext of `Encrypt`, a token) came back whole. The answer went to the caller only, but a caller or a proxy that logs errors would have written it down. Binary Protobuf requests, which the generated clients send, were not affected. This was so in every release up to v0.27.0, in the Go and in the Rust servers. The answer now says only the line and the column. A Go host that builds a handler from the generated code itself adds `codec.HandlerOptions()...` (new package `atoom.id/common/codec`); a Rust host that makes a `ConnectRpcService` itself adds `atoom_socket::NoEcho` as its first and last interceptor. Valid requests and every answer to them are as before.

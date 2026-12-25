@@ -93,7 +93,7 @@ The environment is [devbox](https://www.jetify.com/devbox) (`devbox shell`, or d
 | `just release-packages`, `just release-smoke`, `just release-images-rehearsal` | build every driver's tarball, packages and image on this machine (docker needed), install and run them in containers, push the images to a throw-away registry; see [docs/packages.md](docs/packages.md) |
 | `just release-check-table`, `just release-candidate-test` | the table of the drivers against the tree; the candidate scripts on fixtures |
 
-CI runs on GitHub-hosted runners for linux/amd64, linux/arm64 and macOS (arm64); the one required check is `check`.
+CI runs on GitHub-hosted runners for linux/amd64, linux/arm64 and macOS (arm64); the one required check is `check`. On each of the three, the Go modules (in two parts, `just go-test keys` and `just go-test rest`; `just check-go-parts` holds that no module falls out), the Cargo workspace and the conformance kits run as jobs side by side. Their Go and Cargo caches are saved by runs of a push to `master` alone; pull requests only restore them, and nothing that builds a candidate or a release does.
 
 Code of a pull request runs on GitHub-hosted runners only. A self-hosted runner (a board with a card, a machine on a private network) runs
 the code it is given, and a fork's pull request is code anyone can write, so a self-hosted runner is used only in a workflow of its own that
