@@ -233,9 +233,16 @@ func (r *run) sent(what string, c outcome, want string) *modelv1alpha1.Attempt {
 	return a
 }
 
-// works holds the driver to answering a good question.
+// works holds the driver to answering a good question. A call that was given up keeps its place until the driver saw that its
+// caller is gone, so the question is asked again for a while as long as the answer is busy.
 func (r *run) works(after string) {
 	c := r.send(r.marked(standin.OK, "still here"))
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); c = r.send(r.marked(standin.OK, "still here")) {
+		if _, reason := model.Classify(c.err); reason != "busy" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	switch {
 	case c.err != nil:
 		r.fatalf("a good question %s: %w", after, c.err)
