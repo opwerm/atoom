@@ -1,7 +1,7 @@
-// Package standin is a stand-in for the service a model driver asks: an HTTP server that speaks the shapes of the real services,
-// remembers what it got and does what a marker in the material tells it to (record 0069). It calls no model and needs no network
-// beyond the loopback. It is for tests only.
-package standin
+// Package modeltest is test support for every driver that asks a model: a stand-in for the service, an HTTP server that speaks the
+// shape of the real one, remembers what it got and does what a marker in the material tells it to. It calls no model and needs no
+// network beyond the loopback. It is for tests only.
+package modeltest
 
 import (
 	"context"
@@ -121,7 +121,7 @@ type Server struct {
 // New makes a stand-in.
 func New() *Server {
 	return &Server{
-		shapes: map[string]shape{"/v1/chat/completions": openAI{}, PlainPath: plain{}},
+		shapes: map[string]shape{"/v1/chat/completions": openAI{}},
 		done:   make(chan struct{}),
 	}
 }

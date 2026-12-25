@@ -33,8 +33,6 @@ use (
 	./key/yubikey
 	./key/yubikeypiv
 	./model
-	./model/conformance
-	./model/openai
 	./policy
 	./search
 	./search/conformance
@@ -112,10 +110,6 @@ replace atoom.id/key/yubikey v0.30.0 => ./key/yubikey
 replace atoom.id/key/yubikeypiv v0.30.0 => ./key/yubikeypiv
 
 replace atoom.id/model v0.30.0 => ./model
-
-replace atoom.id/model/conformance v0.30.0 => ./model/conformance
-
-replace atoom.id/model/openai v0.30.0 => ./model/openai
 
 replace atoom.id/policy v0.30.0 => ./policy
 

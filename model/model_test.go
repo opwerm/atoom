@@ -1,22 +1,13 @@
 package model_test
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"io"
 	"math"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-	"testing/iotest"
-
-	"connectrpc.com/connect"
 
 	"atoom.id/model"
-	modelv1alpha1 "atoom.id/model/gen/atoom/model/v1alpha1"
-	"atoom.id/model/gen/atoom/model/v1alpha1/modelv1alpha1connect"
 )
 
 func TestSchema(t *testing.T) {
@@ -108,22 +99,28 @@ func TestIntegers(t *testing.T) {
 
 func TestSetCost(t *testing.T) {
 	n := func(v uint64) *uint64 { return &v }
-	p := &modelv1alpha1.Price{Currency: "EUR", InputPerMillionMicros: 3, OutputPerMillionMicros: 5}
-	u := &modelv1alpha1.Usage{InputTokens: n(1), OutputTokens: n(0)}
-	if model.SetCost(u, p); u.GetCostMicros() != 1 || u.GetCurrency() != "EUR" {
-		t.Errorf("rounded up: %v", u)
+	cost := func(u *model.Usage) uint64 {
+		if u.CostMicros == nil {
+			return 0
+		}
+		return *u.CostMicros
 	}
-	u = &modelv1alpha1.Usage{InputTokens: n(math.MaxUint64), OutputTokens: n(math.MaxUint64)}
-	if model.SetCost(u, p); u.GetCostMicros() != math.MaxUint64/1_000_000*8+uint64(8*(math.MaxUint64%1_000_000)+999_999)/1_000_000 {
-		t.Errorf("large: %v", u.GetCostMicros())
+	p := &model.Price{Currency: "EUR", InputPerMillionMicros: 3, OutputPerMillionMicros: 5}
+	u := &model.Usage{InputTokens: n(1), OutputTokens: n(0)}
+	if model.SetCost(u, p); cost(u) != 1 || u.Currency != "EUR" {
+		t.Errorf("rounded up: %d %s", cost(u), u.Currency)
+	}
+	u = &model.Usage{InputTokens: n(math.MaxUint64), OutputTokens: n(math.MaxUint64)}
+	if model.SetCost(u, p); cost(u) != math.MaxUint64/1_000_000*8+uint64(8*(math.MaxUint64%1_000_000)+999_999)/1_000_000 {
+		t.Errorf("large: %d", cost(u))
 	}
 	p.InputPerMillionMicros = math.MaxUint64
-	if model.SetCost(u, p); u.GetCostMicros() != math.MaxUint64 {
-		t.Errorf("over: %v", u.GetCostMicros())
+	if model.SetCost(u, p); cost(u) != math.MaxUint64 {
+		t.Errorf("over: %d", cost(u))
 	}
-	u = &modelv1alpha1.Usage{InputTokens: n(1)}
+	u = &model.Usage{InputTokens: n(1)}
 	if model.SetCost(u, p); u.CostMicros != nil {
-		t.Errorf("a cost from half the counts: %v", u)
+		t.Errorf("a cost from half the counts: %d", cost(u))
 	}
 }
 
@@ -132,11 +129,11 @@ func TestClassify(t *testing.T) {
 		"bound": model.Never, "cut": model.MoreTokens, "declined": model.Never, "unfit": model.Retry, "slow": model.Retry,
 		"quota": model.Pace, "denied": model.Denied, "engine": model.Sick,
 	} {
-		err := model.Refuse(reason, &modelv1alpha1.Attempt{Build: "b"})
+		err := model.Refuse(reason, &model.Attempt{Build: "b"})
 		if got, r := model.Classify(err); got != want || r != reason {
 			t.Errorf("%s: %v %s", reason, got, r)
 		}
-		if a, ok := model.AttemptOf(err); !ok || a.GetBuild() != "b" {
+		if a, ok := model.AttemptOf(err); !ok || a.Build != "b" {
 			t.Errorf("%s: no attempt", reason)
 		}
 	}
@@ -144,80 +141,10 @@ func TestClassify(t *testing.T) {
 	if _, r := model.Classify(model.Refuse("reach", nil)); r != "engine" {
 		t.Errorf("reach became %s", r)
 	}
+	if _, ok := model.AttemptOf(model.Refuse("engine", nil)); ok {
+		t.Error("an attempt though nothing was sent")
+	}
 	if c, _ := model.Classify(io.ErrUnexpectedEOF); c != model.Unexplained {
-		t.Error("an error of no port")
+		t.Error("an error of no task")
 	}
 }
-
-type refusingService struct {
-	modelv1alpha1connect.UnimplementedModelServiceHandler
-	gate  *model.Gate
-	asked int
-}
-
-func (s *refusingService) Generate(ctx context.Context, stream *connect.ClientStream[modelv1alpha1.GenerateRequest]) (*connect.Response[modelv1alpha1.GenerateResponse], error) {
-	res, err := s.gate.Do(ctx, stream, func(context.Context, *model.Question) (*modelv1alpha1.GenerateResponse, error) {
-		s.asked++
-		return nil, errors.New("an error with a secret in it")
-	})
-	if err != nil {
-		return nil, err
-	}
-	return connect.NewResponse(res), nil
-}
-
-// A reader that fails, or a size that is not the announced one, cancels the call: the driver never asks.
-func TestSendAndTheGate(t *testing.T) {
-	gate, err := model.NewGate(model.GateConfig{Reach: modelv1alpha1.Reach_REACH_MACHINE, Pictures: true, Limits: &modelv1alpha1.Limits{
-		TextBytes: 100, OutputTokens: 10, AnswerBytes: 100, WallMs: 1000, Concurrency: 4, Pictures: 2, PictureBytes: 3 << 20, PicturePixels: 100, SendPixelsSide: 10,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := &refusingService{gate: gate}
-	path, h := model.NewHandler(svc, model.Upload{})
-	mux := http.NewServeMux()
-	mux.Handle(path, h)
-	server := httptest.NewServer(mux)
-	defer server.Close()
-	client := modelv1alpha1connect.NewModelServiceClient(server.Client(), server.URL)
-	request := func(size uint64, src io.Reader) *model.Request {
-		return model.NewRequest("i", "v", 1, modelv1alpha1.Reach_REACH_MACHINE).Picture("image/png", size, src)
-	}
-	broken := errors.New("broken reader")
-	for name, c := range map[string]struct {
-		size uint64
-		src  io.Reader
-		want error
-	}{
-		"too few bytes":   {5, strings.NewReader("abc"), model.ErrSize},
-		"too many bytes":  {2, strings.NewReader("abc"), model.ErrSize},
-		"an error":        {5, iotest.ErrReader(broken), broken},
-		"an error at end": {3, io.MultiReader(strings.NewReader("abc"), iotest.ErrReader(broken)), broken},
-		"no progress":     {3, stuck{}, io.ErrNoProgress},
-	} {
-		_, err := model.Send(t.Context(), client, request(c.size, c.src))
-		var re *model.ReadError
-		if !errors.As(err, &re) || !errors.Is(err, c.want) {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	// A large picture goes in several chunks; its bytes are no picture, which the gate says.
-	big := make([]byte, 2<<20+5)
-	_, err = model.Send(t.Context(), client, request(uint64(len(big)), bytes.NewReader(big)))
-	if _, reason := model.Classify(err); reason != "kind" {
-		t.Errorf("a large picture: %v", err)
-	}
-	if svc.asked != 0 {
-		t.Errorf("asked %d times", svc.asked)
-	}
-	// An error of the call that is no refusal is engine, and nothing of it.
-	_, err = model.Send(t.Context(), client, model.NewRequest("i", "v", 1, modelv1alpha1.Reach_REACH_MACHINE).Text("x"))
-	if _, reason := model.Classify(err); reason != "engine" || strings.Contains(err.Error(), "secret") {
-		t.Errorf("%v", err)
-	}
-}
-
-type stuck struct{}
-
-func (stuck) Read([]byte) (int, error) { return 0, nil }

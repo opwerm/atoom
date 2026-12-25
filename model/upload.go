@@ -13,10 +13,9 @@ import (
 	"connectrpc.com/connect"
 
 	"atoom.id/common/codec"
-	"atoom.id/model/gen/atoom/model/v1alpha1/modelv1alpha1connect"
 )
 
-// Upload bounds how long a driver waits for the bytes of a task. A host that freezes would otherwise keep its place: the end of a
+// Upload bounds how long a driver waits for the bytes of a call. A host that freezes would otherwise keep its place: the end of a
 // call's context does not interrupt a read of the request. The bounds hold while the request is read and no longer: they never cut the
 // call to the model.
 type Upload struct {
@@ -33,23 +32,20 @@ const (
 	DefaultUploadMax  = 10 * time.Minute
 )
 
-// ReadMaxBytes is the most bytes a handler of [NewHandler] reads of one message of a request, also once decompressed: a larger
-// one is resource_exhausted. [Send] makes chunks of [ChunkBytes]; a task, with its texts and schema, is one message.
+// ReadMaxBytes is the most bytes a handler with [HandlerOptions] reads of one message of a request, also once decompressed: a
+// larger one is resource_exhausted. [SendChunks] makes chunks of [ChunkBytes].
 const ReadMaxBytes = 4 << 20
 
-// NewHandler returns the path and the handler of a driver's service: the Connect handler with the codecs that echo nothing, behind
-// the bounds of the upload, reading at most [ReadMaxBytes] of a message; an option of the host's may say otherwise. Every driver
-// serves itself through it.
-func NewHandler(svc modelv1alpha1connect.ModelServiceHandler, upload Upload, opts ...connect.HandlerOption) (string, http.Handler) {
-	opts = append([]connect.HandlerOption{connect.WithReadMaxBytes(ReadMaxBytes)}, opts...)
-	path, h := modelv1alpha1connect.NewModelServiceHandler(svc, codec.HandlerOptions(opts...)...)
-	return path, LimitUpload(upload, h)
+// HandlerOptions are the options of the handler of a driver: the codecs that echo nothing, and at most [ReadMaxBytes] of a
+// message. An option of the host's may say otherwise.
+func HandlerOptions(opts ...connect.HandlerOption) []connect.HandlerOption {
+	return codec.HandlerOptions(append([]connect.HandlerOption{connect.WithReadMaxBytes(ReadMaxBytes)}, opts...)...)
 }
 
-// LimitUpload is the middleware of [NewHandler]: it gives the request of Generate a read deadline on its connection or stream
-// (http.ResponseController), so it needs a server that supports one, as net/http does over HTTP/1.1 and HTTP/2. A read that passes the
-// deadline ends the call with deadline_exceeded and no reason.
-func LimitUpload(u Upload, next http.Handler) http.Handler {
+// LimitUpload gives the request of one procedure, the one that takes the bytes, a read deadline on its connection or stream
+// (http.ResponseController), so it needs a server that supports one, as net/http does over HTTP/1.1 and HTTP/2. A read that passes
+// the deadline ends the call with deadline_exceeded and no reason. Every driver serves itself through it.
+func LimitUpload(u Upload, procedure string, next http.Handler) http.Handler {
 	if u.Idle <= 0 {
 		u.Idle = DefaultUploadIdle
 	}
@@ -57,7 +53,7 @@ func LimitUpload(u Upload, next http.Handler) http.Handler {
 		u.Max = DefaultUploadMax
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, modelv1alpha1connect.ModelServiceGenerateProcedure) {
+		if !strings.HasSuffix(r.URL.Path, procedure) {
 			next.ServeHTTP(w, r)
 			return
 		}

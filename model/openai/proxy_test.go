@@ -17,7 +17,7 @@ const proxyChild = "ATOOM_MODEL_PROXY_CHILD"
 // process, so the call is made in a second one. The address is not a loopback one, which a proxy setting would pass by anyway.
 func TestNoProxyFromTheEnvironment(t *testing.T) {
 	if os.Getenv(proxyChild) != "" {
-		_, err := ask(t, client(t, options("http://0.0.0.0:1")))
+		_, err := ask(t, newDriver(t, options("http://0.0.0.0:1")))
 		_, reason := model.Classify(err)
 		_, _ = io.WriteString(os.Stdout, "child reason="+reason+"\n")
 		return

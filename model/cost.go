@@ -3,18 +3,16 @@ package model
 import (
 	"math"
 	"math/bits"
-
-	modelv1alpha1 "atoom.id/model/gen/atoom/model/v1alpha1"
 )
 
 // SetCost puts the cost of the usage into it, from the price, rounded up: when the price and both token counts are known. It is an
 // estimate, not the bill.
-func SetCost(u *modelv1alpha1.Usage, p *modelv1alpha1.Price) {
+func SetCost(u *Usage, p *Price) {
 	if u == nil || p == nil || u.InputTokens == nil || u.OutputTokens == nil {
 		return
 	}
-	hi1, lo1 := bits.Mul64(u.GetInputTokens(), p.GetInputPerMillionMicros())
-	hi2, lo2 := bits.Mul64(u.GetOutputTokens(), p.GetOutputPerMillionMicros())
+	hi1, lo1 := bits.Mul64(*u.InputTokens, p.InputPerMillionMicros)
+	hi2, lo2 := bits.Mul64(*u.OutputTokens, p.OutputPerMillionMicros)
 	lo, carry := bits.Add64(lo1, lo2, 0)
 	hi, over := bits.Add64(hi1, hi2, carry)
 	const million = 1_000_000
@@ -26,5 +24,5 @@ func SetCost(u *modelv1alpha1.Usage, p *modelv1alpha1.Price) {
 		}
 		cost = q
 	}
-	u.CostMicros, u.Currency = &cost, p.GetCurrency()
+	u.CostMicros, u.Currency = &cost, p.Currency
 }
