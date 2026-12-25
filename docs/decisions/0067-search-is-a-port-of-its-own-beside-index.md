@@ -274,6 +274,7 @@ Measurements are with the drivers: [SQLite](../../search/sqlite/docs/measurement
 - Parts of words, such as "vertrag" in "Mietvertrag". An index of three-letter pieces was 4 to 7 times larger than the word index in a test. It can be added as a field of the declaration.
 - Row-level security in PostgreSQL as a second wall behind the grant.
 - The largest document and the largest `Apply`. 1,000 changes are proposed; the bytes need a test on rqlite, where one `Apply` is one entry of the Raft log.
+- How long a removal or a replacement holds the writer. The bound of a request counts what is written, not what is removed, and the port's page asks the feeder to send very large documents in small requests. A rule that could be enforced later: an `Apply` of several documents counts the stored places and values that it removes, with one counting query and no change of the schema, and is refused over a bound.
 
 ## Roads not taken
 

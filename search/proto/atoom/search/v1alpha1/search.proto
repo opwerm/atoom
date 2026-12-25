@@ -18,6 +18,7 @@ service SearchWriteService {
   // GetCursor gives where the feeder stands in one scope. A feeder reads it before it reads the documents it will send.
   rpc GetCursor(GetCursorRequest) returns (GetCursorResponse);
   // Apply writes changes of one scope and its next cursor, in one transaction.
+  // Remove or replace very large documents at most about 50 changes at a time (docs/search-port.md, "Limits").
   rpc Apply(ApplyRequest) returns (ApplyResponse);
   // Erase frees what removed and replaced documents left in the driver's own storage. Optional (Capabilities.erase).
   rpc Erase(EraseRequest) returns (EraseResponse);
