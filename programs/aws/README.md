@@ -107,7 +107,7 @@ systemctl enable --now atoom-aws@data
 atoom-aws ready --config /etc/atoom/aws/data.json
 ```
 
-The unit has `DynamicUser=yes`, a runtime directory `/run/atoom/aws-NAME` for the sockets, `Restart=on-failure`, `LimitMEMLOCK=infinity` (a key instance) and the usual sandboxing. Without `/etc/atoom/aws/NAME.json` the instance is skipped.
+Each instance runs as a user of its own, `atoom-aws-NAME`, made at start (`DynamicUser=yes`, `User=atoom-aws-%i`), so one instance can neither open another's socket nor read its credentials. **`NAME` is at most 21 lower-case letters, digits and `-`**, because systemd takes a user name of 31 characters at most; a longer one fails at start with systemd's own message, and `atoom-aws check` says it for a file in `/etc/atoom/aws/` (not for a rendered file that is validated elsewhere). The unit also has a runtime directory `/run/atoom/aws-NAME` for the sockets, `LimitMEMLOCK=infinity` (a key instance) and the usual sandboxing. Without `/etc/atoom/aws/NAME.json` the instance is skipped.
 
 A start that fails is tried again every 10 seconds, ten times in all, and then the unit stays failed: mend the cause, then `systemctl reset-failed atoom-aws@NAME` and start it. A refused configuration (status 2) is not tried again. The same limit counts restarts by hand: ten in twenty minutes.
 

@@ -102,6 +102,10 @@ func command(name string, args []string, stdout, stderr io.Writer, ready func())
 	}
 	switch name {
 	case "check":
+		if err := checkUnitName(*path); err != nil {
+			_, _ = fmt.Fprintln(stderr, "atoom-aws check:", err)
+			return 2
+		}
 		_, _ = fmt.Fprintf(stdout, "configuration ok: %d instance(s)\n", len(c.Drivers))
 		return 0
 	case "ready":

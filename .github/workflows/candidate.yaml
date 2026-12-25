@@ -82,7 +82,8 @@ jobs:
                 # The thin mains and what they link: every executable is a release artifact.
                 */cmd/* | */src/main.rs | */src/bin/*) run=true ;;
                 # A program's package, its unit and its scripts (record 0072).
-                programs/*) run=true ;;
+                programs/* | tools/scripts/systemd-atoom-aws.sh) run=true ;;
+                key/awskms/internal/kmsfake/* | source/ssm/internal/ssmfake/*) run=true ;;
                 deploy/release/* | tools/release/* | tools/lambdazip/*) run=true ;;
                 docs/packages.md | docs/socket-guard.md | LICENSE) run=true ;;
                 .github/workflows/ci.yaml | .github/workflows/candidate.yaml | .github/workflows/release.yaml) run=true ;;
@@ -258,6 +259,37 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ inputs.rehearsal && 1 || 30 }}
 
+  # The package of atoom-aws and its template unit under a real systemd (tools/scripts/systemd-atoom-aws.sh, record 0072): the runner is
+  # thrown away with what the script installs. The stand-ins for AWS are built here; nothing calls AWS.
+  systemd:
+    name: 'systemd (the unit of atoom-aws on a real systemd, Ubuntu 24.04)'
+    needs: [scope, assemble]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.scope.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist/release
+      - uses: truvity/ci-actions/setup-devbox@3152a8b146886d783af7d999cd1b594c4d89d228 # v3.15.0
+      - name: The stand-ins of the AWS services
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fakes"
+          devbox run -- sh -c "cd key/awskms && CGO_ENABLED=0 go build -o '$RUNNER_TEMP/fakes/kmsserver' ./internal/kmsfake/cmd/kmsserver"
+          devbox run -- sh -c "cd source/ssm && CGO_ENABLED=0 go build -o '$RUNNER_TEMP/fakes/ssmfake' ./internal/ssmfake/cmd/ssmfake"
+      - name: The package under systemd
+        run: |
+          sudo env ATOOM_SYSTEMD_TEST=disposable-machine tools/scripts/systemd-atoom-aws.sh \
+            "dist/release/atoom-aws_${VERSION}-1_amd64.deb" "$RUNNER_TEMP/fakes/kmsserver" "$RUNNER_TEMP/fakes/ssmfake"
+
   # Joins the records of the two architectures into the evidence of the candidate, with the digest of every file of the release, and holds
   # the files to it with the gate of the tag run. Then the gate is shown to bite on these very bytes: a changed byte, a file added, a file
   # taken away, another commit, a rehearsal's evidence, a missing architecture and a driver left out must each be refused. It runs the
@@ -265,7 +297,7 @@ jobs:
   # images on a registry that it throws away.
   candidate:
     name: candidate (join the evidence, hold the files to it, break them)
-    needs: [scope, assemble, smoke]
+    needs: [scope, assemble, smoke, systemd]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
