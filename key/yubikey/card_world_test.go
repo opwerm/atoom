@@ -3,10 +3,8 @@ package yubikey
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,8 +13,8 @@ import (
 	cardv1alpha1 "atoom.id/key/gen/atoom/key/card/v1alpha1"
 	"atoom.id/key/pivattest/pivtest"
 	"atoom.id/key/purpose"
-	"atoom.id/key/usbccid"
 	"atoom.id/key/usbccid/usbccidtest"
+	"atoom.id/key/yubikey/internal/simtest"
 )
 
 // The world of the tests of the card service: a card that is pulled out at a chosen moment, a card that answers one command with a word
@@ -34,66 +32,18 @@ var (
 	otherKey = []byte("another management key..")
 )
 
-// cutter pulls the card out at one command APDU: right before it reaches the card, or right after the card has carried it out and
-// before its answer is read. It counts the APDUs from the moment it is armed. A card that comes back is a new port.
-type cutter struct {
-	mu     sync.Mutex
-	armed  bool
-	at     int // the APDU, from 0
-	after  bool
-	seen   []byte // the INS of the APDUs since it was armed
-	pulled bool
-}
+// cutter is simtest.Cutter armed with the number of the APDU, counted from 0 at the moment it is armed.
+type cutter struct{ simtest.Cutter }
 
 func (c *cutter) arm(at int, after bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.armed, c.at, c.after, c.seen, c.pulled = true, at, after, nil, false
+	n := 0
+	c.Arm(func(byte) bool {
+		n++
+		return n-1 == at
+	}, after)
 }
 
-func (c *cutter) disarm() (seen []byte, pulled bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.armed = false
-	return c.seen, c.pulled
-}
-
-// cutPort is the port of a card that a cutter pulls out.
-type cutPort struct {
-	usbccid.Port
-	cut  *cutter
-	gone bool
-}
-
-func (p *cutPort) BulkOut(ep uint8, data []byte, timeout time.Duration) (int, error) {
-	if p.gone {
-		return 0, usbccid.ErrGone
-	}
-	const xfrBlock, header = 0x6F, 10
-	if len(data) >= header+2 && data[0] == xfrBlock {
-		p.cut.mu.Lock()
-		hit := p.cut.armed && len(p.cut.seen) == p.cut.at
-		after := p.cut.after
-		if p.cut.armed {
-			p.cut.seen = append(p.cut.seen, data[header+1])
-		}
-		if hit {
-			p.cut.pulled, p.gone = true, true
-		}
-		p.cut.mu.Unlock()
-		if hit && !after {
-			return 0, usbccid.ErrGone
-		}
-	}
-	return p.Port.BulkOut(ep, data, timeout)
-}
-
-func (p *cutPort) BulkIn(ep uint8, buf []byte, timeout time.Duration) (int, error) {
-	if p.gone {
-		return 0, usbccid.ErrGone
-	}
-	return p.Port.BulkIn(ep, buf, timeout)
-}
+func (c *cutter) disarm() (seen []byte, pulled bool) { return c.Disarm() }
 
 // wordCard answers one instruction with a word of the test's: instead of the card's answer (the card carries the command out, or not).
 type wordCard struct {
@@ -108,11 +58,7 @@ func (c *wordCard) Exchange(apdu []byte) ([]byte, time.Duration) {
 	if !c.on || len(apdu) < 2 || apdu[1] != c.ins {
 		return c.Card.Exchange(apdu)
 	}
-	var wait time.Duration
-	if c.carry {
-		_, wait = c.Card.Exchange(apdu)
-	}
-	return binary.BigEndian.AppendUint16(nil, c.sw), wait
+	return simtest.Answer(c.Card, apdu, c.sw, c.carry)
 }
 
 // addWordCard puts a card on the bus behind a wordCard, off until the test turns it on.

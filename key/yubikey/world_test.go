@@ -4,9 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
-	"crypto/x509/pkix"
-	"encoding/hex"
-	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -27,6 +24,7 @@ import (
 	"atoom.id/key/purpose"
 	"atoom.id/key/usbccid"
 	"atoom.id/key/usbccid/usbccidtest"
+	"atoom.id/key/yubikey/internal/simtest"
 )
 
 // The world of a test: simulated YubiKeys (pivtest cards behind usbccidtest devices) on a simulated bus, a test PKI of the vendor's
@@ -72,7 +70,7 @@ func (b *fakeBus) open(cand usbccid.Candidate) (usbccid.Port, error) {
 				return nil, err
 			}
 			if b.cut != nil {
-				return &cutPort{Port: p, cut: b.cut}, nil
+				return b.cut.Port(p), nil
 			}
 			return p, nil
 		}
@@ -104,15 +102,7 @@ func newWorld(t *testing.T) *world {
 // verifierOf is a verifier that anchors on the test PKI, as the pinned one anchors on the vendor's.
 func verifierOf(t *testing.T, pki *attesttest.PKI) *pivattest.Verifier {
 	t.Helper()
-	enc := func(ders ...[]byte) []byte {
-		var b []byte
-		for _, d := range ders {
-			b = append(b, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: d})...)
-		}
-		return b
-	}
-	sum := sha256.Sum256(pki.Root.Raw)
-	v, err := pivattest.NewVerifierFromPEM(enc(pki.Root.Raw), enc(pki.Inter.Raw, pki.PIV.Raw), hex.EncodeToString(sum[:]))
+	v, err := simtest.Verifier(pki)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,23 +119,11 @@ type attestAs struct {
 
 func (w *world) attester(a attestAs) func(pivtest.Statement) []byte {
 	return func(st pivtest.Statement) []byte {
-		serial, pin, fw, pki := st.Serial, st.PIN, st.Firmware, w.pki
-		if a.serial != 0 {
-			serial = a.serial
-		}
-		if a.pin != 0 {
-			pin = a.pin
-		}
-		if a.firmware != [3]byte{} {
-			fw = a.firmware
-		}
+		pki := w.pki
 		if a.pki != nil {
 			pki = a.pki
 		}
-		der, err := pki.SlotDER(attesttest.SlotOptions{
-			CommonName: fmt.Sprintf("YubiKey PIV Attestation %02x", st.Slot), PublicKey: st.PublicKey,
-			Extensions: []pkix.Extension{attesttest.Firmware(fw[0], fw[1], fw[2]), attesttest.Serial(int64(serial)), attesttest.Policy(pin, st.Touch), attesttest.FormFactor(4)},
-		})
+		der, err := simtest.Attestation(pki, st, simtest.Claim{Serial: a.serial, PIN: a.pin, Firmware: a.firmware})
 		if err != nil {
 			panic(err)
 		}
