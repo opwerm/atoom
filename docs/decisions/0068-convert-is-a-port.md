@@ -152,6 +152,7 @@ What the text above and the contract left open, chosen as small as possible:
 - The text also loses the direction controls and the byte order mark, and line and paragraph separators become line feeds. The joiners stay.
 - An engine may repair a damaged file and return what it recovered; that is text, not a refusal, and can be partial without a mark. The kit's truncated file is one of which nothing can be recovered, and is refused.
 - The kit judges a driver with a `text_bytes` of at least 1024.
+- The kit judges a call in a certain state only when the driver has shown that state by saying `busy` with its places held, not after a sleep. A driver that never says `busy` therefore fails the cases of cancelled and stalled calls too.
 - The kit's `input_cut` case covers the page limit. The time limit (`duration_ms`) has no case until the kit can make audio.
 - The kit's large answer case is a skip, not a failure, for a driver started with a smaller `text_bytes`; the suite is run a second time for it.
 

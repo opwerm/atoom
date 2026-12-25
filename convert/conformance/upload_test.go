@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -114,12 +115,12 @@ func good(ctx context.Context, sock string) error {
 	return err
 }
 
-// stall sends the source and half of the file, waits, and returns what the driver answered. A timeout that is not 0 is named to the
-// driver.
-type stall func(t *testing.T, sock string, timeout, wait time.Duration) (code string, after func() string)
+// stall sends the source and half of the file and returns the function that reads what the driver answered. A timeout that is not 0
+// is named to the driver.
+type stall func(t *testing.T, sock string, timeout time.Duration) (answer func() string)
 
 // stallHTTP2 is a host of the generated client, over h2c.
-func stallHTTP2(t *testing.T, sock string, timeout, wait time.Duration) (string, func() string) {
+func stallHTTP2(t *testing.T, sock string, timeout time.Duration) func() string {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	// The timeout is put in the header by hand: with a deadline on its context the client would give up by itself.
@@ -127,16 +128,15 @@ func stallHTTP2(t *testing.T, sock string, timeout, wait time.Duration) (string,
 	t.Cleanup(stop)
 	stream := conformance.Dial(sock).Convert(bare)
 	if timeout != 0 {
-		stream.RequestHeader().Set("Connect-Timeout-Ms", "1000")
+		stream.RequestHeader().Set("Connect-Timeout-Ms", strconv.FormatInt(timeout.Milliseconds(), 10))
 	}
 	source, first, _ := uploadMessages()
 	for _, m := range []*convertv1alpha1.ConvertRequest{source, first} {
-		if err := stream.Send(m); err != nil {
-			t.Fatal(err)
+		if stream.Send(m) != nil {
+			break // the answer says why
 		}
 	}
-	time.Sleep(wait)
-	return "", func() string {
+	return func() string {
 		_, err := stream.CloseAndReceive()
 		if r, ok := refusal.Reason(err); ok {
 			return "reason " + r
@@ -146,7 +146,7 @@ func stallHTTP2(t *testing.T, sock string, timeout, wait time.Duration) (string,
 }
 
 // stallHTTP1 is a host that speaks HTTP/1.1 itself: chunked, a message in a frame of five bytes and its protobuf.
-func stallHTTP1(t *testing.T, sock string, timeout, wait time.Duration) (string, func() string) {
+func stallHTTP1(t *testing.T, sock string, timeout time.Duration) func() string {
 	body, write := io.Pipe()
 	t.Cleanup(func() { _ = write.Close() })
 	var protocols http.Protocols
@@ -165,7 +165,7 @@ func stallHTTP1(t *testing.T, sock string, timeout, wait time.Duration) (string,
 	req.Header.Set("Content-Type", "application/connect+proto")
 	req.Header.Set("Connect-Protocol-Version", "1")
 	if timeout != 0 {
-		req.Header.Set("Connect-Timeout-Ms", "1000")
+		req.Header.Set("Connect-Timeout-Ms", strconv.FormatInt(timeout.Milliseconds(), 10))
 	}
 	answer := make(chan string, 1)
 	go func() {
@@ -189,16 +189,36 @@ func stallHTTP1(t *testing.T, sock string, timeout, wait time.Duration) (string,
 			t.Fatal(err)
 		}
 	}
-	time.Sleep(wait)
-	return "", func() string {
+	return func() string {
 		select {
 		case a := <-answer:
 			return a
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Minute):
 			return "no answer"
 		}
 	}
 }
+
+// isBusy reports the refusal of a driver with no free place.
+func isBusy(err error) bool {
+	_, reason := convert.Classify(err)
+	return reason == convert.ReasonBusy
+}
+
+// untilFree sends good files until one finds the place free, and returns its outcome.
+func untilFree(ctx context.Context, sock string) error {
+	end := time.Now().Add(time.Minute)
+	for {
+		err := good(ctx, sock)
+		if !isBusy(err) || time.Now().After(end) {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// bound is the bound of the upload in the test of a stalled one: long enough to see the driver busy before it passes.
+const bound = 4 * time.Second
 
 func TestAStalledUploadFreesItsPlace(t *testing.T) {
 	for protocol, host := range map[string]stall{"h2c": stallHTTP2, "http1": stallHTTP1} {
@@ -206,19 +226,30 @@ func TestAStalledUploadFreesItsPlace(t *testing.T) {
 			upload  convert.Upload
 			timeout time.Duration
 		}{
-			"by the call's timeout": {convert.Upload{}, time.Second},
-			"by the idle limit":     {convert.Upload{Idle: time.Second}, 0},
-			"by the cap":            {convert.Upload{Max: time.Second}, 0},
+			"by the call's timeout": {convert.Upload{}, bound},
+			"by the idle limit":     {convert.Upload{Idle: bound}, 0},
+			"by the cap":            {convert.Upload{Max: bound}, 0},
 		} {
 			t.Run(protocol+" "+name, func(t *testing.T) {
 				t.Parallel()
 				sock := serveSocket(t, 0, tc.upload)
-				_, answer := host(t, sock, tc.timeout, 300*time.Millisecond)
-				if err := good(t.Context(), sock); connect.CodeOf(err) != connect.CodeResourceExhausted {
-					t.Fatalf("while the upload stalls: %v, want busy", err)
+				// The stalled upload has the place once the driver says busy. A look that came first took the place itself and
+				// left the stalled one without: then again, with more time.
+				var answer func() string
+				for pause := 50 * time.Millisecond; ; pause *= 2 {
+					answer = host(t, sock, tc.timeout)
+					time.Sleep(pause)
+					if isBusy(good(t.Context(), sock)) {
+						break
+					}
+					if pause > 10*time.Second {
+						t.Fatal("the driver is never busy while an upload stalls")
+					}
+					if err := untilFree(t.Context(), sock); err != nil {
+						t.Fatal(err)
+					}
 				}
-				time.Sleep(time.Second)
-				if err := good(t.Context(), sock); err != nil {
+				if err := untilFree(t.Context(), sock); err != nil {
 					t.Errorf("after the bound: %v", err)
 				}
 				got := answer()
@@ -235,7 +266,8 @@ func TestAStalledUploadFreesItsPlace(t *testing.T) {
 
 // The bounds are the upload's: once the request is read they cut nothing, on either protocol.
 func TestTheBoundsOfTheUploadDoNotCutTheConversion(t *testing.T) {
-	sock := serveSocket(t, 1500*time.Millisecond, convert.Upload{Idle: 300 * time.Millisecond, Max: 600 * time.Millisecond})
+	// The engine takes longer than both bounds; the bounds are far more than a request of three small messages takes to arrive.
+	sock := serveSocket(t, 4*time.Second, convert.Upload{Idle: 2 * time.Second, Max: 3 * time.Second})
 	t.Run("h2c", func(t *testing.T) {
 		if err := good(t.Context(), sock); err != nil {
 			t.Error(err)

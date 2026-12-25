@@ -23,12 +23,25 @@ The rules the cases hold a driver to are on the [port's page](../../docs/convert
 | `request_with_more_bytes_than_size` | `schema` |
 | `text_holds_no_control_characters` | only line feed and tab; no direction control, byte order mark, line or paragraph separator |
 | `no_refusal_holds_a_word_of_the_file` | a marker word of a bad file is in no refusal: message, reason, field path, detail, metadata |
-| `a_call_cancelled_while_bytes_are_sent` | no answer; the next good file works, after more such calls than there are places |
-| `a_call_cancelled_while_the_engine_runs` | the next good file works |
-| `a_stalled_upload_frees_its_place` | hosts that fill the places, send half of a file and stop, with a timeout of 2 s: a good file works within 3 s after it |
-| `many_calls_at_once_answer_or_say_busy` | with uploads held open, further calls give answers or `busy`; when the held uploads are as many as `concurrency`, at least one `busy` (a driver with more than 64 places is not filled) |
+| `a_call_cancelled_while_bytes_are_sent` | calls cancelled after the source, half way and before the close, twice each: the driver gives the place up and the next good files work |
+| `a_call_cancelled_while_the_engine_runs` | calls cancelled after the close, at points spread over the time such a call takes: the driver gives the place up and the next good files work |
+| `a_stalled_upload_frees_its_place` | hosts that fill the places, send half of a file and stop, with a timeout of 2 s (more on a slow machine): a good file works after it |
+| `many_calls_at_once_answer_or_say_busy` | with every place held by an open upload, further calls give answers or `busy` |
 | `a_good_file_works_after_every_bad_file` | each bad file, then a good one |
 | `a_large_answer_arrives_whole` | more than 4 MiB of text, the client's limit raised (only when `text_bytes` allows it) |
+
+## How the kit knows where a call is
+
+A kit sees a driver from outside, and a sleep proves nothing on a busy machine. The four cases from `a_call_cancelled_while_bytes_are_sent` to `many_calls_at_once_answer_or_say_busy` therefore use the one thing a driver shows: **with its places held it says `busy`**.
+
+- They open uploads until a further file is told `busy`, and go on only then. A driver that never says `busy` fails all four.
+- To see that a cancelled call is over, they hold all other places: a further file is read only once the cancelled call's place is free. Two files are read then, so that what a driver does wrong as it frees the place shows.
+- They wait up to 15 s (or `--busy-wait`, when longer) for a driver to reach a state or to leave it. A slow machine costs time and no verdict.
+
+Two things stay open:
+
+- **That the engine runs cannot be seen from outside.** The case cancels at ten points over the life of a call. A fault that shows only when the cancellation meets a very short part of that life can be missed.
+- **A driver with more than 64 places is not filled.** For it these cases give the driver 100 ms where they would see it busy, and can miss a fault.
 
 `convert-conformance` adds one check of its own: a malformed request is not echoed.
 

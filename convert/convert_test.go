@@ -128,7 +128,7 @@ func TestSendCancelsOnAReaderThatFailsOrHasAnotherSize(t *testing.T) {
 				t.Errorf("a reader's error is classified %d", class)
 			}
 			// The driver converted nothing of a cancelled file, and its one place is free again.
-			for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			for end := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 				_, err = convert.Send(t.Context(), c, source(2), strings.NewReader("ok"))
 				if class, _ := convert.Classify(err); class != convert.Later || time.Now().After(end) {
 					break
@@ -141,7 +141,7 @@ func TestSendCancelsOnAReaderThatFailsOrHasAnotherSize(t *testing.T) {
 				t.Errorf("%d files were converted, want the last alone", got)
 			}
 			// The server may come to the cancelled call late, also after the next file: its job is closed all the same.
-			for end := time.Now().Add(5 * time.Second); e.opened.Load() != e.closed.Load() && time.Now().Before(end); {
+			for end := time.Now().Add(time.Minute); e.opened.Load() != e.closed.Load() && time.Now().Before(end); {
 				time.Sleep(10 * time.Millisecond)
 			}
 			if e.opened.Load() != e.closed.Load() {

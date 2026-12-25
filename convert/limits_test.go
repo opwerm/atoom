@@ -161,7 +161,8 @@ func TestSendGivesUpOnASlowOrEmptyReader(t *testing.T) {
 		start := time.Now()
 		_, err := convert.Send(ctx, c, source(tc.size), tc.read)
 		cancel()
-		if took := time.Since(start); took > 2*time.Second || connect.CodeOf(err) != connect.CodeDeadlineExceeded || !errors.Is(err, context.DeadlineExceeded) {
+		// Well before the reader of the first case would give up by itself (10 s).
+		if took := time.Since(start); took > 8*time.Second || connect.CodeOf(err) != connect.CodeDeadlineExceeded || !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s: after %v: %v", name, took, err)
 		}
 		if class, _ := convert.Classify(err); class != convert.Unexplained {
@@ -180,7 +181,7 @@ func TestSendGivesUpOnASlowOrEmptyReader(t *testing.T) {
 			if !errors.Is(err, io.ErrNoProgress) {
 				t.Errorf("%s: %v", name, err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Minute):
 			t.Fatalf("%s: Send does not return", name)
 		}
 	}

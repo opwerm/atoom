@@ -107,7 +107,7 @@ type faults struct {
 	stream func(convert.Stream) convert.Stream
 	// answer changes an outcome.
 	answer func(*convertv1alpha1.ConvertResponse, error) (*convertv1alpha1.ConvertResponse, error)
-	// drained runs when all of the request was read and before the answer goes out; its error replaces the answer.
+	// drained runs when all of the request was read, while the call holds its place; its error replaces the answer.
 	drained func(context.Context) error
 	// before runs before a call; its error is the answer.
 	before func() error
@@ -141,11 +141,12 @@ func (w wrong) Convert(ctx context.Context, s *connect.ClientStream[convertv1alp
 		stream = w.f.stream(stream)
 	}
 	end := &ending{Stream: stream}
+	if w.f.drained != nil {
+		end.whole = func() { end.err = w.f.drained(ctx) }
+	}
 	res, err := w.Serve(ctx, end)
-	if w.f.drained != nil && end.whole {
-		if derr := w.f.drained(ctx); derr != nil {
-			return nil, derr
-		}
+	if end.err != nil {
+		return nil, end.err
 	}
 	if w.f.answer != nil {
 		res, err = w.f.answer(res, err)
@@ -156,16 +157,18 @@ func (w wrong) Convert(ctx context.Context, s *connect.ClientStream[convertv1alp
 	return connect.NewResponse(res), nil
 }
 
-// ending notes that a request came whole: its stream ended with no error.
+// ending runs whole when a request came whole: its stream ended with no error. The gate holds the call's place then, so what a
+// wrong driver does there is done before the place is free.
 type ending struct {
 	convert.Stream
-	whole bool
+	whole func()
+	err   error
 }
 
 func (e *ending) Receive() bool {
 	ok := e.Stream.Receive()
-	if !ok && e.Err() == nil {
-		e.whole = true
+	if !ok && e.Err() == nil && e.whole != nil {
+		e.whole()
 	}
 	return ok
 }
@@ -392,6 +395,11 @@ func TestAWrongDriverFailsInItsCase(t *testing.T) {
 	large.TextBytes, large.Pages = 6<<20, 100
 	crowded := plain.DefaultLimits()
 	crowded.Concurrency = 1000
+	// The cases that must see the driver busy cannot go on with a driver that never says so.
+	needBusy := []string{
+		"a_call_cancelled_while_bytes_are_sent", "a_call_cancelled_while_the_engine_runs",
+		"a_stalled_upload_frees_its_place", "many_calls_at_once_answer_or_say_busy",
+	}
 	for name, tc := range map[string]struct {
 		limits *convertv1alpha1.Limits
 		faults faults
@@ -440,12 +448,16 @@ func TestAWrongDriverFailsInItsCase(t *testing.T) {
 				limits = plain.DefaultLimits()
 			}
 			got := failures(t, limits, tc.faults)
-			if name == "calls a full driver sick" {
-				// The stalled uploads fill the driver too. Whether its case meets the wrong answer depends on when their places come free.
-				got = slices.DeleteFunc(got, func(c string) bool { return c == "a_stalled_upload_frees_its_place" })
+			want := []string{tc.fails}
+			switch name {
+			case "is never busy", "calls a full driver sick":
+				want = needBusy
+			case "breaks after a cancelled upload":
+				// A call cancelled right after its request was closed can still be on its way up: a cancelled upload too.
+				got = slices.DeleteFunc(got, func(c string) bool { return c == "a_call_cancelled_while_the_engine_runs" })
 			}
-			if !slices.Equal(got, []string{tc.fails}) {
-				t.Errorf("failed cases %q, want %q alone", got, tc.fails)
+			if !slices.Equal(got, want) {
+				t.Errorf("failed cases %q, want %q alone", got, want)
 			}
 		})
 	}

@@ -2,15 +2,11 @@ package conformance
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -423,149 +419,6 @@ func goodAfterBad(r *run) {
 		_ = b.send()
 		r.works("after " + b.what)
 	}
-}
-
-// places is how many calls a case keeps open or gives up to fill the driver's places.
-func (r *run) places() int { return max(1, int(min(r.caps.GetLimits().GetConcurrency(), maxPlaces))) }
-
-// maxPlaces is the most calls the kit keeps open: a driver with more places is not filled.
-const maxPlaces = 64
-
-// open starts a call and sends its source and the first half of data. A timeout that is not 0 is named to the driver by hand, so
-// that the client itself goes on waiting: ctx must have no deadline then.
-func (r *run) open(ctx context.Context, data []byte, timeout time.Duration) *connect.ClientStreamForClient[convertv1alpha1.ConvertRequest, convertv1alpha1.ConvertResponse] {
-	stream := r.c.Convert(ctx)
-	if timeout != 0 {
-		stream.RequestHeader().Set("Connect-Timeout-Ms", strconv.FormatInt(timeout.Milliseconds(), 10))
-	}
-	if stream.Send(sourceMessage(r.source(len(data)))) == nil {
-		_ = stream.Send(chunkMessage(data[:len(data)/2]))
-	}
-	return stream
-}
-
-const (
-	// settle is how long the kit waits for what it sent to reach the driver, and for a cancellation to leave.
-	settle = 100 * time.Millisecond
-	// recovery is how long it waits after it cancelled calls whose engine ran.
-	recovery = time.Second
-)
-
-func cancelledSending(r *run) {
-	data := r.file("given up").Data
-	for range r.places() + 1 {
-		ctx, cancel := r.callContext()
-		r.open(ctx, data, 0)
-		time.Sleep(settle)
-		cancel() // the request is not closed: the cancellation releases the call
-	}
-	time.Sleep(settle)
-	r.works("after calls cancelled while bytes were sent")
-}
-
-// long is a file that takes the driver as long as the kit can make it: as much text as is read, within a few MiB.
-func (r *run) long() []byte {
-	n := int(min(r.caps.GetLimits().GetInputBytes()/2, 2<<20))
-	data := r.file(repeated(n)).Data
-	if uint64(len(data)) > r.caps.GetLimits().GetInputBytes() {
-		return r.file("short").Data
-	}
-	return data
-}
-
-func cancelledConverting(r *run) {
-	data := r.long()
-	delays := []time.Duration{0, 2 * time.Millisecond, 10 * time.Millisecond, 30 * time.Millisecond, settle}
-	for i := range max(len(delays), r.places()+1) {
-		ctx, cancel := r.callContext()
-		stream := r.open(ctx, data, 0)
-		_ = stream.Send(chunkMessage(data[len(data)/2:]))
-		// Whether the answer or the cancellation comes first is the driver's speed: both are right, and the next file must work.
-		stop := time.AfterFunc(delays[i%len(delays)], cancel)
-		_, _ = stream.CloseAndReceive()
-		stop.Stop()
-		cancel()
-	}
-	// A driver may still be at work on the last file when its cancellation arrives: what that does to the driver must show here.
-	time.Sleep(recovery)
-	r.works("after calls cancelled while the engine ran")
-}
-
-const (
-	// stallTimeout is the timeout a host that stops sending has named; stallGrace is how soon after it a good file must work.
-	stallTimeout = 2 * time.Second
-	stallGrace   = 3 * time.Second
-)
-
-// stalledUpload holds a driver to freeing the places of hosts that froze: they send half of their files and nothing more, neither
-// cancel nor close, and name a timeout.
-func stalledUpload(r *run) {
-	data := r.file("stalled").Data
-	ctx, cancel := context.WithCancel(context.WithoutCancel(r.ctx))
-	defer cancel()
-	for range r.places() {
-		r.open(ctx, data, stallTimeout)
-	}
-	time.Sleep(stallTimeout)
-	wait := r.o.BusyWait
-	r.o.BusyWait = stallGrace
-	defer func() { r.o.BusyWait = wait }()
-	r.works("after the deadline of hosts that stopped sending")
-}
-
-func manyCalls(r *run) {
-	data := r.file("together").Data
-	answered, busy := 0, 0
-	var mu sync.Mutex
-	// judge holds one outcome to an answer or busy.
-	judge := func(res *convertv1alpha1.ConvertResponse, err error) {
-		switch {
-		case err == nil && strings.Contains(allText(res), "together"):
-			mu.Lock()
-			answered++
-			mu.Unlock()
-		case err == nil:
-			r.errorf("an answer without the word of the file")
-		case isBusy(err) && connect.CodeOf(err) == connect.CodeResourceExhausted:
-			mu.Lock()
-			busy++
-			mu.Unlock()
-		default:
-			r.errorf("among many calls: %w", err)
-		}
-	}
-	// Uploads that stay open take the places of a driver that takes them at the source; then more calls come.
-	ctx, cancel := r.callContext()
-	defer cancel()
-	var held []*connect.ClientStreamForClient[convertv1alpha1.ConvertRequest, convertv1alpha1.ConvertResponse]
-	for range r.places() {
-		held = append(held, r.open(ctx, data, 0))
-	}
-	time.Sleep(settle)
-	var wg sync.WaitGroup
-	for range max(16, 2*r.places()) {
-		wg.Go(func() {
-			judge(convert.Send(ctx, r.c, r.source(len(data)), reader(data)))
-		})
-	}
-	wg.Wait()
-	// Every place is held, so none of the calls above had one.
-	if busy == 0 && uint32(len(held)) == r.caps.GetLimits().GetConcurrency() { //nolint:gosec // at most maxPlaces
-		r.errorf("with %d uploads held open, not one of the further calls was told busy", len(held))
-	}
-	for _, stream := range held {
-		_ = stream.Send(chunkMessage(data[len(data)/2:]))
-		res, err := stream.CloseAndReceive()
-		var msg *convertv1alpha1.ConvertResponse
-		if err == nil {
-			msg = res.Msg
-		}
-		judge(msg, err)
-	}
-	if answered == 0 {
-		r.errorf("not one of the calls was answered")
-	}
-	r.works("after many calls at once")
 }
 
 func largeAnswer(r *run) {
