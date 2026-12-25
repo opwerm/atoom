@@ -39,7 +39,7 @@ A request refused here was not read: the rule was not asked and nothing was sent
 | `Describe` | any | the same; no try is spent | |
 | `ChangePin` | the current PIN, a try left | the new PIN, all tries | `Describe`: `pin.factory`, `pin.tries_left` |
 | `ChangePuk` | the current PUK, a try left | the new PUK, all tries | `Describe`: `puk.factory`, `puk.tries_left` |
-| `UnblockPin` | the PIN blocked; the PUK, a try left | the new PIN, all tries | `Describe`: `pin.tries_left` |
+| `UnblockPin` | the PIN blocked; the PUK, a try left | the new PIN, all tries; the PUK has all its tries again | `Describe`: `pin.tries_left` |
 | `SetManagementKey` | an AES-192 management key that the host knows | the host's AES-192 key, touch needed for each use | `Describe`: `management_key`; `CheckManagementKey` |
 | `CheckManagementKey` | any AES-192 management key | the same | |
 | `MakeKey` | the declared slot is empty | the slot holds a new key with the declared policies | `Describe`: the slot; `KeyStoreService.Attest` |
@@ -227,7 +227,7 @@ No public source settles these. The driver is written so that each stays safe if
 | `6982` for a wrong management key with touch, and how long each of the two causes takes | whether `management_key_or_touch` can become two reasons | `6982` for both. No touch: after 14.5 s. A wrong key: when the person touches, 5.1 s in this run. So only a refusal well before 14 s says that the key is wrong, and a late touch looks like none |
 | whether a wrong management key asks for a touch at all | what the person is told | yes: the card blinks and refuses after the touch |
 | the "factory" answer is about the value, or only about whether it was ever changed | a host that reads "factory" after the values are set back | about the value: it says "factory" again for the PIN, the PUK and the management key |
-| whether `UnblockPin` also restores the tries of the PUK | the number that `Describe` shows; the standard leaves it open | still open: the PUK had all three tries before the call, and has them after it |
+| whether `UnblockPin` also restores the tries of the PUK | the number that `Describe` shows; the standard leaves it open | yes: two tries before the call, three after it |
 | whether a refused new value (`6985`) spends a try | the driver reads the counter again and reports it | not tested |
 | DELETE KEY works from 5.7.0: the vendor's library says 5.7.0, its technical manual 5.7.4 | the reason `firmware` on 5.7.0 to 5.7.3 | needs such a card |
 | the card takes an object of 3063 octets | the largest certificate | yes, and gives it back unchanged |
@@ -243,6 +243,8 @@ No public source settles these. The driver is written so that each stays safe if
 cd key/yubikey
 ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_SETUP=1 go test -tags atoom_card -count=1 -v -run 'TestRealCardService$' .
 ```
+
+`TestRealCardPukTries` is a smaller one that nobody has to attend: it changes the PIN, spends one try of the PUK, blocks the PIN and unblocks it, with no management key and no key slot. It runs with `ATOOM_YUBIKEY_PUK_TRIES=1` in place of `ATOOM_YUBIKEY_SETUP=1`, and it passed on the same card.
 
 - **What it leaves:** the factory PIN, PUK and management key without touch, and slot 95 with no key and no certificate object, also when a step fails. A card with firmware 5.8.0 then says "factory" for them again; another firmware may not.
 - **When the test itself is stopped** (the process killed, the card pulled out), the card holds the values that the test declares as constants: PIN `7391-pin`, PUK `8264-puk` and the management key `hostKey`. Use a card that holds nothing of value.
