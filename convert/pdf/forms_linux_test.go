@@ -211,6 +211,36 @@ func TestTheTextLimitHoldsForFields(t *testing.T) {
 	}
 }
 
+// Values take only what the text of all pages leaves of the text limit: a value on an early page never costs the text of a later
+// one.
+func TestValuesTakeNoPlaceOfPageText(t *testing.T) {
+	// Two pages of 300 and 400 letters: with 128 for each piece, they leave 68 bytes of 1,024.
+	first, second := strings.Repeat("a", 300), strings.Repeat("b", 400)
+	file := func(values ...pdftest.Annot) []byte {
+		return pdftest.Form("",
+			pdftest.FormPage{Lines: []pdftest.Line{{X: 20, Y: 750, Text: first}}, Annots: values},
+			pdftest.FormPage{Lines: []pdftest.Line{{X: 20, Y: 750, Text: second}}})
+	}
+	d := start(t, driverBin, func(o *pdf.Options) { o.Limits.TextBytes = 1024 })
+	for name, tc := range map[string]struct {
+		values []pdftest.Annot
+		want   string
+		cut    bool
+	}{
+		"none":                  {nil, "1:" + first + " 2:" + second, false},
+		"what fits exactly":     {[]pdftest.Annot{text("a", strings.Repeat("v", 67), 700)}, "1:" + first + "\n" + strings.Repeat("v", 67) + " 2:" + second, false},
+		"a value that is cut":   {[]pdftest.Annot{text("a", strings.Repeat("v", 200), 700)}, "1:" + first + "\n" + strings.Repeat("v", 67) + " 2:" + second, true},
+		"no room for the later": {[]pdftest.Annot{text("a", strings.Repeat("v", 67), 700), text("b", "w", 600)}, "1:" + first + "\n" + strings.Repeat("v", 67) + " 2:" + second, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := d.answered(t, file(tc.values...))
+			if got := pieces(res); got != tc.want || res.GetExtent().GetTextCut() != tc.cut || res.GetExtent().GetTextUnread() {
+				t.Errorf("pieces %q, extent %v; want %q, cut %v", got, res.GetExtent(), tc.want, tc.cut)
+			}
+		})
+	}
+}
+
 // The bounds of the annotations of a file and of the options of a list are said in the answer.
 func TestTheBoundsOfAnnotationsAndOptions(t *testing.T) {
 	d := start(t, driverBin, nil)

@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"golang.org/x/sys/unix"
@@ -300,6 +302,46 @@ func (j *job) Convert(ctx context.Context) (res *convertv1alpha1.ConvertResponse
 	return j.d.answer(out), nil
 }
 
+// fitting are the notes that fit into what the text of the pages leaves of textBytes, as [convert.Cut] counts it: what the
+// annotations show comes after its page in the answer, and never takes the place of the text of a later page. cut says that some
+// did not fit.
+func fitting(pages, notes []pageText, textBytes uint64) (kept []pageText, cut bool) {
+	left := textBytes
+	texts := make(map[uint32]bool, len(pages)) // the pages that have a piece of their own
+	for _, p := range pages {
+		if text := convert.Clean(p.text); text != "" {
+			left -= min(left, uint64(len(text))+convert.PieceBytes)
+			texts[p.number] = true
+		}
+	}
+	for _, n := range notes {
+		text := convert.Clean(n.text)
+		if text == "" {
+			continue
+		}
+		// The line feed that joins it to the text of its page, or a piece of its own.
+		around := uint64(convert.PieceBytes)
+		if texts[n.number] {
+			around = 1
+		}
+		if around+uint64(len(text)) > left {
+			if left > around {
+				end := int(left - around) //nolint:gosec // below len(text)
+				for end > 0 && !utf8.RuneStart(text[end]) {
+					end--
+				}
+				if strings.TrimSpace(text[:end]) != "" {
+					kept = append(kept, pageText{number: n.number, text: text[:end]})
+				}
+			}
+			return kept, true
+		}
+		left -= around + uint64(len(text))
+		kept = append(kept, pageText{number: n.number, text: text})
+	}
+	return kept, false
+}
+
 // withNotes puts what the annotations of a page show after the text of the page. Both are in the order of the pages.
 func withNotes(pages, notes []pageText) []pageText {
 	out := make([]pageText, 0, len(pages)+len(notes))
@@ -319,7 +361,8 @@ func withNotes(pages, notes []pageText) []pageText {
 
 // answer makes the answer of what a child read.
 func (d *Driver) answer(out outcome) *convertv1alpha1.ConvertResponse {
-	pages := withNotes(out.pages, out.notes)
+	notes, notesCut := fitting(out.pages, out.notes, d.opts.Limits.GetTextBytes())
+	pages := withNotes(out.pages, notes)
 	pieces := make([]*convertv1alpha1.Piece, 0, len(pages))
 	for _, p := range pages {
 		pieces = append(pieces, &convertv1alpha1.Piece{Text: convert.Clean(p.text), Place: &convertv1alpha1.Piece_Page{Page: p.number}})
@@ -332,7 +375,7 @@ func (d *Driver) answer(out outcome) *convertv1alpha1.ConvertResponse {
 			PagesTotal: out.total,
 			PagesRead:  out.read,
 			InputCut:   limit > 0 && out.total > limit,
-			TextCut:    cut || out.textCut,
+			TextCut:    cut || notesCut || out.textCut,
 			TextUnread: out.textUnread,
 		},
 		Engine: d.engine(),
