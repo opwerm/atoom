@@ -140,8 +140,11 @@
 //	R21  Chaining: a part with an INS, P1 or P2 other than the first drops the chain and answers 6700, so does a chain of more than 65535
 //	     bytes, counting the last part, and a last part with another header than the chain runs alone.
 //	R22  A command with no Le is read as a command with the largest Le: 256 bytes, or 65536 when it came extended in the mode Extended.
-//	R23  A change of the PIN or the PUK to the factory value leaves the default flag at 0: the card keeps a flag, and does not compare the
-//	     value. A card of firmware 5.8.0 compares it (measured), so this card differs from it here.
+//	R23  The default flag of the PIN, the PUK and the management key is 1 when the present value is the factory one, however it got there.
+//	     Measured on firmware 5.8.0 for all three after the factory value was set again (the management key as AES-192, no touch);
+//	     unknown for other firmware. Assumed: the same after RESET RETRY COUNTER and for a factory value given in Options, and for the
+//	     management key with a touch. Factory octets of another type cannot happen here: only AES-192 takes 24 bytes, and a shorter or
+//	     longer key is never the factory one.
 //	R24  An Le shorter than the answer is cut and followed by 61xx, never 6Cxx, which ISO 7816-4 also allows.
 //	R40  A wait for a touch that gets none lasts TouchTimeout (15 s) and the command answers 6982; a touch policy "cached" asks for a
 //	     touch at every use, as "always" does; a management key that needs a touch waits at the second step of its authentication,

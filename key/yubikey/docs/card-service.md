@@ -48,7 +48,7 @@ The card has no command that only checks a PUK. `CheckPuk` is **CHANGE REFERENCE
 
 - **A refusal with `value` proves nothing.** Nothing says whether the card looked at the old value before it refused the new one. The host does not count the value as wrong or right. It has no way to check such a PUK here; `UnblockPin`, on a blocked PIN, is the call that sends a PUK with no new value of the PUK.
 - **The value never changes,** so `UNKNOWN` names only the counter. Calling again is safe for the value and may cost one try.
-- **`Describe` says "factory" as before:** a card of firmware 5.8.0 answers from the value. The simulated card differs: it answers from whether the value was ever changed, so after `CheckPuk` of the factory PUK it says "no".
+- **`Describe` says "factory" as before:** a card of firmware 5.8.0 answers from the value, and so does the simulated card. Other firmware is not measured.
 
 ## The calls in Go
 

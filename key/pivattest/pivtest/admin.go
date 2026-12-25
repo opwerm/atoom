@@ -30,8 +30,7 @@ func (c *state) resetRetry(cmd *command) reply {
 		c.verified = false
 		return status(c.puk.wrong())
 	}
-	c.pin.value = append([]byte(nil), next...)
-	c.pin.isDefault = false
+	c.pin.setValue(next)
 	c.pin.left, c.puk.left = c.pin.max, c.puk.max // the PUK's counter: assumed: R47, and measured on 5.8.0
 	return status(swOK)
 }

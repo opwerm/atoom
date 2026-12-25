@@ -247,12 +247,13 @@ func TestQaEveryMaximumFromOneToFifteenIsHeld(t *testing.T) {
 	}
 }
 
-// "A value given is not the default", "empty: DefaultPIN, and the card says it is the default".
-func TestQaAGivenValueIsNotTheDefaultEvenWhenItEqualsTheFactoryValue(t *testing.T) {
+// "The card says that a value is the default when it is the factory one, given or not". Measured on firmware 5.8.0 for a value set again
+// (R23); for a value given in Options, and on other firmware, assumed.
+func TestQaAGivenFactoryValueIsTheDefaultAsTheFlagIsAboutTheValueOn580(t *testing.T) { // assumed: R23
 	c := newSelected(t, Options{PIN: DefaultPIN, PUK: DefaultPUK})
 	for _, ref := range []byte{refPIN, refPUK} {
-		if data, _ := send(t, c, metadataCmd(ref)); data[5] != 0 {
-			t.Errorf("reference %02X given as the factory value says it is the default: %x", ref, data)
+		if data, _ := send(t, c, metadataCmd(ref)); data[5] != 1 {
+			t.Errorf("reference %02X given as the factory value does not say it is the default: %x", ref, data)
 		}
 	}
 	c = newSelected(t, Options{PIN: "654321"})
@@ -1117,9 +1118,9 @@ func TestQaAVerifyBlockOfFewerThanSixBytesIsAWrongValueInEveryForm(t *testing.T)
 	wantSW(t, "the right PIN of six bytes, padded", qaSWOf(t, c, verifyCmd(DefaultPIN)), swOK)
 }
 
-// R23: "A change of the PIN or the PUK to the factory value leaves the default flag at 0: the card keeps a flag, and does not compare the value."
-// For a card with a given value, for every form of the command, and a change that fails or is refused leaves the flag as it was.
-func TestQaTheDefaultFlagIsKeptNotComputedAndOnlyASuccessfulChangeClearsIt(t *testing.T) { // assumed: R23
+// R23: the default flag says whether the present value is the factory one. Measured on firmware 5.8.0, unknown for other firmware.
+// For every form of the command, a card with a given value, and a change that fails or is refused leaves the flag as it was.
+func TestQaTheDefaultFlagFollowsTheValueAsMeasuredOn580(t *testing.T) { // assumed: R23
 	flag := func(c *Card, ref byte) byte {
 		t.Helper()
 		data, sw := send(t, c, metadataCmd(ref))
@@ -1160,25 +1161,28 @@ func TestQaTheDefaultFlagIsKeptNotComputedAndOnlyASuccessfulChangeClearsIt(t *te
 				_, sw = send(t, c, apdu)
 			}
 			wantSW(t, fmt.Sprintf("ref %02X, %s: a change to the same value", ref, form), sw, swOK)
-			if got := flag(c, ref); got != 0 {
-				t.Errorf("ref %02X, %s: a change to the factory value left the flag at %d", ref, form, got)
+			if got := flag(c, ref); got != 1 {
+				t.Errorf("ref %02X, %s: a change of the factory value to itself left the flag at %d", ref, form, got)
 			}
-			// and a change away and back, and a wrong value afterwards, leave it at 0
-			for _, step := range [][2]string{{factory, other}, {other, factory}} {
-				for _, apdu := range mk(step[0], step[1]) {
+			// a change away makes it 0, and a change back makes it 1 again
+			for _, step := range []struct {
+				old, next string
+				want      byte
+			}{{factory, other, 0}, {other, factory, 1}} {
+				for _, apdu := range mk(step.old, step.next) {
 					_, sw = send(t, c, apdu)
 				}
-				wantSW(t, fmt.Sprintf("ref %02X, %s: %s to %s", ref, form, step[0], step[1]), sw, swOK)
-				if got := flag(c, ref); got != 0 {
-					t.Errorf("ref %02X, %s: the flag is %d after a change to %s", ref, form, got, step[1])
+				wantSW(t, fmt.Sprintf("ref %02X, %s: %s to %s", ref, form, step.old, step.next), sw, swOK)
+				if got := flag(c, ref); got != step.want {
+					t.Errorf("ref %02X, %s: the flag is %d after a change to %s", ref, form, got, step.next)
 				}
 			}
 		}
 	}
-	// A card made with the factory value as a given value says it is not the default, and a change keeps it so.
+	// A card made with the factory value as a given value says it is the default: the flag is about the value.
 	c := newSelected(t, Options{PIN: DefaultPIN, PUK: DefaultPUK})
-	if flag(c, refPIN) != 0 || flag(c, refPUK) != 0 {
-		t.Error("a given value, even the factory one, says it is the default")
+	if flag(c, refPIN) != 1 || flag(c, refPUK) != 1 {
+		t.Error("a given factory value does not say it is the default")
 	}
 	// The other reference is not touched by a change.
 	c = newSelected(t, Options{})

@@ -86,8 +86,8 @@ type Options struct {
 	Serial   uint32  // zero: DefaultSerial
 
 	// PIN and PUK are 6 to 8 bytes and must not end in the byte FF, which is the padding on the wire: a value that ends in it could never be
-	// sent, and New panics. An FF inside a value is allowed. Empty: DefaultPIN and DefaultPUK, and the card says it is the default; a value
-	// given is not the default.
+	// sent, and New panics. An FF inside a value is allowed. Empty: DefaultPIN and DefaultPUK. The card says that a value is the default
+	// when it is the factory one, given or not (R23).
 	PIN string
 	PUK string
 
