@@ -72,7 +72,11 @@ go-test part="":
     modules=$(just go-modules "{{ part }}")
     for d in $modules; do
         echo "go test: $d"
-        (cd "$d" && go test -race -count=1 -v ./... 2>&1 \
+        # The search modules run their whole kit over SQLite in Go, some 25 times slower under the race detector: on a busy machine that
+        # is more than go test's own ten minutes.
+        limit=10m
+        case "$d" in *search/*) limit=20m ;; esac
+        (cd "$d" && go test -race -timeout "$limit" -count=1 -v ./... 2>&1 \
           | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/ && !/^no test files$/' ; test "${PIPESTATUS[0]}" -eq 0)
     done
 
