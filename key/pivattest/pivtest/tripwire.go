@@ -5,6 +5,10 @@ import "bytes"
 // A rule of the tripwire names a command that a driver must never send, and why. A match is recorded in Forbidden whatever the card answers
 // (before SELECT it answers 6985 as to any command; after it, FB, FA and FE answer 6D00). To forbid more, append a rule: it sees the command as
 // it was received, and, for a chained command, once more joined, so a rule that reads the data may match only the whole.
+//
+// The data of a later piece of a chain (command.later) goes on where the piece before it ended: it may begin with any byte. A rule that reads
+// the data therefore takes such a piece only when it cannot be chance, that is when it is laid out as a command of its own: the card keeps
+// a chain that its sender gave up, and takes a new command with the same header as its next piece.
 type rule struct {
 	why   string
 	match func(*command) bool
@@ -21,8 +25,13 @@ var tripwire = []rule{
 		return c.ins == insMoveKey && (c.p1 == slotAttestation || c.p2 == slotAttestation)
 	}},
 	{"INS DB writes an object that is not the certificate of a key slot", func(c *command) bool {
-		return c.ins == insPutData && len(c.data) >= 5 && c.data[0] == 0x5C && !slotCertificate(c.data[2:5])
+		if c.ins != insPutData || len(c.data) < 5 || c.data[0] != 0x5C || slotCertificate(c.data[2:5]) {
+			return false
+		}
+		// A later piece: only with the whole head of a PUT DATA, a tag list of three bytes and then the object's tag.
+		return !c.later || (len(c.data) > 5 && c.data[1] == 3 && c.data[5] == tagObject)
 	}},
+	// This one reads every piece: what it looks for is five fixed bytes, which data does not hold by chance, and no SELECT needs a chain.
 	{"INS A4 selects an application of the vendor's own, such as the one that holds the configuration of the card and its lock", func(c *command) bool {
 		return c.ins == insSelect && bytes.HasPrefix(c.data, ridVendor)
 	}},

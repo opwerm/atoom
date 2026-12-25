@@ -25,6 +25,7 @@ type command struct {
 	le               int // the Le as the standard reads it: 00 is 256 (short) or 65536 (extended)
 	extended         bool
 	why              string // set when the tripwire matched
+	later            bool   // its data goes on from the open chain: it is not the start of the command's data
 }
 
 // parseCommand reads a command APDU. ok is false when it is shorter than four bytes or its lengths do not match its size.
@@ -174,18 +175,24 @@ func (c *state) chained(cmd *command) reply {
 	return status(swOK)
 }
 
+// continues says whether cmd is the next piece of this chain: CLA 10 or 00, and the INS, P1 and P2 of the first. A nil chain has none.
+func (ch *chain) continues(cmd *command) bool {
+	return ch != nil && (cmd.cla == claPlain || cmd.cla == claChain) && ch.ins == cmd.ins && ch.p1 == cmd.p1 && ch.p2 == cmd.p2
+}
+
 // complete joins the data of an open chain to the last part. A last part with another INS, P1 or P2 than the chain runs alone, and one that
 // would make the chain longer than maxChain is refused: ok is false and the answer is 6700 (assumed: R21).
 func (c *state) complete(cmd *command) (ok bool) {
 	ch := c.chain
 	c.chain = nil
-	if ch == nil || ch.ins != cmd.ins || ch.p1 != cmd.p1 || ch.p2 != cmd.p2 {
+	if !ch.continues(cmd) { // run has refused every other CLA before this
 		return true
 	}
 	if len(ch.data)+len(cmd.data) > maxChain { // assumed: R21
 		return false
 	}
 	cmd.data = append(ch.data, cmd.data...)
+	cmd.later = false  // the data is the whole of it again
 	if cmd.why == "" { // a rule that reads the data may match only the whole of it
 		cmd.why = trip(cmd)
 	}

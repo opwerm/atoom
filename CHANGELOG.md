@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Fixed
+
+- **`pivtest`:** the tripwire no longer reports a later piece of a chained `PUT DATA` that happens to begin with `5C` (about 1 certificate write in 256). Such a piece is reported only when it begins as a `PUT DATA` of its own to a forbidden object; the first piece and the joined command are read as before.
+
 ## v0.30.0 - 2026-12-25
 
 One version for the whole repository: every library is tagged 0.30.0, changed or not.

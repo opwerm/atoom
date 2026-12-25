@@ -280,6 +280,7 @@ func (card *Card) Exchange(apdu []byte) (resp []byte, wait time.Duration) {
 		return nil, 0
 	}
 	cmd, ok := parseCommand(apdu)
+	cmd.later = ok && c.chain.continues(&cmd)
 	if len(apdu) >= 2 { // the INS is there
 		cmd.why = trip(&cmd)
 	}
