@@ -482,7 +482,12 @@ struct Knobs {
     no_restore: bool,
     /// How many `Restore` calls reached the driver.
     restores: u32,
+    /// The next `Restore` waits here before it goes to the driver.
+    park_restore: Option<Park>,
 }
+
+/// Where a parked call says that it has arrived, and where it waits to go on.
+pub(super) type Park = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 /// An item service in front of the kit's store: it forwards every call, and misbehaves as it is told to.
 pub(super) struct Rig {
@@ -588,6 +593,14 @@ impl Rig {
         self.knobs().no_restore = true;
     }
 
+    /// Holds the next `Restore` back: the first of the pair is notified when it has arrived, and it goes on to the driver when the
+    /// second is.
+    pub(super) fn park_restore(&self) -> Park {
+        let park = Park::default();
+        self.knobs().park_restore = Some(park.clone());
+        park
+    }
+
     /// How many `Restore` calls reached the driver.
     pub(super) fn restores(&self) -> u32 {
         self.knobs().restores
@@ -677,6 +690,11 @@ impl ItemService for Rig {
     ) -> ServiceResult<StoreRestoreResponse> {
         self.knobs().restores += 1;
         self.down()?;
+        let park = self.knobs().park_restore.take();
+        if let Some((arrived, go)) = park {
+            arrived.notify_one();
+            go.notified().await;
+        }
         Response::ok(
             self.inner
                 .restore(request.to_owned_message())
