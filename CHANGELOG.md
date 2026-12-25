@@ -5,7 +5,31 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.28.0 - 2026-12-25
+
+One version for the whole repository: every library is tagged 0.28.0, changed or not.
+
+Libraries that changed since v0.27.1:
+- `blob/s3`
+- `blocks/seal`
+- `blocks/state`
+- `key`
+- `key/pivattest`
+- `key/yubikey`
+- `store`
+- `store/conformance`
+- `store/dynamodb`
+- `store/export`
+- `store/memory`
+- `store/postgres`
+- `store/rqlite`
+
+Two things are new. A whole store can be copied out as it was at one moment (`Export`) and put back at the versions it had (`Restore`).
+And the native YubiKey driver can set up a card (`CardService`). Putting back and the card service are off until the host turns them on.
+
+**Read before upgrading, if your program has its own rules hook for `blocks/state`:** a rule that allows every write now allows
+`Restore`, a rule that allows every read now allows `Export`, and a rule that allowed `ListTenants` by the empty tenant must name
+`EVERY_TENANT`.
 
 ### Added
 
@@ -27,6 +51,7 @@ The `Restore` and `Export` calls are additive in `atoom.store.v1alpha1` and `ato
 
 - **`blocks/state`: the rules hook gets the tenant `*` for a call about every tenant** (`hooks::EVERY_TENANT`): `Export` of a kind that has tenants, and `ListTenants`. **This changes `ListTenants` of v0.27.0**, which gave the hook the empty tenant, the same as for the items with no tenant. A rule that allowed `ListTenants` by the empty tenant now refuses it: name `EVERY_TENANT` there. A rule that allows by the verb, or the thin main's rules file, is as before. The calls and the answers on the wire are unchanged.
 - **`key/yubikey`:** the card checks every `Unlock`, also while the PIN is verified, so a wrong PIN is refused. Before a held PIN is sent the counter is read, and with one try left or none the PIN is wiped and not sent (`pin_retries`, `pin_blocked`). A key whose attestation the card did not give is refused with `attestation_unread` and read again at its next use.
+- **The conformance run takes the database images from a second registry** when the first one refuses the pull. The digests are the same, so the images are too.
 
 ## v0.27.1 - 2026-12-25
 
