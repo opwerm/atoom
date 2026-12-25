@@ -32,8 +32,15 @@ func newReference(name, given, factory string, most byte) reference {
 
 func validValue(v []byte) bool { return len(v) >= 6 && len(v) <= 8 }
 
-// unpad removes the FF padding.
-func unpad(b []byte) []byte { return bytes.TrimRight(b, "\xff") }
+// unpad removes the FF padding: the byte FF and no other. (bytes.TrimRight reads its cutset as UTF-8, where "\xff" is no character, and
+// trims every byte at the end that is no valid UTF-8.)
+func unpad(b []byte) []byte {
+	n := len(b)
+	for n > 0 && b[n-1] == 0xFF {
+		n--
+	}
+	return b[:n]
+}
 
 // matches compares a block of 8 bytes with the value, as the card does: padded to 8 bytes.
 func (r *reference) matches(block []byte) bool {
