@@ -197,7 +197,7 @@ The kit is a Go program that speaks the contract, with its own declaration (`sea
 | marks | offsets in bytes of the text as sent, when folding changes its length; a phrase; another form; a query of `-word` alone |
 | the same answers | random documents, changes and queries against the model, with a seed that is printed: long texts, groups and removals are in them |
 
-A driver's own tests hold what a kit cannot see: a restart, a killed database, a build refused at the start, and after `Erase` no trace of a removed word in the files. The words library has vectors in `search/testdata/words`, so that a driver in another language can be held to them. The feeder has a test that stops it between any two steps, over every store driver.
+A driver's own tests hold what a kit cannot see: a restart, a killed database, a build refused at the start, and after `Erase` no trace of a removed word in the files. The words library has vectors in `search/words/testdata`, so that a driver in another language can be held to them. The feeder has a test that stops it between any two steps, over every store driver.
 
 ## The owner's choices
 
@@ -234,6 +234,21 @@ Decided on 2026-12-24: **A for all five.**
 - **B. Removal only, and a new build when a purge must be complete.** Pros: no new call. Cons: a full build for one document.
 - **Chosen: A.**
 
+## As built, 2026-12-25
+
+The contract, the kit, the words library, and the drivers for SQLite and PostgreSQL are built. The feeder's helper and `search/rqlite` are not. The whole kit also passed on one node of rqlite 10.6.6 through an adapter of about 100 lines that is not in the repository, with no change to the engine. Where the work left the draft above:
+
+- **The cut has a third edge, by bytes** (500,000). PostgreSQL refuses a tsvector of 1 MiB, and with 23 languages and no lists 4,000 words can have more than that.
+- **The words library reads the query** (`Parse`), and its rules are the contract's: `begin*` with fewer than three letters is refused; a word of several parts, such as `e-mail`, is a phrase after a minus and after `OR`; a mark is one word, also in a phrase.
+- **A part can be exact** (`Declaration.exact_parts`): the words of names and addresses are found as written only. The first consumer needs it.
+- **Not built: words of one query spread over the names and one text of a document**, such as "anna invoice" for an invoice that Anna sent. All words must hold in one place. It needs a rule for the place and the number of places of a hit when a word is in a name only, and a query that asks for each word on its own, in the names or in the place, where today one question to the word index answers for all words. The words of the names cannot be repeated beside each text: names are not bounded (300 recipients of one domain are more than 255 repeats), so they would need a cut of their own.
+- **In PostgreSQL the label is not asked for.** A base form has a mark in its key, so it never equals a written word, and the index alone gives the answer. The place and the label of its own stay, so that no phrase meets it.
+- **PostgreSQL keeps no statistics** of columns with a caller's data. `pg_statistic` cannot be cleaned by the owner of a table, so the samples must never be taken. SQLite has the same leak in `sqlite_stat4` after an `ANALYZE`, and `Erase` empties it.
+- **`REPACK (CONCURRENTLY)` leaves removed rows out**, also when an older transaction sees them. `VACUUM FULL` and `REPACK` without it keep such rows in silence, so on PostgreSQL 17 and 18 the driver looks at the age of the table and does it again.
+- **Time tells something.** The word index is one for all tenants, so the time of a query grows with the matches of all of them. Counts and pages tell nothing. The port's page says what a host can do.
+
+Measurements are with the drivers: [SQLite](../../search/sqlite/docs/measurements.md), [PostgreSQL](../../search/postgres/docs/measurements.md).
+
 ## Consequences
 
 - A new directory `search/` with the contract, its stubs, a page, the engine, the words library, three drivers and a kit, and one more module in `buf.yaml`. Nothing that exists changes.
@@ -245,7 +260,6 @@ Decided on 2026-12-24: **A for all five.**
 
 ## What is not decided here
 
-- How the language of a paragraph is found, and how short is too short. It needs a test on real texts first.
 - Parts of words, such as "vertrag" in "Mietvertrag". An index of three-letter pieces was 4 to 7 times larger than the word index in a test. It can be added as a field of the declaration.
 - Row-level security in PostgreSQL as a second wall behind the grant.
 - The largest document and the largest `Apply`. 1,000 changes are proposed; the bytes need a test on rqlite, where one `Apply` is one entry of the Raft log.

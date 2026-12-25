@@ -30,6 +30,7 @@ Each port page says what the port abstracts, its contract and what its kit prove
 - [blob](../blob/docs/blob-port.md): write-once objects and conditional pointers.
 - [transport](../transport/docs/transport-port.md): a durable ordered queue.
 - [index](../index/docs/index-port.md): a search index of an append-only log.
+- [search](../search/docs/search-port.md): full-text search over documents that change, with fields, filters and counts.
 - [destination](../destination/docs/destination-port.md): where a published document goes.
 
 ## Libraries
@@ -70,6 +71,8 @@ Each driver has a README and a docs folder.
 | transport | nats | [README](../transport/nats/README.md) | [docs](../transport/nats/docs/) |
 | transport | sqs | [README](../transport/sqs/README.md) | [docs](../transport/sqs/docs/) |
 | index | sqlite | [README](../index/sqlite/README.md) | [docs](../index/sqlite/docs/) |
+| search | sqlite | [README](../search/sqlite/README.md) | [docs](../search/sqlite/docs/) |
+| search | postgres | [README](../search/postgres/README.md) | [docs](../search/postgres/docs/) |
 | destination | dir | [README](../destination/dir/README.md) | [docs](../destination/dir/docs/) |
 
 ## Shared libraries

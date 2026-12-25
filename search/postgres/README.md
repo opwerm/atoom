@@ -16,6 +16,7 @@ The PostgreSQL driver of the [search port](../docs/search-port.md): the tables o
 - **Several drivers may serve one schema.** One write to a scope runs at a time; writes to different scopes run beside each other.
 - **TLS:** with `--tls-ca` the driver verifies the server's certificate and name, never falls back to a connection in the clear, and reads the client certificate again at each new connection. pgx is pinned as in [store/postgres](../../store/postgres/README.md).
 - **The server's own log can hold words.** With `log_statement`, `log_min_duration_statement` or `auto_explain` PostgreSQL writes the values of statements, and `log_parameter_max_length = 0` stops that. Set it where the log goes further than the database.
+- **After a large load,** `vacuum` the table `part` and `reindex index concurrently part_words`, or call `Erase`. Until then queries can be slow and the index several times too large ([measurements](docs/measurements.md)).
 - **The planner has no statistics of the contents.** The driver sets them to 0 for every column with data of a document, because PostgreSQL's statistics are samples of the values (below, `Erase`), and gives its queries an order that does not need them.
 
 What `Erase` does is in [docs/erase.md](docs/erase.md), and measurements are in [docs/measurements.md](docs/measurements.md).

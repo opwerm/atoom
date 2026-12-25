@@ -41,6 +41,7 @@ A main with a **second socket** has a flag of its own for the callers of that so
 | Main | First socket (`--allow-uid`) | Second socket |
 | --- | --- | --- |
 | `index-sqlite` | `--socket`, the write side | `--read-socket`, the read side: `--read-allow-uid UID` |
+| `search-sqlite`, `search-postgres` | `--socket`, the write side | `--read-socket`, the read side: `--read-allow-uid UID` |
 | `transport-spool` | `DIR/emit.sock`, the emitters | `DIR/receive.sock`, the consumer: `--receive-allow-uid UID` |
 
 ## The default, and why
