@@ -171,7 +171,7 @@ What only a real model shows (real error shapes, limits and quality) is a small 
 | A model that ends with no text is `unfit` | the text of an answer is never empty, and the host may try again |
 | An answer over `answer_bytes` is `bound` | it is over a limit |
 | For the OpenAI shape, 404 is `denied` like 401 and 403 | the service does not give this model: a person must act |
-| A JPEG with more than 64 scans is `bound` | a small progressive file can take very long to decode |
+| A JPEG with more than 20 scan markers is `bound` | a small progressive file can take very long to decode |
 | The colour profile is dropped with the metadata | it can name a device, and the decoder does not apply it |
 
 ## Choices made

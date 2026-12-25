@@ -139,6 +139,7 @@ func TestLimitsAndHostileFiles(t *testing.T) {
 		want error
 	}{
 		"good":           {t.Context(), good, JPEG, rules, nil},
+		"the most scans": {t.Context(), manyScans[:len(manyScans)-2], JPEG, rules, nil},
 		"believed a PNG": {t.Context(), good, PNG, rules, nil},
 		"over bytes":     {t.Context(), good, JPEG, Rules{Bytes: 10, Pixels: 1 << 20}, ErrBound},
 		"over pixels":    {t.Context(), good, JPEG, Rules{Bytes: 1 << 20, Pixels: 64*64 - 1}, ErrBound},

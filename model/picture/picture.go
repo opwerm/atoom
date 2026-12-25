@@ -31,8 +31,13 @@ const (
 // Types are the media types [Prepare] takes.
 func Types() []string { return []string{JPEG, PNG} }
 
-// MaxScans is the most scans a JPEG may have. A normal progressive JPEG has about ten.
-const MaxScans = 64
+// MaxScans is the most scans a JPEG may have. libjpeg-turbo writes 6 (grey), 10 (colour) or 14 (RGB) scans and, by its script,
+// 18 for four components; mozjpeg, which picks its own, gave 6 to 14. The count is of every start-of-scan marker in the bytes, so
+// a thumbnail or a second picture in the same file counts too.
+//
+// A picture within the limit can still take long: a progressive JPEG of 52 million pixels with 20 scans took about 3.5 to 4.5
+// seconds on one core of a desktop processor of 2025, against about 2.6 for a baseline one. Decoding cannot be cancelled.
+const MaxScans = 20
 
 // quality is the JPEG quality of the picture that is written again.
 const quality = 92
