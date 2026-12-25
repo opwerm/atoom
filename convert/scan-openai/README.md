@@ -1,0 +1,56 @@
+# convert/scan-openai
+
+The driver of the [convert port](../docs/convert-port.md) that reads the text of a picture, such as a scan, with a vision model on a server with the OpenAI shape (llama.cpp, vLLM). The library is `atoom.id/convert/scan-openai`, the program `atoom-convert-scan-openai`.
+
+A picture (JPEG or PNG) is one page and gives at most one piece. The text is a model's: it can hold words that are not in the picture (`engine.generated`). The driver asks one server, with no retry. The picture goes to the address of its settings and nowhere else: no redirect is followed and no proxy is taken from the environment. No text of an answer or of the picture is logged or put into an error.
+
+```sh
+atoom-convert-scan-openai --socket /run/atoom/scan --address http://127.0.0.1:8080 \
+  --model qwen --engine-name llama.cpp --engine-version b13709 --service local --reach machine
+```
+
+## Instructions
+
+The built-in words are: "Write down all text on this page exactly, keep the reading order and the language, no comments. If there is no text, answer with the single word NONE." Their version is `scan-1`, and every answer says it (`engine.instructions`). `--instructions FILE` replaces them: the whole text of the file, at most 16 KiB, read at start. The version is then `file-sha256:<digest>`. `languages` of the source are not used: the model keeps the language of the page.
+
+## What the host reads
+
+| What happened | The answer |
+| --- | --- |
+| text | one piece, page 1 |
+| no text (the model says `NONE`) | no piece |
+| the token limit ended the answer | what came, with `text_cut`; also with no piece |
+| more text than `--text-bytes` | cut, with `text_cut` |
+| an empty answer | `killed`: the host may try a limited number of times |
+| the model or a filter would not answer | `declined` |
+| the server takes no more calls, refuses the credential, fails, or is too slow | `quota`, `denied`, `engine`, `slow` |
+| not a picture of the kind said, damaged, over a limit | `kind`, `broken`, `bound` |
+
+A refusal of a call that reached the server has an `Attempt` detail.
+
+## Settings
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--address` | required | `http://host:port`, `https://...` or `unix:/path` |
+| `--reach` | required | `machine` (a Unix socket or loopback only), `network` or `hosted` |
+| `--allow-plain-http` | off | http without TLS to an address that is not loopback |
+| `--model`, `--model-version` | required, none | the model the server is asked for |
+| `--engine-name`, `--engine-version` | `openai-compatible`, required | the serving program |
+| `--service` | required | where the model runs, as every answer says |
+| `--region` | none | for `hosted`: a region that may process the picture (repeatable) |
+| `--token-file` | none | a bearer token, read at each call |
+| `--thinking`, `--temperature`, `--server-shrinking` | server's, 0, none | as in [describe/openai](../../describe/openai/README.md) |
+| `--output-tokens` | 4096 | the most one picture may use, thinking included |
+| `--text-bytes` | 64 KiB, at most 1 MiB | the text that is kept |
+| `--picture-bytes`, `--picture-pixels` | 32 MiB, 52,000,000 | one picture as it comes; `input_bytes` is the first |
+| `--picture-side` | 2048 | the longer side a picture is shrunk to |
+| `--wall` | 10 min | the longest one call may take |
+| `--concurrency` | 1 | pictures at once |
+| `--price-currency`, `--price-input-micros`, `--price-output-micros` | none | the price, per million tokens |
+
+The socket flags are those of [the socket guard](../../docs/socket-guard.md).
+
+## Speed and quality
+
+A first consumer's trial of a small model on a processor cut 28 of 50 test scans at its token limit and took about 67 seconds each. This driver was tried with a stand-in server only. No quality was measured.
