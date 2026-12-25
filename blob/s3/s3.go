@@ -1,7 +1,7 @@
 // Package s3 is the Amazon S3 driver of the blob port of atoom, atoom.blob.v1alpha1.BlobService, in Go: the blob contract over one S3
 // bucket, under a key prefix the host names. The Go module is atoom.id/blob/s3. A Go program links it and mounts its handler
-// in its own process, so that a function or a service keeps its objects in S3 with no sidecar; the thin main (cmd/s3) serves it on a UNIX
-// socket.
+// in its own process, so that a function or a service keeps its objects in S3 with no sidecar; the program atoom-aws (programs/aws) serves it
+// on a socket.
 //
 //   - Create is one PutObject with If-None-Match: *, so that S3 refuses it when the key holds an object: of any number of racing creators
 //     exactly one wins, and the others are already_exists.

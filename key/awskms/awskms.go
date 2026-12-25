@@ -1,10 +1,10 @@
 // Package awskms is the AWS KMS key driver of atoom: the key port, atoom.key.v1alpha1, served over asymmetric keys, and symmetric root
 // keys, that live in AWS KMS and never leave it. The Go module is atoom.id/key/awskms.
 //
-// It is a library and a thin main, like every driver of this repository. The library is the Connect handler and the logic behind
+// The library is the Connect handler and the logic behind
 // it: New takes a KMS client and returns a Service that a program mounts in-process (a Lambda function links it in and calls it on an
 // in-memory transport; there are no sidecars there), on a server of its own (Handler), or on a server that the host provides (Run).
-// The main (cmd/awskms) serves the library on a UNIX socket and nothing more.
+// The program atoom-aws (programs/aws) serves it on a socket, beside the other AWS drivers or alone.
 //
 // What it maps (docs/layout.md has the full table). A purpose is a name that the host declares (Options.Purposes: its algorithm ES256,
 // ES384, RS256 or ECDH-P384, and the operations it allows) and a KMS key found by its alias, alias/<prefix>/<purpose>, or by an

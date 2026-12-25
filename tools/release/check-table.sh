@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Holds tools/release/drivers.tsv to the tree (`just release-check-table`, part of `just check`): every row names a real thin main with a
 # README; the id of a driver is its directory with its slashes turned into dashes, and the id of a block (blocks/<name>) is block-<name>,
-# so that a block's names are atoom-block-<name> (docs/packages.md); the lambda column is extension (a portable driver) or -; and every
-# thin main of the tree is either a row or one of the exceptions below, so that a new driver or block cannot be left out of the release by
-# forgetting the table. ATOOM_RELEASE_TABLE checks
+# so that a block's names are atoom-block-<name> (docs/packages.md); the id of a program (programs/<name>, record 0072) is <name>; the
+# lambda column is extension (a portable driver or program) or -; and every thin main of the tree is either a row or one of the exceptions
+# below, so that a new driver, block or program cannot be left out of the release by forgetting the table. ATOOM_RELEASE_TABLE checks
 # another table against the tree, for the tests (tools/release/test-candidate.sh).
 #
 #   tools/release/check-table.sh
@@ -25,10 +25,11 @@ for id in $(ATOOM_DRIVERS='' driver_ids); do
     seen="$seen $id"
     want=$(id_for "$dir")
     if [ -z "$want" ]; then
-        bad "$id: a block is a directory blocks/<name>, not $dir"
+        bad "$id: a block is a directory blocks/<name> and a program a directory programs/<name> (no dash), not $dir"
     elif [ "$id" != "$want" ]; then
         case "$dir" in
             blocks/*) bad "$id: the id of the block $dir is $want (block-<name>)" ;;
+            programs/*) bad "$id: the id of the program $dir is $want (its directory's name)" ;;
             *) bad "$id: the id is not the directory ($dir) with its slashes turned into dashes" ;;
         esac
     fi
@@ -60,7 +61,7 @@ for id in $(ATOOM_DRIVERS='' driver_ids); do
         extension)
             # The zip holds the portable linux/arm64 executable (record 0038): a driver that links a C library cannot run on Lambda.
             [ "$build" = portable ] || bad "$id: a Lambda extension is a portable build, not $build"
-            [ "$(kind_of "$id")" = driver ] || bad "$id: a block has no Lambda extension"
+            [ "$(kind_of "$id")" != block ] || bad "$id: a block has no Lambda extension"
             ;;
         *) bad "$id: the lambda column is '$lambda', not extension or -" ;;
     esac
@@ -82,7 +83,12 @@ done < <(git ls-files -- '*/Cargo.toml' | sort)
 
 [ "$fail" -eq 0 ] || exit 1
 blocks=0
-for i in $seen; do [ "$(kind_of "$i")" != block ] || blocks=$((blocks + 1)); done
+programs=0
+for i in $seen; do
+    case "$(kind_of "$i")" in block) blocks=$((blocks + 1)) ;; program) programs=$((programs + 1)) ;; esac
+done
 noun=blocks
 [ "$blocks" -ne 1 ] || noun=block
-echo "check-table: $(($(wc -w <<<"$seen") - blocks)) drivers and $blocks $noun, every thin main of the tree is accounted for"
+pnoun=programs
+[ "$programs" -ne 1 ] || pnoun=program
+echo "check-table: $(($(wc -w <<<"$seen") - blocks - programs)) drivers and $blocks $noun, $programs $pnoun, every thin main of the tree is accounted for"

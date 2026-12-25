@@ -2,7 +2,7 @@ package ssm_test
 
 // The tests of the driver run through the real AWS SDK client of Parameter Store, talking to a fake of it over HTTP (internal/ssmfake), and
 // through the driver's Connect handler on an in-memory transport, as a Go consumer links it. No AWS account and no network are used. The
-// conformance kit of the source port runs against the thin main over the same fake (tools/scripts/conformance-source.sh).
+// conformance kit of the source port runs against atoom-aws over the same fake (tools/scripts/conformance-source.sh).
 
 import (
 	"context"

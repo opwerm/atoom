@@ -45,6 +45,8 @@ func TestAllowedDependencies(t *testing.T) {
 		goLib("driver", []string{"common", "key", "source", "store", "socket"}, []string{"connectrpc.com/connect", "google.golang.org/protobuf"}),
 		goLib("key/awskms", []string{"key", "driver", "common"}, []string{"github.com/some/sdk"}),
 		goLib("store/dynamodb", []string{"store", "driver", "socket"}, []string{"github.com/some/sdk"}),
+		// A program (record 0072) links drivers.
+		goLib("programs/aws", []string{"key/awskms", "store/dynamodb", "socket", "strictjson", "common"}, []string{"github.com/some/sdk"}),
 	}
 	s["strictjson"] = true
 	if got := checkAll(libs, s); len(got) != 0 {
@@ -234,6 +236,16 @@ func TestWrongDependenciesFail(t *testing.T) {
 			name: "blocks is not a library",
 			libs: []lib{goLib("blocks", nil, nil)},
 			want: "blocks holds the blocks",
+		},
+		{
+			name: "a driver requires a program",
+			libs: []lib{goLib("key", nil, nil), goLib("programs/aws", nil, nil), goLib("key/awskms", []string{"key", "programs/aws"}, nil)},
+			want: "requires programs/aws: no library requires a program",
+		},
+		{
+			name: "a program requires a library around an engine",
+			libs: []lib{goLib("policy", nil, nil), goLib("programs/aws", []string{"policy"}, nil)},
+			want: "programs/aws (go atoom.id/programs/aws): requires policy",
 		},
 		{
 			name: "three levels deep",

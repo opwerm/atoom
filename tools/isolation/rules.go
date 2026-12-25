@@ -92,10 +92,22 @@ func isPort(dir string) bool {
 	return !strings.Contains(dir, "/") && dir != blocksDir && !isTool(dir) && !isEngineLibrary(dir) && !isRegistryLibrary(dir)
 }
 
-// isDriverDir reports whether dir has the shape of a driver (or a kit, or a small library of one): two levels, outside the blocks.
-func isDriverDir(dir string) bool { return strings.Contains(dir, "/") && !isBlock(dir) && !isTool(dir) }
+// programsDir holds the programs (record 0072): programs/<name>, one executable over several drivers.
+const programsDir = "programs"
+
+// isProgram reports whether dir is a program.
+func isProgram(dir string) bool { return strings.HasPrefix(dir, programsDir+"/") }
+
+// isDriverDir reports whether dir has the shape of a driver (or a kit, or a small library of one): two levels, outside the blocks and
+// the programs.
+func isDriverDir(dir string) bool {
+	return strings.Contains(dir, "/") && !isBlock(dir) && !isProgram(dir) && !isTool(dir)
+}
 
 // allowedAtoom reports whether the library at dir may require the atoom library dep.
+//
+// A program (programs/<name>, record 0072) links drivers: it may require any library but a library around an engine, and no library may
+// require a program.
 //
 // A library may require: the common types; its own port; the conformance kit of its own port; and a library listed as shared.
 // It may not require another driver, another port's code, or itself.
@@ -115,6 +127,10 @@ func allowedAtoom(dir, dep string, s shared) bool {
 		return false
 	case isEngineLibrary(dep):
 		return false
+	case isProgram(dep):
+		return false
+	case isProgram(dir):
+		return true
 	case isEngineLibrary(dir):
 		return dep == "common" || s[dep] || isPort(dep)
 	case isRegistryLibrary(dir):
@@ -160,6 +176,8 @@ func check(l lib, s shared) []string {
 		switch {
 		case isEngineLibrary(dep):
 			add("requires %s: a library around an engine is linked by a consumer, and no library of the repository requires it", dep)
+		case isProgram(dep):
+			add("requires %s: no library requires a program", dep)
 		case isEngineLibrary(l.Dir):
 			add("requires %s: a library around an engine may require only common, the ports and the shared libraries", dep)
 		case isRegistryLibrary(l.Dir):

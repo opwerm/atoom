@@ -1,5 +1,5 @@
 // Command s3server runs the in-memory S3 fake of the driver's tests (internal/s3fake) on a loopback port, for the conformance run of the
-// blob port (tools/scripts/conformance-blob.sh): the thin main of the driver is pointed at it. It is a test program, not a driver, and it
+// blob port (tools/scripts/conformance-blob.sh): atoom-aws is pointed at it. It is a test program, not a driver, and it
 // is not released.
 //
 //	s3server --url-file PATH --bucket NAME
