@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"time"
 
 	sqlite3 "modernc.org/sqlite"
@@ -65,10 +64,24 @@ func (d *Driver) Close() error { return d.db.close() }
 
 // database is one connection that writes and a few that read.
 type database struct {
-	mu     sync.Mutex // one write, or an Erase, at a time in this process
+	// turn holds one write, or an Erase, at a time in this process. It is a channel, not a mutex: an Erase can be long, and who waits for it
+	// stops waiting when its context ends.
+	turn   chan struct{}
 	writer *sql.DB
 	reader *sql.DB
 }
+
+// take waits for the turn to write; give ends it.
+func (d *database) take(ctx context.Context) error {
+	select {
+	case d.turn <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (d *database) give() { <-d.turn }
 
 func open(path string, readers int) (*database, error) {
 	if path == "" {
@@ -99,7 +112,7 @@ func open(path string, readers int) (*database, error) {
 		db.SetMaxIdleConns(conns)
 		return db, nil
 	}
-	d := &database{}
+	d := &database{turn: make(chan struct{}, 1)}
 	// secure_delete writes zeros over what is deleted, so that a removed word does not wait in a free page for an Erase.
 	if d.writer, err = connect(1, "&_txlock=immediate", "journal_mode(wal)", "synchronous(full)", "secure_delete(on)", "cache_size(-65536)"); err != nil {
 		return nil, err
@@ -114,8 +127,10 @@ func (d *database) close() error { return errors.Join(d.reader.Close(), d.writer
 
 // Write implements engine.Database.
 func (d *database) Write(ctx context.Context, statements []engine.Statement) ([]int64, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	if err := d.take(ctx); err != nil {
+		return nil, err
+	}
+	defer d.give()
 	tx, err := d.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -181,8 +196,10 @@ func settings(ctx context.Context, c *sql.Conn, pragmas ...string) error {
 
 // Erase implements engine.Database (docs/erase.md).
 func (d *database) Erase(ctx context.Context) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	if err := d.take(ctx); err != nil {
+		return err
+	}
+	defer d.give()
 	c, err := d.writer.Conn(ctx)
 	if err != nil {
 		return err
