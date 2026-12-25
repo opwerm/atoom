@@ -24,6 +24,9 @@ The vendor's documentation says what the commands look like. It is silent on sev
 8. **One session for both services.** They share the card, the queue and the token. After each call that sent a secret the driver powers the card on anew, so that nothing stays authenticated.
 9. **The certificate object is the host's octets.** The driver checks the size and adds the wrapping of the standard.
 10. **What cannot be asked for:** a reset, a write to slot f9, a configuration lock, a management key on the card. The PIV layer of the driver has no function for them, and a test watches every command that is sent.
+11. **The handler reads binary Protobuf only,** uncompressed and at most 16 KiB. A decoder of JSON repeats in its error what it could not read, which here is a secret.
+12. **A held PIN never becomes a way to guess or to block.** The card checks every `Unlock`; a refused `ChangePin` wipes the held PIN; the counter is read before a held PIN is sent.
+13. **A proof that cannot be read is not a bad proof.** The key is not served, is not named for deletion, and its attestation is read again at the next use.
 
 ## Choices for the owner
 

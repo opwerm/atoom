@@ -55,7 +55,11 @@ contracts do not change. A driver outside atoom that repeats such a value now fa
 ### Added
 
 - **`key/yubikey`: the card service** (record 0066, proposed; `atoom.key.card.v1alpha1.CardService`), the calls that set up the PIV part of a YubiKey: describe the card, change the PIN and the PUK, unblock the PIN, set and check the management key, make the key of a declared purpose, delete one key, write and read the certificate object of a slot. Off unless the host sets `Options.Card` with a rule that decides each call. Tested on the simulated card only. See [the card service](key/yubikey/docs/card-service.md).
-- **`key/pivattest/pivtest`:** the simulated card knows RESET RETRY COUNTER, PUT DATA and DELETE KEY, and `Card.Forbidden` also records a write of an object that is not the certificate of a key slot, a deletion of the attestation key, and the selection of an application of the vendor's own.
+- **`key/pivattest/pivtest`:** the simulated card knows RESET RETRY COUNTER, PUT DATA and DELETE KEY, and `Card.Forbidden` also records a write of an object that is not the certificate of a key slot, a deletion of the attestation key, and the selection of an application of the vendor's own. A PIN or a PUK may have up to 255 tries (15 before); `63Cx` then counts to 15.
+
+### Changed
+
+- **`key/yubikey`:** the card checks every `Unlock`, also while the PIN is verified, so a wrong PIN is refused. Before a held PIN is sent the counter is read, and with one try left or none the PIN is wiped and not sent (`pin_retries`, `pin_blocked`). A key whose attestation the card did not give is refused with `attestation_unread` and read again at its next use.
 
 ### Fixed
 

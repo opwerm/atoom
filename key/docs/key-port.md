@@ -96,6 +96,8 @@ A refusal is a Connect error whose detail is `atoom.common.v1alpha1.Refusal`: a 
 | `interface_busy` | `unavailable` | `key/yubikey`: the card was not found among the cards nobody holds, and another process holds a CCID interface; the driver does not retry |
 | `touch` | `failed_precondition` | `key/yubikey`: the card gave up waiting for a touch (about 15 seconds); a PIN held for the session is kept, a PIN for one operation is spent |
 | `pin_session` | `failed_precondition` | `key/yubikey`: `Unlock` asked for `PIN_HOLD_SESSION` while a declared key has PIN policy always and touch policy never |
+| `pin_retries`, `pin_blocked` | `failed_precondition` | `key/yubikey`: the card has one try of the PIN left or does not say how many, or none. `Unlock` sends no PIN then; a call that needs the held PIN wipes it and does not send it |
+| `attestation_unread` | `unavailable` | `key/yubikey`: the card did not give the attestation of a key, which says nothing about the key: it is not served yet, and the next use reads the attestation again |
 
 ## The root layer
 
