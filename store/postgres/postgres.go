@@ -59,6 +59,9 @@ type Options struct {
 	// AllowRestore turns the call Restore on (store/docs/store-port.md "Restore"). It is off by default: Restore chooses versions, which no
 	// other call can, so a host turns it on for the time of a recovery or a move and off again.
 	AllowRestore bool
+	// MaxExportDuration is the longest one Export may take (store/docs/store-port.md "Export"): its transaction keeps vacuum from
+	// removing what was written after it began, so a longer one is ended. 0 is DefaultMaxExportDuration.
+	MaxExportDuration time.Duration
 }
 
 // DefaultIdempotencyKeys is the number of the newest idempotency keys of an item that the driver keeps when the host names none.
@@ -87,6 +90,9 @@ type Service struct {
 	idemKeys int
 	// restore says that the call Restore is on (Options.AllowRestore).
 	restore bool
+	// exportMax is Options.MaxExportDuration; exporting holds one value while an Export runs.
+	exportMax time.Duration
+	exporting chan struct{}
 }
 
 // New returns the service. It calls nothing: EnsureSchema makes the tables.
@@ -108,8 +114,15 @@ func New(opts Options) (*Service, error) {
 	if idem < 1 || idem > MaxIdempotencyKeys {
 		return nil, fmt.Errorf("postgres: Options.IdempotencyKeys is %d, want 1 to %d", idem, MaxIdempotencyKeys)
 	}
+	most := opts.MaxExportDuration
+	if most == 0 {
+		most = DefaultMaxExportDuration
+	}
+	if most < 0 {
+		return nil, errors.New("postgres: Options.MaxExportDuration is below 0")
+	}
 	return &Service{pool: opts.Pool, t: tablesOf(schema), caller: opts.Caller, logger: opts.Logger, now: time.Now, idemKeys: idem,
-		restore: opts.AllowRestore}, nil
+		restore: opts.AllowRestore, exportMax: most, exporting: make(chan struct{}, 1)}, nil
 }
 
 // log is the logger of the driver: the host's Options.Logger, or slog.Default() read now when the host gave none.

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 
 	commonv1alpha1 "atoom.id/common/gen/atoom/common/v1alpha1"
 	"atoom.id/common/refusal"
+	"atoom.id/store/export"
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 	"atoom.id/store/scoped"
@@ -161,6 +163,46 @@ func (direct) TailLog(context.Context, *connect.Request[storev1alpha1.TailLogReq
 	return nil, connect.NewError(connect.CodeUnimplemented, nil)
 }
 
+func (direct) Export(context.Context, *connect.Request[storev1alpha1.ExportRequest]) (*connect.ServerStreamForClient[storev1alpha1.ExportResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, nil)
+}
+
+// Export reads the items under the prefixes while it holds the lock, then sends them.
+func (m *mem) Export(_ context.Context, req *connect.Request[storev1alpha1.ExportRequest], stream *connect.ServerStream[storev1alpha1.ExportResponse]) error {
+	prefixes, err := export.CheckRequest(req.Msg, storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_SNAPSHOT)
+	if err != nil {
+		return err
+	}
+	if len(prefixes) == 0 {
+		prefixes = [][]byte{nil}
+	}
+	m.mu.Lock()
+	var items []*storev1alpha1.StoredItem
+	for _, p := range prefixes {
+		var keys []string
+		for k, e := range m.items {
+			if e.live() && strings.HasPrefix(k, string(p)) {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			items = append(items, &storev1alpha1.StoredItem{Item: m.items[k].item(k)})
+		}
+	}
+	m.mu.Unlock()
+	w := export.NewWriter(stream.Send)
+	if err := w.Start(storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_SNAPSHOT, timestamppb.Now()); err != nil {
+		return err
+	}
+	for _, it := range items {
+		if err := w.Add(it); err != nil {
+			return err
+		}
+	}
+	return w.End(time.Now())
+}
+
 // mem is a store of the port in memory, with the rules the kit leans on: keys, versions, conditions, expiry, indexes, paging, a counter
 // and a change log. It is a test double and a small one; the drivers are the real thing.
 type mem struct {
@@ -206,7 +248,8 @@ func validKey(k []byte) bool {
 func bad(path string) error { return refusal.New(connect.CodeInvalidArgument, "address", path) }
 
 func (*mem) Capabilities(context.Context, *connect.Request[storev1alpha1.CapabilitiesRequest]) (*connect.Response[storev1alpha1.CapabilitiesResponse], error) {
-	return connect.NewResponse(&storev1alpha1.CapabilitiesResponse{Store: "test", TailLog: true, Counter: true, Restore: true, Durability: storev1alpha1.Durability_DURABILITY_LOSSY}), nil
+	return connect.NewResponse(&storev1alpha1.CapabilitiesResponse{Store: "test", TailLog: true, Counter: true, Restore: true, Durability: storev1alpha1.Durability_DURABILITY_LOSSY,
+		Export: storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_SNAPSHOT}), nil
 }
 
 // Restore writes where nothing is; the kit gives it items with no expiry and one index entry at most.
