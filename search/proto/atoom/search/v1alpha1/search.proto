@@ -36,8 +36,10 @@ message Declaration {
   repeated FieldDeclaration fields = 1;  // at most 32
   repeated string languages = 2;         // BCP 47 tags of the languages the words library knows, such as "nl"; from 1 to 32
   string word_lists = 3;                 // the SHA-384 of the word lists' manifest.json, in hex; empty: the stemming rules alone
-  repeated string exact_parts = 4;       // names of parts whose words are found as written only, never by another form: names of people,
-                                         // addresses; at most 32
+  repeated string exact_parts = 4;       // names of the parts that hold names of people and addresses; at most 32. Their words are found
+                                         // as written only, never by another form, and are searched together with each text of the document
+  int32 beside_names = 5;                // the most words of the names kept beside one place; 0: 2,000; at most 100,000
+  int32 beside_text = 6;                 // the most words of the other places of a long text kept beside one place; 0: 8,000; at most 100,000
 }
 
 // FieldDeclaration is one declared field. Every field is reached by a filter; no field is reached by words.
@@ -141,6 +143,7 @@ message ApplyRequest {
 message ApplyResponse {
   uint64 revision = 1;             // the revision after the write
   repeated string absent_ids = 2;  // the documents that were not there when a set came to them, each once: the feeder puts them whole
+  repeated string partly_searchable_ids = 3;  // the documents written here that are partly searchable (Hit.partly_searchable), each once
 }
 
 message EraseRequest {}
@@ -212,9 +215,12 @@ message Hit {
   int64 time_ms = 4;
   Place first = 5;   // the first place that matches; unset for a query without words
   int64 places = 6;  // how many places match; 0 for a query without words
+  bool partly_searchable = 7;  // some words were more than a budget of the declaration keeps beside a place: a query that needs them
+                               // together with other words may miss the document
 }
 
-// Place is where a text of a document is: the name and the position of its part.
+// Place is where a text of a document is: the name and the position of its part. The place of the names (Declaration.exact_parts) has those
+// of the first part in it.
 message Place {
   string name = 1;
   int64 position = 2;

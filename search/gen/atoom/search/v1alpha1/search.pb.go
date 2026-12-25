@@ -87,11 +87,14 @@ func (FieldType) EnumDescriptor() ([]byte, []int) {
 // Declaration is what the host declares to the driver it starts. Its JSON form (the proto JSON mapping) is the file of a thin main's
 // --declaration flag. Another declaration is another build of the search.
 type Declaration struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Fields        []*FieldDeclaration    `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty"`                           // at most 32
-	Languages     []string               `protobuf:"bytes,2,rep,name=languages,proto3" json:"languages,omitempty"`                     // BCP 47 tags of the languages the words library knows, such as "nl"; from 1 to 32
-	WordLists     string                 `protobuf:"bytes,3,opt,name=word_lists,json=wordLists,proto3" json:"word_lists,omitempty"`    // the SHA-384 of the word lists' manifest.json, in hex; empty: the stemming rules alone
-	ExactParts    []string               `protobuf:"bytes,4,rep,name=exact_parts,json=exactParts,proto3" json:"exact_parts,omitempty"` // names of parts whose words are found as written only, never by another form: names of people,
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Fields     []*FieldDeclaration    `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty"`                           // at most 32
+	Languages  []string               `protobuf:"bytes,2,rep,name=languages,proto3" json:"languages,omitempty"`                     // BCP 47 tags of the languages the words library knows, such as "nl"; from 1 to 32
+	WordLists  string                 `protobuf:"bytes,3,opt,name=word_lists,json=wordLists,proto3" json:"word_lists,omitempty"`    // the SHA-384 of the word lists' manifest.json, in hex; empty: the stemming rules alone
+	ExactParts []string               `protobuf:"bytes,4,rep,name=exact_parts,json=exactParts,proto3" json:"exact_parts,omitempty"` // names of the parts that hold names of people and addresses; at most 32. Their words are found
+	// as written only, never by another form, and are searched together with each text of the document
+	BesideNames   int32 `protobuf:"varint,5,opt,name=beside_names,json=besideNames,proto3" json:"beside_names,omitempty"` // the most words of the names kept beside one place; 0: 2,000; at most 100,000
+	BesideText    int32 `protobuf:"varint,6,opt,name=beside_text,json=besideText,proto3" json:"beside_text,omitempty"`    // the most words of the other places of a long text kept beside one place; 0: 8,000; at most 100,000
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -152,6 +155,20 @@ func (x *Declaration) GetExactParts() []string {
 		return x.ExactParts
 	}
 	return nil
+}
+
+func (x *Declaration) GetBesideNames() int32 {
+	if x != nil {
+		return x.BesideNames
+	}
+	return 0
+}
+
+func (x *Declaration) GetBesideText() int32 {
+	if x != nil {
+		return x.BesideText
+	}
+	return 0
 }
 
 // FieldDeclaration is one declared field. Every field is reached by a filter; no field is reached by words.
@@ -1024,11 +1041,12 @@ func (x *ApplyRequest) GetChanges() []*Change {
 }
 
 type ApplyResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Revision      uint64                 `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"`                   // the revision after the write
-	AbsentIds     []string               `protobuf:"bytes,2,rep,name=absent_ids,json=absentIds,proto3" json:"absent_ids,omitempty"` // the documents that were not there when a set came to them, each once: the feeder puts them whole
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Revision            uint64                 `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"`                                                   // the revision after the write
+	AbsentIds           []string               `protobuf:"bytes,2,rep,name=absent_ids,json=absentIds,proto3" json:"absent_ids,omitempty"`                                 // the documents that were not there when a set came to them, each once: the feeder puts them whole
+	PartlySearchableIds []string               `protobuf:"bytes,3,rep,name=partly_searchable_ids,json=partlySearchableIds,proto3" json:"partly_searchable_ids,omitempty"` // the documents written here that are partly searchable (Hit.partly_searchable), each once
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ApplyResponse) Reset() {
@@ -1071,6 +1089,13 @@ func (x *ApplyResponse) GetRevision() uint64 {
 func (x *ApplyResponse) GetAbsentIds() []string {
 	if x != nil {
 		return x.AbsentIds
+	}
+	return nil
+}
+
+func (x *ApplyResponse) GetPartlySearchableIds() []string {
+	if x != nil {
+		return x.PartlySearchableIds
 	}
 	return nil
 }
@@ -1695,15 +1720,16 @@ func (x *SearchResponse) GetNextPageToken() []byte {
 
 // Hit is one document that matches. The host reads the document itself in its own store.
 type Hit struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         string                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	Tenant        string                 `protobuf:"bytes,3,opt,name=tenant,proto3" json:"tenant,omitempty"`
-	TimeMs        int64                  `protobuf:"varint,4,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
-	First         *Place                 `protobuf:"bytes,5,opt,name=first,proto3" json:"first,omitempty"`    // the first place that matches; unset for a query without words
-	Places        int64                  `protobuf:"varint,6,opt,name=places,proto3" json:"places,omitempty"` // how many places match; 0 for a query without words
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Scope            string                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	Id               string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	Tenant           string                 `protobuf:"bytes,3,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	TimeMs           int64                  `protobuf:"varint,4,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
+	First            *Place                 `protobuf:"bytes,5,opt,name=first,proto3" json:"first,omitempty"`                                                // the first place that matches; unset for a query without words
+	Places           int64                  `protobuf:"varint,6,opt,name=places,proto3" json:"places,omitempty"`                                             // how many places match; 0 for a query without words
+	PartlySearchable bool                   `protobuf:"varint,7,opt,name=partly_searchable,json=partlySearchable,proto3" json:"partly_searchable,omitempty"` // some words were more than a budget of the declaration keeps beside a place: a query that needs them
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Hit) Reset() {
@@ -1778,7 +1804,15 @@ func (x *Hit) GetPlaces() int64 {
 	return 0
 }
 
-// Place is where a text of a document is: the name and the position of its part.
+func (x *Hit) GetPartlySearchable() bool {
+	if x != nil {
+		return x.PartlySearchable
+	}
+	return false
+}
+
+// Place is where a text of a document is: the name and the position of its part. The place of the names (Declaration.exact_parts) has those
+// of the first part in it.
 type Place struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -2277,14 +2311,17 @@ var File_atoom_search_v1alpha1_search_proto protoreflect.FileDescriptor
 
 const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"\n" +
-	"\"atoom/search/v1alpha1/search.proto\x12\x15atoom.search.v1alpha1\"\xac\x01\n" +
+	"\"atoom/search/v1alpha1/search.proto\x12\x15atoom.search.v1alpha1\"\xf0\x01\n" +
 	"\vDeclaration\x12?\n" +
 	"\x06fields\x18\x01 \x03(\v2'.atoom.search.v1alpha1.FieldDeclarationR\x06fields\x12\x1c\n" +
 	"\tlanguages\x18\x02 \x03(\tR\tlanguages\x12\x1d\n" +
 	"\n" +
 	"word_lists\x18\x03 \x01(\tR\twordLists\x12\x1f\n" +
 	"\vexact_parts\x18\x04 \x03(\tR\n" +
-	"exactParts\"\xc9\x01\n" +
+	"exactParts\x12!\n" +
+	"\fbeside_names\x18\x05 \x01(\x05R\vbesideNames\x12\x1f\n" +
+	"\vbeside_text\x18\x06 \x01(\x05R\n" +
+	"besideText\"\xc9\x01\n" +
 	"\x10FieldDeclaration\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x124\n" +
 	"\x04type\x18\x02 \x01(\x0e2 .atoom.search.v1alpha1.FieldTypeR\x04type\x12\x12\n" +
@@ -2347,11 +2384,12 @@ const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"\x0fexpect_revision\x18\x02 \x01(\x04R\x0eexpectRevision\x12\x1d\n" +
 	"\n" +
 	"next_state\x18\x03 \x01(\fR\tnextState\x127\n" +
-	"\achanges\x18\x04 \x03(\v2\x1d.atoom.search.v1alpha1.ChangeR\achanges\"J\n" +
+	"\achanges\x18\x04 \x03(\v2\x1d.atoom.search.v1alpha1.ChangeR\achanges\"~\n" +
 	"\rApplyResponse\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\x04R\brevision\x12\x1d\n" +
 	"\n" +
-	"absent_ids\x18\x02 \x03(\tR\tabsentIds\"\x0e\n" +
+	"absent_ids\x18\x02 \x03(\tR\tabsentIds\x122\n" +
+	"\x15partly_searchable_ids\x18\x03 \x03(\tR\x13partlySearchableIds\"\x0e\n" +
 	"\fEraseRequest\"\x0f\n" +
 	"\rEraseResponse\"\xf0\x01\n" +
 	"\x06Filter\x12\x14\n" +
@@ -2387,14 +2425,15 @@ const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\fR\tpageToken\"h\n" +
 	"\x0eSearchResponse\x12.\n" +
 	"\x04hits\x18\x01 \x03(\v2\x1a.atoom.search.v1alpha1.HitR\x04hits\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\fR\rnextPageToken\"\xa8\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\fR\rnextPageToken\"\xd5\x01\n" +
 	"\x03Hit\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
 	"\x06tenant\x18\x03 \x01(\tR\x06tenant\x12\x17\n" +
 	"\atime_ms\x18\x04 \x01(\x03R\x06timeMs\x122\n" +
 	"\x05first\x18\x05 \x01(\v2\x1c.atoom.search.v1alpha1.PlaceR\x05first\x12\x16\n" +
-	"\x06places\x18\x06 \x01(\x03R\x06places\"7\n" +
+	"\x06places\x18\x06 \x01(\x03R\x06places\x12+\n" +
+	"\x11partly_searchable\x18\a \x01(\bR\x10partlySearchable\"7\n" +
 	"\x05Place\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bposition\x18\x02 \x01(\x03R\bposition\"\x94\x01\n" +
