@@ -1,4 +1,5 @@
-//! The round trip of `Restore` between two drivers (docs/store-port.md "Restore"): the items of one, written into the other and back.
+//! The round trip of `Export` and `Restore` between two drivers (docs/store-port.md "Export"): the items of one, written into the other
+//! and back.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,14 +9,11 @@ use atoom_store::atoom::store::v1alpha1::{
     CapabilitiesResponse, DriverItem, Put, QueryRequest, RestoreOutcome, StoredItem,
 };
 
+use super::export::INTERVAL;
 use super::restore::{Kept, RESTORED, SAME, kept, stored};
 use super::{ARRIVES, Suite, absent, at_version, del, index, put};
-use crate::rules::{MAX_RESTORE, ms_to_ts, now_ms};
+use crate::rules::{ms_to_ts, now_ms};
 use crate::{Case, run_case, skip_case};
-
-/// The most bytes of values one `Restore` of the round trip carries, but for a single item: a driver's socket reads a message of 4 MiB at
-/// most unless its host says otherwise.
-const BATCH_BYTES: usize = 1 << 20;
 
 /// The size of the largest value of the set: under the 380 KiB that the DynamoDB driver takes.
 const LARGE: usize = 300 << 10;
@@ -79,6 +77,11 @@ async fn declares(s: &Suite, which: &str) -> anyhow::Result<CapabilitiesResponse
     ensure!(
         caps.restore,
         "{which} ({}) does not declare restore: start it with --allow-restore",
+        caps.store
+    );
+    ensure!(
+        caps.export.to_i32() != 0,
+        "{which} ({}) does not declare export",
         caps.store
     );
     Ok(caps)
@@ -199,26 +202,33 @@ async fn read(s: &Suite) -> anyhow::Result<BTreeMap<Vec<u8>, Kept>> {
     Ok(map)
 }
 
-/// Reads the items of `from` and restores them into `to`, in batches; the outcomes of all.
+/// Exports the items of `from` and restores them into `to`, each batch as it came; the outcomes of all. What the export gives goes in
+/// unchanged, and its `logged` marks must be those the items were written with.
 async fn copy(from: &Suite, to: &Suite, set: &Set) -> anyhow::Result<Vec<RestoreOutcome>> {
     let mut outcomes = Vec::new();
-    let (mut batch, mut size) = (Vec::new(), 0);
-    let mut items = read_items(from).await?.into_iter().peekable();
-    while let Some(item) = items.next() {
-        size += item.value.len();
-        batch.push(StoredItem {
-            logged: set.logged.contains(&item.key),
-            ..stored(item)
-        });
-        let next = items.peek().map(|i| i.value.len());
-        if batch.len() == MAX_RESTORE || next.is_none_or(|n| size + n > BATCH_BYTES) {
-            let sent = batch.len();
-            let got = to.restore(std::mem::take(&mut batch)).await?;
-            ensure!(got.len() == sent, "{} outcomes for {sent} items", got.len());
-            outcomes.extend(got);
-            size = 0;
-        }
+    let mut marked = BTreeSet::new();
+    let mut export = from
+        .export(vec![from.key("move", "")], INTERVAL.into())
+        .await
+        .context("Export")?;
+    while let Some(batch) = export.batch().await? {
+        marked.extend(
+            batch
+                .iter()
+                .filter(|i| i.logged)
+                .filter_map(|i| i.item.as_option().map(|i| i.key.clone())),
+        );
+        let sent = batch.len();
+        let got = to.restore(batch).await?;
+        ensure!(got.len() == sent, "{} outcomes for {sent} items", got.len());
+        outcomes.extend(got);
     }
+    ensure!(
+        marked == set.logged,
+        "the export marks {} items as logged, {} were written so",
+        marked.len(),
+        set.logged.len()
+    );
     Ok(outcomes)
 }
 

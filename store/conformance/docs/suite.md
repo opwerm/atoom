@@ -4,7 +4,7 @@ The cases of `item_suite`, in the order they run. Each one speaks the contract a
 
 | Case | What it holds a driver to |
 | --- | --- |
-| `capabilities` | the driver names its engine; one that does not serve the call is taken to offer every call but `Restore` |
+| `capabilities` | the driver names its engine; one that does not serve the call is taken to offer every call but `Restore` and `Export` |
 | `durability` | the driver declares a durability of [record 0012](../../../docs/decisions/0012-store-durability.md), `strict` or `lossy`, and the one the run expects (`--durability`); a driver that declares none (one from before the field) is skipped unless the run expects none, and a value the record does not name fails |
 | `durability_survives_restart` | always skipped here, with the reason: the kit cannot crash an engine behind a socket. A driver's own test runs `durability_before_crash`, crashes and restarts its engine, and runs `durability_after_restart`, which finds every acknowledged write at its version and, for a driver that serves `Add`, the counter that five acknowledged adds left, at its version (the rqlite driver's test does) |
 | `item_round_trip` | a put is read back with its bytes, version 1 and its index entries |
@@ -52,13 +52,22 @@ The cases of `item_suite`, in the order they run. Each one speaks the contract a
 | `restore_logged_is_refused` | for a driver that declares no change log: an item with `logged` is `unimplemented/log` and nothing is written |
 | `restore_concurrent` | six callers send the same request at once: each item is `RESTORED` to one of them and `SAME` to the others, and is whole |
 | `no_restore_is_refused` | for a driver that does not declare `restore`: the call is `unimplemented` and writes nothing (the reason is not held, since a driver from before the call gives none) |
+| `export_declared` | with `--export`, the driver must declare that guarantee; skipped without the flag |
+| `export_holds_every_item_once` | every item under a prefix comes once, in the order of its key, with every part of it as a `Query` shows it and its `logged` mark; an item past its expiry does not come; several prefixes give their union, no prefix gives the whole store |
+| `export_guarantee_asked_for` | a driver that gives an interval refuses a caller who asks for a snapshot or says nothing (`failed_precondition/guarantee`) |
+| `export_is_checked_whole_first` | more than 64 prefixes, a bad prefix and a guarantee the contract does not name are refused with their field path |
+| `export_is_one_point_in_time` | writers move an amount between the first and the last item of an export in one transaction while it is read, after the first batch has arrived: the two add up in every round. 20 MiB stand between them, so a driver that reads as the caller does has not read the last one. For a driver that declares `SNAPSHOT` only |
+| `export_caller_goes_away` | a stream dropped after its first batch, three times, leaves the driver free for the next export |
+| `export_two_at_once` | beside an export that is being read, a second is whole or `resource_exhausted`; the first stays whole |
+| `export_of_many_batches` | 20,000 small items come whole, in order, in batches that a `Restore` takes |
+| `no_export_is_refused` | for a driver that declares no export: the call is `unimplemented` |
 | `cleanup` | what the suite wrote is removed, so a driver that cannot delete does not pass |
 
 A case that needs the change log (`log_order_and_from_sequence`, `sequence_expired`, `query_log_head`, `log_epoch`, `expired_delete_is_logged`, `transact_logs_atomically`) is **skipped** when `Capabilities` says `tail_log: false`, and a counter case (`counter_add_and_ceiling`, `counter_concurrent_adds`, `counter_expiry`, and the idempotent ones) when it says `counter: false` (the idempotent cases also when it says `counter_idempotent: false`), and a restore case when it says `restore: false`, and the report says `SKIP` with the reason: the kit does not fail a driver for a call it did not declare and does not pass it for the call either. A run in which every case was skipped fails.
 
 ## The move between two drivers
 
-`store-conformance move --from SOCKET --to SOCKET` (`move_suite(from, to)`) carries a set of items from one driver to another with `Restore`, and back. Both drivers must serve `Restore`. The kit reads with `Query`.
+`store-conformance move --from SOCKET --to SOCKET` (`move_suite(from, to)`) carries a set of items from one driver to another with `Export` and `Restore`, and back. Both drivers must serve both calls. What `Export` gives goes into `Restore` as it came, and its `logged` marks must be those the items were written with; the kit compares the two stores with `Query`.
 
 | Case | What it proves |
 | --- | --- |
@@ -89,7 +98,7 @@ It cannot reset a driver's log, so that a log made again has another epoch is th
 
 ## Running it
 
-Against a socket: `store-conformance --socket PATH [--durability strict|lossy|none] [--counter-idempotent] [--restore]`. From Rust: `atoom_store_conformance::item_suite(atoom_socket::dial(path)).await` (or `item_suite_expecting(client, Claims { .. })`), then `report`. `tools/scripts/conformance-store.sh` passes `lossy` for the memory driver ([record 0017](../../../docs/decisions/0017-the-memory-store-is-lossy.md)) and `strict` for the DynamoDB, PostgreSQL and rqlite drivers. It starts the memory and DynamoDB drivers, one PostgreSQL schema and one rqlite namespace with `--allow-restore`, and the other schema and namespace without it, so both answers of a driver are held. A driver in Go can run the binary as a test step; the contract is the same in every language.
+Against a socket: `store-conformance --socket PATH [--durability strict|lossy|none] [--counter-idempotent] [--restore] [--export snapshot|interval]`. From Rust: `atoom_store_conformance::item_suite(atoom_socket::dial(path)).await` (or `item_suite_expecting(client, Claims { .. })`), then `report`. `tools/scripts/conformance-store.sh` passes `lossy` for the memory driver ([record 0017](../../../docs/decisions/0017-the-memory-store-is-lossy.md)) and `strict` for the DynamoDB, PostgreSQL and rqlite drivers. It starts the memory and DynamoDB drivers, one PostgreSQL schema and one rqlite namespace with `--allow-restore`, and the other schema and namespace without it, so both answers of a driver are held. It passes `--export interval` for the DynamoDB driver and `--export snapshot` for the others. A driver in Go can run the binary as a test step; the contract is the same in every language.
 
 ## The one retry
 
