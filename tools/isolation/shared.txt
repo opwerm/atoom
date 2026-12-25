@@ -26,3 +26,7 @@ blob/fsdir
 # policy loader reads a bundle with it and the state block the items of a config document; the block may not require policy, which links
 # Cedar. A Go module and a Rust crate.
 strictjson
+
+# The digest and the check of an Export of the store port: it needs a hash library, which a port may not require. A Rust crate; the Go twin is a
+# package of the port's module.
+store/export
