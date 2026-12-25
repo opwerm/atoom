@@ -52,11 +52,17 @@ pub(crate) fn refused(e: ExportError) -> Refuse {
 pub(crate) struct Exporting {
     pub(crate) rows: ExportRows,
     pub(crate) scope: String,
-    /// The segments of the kinds asked for, each with whether it is a lease kind.
-    pub(crate) kinds: HashMap<String, bool>,
+    /// The segments of the kinds asked for, each with what the stream needs of it.
+    pub(crate) kinds: HashMap<String, Wanted>,
     pub(crate) clock: Clock,
     pub(crate) events: Option<Arc<dyn Events>>,
     pub(crate) caller: String,
+}
+
+/// A kind asked for: whether it is a lease kind, and the indexes it declares.
+pub(crate) struct Wanted {
+    pub(crate) lease: bool,
+    pub(crate) indexes: Vec<String>,
 }
 
 struct State {
@@ -195,10 +201,12 @@ impl State {
             let Some(address) = watch::address_of(&self.from.scope, &item.key) else {
                 continue;
             };
-            let Some(&is_lease) = self.from.kinds.get(&address.kind) else {
+            let Some(wanted) = self.from.kinds.get(&address.kind) else {
                 continue;
             };
-            let item = exported(address, is_lease, &item, now);
+            let mut item = exported(address, wanted.lease, &item, now);
+            // An item written while the kind declared an index it no longer declares still has the entry, and `Restore` refuses it.
+            item.indexes.retain(|e| wanted.indexes.contains(&e.name));
             let size = size(&item);
             self.pending_bytes += size;
             self.pending.push_back((item, size));
