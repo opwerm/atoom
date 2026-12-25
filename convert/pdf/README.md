@@ -55,6 +55,8 @@ Left unread, and `text_unread` is set when there is something to leave:
 
 Also not read, with no mark: the captions of push buttons, the targets of links, attached files, and the drawings of other annotations. Only the pages that are read are looked at.
 
+**A field whose value and drawing differ** is not noticed either, because the driver looks at the value alone: a field with a drawn text and no value, or with a value that is no text (a number, a list), gives nothing and no mark, and of two fields with one name the value of one may be given for both.
+
 ### What the form cannot cost
 
 The child writes the text of all pages first and sends it off, and only then loads the pages with annotations again. So nothing in the annotations or the form can cost that text:
@@ -96,6 +98,8 @@ The driver reads a small PDF of its own at start and after a child was killed fo
 | `--scratch` | the temporary directory | where the compiled PDFium is kept |
 | `--service` | `local` | the `service` of every answer |
 | `--allow-unconfined` | off | start on a host that has neither Landlock nor seccomp |
+
+**A host that raises `--input-bytes` for large files raises `--memory-bytes` too**: the whole file is in the memory of the child ([below](#what-bounds-the-memory-of-a-child)). Measured with made-up files of one large stream: under 400 MiB a file of 200 MiB was read and one of 300 MiB was `bound`; under 2 GiB files of up to 500 MiB were read. What a file needs beyond its own size depends on what is in it.
 
 The socket flags (`--allow-uid`, `--socket-gid`, `--socket-mode`, `--allow-any-uid`) are those of [the socket guard](../../docs/socket-guard.md).
 
