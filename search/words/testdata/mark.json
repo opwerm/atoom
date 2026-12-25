@@ -8,5 +8,6 @@
   {"text":"ﬁve hou­ses","query":"house","marks":[[6,14]]},
   {"text":"die STRASSE","query":"Straße","marks":[[4,11]]},
   {"text":"de kinderen, the children","query":"child OR kind","marks":[[3,11],[17,25]]},
-  {"text":"something else","query":"nothing"}
+  {"text":"something else","query":"nothing"},
+  {"text":"e mail, e mailbox, mail e","query":"e-mai* OR red","marks":[[0,1],[2,6],[8,9],[10,17]]}
 ]}

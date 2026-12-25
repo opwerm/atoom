@@ -480,6 +480,8 @@ func beginnings(r *run) {
 		"договор*": "a", "ДОГОВ*": "a", "договорен*": "a", "говор*": "", "resum*": "b", "RÉSUM*": "b", "contract*": "b", "(contract*),": "", "contract**": "b",
 		"huur*": "c", "ract*": "", "2026*": "d", "cof*": "d", "foo-bar*": "c e", "foo*bar": "e", "foo*barb": "",
 		"runn*": "f", "rann*": "", "the* contract*": "b", "contract* -resum*": "", "and -contract*": "d", "contract* OR cof*": "b d", `"contract*"`: "", "contractor* and": "b",
+		// a word of several parts keeps its star where it is one thing: after a minus and beside OR
+		"foo -foo-barb*": "e", "foo -foo-bar*": "", "foo -foo-bax*": "c e", "foo-barb* OR cof*": "c d", "cof* OR foo-barb*": "c d",
 	} {
 		r.finds(q, want)
 	}
@@ -495,6 +497,9 @@ func ors(r *run) {
 		"red OR blue": "a b", "red OR blue fish": "a b", "fish red OR green": "a", "red OR blue OR green": "a b c", "red or blue": "", "or": "d", "OR": "d", "OR red": "", "OR f": "d", "red OR": "a",
 		"red OR OR blue": "a b", "red OR ! blue": "a b", `"red fish" OR gre*`: "a c", "red OR e-mail": "a c", "red OR mail-e": "a", "mail-e": "c", "red OR -blue": "a", "fish -red OR blue": "b", "red -green OR fish": "a b",
 		`"OR"`: "d", "e -OR": "c",
+		// before OR too, a word of several parts is one thing
+		"e-mail OR red": "a c", "mail-e OR red": "a", "fish e-mail OR red": "a", "blue OR e-mail OR red": "a b c", "e-mail -blue OR red": "a c", "e-mail ! OR red": "a c",
+		"red e-mail OR blue": "", "e-mail OR": "c", "e-mail OR -blue": "c",
 	} {
 		r.finds(q, want)
 	}

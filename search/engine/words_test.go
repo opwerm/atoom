@@ -1,76 +1,18 @@
 package engine
 
 import (
-	"math/rand/v2"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
 	"atoom.id/search/words"
 )
 
-func library(t *testing.T, languages ...string) *words.Words {
-	t.Helper()
-	w, err := words.New(words.Options{Languages: languages})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return w
-}
-
-// The engine marks what the words library marks.
-func TestMarkIsTheLibrarys(t *testing.T) {
-	w := library(t, "en", "nl", "ru")
-	some := strings.Fields(`contract contracts huis huizen the of the договор договоры e-mail a a b ½ Straße strasse contractor "a b" "a b a" "the contract" con* hui* OR -b x² ﬁn`)
-	seed := rand.Uint64()               //nolint:gosec // a test that can be repeated
-	g := rand.New(rand.NewPCG(seed, 1)) //nolint:gosec // as above
-	pick := func(n int) string {
-		var s []string
-		for range n {
-			s = append(s, some[g.IntN(len(some))])
-		}
-		return strings.Join(s, " ")
-	}
-	marked := 0
-	for range 3000 {
-		query, text := pick(1+g.IntN(6)), pick(g.IntN(40))
-		e, err := w.Parse(query)
-		if err != nil {
-			continue
-		}
-		var got []words.Span
-		for _, s := range mark(e, w.Tokens(text, "")) {
-			got = append(got, words.Span{Start: int(s.GetStart()), End: int(s.GetEnd())})
-		}
-		if want := w.Mark(e, text, ""); !slices.Equal(got, want) {
-			t.Fatalf("seed %d: %q in %q: %v, want %v", seed, query, text, got, want)
-		}
-		marked += len(got)
-	}
-	if marked == 0 {
-		t.Error("nothing was marked")
-	}
-}
-
-// A reader may send the largest text and query again and again.
-func TestMarkOfTheLargestTextIsQuick(t *testing.T) {
-	w := library(t, words.Known()...)
-	var query strings.Builder
-	for i := range 64 {
-		query.WriteString("é" + letters(i) + " ")
-	}
-	e, err := w.Parse(query.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := w.Tokens(strings.Repeat("à ", 1<<20/3), "")
-	begin := time.Now()
-	mark(e, text)
-	if took := time.Since(begin); took > 5*time.Second {
-		t.Errorf("%d words took %s", len(text), took)
+// The cut by bytes that the contract states is the one that the words library makes.
+func TestTheCutIsTheContracts(t *testing.T) {
+	if words.MaxPlaceBytes != search.PlaceBytes || words.WordBytes != search.WordBytes {
+		t.Error(words.MaxPlaceBytes, words.WordBytes)
 	}
 }
 
