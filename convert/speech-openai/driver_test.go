@@ -392,12 +392,12 @@ func TestZerosAfterATagAreSkipped(t *testing.T) {
 	}
 }
 
-// A WAV or MP3 with the word of a playlist near its start is not sent, although it has the structure of a recording.
+// A recording with the word of a playlist near its start is not sent, whatever its kind, although it has the structure of a recording.
 func TestNoWordOfAPlaylistNearTheStart(t *testing.T) {
 	stand := &speechtest.Server{}
 	c := serve(t, options(t, stand, &logged{}))
-	for _, word := range []string{"<MPD", "#EXTM3U", "ffconcat"} {
-		for _, mediaType := range []string{"audio/wav", "audio/mpeg"} {
+	for _, word := range []string{"<MPD", "#EXTM3U", "ffconcat", `<CompositionPlaylist xmlns="http://www.smpte-ra.org/ns/2067-3/2016">`, "c=IN IP4 127.0.0.1"} {
+		for _, mediaType := range speechopenai.MediaTypes() {
 			_, err := send(t, c, mediaType, speechtest.File(mediaType, "\n"+word+"\n"))
 			if _, reason := convert.Classify(err); reason != "kind" || len(stand.Seen()) != 0 {
 				t.Errorf("%s with %q: %v", mediaType, word, err)
