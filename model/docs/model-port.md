@@ -83,12 +83,12 @@ The driver checks every answer against the schema itself. It first removes contr
 The package `atoom.id/model/picture` does this for every driver:
 
 - JPEG and PNG only; the bytes decide which decoder reads them, not the announced type.
-- The size is read from the header, and too many pixels are refused before decoding. A JPEG with more than 64 scans is refused.
+- The size is read from the header, and too many pixels are refused before decoding. A JPEG with more than 20 scan markers is refused (`bound`): libjpeg-turbo writes 6, 10 or 14, and 18 for four components; mozjpeg gave 6 to 14. A thumbnail or a second picture in the same file counts too.
 - The picture is turned upright by its EXIF orientation, shrunk if larger than the side, and written again (JPEG at quality 92).
 - Nothing else is passed on: no place, camera or time, no thumbnail, comment or appended data, and **no colour profile**, so a wide colour space can look a little different.
 - `shrunk` names the pictures the driver made smaller. A server behind the driver may shrink too (`server_shrinking`).
 
-Memory: at most one picture is held as it came, plus its decoded form (about 4 to 16 bytes a pixel; a progressive JPEG needs the most) and the shrunk copies, per call at once. A 12-megapixel photo takes about a second, a 48-megapixel one about three, on a desktop CPU.
+Memory: at most one picture is held as it came, plus its decoded form (about 4 to 16 bytes a pixel; a progressive JPEG needs the most) and the shrunk copies, per call at once. A 12-megapixel photo takes about a second, a 48-megapixel one about three, on a desktop CPU. The worst file within the limits (52 million pixels, progressive, 20 scans, a few hundred kilobytes) took about 3.5 to 4.5 seconds of one core, and decoding cannot be cancelled: a call that is given up keeps its place until then.
 
 ## The answer
 
