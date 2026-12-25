@@ -33,9 +33,15 @@ const (
 	DefaultUploadMax  = 10 * time.Minute
 )
 
+// ReadMaxBytes is the most bytes a handler of [NewHandler] reads of one message of a request, also once decompressed: a larger
+// one is resource_exhausted. [Send] makes chunks of [ChunkBytes]; a task, with its texts and schema, is one message.
+const ReadMaxBytes = 4 << 20
+
 // NewHandler returns the path and the handler of a driver's service: the Connect handler with the codecs that echo nothing, behind
-// the bounds of the upload. Every driver serves itself through it.
+// the bounds of the upload, reading at most [ReadMaxBytes] of a message; an option of the host's may say otherwise. Every driver
+// serves itself through it.
 func NewHandler(svc modelv1alpha1connect.ModelServiceHandler, upload Upload, opts ...connect.HandlerOption) (string, http.Handler) {
+	opts = append([]connect.HandlerOption{connect.WithReadMaxBytes(ReadMaxBytes)}, opts...)
 	path, h := modelv1alpha1connect.NewModelServiceHandler(svc, codec.HandlerOptions(opts...)...)
 	return path, LimitUpload(upload, h)
 }
