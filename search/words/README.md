@@ -17,7 +17,8 @@ spans := w.Mark(expr, text, "") // what to show in bold
 w.Forget()                      // empties the cache, after an erasure
 ```
 
-The word lists are a release of their own, with their own licences (mostly CC BY-SA 4.0). They are not in this package: it opens a
+The word lists are a release of their own, with their own licences (mostly CC BY-SA 4.0), published at
+[opwerm/wordlists](https://github.com/opwerm/wordlists), release v0.1.0. They are not in this package: it opens a
 directory, and refuses it if the SHA-384 of its `manifest.json` is not `Digest` or a file is not the one the manifest names. Without
 lists the package works by the stemming rules alone.
 
