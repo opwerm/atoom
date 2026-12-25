@@ -1,3 +1,7 @@
+//go:build linux
+
+// On other systems nothing imports the engine, so its module is not there to be read.
+
 package pdf
 
 import (
