@@ -51,6 +51,8 @@ const (
 	ItemServiceAddProcedure = "/atoom.store.v1alpha1.ItemService/Add"
 	// ItemServiceRestoreProcedure is the fully-qualified name of the ItemService's Restore RPC.
 	ItemServiceRestoreProcedure = "/atoom.store.v1alpha1.ItemService/Restore"
+	// ItemServiceExportProcedure is the fully-qualified name of the ItemService's Export RPC.
+	ItemServiceExportProcedure = "/atoom.store.v1alpha1.ItemService/Export"
 )
 
 // ItemServiceClient is a client for the atoom.store.v1alpha1.ItemService service.
@@ -62,6 +64,7 @@ type ItemServiceClient interface {
 	TailLog(context.Context, *connect.Request[v1alpha1.TailLogRequest]) (*connect.ServerStreamForClient[v1alpha1.TailLogResponse], error)
 	Add(context.Context, *connect.Request[v1alpha1.AddRequest]) (*connect.Response[v1alpha1.AddResponse], error)
 	Restore(context.Context, *connect.Request[v1alpha1.RestoreRequest]) (*connect.Response[v1alpha1.RestoreResponse], error)
+	Export(context.Context, *connect.Request[v1alpha1.ExportRequest]) (*connect.ServerStreamForClient[v1alpha1.ExportResponse], error)
 }
 
 // NewItemServiceClient constructs a client for the atoom.store.v1alpha1.ItemService service. By
@@ -117,6 +120,12 @@ func NewItemServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(itemServiceMethods.ByName("Restore")),
 			connect.WithClientOptions(opts...),
 		),
+		export: connect.NewClient[v1alpha1.ExportRequest, v1alpha1.ExportResponse](
+			httpClient,
+			baseURL+ItemServiceExportProcedure,
+			connect.WithSchema(itemServiceMethods.ByName("Export")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -129,6 +138,7 @@ type itemServiceClient struct {
 	tailLog      *connect.Client[v1alpha1.TailLogRequest, v1alpha1.TailLogResponse]
 	add          *connect.Client[v1alpha1.AddRequest, v1alpha1.AddResponse]
 	restore      *connect.Client[v1alpha1.RestoreRequest, v1alpha1.RestoreResponse]
+	export       *connect.Client[v1alpha1.ExportRequest, v1alpha1.ExportResponse]
 }
 
 // Capabilities calls atoom.store.v1alpha1.ItemService.Capabilities.
@@ -166,6 +176,11 @@ func (c *itemServiceClient) Restore(ctx context.Context, req *connect.Request[v1
 	return c.restore.CallUnary(ctx, req)
 }
 
+// Export calls atoom.store.v1alpha1.ItemService.Export.
+func (c *itemServiceClient) Export(ctx context.Context, req *connect.Request[v1alpha1.ExportRequest]) (*connect.ServerStreamForClient[v1alpha1.ExportResponse], error) {
+	return c.export.CallServerStream(ctx, req)
+}
+
 // ItemServiceHandler is an implementation of the atoom.store.v1alpha1.ItemService service.
 type ItemServiceHandler interface {
 	Capabilities(context.Context, *connect.Request[v1alpha1.CapabilitiesRequest]) (*connect.Response[v1alpha1.CapabilitiesResponse], error)
@@ -175,6 +190,7 @@ type ItemServiceHandler interface {
 	TailLog(context.Context, *connect.Request[v1alpha1.TailLogRequest], *connect.ServerStream[v1alpha1.TailLogResponse]) error
 	Add(context.Context, *connect.Request[v1alpha1.AddRequest]) (*connect.Response[v1alpha1.AddResponse], error)
 	Restore(context.Context, *connect.Request[v1alpha1.RestoreRequest]) (*connect.Response[v1alpha1.RestoreResponse], error)
+	Export(context.Context, *connect.Request[v1alpha1.ExportRequest], *connect.ServerStream[v1alpha1.ExportResponse]) error
 }
 
 // NewItemServiceHandler builds an HTTP handler from the service implementation. It returns the path
@@ -226,6 +242,12 @@ func NewItemServiceHandler(svc ItemServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(itemServiceMethods.ByName("Restore")),
 		connect.WithHandlerOptions(opts...),
 	)
+	itemServiceExportHandler := connect.NewServerStreamHandler(
+		ItemServiceExportProcedure,
+		svc.Export,
+		connect.WithSchema(itemServiceMethods.ByName("Export")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/atoom.store.v1alpha1.ItemService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ItemServiceCapabilitiesProcedure:
@@ -242,6 +264,8 @@ func NewItemServiceHandler(svc ItemServiceHandler, opts ...connect.HandlerOption
 			itemServiceAddHandler.ServeHTTP(w, r)
 		case ItemServiceRestoreProcedure:
 			itemServiceRestoreHandler.ServeHTTP(w, r)
+		case ItemServiceExportProcedure:
+			itemServiceExportHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -277,4 +301,8 @@ func (UnimplementedItemServiceHandler) Add(context.Context, *connect.Request[v1a
 
 func (UnimplementedItemServiceHandler) Restore(context.Context, *connect.Request[v1alpha1.RestoreRequest]) (*connect.Response[v1alpha1.RestoreResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.store.v1alpha1.ItemService.Restore is not implemented"))
+}
+
+func (UnimplementedItemServiceHandler) Export(context.Context, *connect.Request[v1alpha1.ExportRequest], *connect.ServerStream[v1alpha1.ExportResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("atoom.store.v1alpha1.ItemService.Export is not implemented"))
 }

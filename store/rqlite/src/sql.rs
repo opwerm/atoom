@@ -22,6 +22,18 @@ pub const TAIL_BATCH: i64 = 500;
 /// oldest of the item, in the same transaction, and no add is refused for it. The capability `counter_idempotent_keys` says it.
 pub const IDEMPOTENT_KEYS: i64 = 128;
 
+/// The name of the meta row that holds the export `id`.
+fn export_row(id: &str) -> String {
+    format!("export:{id}")
+}
+
+/// The id of the export that a meta row holds, when it is one [`Ns::export_tables`] may put into a table's name.
+#[must_use]
+pub fn export_id(row: &str) -> Option<&str> {
+    let id = row.strip_prefix("export:")?;
+    (id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(id)
+}
+
 /// The tables of one namespace (`durable` or `temp`).
 #[derive(Clone, Debug)]
 pub struct Ns {
@@ -208,6 +220,186 @@ impl Ns {
             format!("SELECT counter FROM {} LIMIT 0", self.items),
             vec![],
         )
+    }
+
+    // ---- export -----------------------------------------------------------------------------
+
+    /// The two tables an export copies into: its items, and their index entries. `id` is 16 hex digits ([`export_id`]), so the names
+    /// of two exports never meet, and no other table has such a name.
+    #[must_use]
+    pub fn export_tables(&self, id: &str) -> (String, String) {
+        let ns = self.meta.trim_end_matches("_meta");
+        (
+            format!("{ns}_export_{id}"),
+            format!("{ns}_export_{id}_index"),
+        )
+    }
+
+    /// Takes the one export of the namespace and copies what it sends: one transaction, so the copy is one point in time. It fails at
+    /// statement 0 while another export holds the namespace. The row in the meta table holds the export until `held_until`, and the
+    /// export renews it ([`Ns::export_renew`]). The last statement answers the number of items copied. The copy writes no log row and
+    /// no other table, so no read, watch, sweep or restore sees it.
+    #[must_use]
+    pub fn export_begin(
+        &self,
+        id: &str,
+        prefixes: &[Vec<u8>],
+        now: i64,
+        held_until: i64,
+    ) -> Vec<Stmt> {
+        let (copy, entries) = self.export_tables(id);
+        let mut cond = Vec::with_capacity(prefixes.len());
+        let mut params = Vec::with_capacity(2 * prefixes.len() + 1);
+        for prefix in prefixes {
+            // A prefix and its successor are printable ASCII (rules::check_key).
+            let from = String::from_utf8_lossy(prefix).into_owned();
+            params.push(Param::Text(from));
+            match prefix_successor(prefix) {
+                Some(end) => {
+                    cond.push("(key >= ? AND key < ?)");
+                    params.push(Param::Text(String::from_utf8_lossy(&end).into_owned()));
+                }
+                None => cond.push("key >= ?"),
+            }
+        }
+        let range = if cond.is_empty() {
+            "1".to_owned()
+        } else {
+            format!("({})", cond.join(" OR "))
+        };
+        params.push(Param::Int(now));
+        vec![
+            Stmt::new(
+                format!(
+                    "INSERT INTO {guard}(ok) SELECT NULL WHERE EXISTS (SELECT 1 FROM {meta} \
+                     WHERE name >= 'export:' AND name < 'export;' AND value > ?)",
+                    guard = self.guard,
+                    meta = self.meta
+                ),
+                vec![Param::Int(now)],
+            ),
+            Stmt::new(
+                format!("INSERT INTO {}(name, value) VALUES (?, ?)", self.meta),
+                vec![Param::Text(export_row(id)), Param::Int(held_until)],
+            ),
+            Stmt::new(
+                format!(
+                    "CREATE TABLE {copy}(key TEXT PRIMARY KEY, version INTEGER NOT NULL, value BLOB NOT NULL, \
+                     expires_at INTEGER, logged INTEGER NOT NULL, counter INTEGER NOT NULL)"
+                ),
+                vec![],
+            ),
+            Stmt::new(
+                format!(
+                    "CREATE TABLE {entries}(name TEXT NOT NULL, value BLOB NOT NULL, key TEXT NOT NULL)"
+                ),
+                vec![],
+            ),
+            Stmt::new(
+                format!(
+                    "INSERT INTO {copy}(key, version, value, expires_at, logged, counter) \
+                     SELECT key, version, value, expires_at, logged, counter FROM {items} \
+                     WHERE {range} AND (expires_at IS NULL OR expires_at > ?)",
+                    items = self.items
+                ),
+                params,
+            ),
+            Stmt::new(
+                format!(
+                    "INSERT INTO {entries}(name, value, key) SELECT x.name, x.value, x.key \
+                     FROM {copy} AS i JOIN {index} AS x ON x.key = i.key",
+                    index = self.index
+                ),
+                vec![],
+            ),
+            Stmt::new(
+                format!("CREATE INDEX {entries}_key ON {entries}(key)"),
+                vec![],
+            ),
+            Stmt::new(format!("SELECT COUNT(*) FROM {copy}"), vec![]),
+        ]
+    }
+
+    /// The next items of an export's copy after the key `after`: at most `limit`, and no more than `bytes` of values, but for one
+    /// item that is larger. One row per index entry of an item, as [`Ns::query`], and the `logged` mark as the eighth column.
+    #[must_use]
+    pub fn export_page(&self, id: &str, after: &str, limit: usize, bytes: usize) -> Stmt {
+        let (copy, entries) = self.export_tables(id);
+        Stmt::new(
+            format!(
+                "SELECT i.key, i.version, hex(i.value), i.expires_at, i.counter, x.name, hex(x.value), i.logged \
+                 FROM (SELECT *, SUM(length(value)) OVER (ORDER BY key) AS total, \
+                 ROW_NUMBER() OVER (ORDER BY key) AS n \
+                 FROM (SELECT * FROM {copy} WHERE key > ? ORDER BY key LIMIT ?)) AS i \
+                 LEFT JOIN {entries} AS x ON x.key = i.key \
+                 WHERE i.n = 1 OR i.total <= ? \
+                 ORDER BY i.key, x.name, x.value"
+            ),
+            vec![
+                Param::Text(after.to_owned()),
+                Param::Int(i64::try_from(limit).unwrap_or(i64::MAX)),
+                Param::Int(i64::try_from(bytes).unwrap_or(i64::MAX)),
+            ],
+        )
+    }
+
+    /// Holds a running export until `held_until`. It changes no row once the time it held until has passed: another node may have
+    /// taken the tables for abandoned.
+    #[must_use]
+    pub fn export_renew(&self, id: &str, now: i64, held_until: i64) -> Stmt {
+        Stmt::new(
+            format!(
+                "UPDATE {} SET value = ? WHERE name = ? AND value > ?",
+                self.meta
+            ),
+            vec![
+                Param::Int(held_until),
+                Param::Text(export_row(id)),
+                Param::Int(now),
+            ],
+        )
+    }
+
+    /// Drops the tables of an export and its row: one transaction.
+    #[must_use]
+    pub fn export_drop(&self, id: &str) -> Vec<Stmt> {
+        let (copy, entries) = self.export_tables(id);
+        vec![
+            Stmt::new(format!("DROP TABLE IF EXISTS {copy}"), vec![]),
+            Stmt::new(format!("DROP TABLE IF EXISTS {entries}"), vec![]),
+            Stmt::new(
+                format!("DELETE FROM {} WHERE name = ?", self.meta),
+                vec![Param::Text(export_row(id))],
+            ),
+        ]
+    }
+
+    /// The rows of the exports that nothing holds any more: their driver died, or lost rqlite for too long.
+    #[must_use]
+    pub fn export_abandoned(&self, now: i64) -> Stmt {
+        Stmt::new(
+            format!(
+                "SELECT name FROM {} WHERE name >= 'export:' AND name < 'export;' AND value <= ?",
+                self.meta
+            ),
+            vec![Param::Int(now)],
+        )
+    }
+
+    /// [`Ns::export_drop`] for an abandoned export, behind a guard that fails at statement 0 when its driver has renewed it since.
+    #[must_use]
+    pub fn export_drop_abandoned(&self, id: &str, now: i64) -> Vec<Stmt> {
+        let mut stmts = vec![Stmt::new(
+            format!(
+                "INSERT INTO {guard}(ok) SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM {meta} \
+                 WHERE name = ? AND value <= ?)",
+                guard = self.guard,
+                meta = self.meta
+            ),
+            vec![Param::Text(export_row(id)), Param::Int(now)],
+        )];
+        stmts.extend(self.export_drop(id));
+        stmts
     }
 
     // ---- reads ------------------------------------------------------------------------------

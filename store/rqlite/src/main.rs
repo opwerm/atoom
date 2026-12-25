@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! store-rqlite serve --socket P --rqlite-url URL --namespace durable|temp [--sweep-interval 30s]
-//!                    [--changelog-retention 1h] [--basic-auth-file F]
+//!                    [--changelog-retention 1h] [--allow-restore] [--export-max-duration 1h] [--basic-auth-file F]
 //! store-rqlite check --rqlite-url URL --namespace durable|temp [--basic-auth-file F]
 //! store-rqlite version                          # and --version
 //! ```
