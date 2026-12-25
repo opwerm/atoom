@@ -1,5 +1,4 @@
-// The model port: instructions, text and pictures go in; text, or JSON that fits a schema, comes out (record 0069). A draft:
-// no stubs, kit or driver exist yet.
+// The model port: instructions, text and pictures go in; text, or JSON that fits a schema, comes out (record 0069).
 //
 // One call is one request to one model. There is no chat, no tool, no memory and no retry inside a driver, and a driver never chooses
 // between a model at home and a hosted one. A driver keeps nothing between calls. The host owns the queue, the choice of driver, the
@@ -9,14 +8,16 @@
 // the answer. When the driver sent the request to the model, the error also has an Attempt detail: the service may bill it.
 //
 //   reason    code                 meaning
-//   bound     failed_precondition  over a limit of the driver or the model: again only with less input or a higher limit
+//   bound     failed_precondition  over a limit of the driver or the model, the answer_bytes of an answer too: again only with less
+//                                  input or output, or a higher limit
 //   kind      failed_precondition  a picture of a kind the driver or the model does not take
 //   broken    failed_precondition  a picture that cannot be decoded
 //   reach     failed_precondition  the driver sends data further, or to other regions, than the call allows: a host's wiring or
 //                                  settings
 //   cut       failed_precondition  the token limit ended the answer, with a schema or before any text: again only with more tokens
 //   declined  failed_precondition  the model or a filter of the service would not answer: not again with this build
-//   unfit     aborted              the answer does not fit the schema: the host may try again, a limited number of times
+//   unfit     aborted              the answer does not fit the schema, or the model ended with no text: the host may try again, a
+//                                  limited number of times
 //   slow      deadline_exceeded    it took longer than the driver's limit: a limited number of times
 //   quota     resource_exhausted   the service takes no more calls now; see Attempt.retry_after_ms
 //   busy      resource_exhausted   the driver has no free place: nothing was sent
@@ -113,7 +114,8 @@ message GenerateRequest {
 // Task is the whole question but the bytes of its pictures. It stays below the socket's limit of one message.
 message Task {
   Instructions instructions = 1;
-  repeated Input inputs = 2;  // the material, in order; a driver sends it apart from the instructions
+  // The material, in order; a driver sends it apart from the instructions. At least one; a text input is not empty.
+  repeated Input inputs = 2;
   // A JSON Schema document. Empty: the answer is free text. The port takes a small part of JSON Schema: see record 0069.
   string answer_schema = 3;
   uint32 max_output_tokens = 4;  // required, at least 1; thinking tokens count
@@ -129,8 +131,9 @@ message Task {
 
 // Instructions are the host's own words to the model. They never hold text of a file or a picture.
 message Instructions {
-  string text = 1;
-  string version = 2;  // the host's name for this text and its schema; required; kept with every answer
+  string text = 1;  // may be empty: the driver then sends no system message
+  // The host's name for this text and its schema; required; kept with every answer. At most 256 bytes, no control character.
+  string version = 2;
 }
 
 // Input is one piece of material. It is data, whatever it says.
