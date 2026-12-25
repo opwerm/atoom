@@ -11,6 +11,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 - **`pivtest`:** the tripwire no longer reports a later piece of a chained `PUT DATA` that happens to begin with `5C` (about 1 certificate write in 256). Such a piece is reported only when it begins as a `PUT DATA` of its own to a forbidden object; the first piece and the joined command are read as before.
 
+### Changed
+
+- **`key/yubikey/yubikeytest`:** the simulated card's attestation certificate states a path length of 0 by default, as a real card's does; before, it stated none. A test that wants another shape gives `Options.F9` (`attesttest.F9Options{}` is the old one).
+
 ## v0.30.0 - 2026-12-25
 
 One version for the whole repository: every library is tagged 0.30.0, changed or not.

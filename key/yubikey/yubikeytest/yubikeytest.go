@@ -94,6 +94,9 @@ type Options struct {
 	// Card is the card as it is at the start: its values, counters and management key. Its Attest is not used: the card's attestation
 	// is signed by a vendor that only this simulation trusts.
 	Card pivtest.Options
+	// F9 shapes the card's attestation certificate (slot f9). nil: Basic Constraints of a CA with a path length of 0, as a real card's
+	// states. Given options are used as they are: a zero attesttest.F9Options states no path length.
+	F9 *attesttest.F9Options
 }
 
 // DefaultOptions are what the driver is started with when Options.Service is nil: one purpose, "root" (ES384 in slot 9c, PIN always,
@@ -179,7 +182,11 @@ func Start(t testing.TB, o Options) (*Sim, error) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the driver is for Linux: the PIN is held in locked memory there")
 	}
-	pki, err := attesttest.NewPKI(attesttest.PKIOptions{})
+	f9 := attesttest.F9Options{MaxPathLenZero: true}
+	if o.F9 != nil {
+		f9 = *o.F9
+	}
+	pki, err := attesttest.NewPKI(attesttest.PKIOptions{F9: f9})
 	if err != nil {
 		t.Fatalf("yubikeytest: the test vendor: %v", err)
 	}
