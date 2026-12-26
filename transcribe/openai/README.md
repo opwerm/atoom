@@ -42,8 +42,11 @@ It has no login: a network rule is its only wall. It does one recording after an
 | the server cannot read it (400, 415) and then takes a sample of the same container | `broken` |
 | the server fails on it (500) and then takes the sample | `killed`: a limited number of tries. The whisper.cpp server with `--convert` answers so for a damaged file |
 | it refuses or fails on the file and on the sample | `engine`: the server cannot work, such as one without `--convert` for a voice message |
+| the server is not reached, is loading, or answers 502, 503 or 504 | `engine` |
+| another status, a broken connection, an answer that is no transcript or is too large | `killed` |
+| the token file cannot be read or holds no token | `denied` |
 | 400, 415 or 500 for a container the driver has no sample of (FLAC, MP4, WebM) | `killed` |
-| no more calls, a refused credential, too slow, too large | `quota`, `denied`, `slow`, `bound` |
+| no more calls, a refused credential, too slow, a recording too large for the server | `quota`, `denied`, `slow`, `bound` |
 | the start of the file is not that of the kind named | `kind` |
 
 The sample is half a second of silence in the same container as the file (WAV, Ogg Opus, MP3), sent with the same language. A refusal of a call that reached the server has an `Attempt` detail; `sample_read` in it says whether the server took the sample, and is unset when none was sent. A speech server counts no tokens, so its `usage` is empty. A recording of a second or so is heard poorly, and its language can be taken for another.

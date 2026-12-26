@@ -5,6 +5,21 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+Libraries that changed since v0.32.0:
+- `convert`
+- `convert/scan-openai`
+- `describe`
+- `describe/openai`
+- `model`
+- `transcribe`
+- `transcribe/openai`
+
+### Changed
+
+- **The AI ports tell "the server is away" from "it failed on this input"** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), section 7; `describe`, `convert`, `transcribe` and their model drivers). `engine` now means only that the engine or the model server cannot work now: not reached, loading, 502, 503, 504, a failed self-check. What failed with nothing to say why is `killed`: a 500 or another unknown status, a broken connection, an unreadable or oversized answer (`bound` before), an unexplained error inside a driver. A token file that cannot be read is `denied` (`engine` before). **What a host does:** pause the task on `engine` and count nothing; before it counts a `killed`, send a small sample it knows is good, and if that fails too, count nothing. A host of `describe` built with an earlier release reads `killed` as an error that blames nobody; raise the version to have it sorted as a limited retry. While a driver is older than the host, keep counting `engine` for each input. The codes of the existing words are unchanged.
+
 ## v0.32.0 - 2026-12-26
 
 One version for the whole repository: every library is tagged 0.32.0, changed or not.

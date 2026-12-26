@@ -23,7 +23,10 @@ The built-in words are: "Write down all text on this page exactly, keep the read
 | more text than `--text-bytes` | cut, with `text_cut` |
 | an empty answer | `killed`: the host may try a limited number of times |
 | the model or a filter would not answer | `declined` |
-| the server takes no more calls, refuses the credential, fails, or is too slow | `quota`, `denied`, `engine`, `slow` |
+| the server takes no more calls, refuses the credential, or is too slow | `quota`, `denied`, `slow` |
+| the server is not reached, is loading, or answers 502, 503 or 504 | `engine` |
+| the server fails on it (500 or another status), breaks the connection, or answers what is no answer | `killed` |
+| the token file cannot be read or holds no token | `denied` |
 | not a picture of the kind said, damaged, over a limit | `kind`, `broken`, `bound` |
 
 A refusal of a call that reached the server has an `Attempt` detail.
