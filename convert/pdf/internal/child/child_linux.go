@@ -340,6 +340,8 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer, began time.Time, exha
 	}
 	if annots.unread {
 		noted.B |= wire.Unread
+	} else if len(annots.blank) > 0 {
+		noted.B |= wire.ToLook
 	}
 	// The text is complete and sent off before the pages are marked: a child that ends from here on has given it all.
 	if wire.Write(out, noted) != nil || out.Flush() != nil {
@@ -349,16 +351,23 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer, began time.Time, exha
 	if status := marked.mark(few, many); status != wire.ExitOK {
 		return status
 	}
-	// Last, when every value and mark is sent: whether a widget with no value shows text all the same. It gives the mark alone.
+	marks := wire.Record{Kind: wire.MarksEnd, A: done.A}
+	if marked.cut {
+		marks.B = wire.MarksCut
+	}
+	// The marks are complete and sent off before the drawings are looked at: a child that ends from here on has given them all.
+	if wire.Write(out, marks) != nil || out.Flush() != nil {
+		return wire.ExitSetup
+	}
+	// Last: whether a widget with no value shows text all the same. It gives the mark alone. It has a share of its own of the time
+	// that is left, so that what the marks took of the reading's share is not taken from it.
+	annots.stop = share(c.Wall, cpu, began)
 	if status := annots.lookAtDrawings(more); status != wire.ExitOK {
 		return status
 	}
-	end := wire.Record{Kind: wire.End, A: done.A, B: noted.B}
+	end := wire.Record{Kind: wire.End, A: done.A, B: noted.B &^ wire.ToLook}
 	if annots.unread {
 		end.B |= wire.Unread
-	}
-	if marked.cut {
-		end.B |= wire.MarksCut
 	}
 	if wire.Write(out, end) != nil {
 		return wire.ExitSetup

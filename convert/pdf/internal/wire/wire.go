@@ -24,12 +24,16 @@ const (
 	TextEnd = 'T'
 	// Note is what the annotations of one page show, as a Page is its text. They follow TextEnd.
 	Note = 'N'
-	// NotesEnd follows the last Note: A is as of TextEnd, B says [Cut] and [Unread] of the text and the notes. The text of the
-	// answer is then complete, whatever becomes of the child afterwards; what follows are the marks.
+	// NotesEnd follows the last Note: A is as of TextEnd, B says [Cut], [Unread] and [ToLook] of the text and the notes. The text
+	// of the answer is then complete, whatever becomes of the child afterwards; what follows are the marks.
 	NotesEnd = 'U'
 	// Mark is a page that is a picture: A is the page, B says which list it is in ([MarkPicture], [MarkPictureText]).
 	Mark = 'M'
-	// End comes last: A is the pages that were read, B says what was not read ([Cut], [Unread]) and [MarksCut].
+	// MarksEnd follows the last Mark: A is the pages that were read, B says [MarksCut]. The marks are then complete, whatever
+	// becomes of the child afterwards; what follows is the look at the drawings of fields with no value.
+	MarksEnd = 'K'
+	// End comes last: A is the pages that were read, B says what was not read ([Cut], [Unread]), with what the child learnt after
+	// NotesEnd.
 	End = 'E'
 
 	// The records of a drawing, which follow Header. Each is one page that was asked for, in their order.
@@ -56,11 +60,12 @@ const (
 	FailedPicture = 2
 )
 
-// The bits of B of an End record.
+// The bits of B of a TextEnd, NotesEnd, MarksEnd and End record.
 const (
 	Cut      = 1 << iota // text was left out at a limit
 	Unread               // the file holds, or may hold, text that is not read on purpose
 	MarksCut             // the marks leave pages out
+	ToLook               // drawings are still to be looked at: a child that ends before End leaves them unread
 )
 
 // The bits of a Ready record.
@@ -119,7 +124,7 @@ func Read(r io.Reader, limit int) (Record, error) {
 	}
 	rec := Record{Kind: head[0], A: binary.BigEndian.Uint32(head[1:]), B: binary.BigEndian.Uint32(head[5:])}
 	switch rec.Kind {
-	case Ready, Header, TextEnd, NotesEnd, Mark, End, Blank, Failed, DrawEnd:
+	case Ready, Header, TextEnd, NotesEnd, Mark, MarksEnd, End, Blank, Failed, DrawEnd:
 		return rec, nil
 	case Page, Note, Picture:
 	default:

@@ -76,6 +76,8 @@ type outcome struct {
 	// textDone says that the text of every page that is read has arrived, noted that the annotations have too, and unfinished
 	// that the child ended without finishing them.
 	textDone, noted, unfinished bool
+	// marked says that the marks have arrived whole, and toLook that the child still had drawings to look at after the notes.
+	marked, toLook bool
 
 	// picture and pictureText are the pages that are marked, and marksCut says that pages may be left out of them.
 	picture, pictureText []uint32
@@ -291,7 +293,7 @@ func (e end) failed(ready bool, cpu time.Duration) (string, error) {
 const maxMarkRecords = 2 * (convert.MaxMarkedPages + 1)
 
 // marksRoom is what the driver reads besides OutputBytes, for the marks, so that they take no room of the text.
-const marksRoom = (maxMarkRecords + 1) * 9
+const marksRoom = (maxMarkRecords + 2) * 9 // the marks, MarksEnd and End
 
 // convertFile starts a child on the open file that reads its text from the page first, from 1, and reads what it says. The error is
 // the context's, when the caller is gone, or [errEngine]; everything that is the file's is in the outcome.
@@ -317,7 +319,11 @@ func (d *Driver) convertFile(ctx context.Context, file *os.File, first uint32) (
 		// may be more.
 		out.textUnread, out.unfinished = true, true
 	}
-	out.marksCut = out.marksCut || !res.ended
+	if res.toLook && !res.ended {
+		// The child ended before it had looked at every drawing: a text may be there that nobody read.
+		out.textUnread, out.unfinished = true, true
+	}
+	out.marksCut = out.marksCut || !res.marked
 	switch {
 	case e.over:
 		// The output limit: what arrived is kept, and marked.
@@ -329,8 +335,7 @@ func (d *Driver) convertFile(ctx context.Context, file *os.File, first uint32) (
 		// The page text is complete. However the child ended afterwards (a trap, the memory, the CPU or the wall time), it is
 		// the answer.
 		out.textUnread = out.textUnread || !res.noted
-		out.unfinished = !res.noted
-		out.marksCut = true
+		out.unfinished = out.unfinished || !res.noted
 		return out, nil
 	}
 	reason, err := e.failed(res.ready, d.opts.CPUTime)
@@ -386,11 +391,12 @@ func (d *Driver) records(r io.Reader, first uint32) (res records, err error) {
 		case rec.Kind == wire.NotesEnd && res.textDone && !res.noted && rec.A == res.read:
 			res.noted = true
 			res.textCut, res.textUnread = rec.B&wire.Cut != 0, rec.B&wire.Unread != 0
+			res.toLook = rec.B&wire.ToLook != 0
 			// The marks take no room of the text: the output limit is that of what came before them.
 			if c, ok := r.(*counted); ok {
 				c.n += marksRoom
 			}
-		case rec.Kind == wire.Mark && res.noted && len(marked) < maxMarkRecords && within(rec.A) && rec.A-first < res.read &&
+		case rec.Kind == wire.Mark && res.noted && !res.marked && len(marked) < maxMarkRecords && within(rec.A) && rec.A-first < res.read &&
 			!marked[rec.A] && (rec.B == wire.MarkPicture || rec.B == wire.MarkPictureText):
 			marked[rec.A] = true
 			if rec.B == wire.MarkPicture {
@@ -398,9 +404,11 @@ func (d *Driver) records(r io.Reader, first uint32) (res records, err error) {
 			} else {
 				res.pictureText = append(res.pictureText, rec.A)
 			}
-		case rec.Kind == wire.End && res.noted && rec.A == res.read:
-			res.ended = true
+		case rec.Kind == wire.MarksEnd && res.noted && !res.marked && rec.A == res.read:
+			res.marked = true
 			res.marksCut = rec.B&wire.MarksCut != 0
+		case rec.Kind == wire.End && res.marked && rec.A == res.read:
+			res.ended = true
 			res.textUnread = res.textUnread || rec.B&wire.Unread != 0 // what the child learnt after the notes
 			// The end is the end: nothing that still holds the pipe is waited for.
 			return res, nil
