@@ -34,7 +34,7 @@ It is refused in its item and the others have vectors.
 
 A question has places of its own, and the driver sends documents to its server in small pieces, one at a time, so a question waits behind one piece at most.
 
-**Message sizes.** Calls are one message each way, held in memory. A request and an answer stay below 4 MiB on the binary wire (`call_bytes` is at most 3 MiB, and the vectors of a call fit 3 MiB): a host allows 4 MiB. In JSON a number takes more: a host that speaks JSON allows 16 MiB. A request over 4 MiB is `resource_exhausted` with no reason.
+**Message sizes.** Calls are one message each way, held in memory. A request and an answer stay below 4 MiB on the binary wire (`call_bytes` is at most 3 MiB, and the vectors of a call fit 3 MiB): a host allows 4 MiB. In JSON a number takes more: a host that speaks JSON allows 16 MiB. A request over 4 MiB is `resource_exhausted` with no reason. A JSON request is held to the same 4 MiB as it is written, and escaping makes a text longer there, so a call within `call_bytes` can be over it: a host that speaks JSON sends smaller calls.
 
 ## Spaces
 
@@ -42,15 +42,20 @@ A question has places of its own, and the driver sends documents to its server i
 
 A host keeps `space` with its vectors, and `build` and the hash of the input with each. It compares a question with vectors of the same `space` only; another `space` in the answer to a question means: do not search by meaning, and say so. At a change of model it fills a second space beside the first, then switches.
 
-The driver checks the claim: when its server first answers, and after it was away, it embeds a few fixed texts and compares them with the vectors of the model's reference library.
+The driver checks the claim: it embeds a few fixed texts and compares them with the vectors of the model's reference library. A call is sent only after a pass that is still good, and checks first otherwise. A pass stops being good:
+
+- after anything that may mean another server now answers: a request that is `engine`, `killed` or too slow, an item refused `killed`, an answer with the wrong number of items;
+- after `CheckEvery` (10 minutes unless set).
+
+A call at work when that happens checks once more before it answers, and is refused if the check does not pass. **What is left:** a server replaced while no call fails is noticed after at most `CheckEvery`.
 
 | `space_check` | Means |
 | --- | --- |
-| checked | the server gave the reference vectors |
-| unchecked | no reference vectors, or the server has not answered yet |
-| failed | it gave others: **every call is `denied`** until a check passes, which the driver tries at each call. Waiting repairs nothing: tell a person, count nothing against a text |
+| checked | the last check passed and no call failed since, however old the pass is |
+| unchecked | no reference vectors, no check has passed yet, or a call failed since the last pass |
+| failed | the server gave other vectors, or would not take the reference texts: **every call is `denied`** until a check passes, which the driver tries at each call. Waiting repairs nothing: tell a person, count nothing against a text |
 
-A vector of another length than `dimensions` is a wrong model, not a bad text: the call is `denied`.
+A vector of another length than `dimensions` is a wrong model, not a bad text: the call is `denied`. With no reference vectors only that call is denied, since nothing could check the server again. The log has one line when a check fails or cannot run, and no more while the reason stays the same.
 
 ## Outcomes of a call
 
