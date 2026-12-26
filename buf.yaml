@@ -12,6 +12,7 @@ modules:
   - path: describe/proto
   - path: destination/proto
   - path: directory/proto
+  - path: embed/proto
   - path: index/proto
   - path: search/proto
   - path: source/proto

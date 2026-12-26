@@ -28,6 +28,7 @@ use (
 	./directory/google
 	./directory/memory
 	./driver
+	./embed
 	./index
 	./key
 	./key/awskms
@@ -118,6 +119,8 @@ replace atoom.id/directory/google v0.32.0 => ./directory/google
 replace atoom.id/directory/memory v0.32.0 => ./directory/memory
 
 replace atoom.id/driver v0.32.0 => ./driver
+
+replace atoom.id/embed v0.32.0 => ./embed
 
 replace atoom.id/index v0.32.0 => ./index
 
