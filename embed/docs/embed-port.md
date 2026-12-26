@@ -23,6 +23,8 @@ It is refused in its item and the others have vectors.
 | `broken` | empty |
 | `declined`, `unfit`, `killed` | the model would not; no usable vector; it failed with nothing to say why |
 
+A text the server's tokenizer fails on is refused `killed` in its item only after the text "a" was counted: if that fails too, it is the tokenizer, and the call fails.
+
 ## Limits and places
 
 | Limit | Over it |
