@@ -31,7 +31,7 @@ A card says what makes the space of a model: name, revision, pooling, dimensions
 }
 ```
 
-The file is read at start, is at most 4 MiB and is read strictly: an unknown member or a member twice is refused. `similarity` is optional (0.99). With no `reference` the space stays `unchecked`, and only a wrong number of dimensions is found.
+The file is read at start, is at most 4 MiB and is read strictly: a member twice, or a name that is not exactly one of these (the case counts), is refused. `similarity` is optional (0.99), above 0 and below 1: the cosine of a vector with itself comes out a little under 1. With no `reference` the space stays `unchecked`, and only a wrong number of dimensions is found.
 
 ## The check
 
@@ -39,7 +39,7 @@ The driver embeds the texts of the card and compares each with its vector: the c
 
 ## Long texts and tokens
 
-A text over `--text-bytes` is `bound` in its item. With `--text-tokens` the driver asks the server to count each text (`/tokenize`, the marks of the model included, which is what the server counts for an embedding) and refuses a longer one `bound`: one more request for each text. A server with no `/tokenize` is `denied`. Without the flag the server's own refusal of a text over its batch is read as `bound` too (the fixed message of llama.cpp). Nothing is cut.
+A text over `--text-bytes` is `bound` in its item. With `--text-tokens` the driver asks the server to count each text (`/tokenize`, the marks of the model included, which is what the server counts for an embedding) and refuses a longer one `bound`: one more request for each text. A count that fails refuses the text only if the text "a" can still be counted. A server with no `/tokenize` is `denied`. Without the flag the server's own refusal of a text over its batch is read as `bound` too (the fixed message of llama.cpp). Nothing is cut.
 
 ## The space and the build
 
@@ -47,7 +47,16 @@ The space of BGE-M3 is `emb1-422cca3c22f51157`, in every release. `--model-versi
 
 ## When the server fails
 
-A server that is not reached, is loading, or answers 502, 503 or 504 is `engine`. A 500 or another status, a broken connection, or an answer that is no answer is `killed`. A 404, or a token file that cannot be read, is `denied`. [What a host does](../docs/embed-port.md#outcomes-of-a-call).
+| The server | What the host gets |
+| --- | --- |
+| is not reached, is loading, or answers 502, 503 or 504 | the call is `engine` |
+| answers 401, 403, 404 or 501, or the token file cannot be read | the call is `denied` |
+| answers 429 | the call is `quota` |
+| answers 408, or takes longer than `--wall` | the call is `slow` |
+| answers 413, or says a text is too long | that text is `bound` in its item |
+| answers 500 or another status, breaks the connection, or gives an answer that is none | `killed`: the texts are sent one at a time, and the bad one is refused in its item if "a" still works; else the call |
+
+When the texts of the check are the ones refused `bound`, the check fails and the call is `denied`. [What a host does](../docs/embed-port.md#outcomes-of-a-call).
 
 ## Settings
 
