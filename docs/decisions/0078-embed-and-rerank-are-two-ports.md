@@ -161,6 +161,8 @@ message Score {
 
 **The driver may split one call** into several requests to the server, so that they fit the server's batch. That is safe within one answer only if each pair is scored alone. A cross-encoder reads one pair at a time, and no normalising across documents was found in llama.cpp, TEI or vLLM. The kit holds a driver to it: a candidate scored alone and among others gets the same score, within a tolerance.
 
+**The driver checks the re-ranker too.** A wrong model file or setting gives scores that look like any others. So the driver carries a few very plain questions, each with candidates whose order is beyond doubt, and sends them when the server first answers and after it was away. A wrong order, equal scores or a score that is not finite is a failed check: every call is refused `denied` and checked again, as with [the space](#4-spaces-which-vectors-may-be-compared), and `Capabilities.score_check` says checked, unchecked or failed. Only the order is looked at, since no range is promised. The check finds a wrong kind of model or a badly wrong setting; it does not tell a weaker model from a better one, which a host measures on its own questions.
+
 The port promises no speed. Re-ranking is by far the slower of the two on small hardware; a host measures how many candidates fit the time a person waits.
 
 ## 6. Model servers
