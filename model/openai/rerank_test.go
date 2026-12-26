@@ -61,9 +61,9 @@ func TestScoresComeByIndexInPieces(t *testing.T) {
 func TestAScoreMustBeFinite(t *testing.T) {
 	for b, want := range map[modeltest.Behaviour]string{
 		modeltest.NullNumber: "unfit", modeltest.HugeNumber: "unfit",
-		// No number at all: the answer cannot be read.
-		modeltest.ImmenseNumber: "killed",
-		modeltest.NoIndex:       "killed", modeltest.OutOfRange: "killed", modeltest.MissingEntry: "killed", modeltest.ExtraEntry: "killed",
+		modeltest.ImmenseNumber: "unfit",
+		// The entry cannot be matched with its candidate: the answer cannot be read.
+		modeltest.NoIndex: "killed", modeltest.OutOfRange: "killed", modeltest.MissingEntry: "killed", modeltest.ExtraEntry: "killed",
 	} {
 		_, url := stand(t, nil)
 		candidates := []string{"first", "second " + modeltest.Mark(b, ""), "third"}

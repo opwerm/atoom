@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"slices"
 	"time"
 
 	"atoom.id/model"
@@ -64,13 +63,15 @@ type rerankRequest struct {
 }
 
 type rerankEntry struct {
-	Index *int     `json:"index"`
-	Score *float64 `json:"relevance_score"`
+	Index *int            `json:"index"`
+	Score json.RawMessage `json:"relevance_score"`
 }
 
 // Rerank asks for a score of each candidate. Nothing is cut and nothing is sorted. A candidate that the server cannot take is
 // refused in its item; an error, made with [model.Refuse], is a call that failed as a whole (engine, killed, quota, denied, slow,
-// or bound for a question that is too long by itself). The port refuses an empty question before. ctx bounds the whole call.
+// or bound for a question that is too long by itself). Before a candidate is refused killed, and before the first is refused
+// bound while nothing has succeeded, the question is sent with a candidate of one letter: if that fails, the call does. The port
+// refuses an empty question before. ctx bounds the whole call.
 func (r *Reranker) Rerank(ctx context.Context, question string, candidates []string) (Reranked, error) {
 	start := time.Now()
 	out := Reranked{Scores: make([]Ranked, len(candidates))}
@@ -97,17 +98,12 @@ func (r *Reranker) Rerank(ctx context.Context, question string, candidates []str
 		},
 		// vLLM sends each document back; a JSON escape is six bytes.
 		limit:   func(at []int, sent int) int64 { return 6*int64(sent) + int64(len(at))*1024 + pieceRoom },
-		read:    func(raw []byte, at []int) ([]Ranked, bool) { return readScores(raw, len(at)) },
+		read:    func(raw []byte, at []int) ([]Ranked, string) { return readScores(raw, len(at)) },
 		refused: func(reason string) Ranked { return Ranked{Refused: reason} },
+		// The server counts the question and a candidate together.
+		question: true,
 	}
 	reason := k.ask(ctx, out.Scores, at, r.batch)
-	// The server counts the question and a candidate together. When no candidate fits, one of a letter says whose fault it is.
-	tooLong := func(i int) bool { return out.Scores[i].Refused == model.ReasonBound }
-	if reason == "" && len(at) > 0 && !slices.ContainsFunc(at, func(i int) bool { return !tooLong(i) }) {
-		if _, why := k.send(ctx, []int{probe}); why != "" {
-			reason = k.why(ctx, why)
-		}
-	}
 	refused := 0
 	for _, s := range out.Scores {
 		if s.Refused != "" {
@@ -122,25 +118,30 @@ func (r *Reranker) Rerank(ctx context.Context, question string, candidates []str
 	return out, err
 }
 
-func readScores(raw []byte, n int) ([]Ranked, bool) {
+// readScores reads an answer of n scores. An entry with no score at all makes it unreadable.
+func readScores(raw []byte, n int) ([]Ranked, string) {
 	res := struct {
 		Results atMost[rerankEntry] `json:"results"`
 	}{Results: atMost[rerankEntry]{most: n}}
 	if json.Unmarshal(raw, &res) != nil {
-		return nil, false
+		return nil, model.ReasonKilled
 	}
 	entries, ok := byIndex(res.Results.list, n, func(e rerankEntry) *int { return e.Index })
 	if !ok {
-		return nil, false
+		return nil, model.ReasonKilled
 	}
 	out := make([]Ranked, n)
 	for i, e := range entries {
-		// A number too large for the contract's float is not finite there.
-		if e.Score == nil || math.IsInf(float64(float32(*e.Score)), 0) {
+		if e.Score == nil {
+			return nil, model.ReasonKilled
+		}
+		// A null is no number, and a number too large for the contract's float is not finite there.
+		var score *float64
+		if json.Unmarshal(e.Score, &score) != nil || score == nil || math.IsInf(float64(float32(*score)), 0) {
 			out[i].Refused = model.ReasonUnfit
 			continue
 		}
-		out[i].Score = float32(*e.Score)
+		out[i].Score = float32(*score)
 	}
-	return out, true
+	return out, ""
 }

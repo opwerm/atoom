@@ -1,7 +1,8 @@
 package openai
 
 // What embeddings and re-ranking share (record 0078): the texts of a call go to the server in small pieces, one piece at a time,
-// and a piece that failed is sent once more, one text at a time, to find the bad one.
+// and a piece that failed is sent once more, one text at a time, to find the bad one. Before a text is blamed for a failure that
+// may be the server's, the server is asked something that is known to be good.
 
 import (
 	"bytes"
@@ -26,7 +27,8 @@ import (
 // DefaultBatch is the texts of one request when the driver sets none: a question waits behind one piece at most, so it is small.
 const DefaultBatch = 4
 
-// probe is the index of the text that is sent to learn whether a question alone is too long.
+// probe is the index of the request that is known to be good: the text "a", of a re-ranking with the question. It says whether the
+// server still works, and whether a question alone is too long.
 const probe = -1
 
 // The most that is read of an answer of this kind, besides what grows with the request.
@@ -120,12 +122,16 @@ type pieces[T any] struct {
 	request func(at []int) any
 	// limit is the most bytes that are read of the answer.
 	limit func(at []int, sent int) int64
-	// read gives one T for each index from an answer of status 200; false: the answer cannot be read.
-	read    func(raw []byte, at []int) ([]T, bool)
+	// read gives one T for each index from an answer of status 200, or the reason why the answer is none: killed for one that
+	// cannot be read, denied for one that shows the settings to be wrong.
+	read    func(raw []byte, at []int) ([]T, string)
 	refused func(reason string) T
+	// question says that each request holds a question, which alone may be too long.
+	question bool
 
 	spent      tally
-	failed     bool // a request failed with nothing to say why
+	answered   bool // a request succeeded
+	failed     bool // the last request failed with nothing to say why; a later success clears it
 	status     int
 	cause      string
 	retryAfter time.Duration
@@ -171,41 +177,63 @@ func (k *pieces[T]) ask(ctx context.Context, out []T, at []int, batch int) strin
 func (k *pieces[T]) run(ctx context.Context, out []T, at []int, batch int) string {
 	for piece := range slices.Chunk(at, batch) {
 		got, reason := k.send(ctx, piece)
+		why := ""
 		switch {
 		case reason == "":
 			for n, i := range piece {
 				out[i] = got[n]
 			}
-			continue
-		case !attributable(reason) || ctx.Err() != nil:
-			return k.why(ctx, reason)
+		case !attributable(reason):
+			why = k.why(ctx, reason)
+		case reason == model.ReasonBound && len(piece) == 1:
+			why = k.blame(ctx, out, piece[0], reason) // whose fault it is is known
+		default:
+			why = k.resend(ctx, out, piece)
 		}
-		k.failed = k.failed || reason == model.ReasonKilled
-		if len(piece) == 1 && reason == model.ReasonBound {
-			out[piece[0]] = k.refused(reason) // whose fault it is is known
-			continue
-		}
-		for _, i := range piece {
-			got, reason := k.send(ctx, []int{i})
-			switch {
-			case reason == "":
-				out[i] = got[0]
-			case attributable(reason) && ctx.Err() == nil:
-				k.failed = k.failed || reason == model.ReasonKilled
-				out[i] = k.refused(reason)
-			default:
-				// A server that is gone now was there for the piece.
-				if reason == model.ReasonEngine {
-					k.failed = true
-				}
-				return k.why(ctx, reason)
-			}
+		if why != "" {
+			return why
 		}
 	}
 	return ""
 }
 
-// send sends one request once and sorts what came back.
+// resend sends the texts of a piece that failed one at a time, and returns as run does.
+func (k *pieces[T]) resend(ctx context.Context, out []T, piece []int) string {
+	for _, i := range piece {
+		got, reason := k.send(ctx, []int{i})
+		why := ""
+		switch {
+		case reason == "":
+			out[i] = got[0]
+		case attributable(reason):
+			why = k.blame(ctx, out, i, reason)
+		default:
+			// A server that is gone now was there for the piece.
+			k.failed = k.failed || reason == model.ReasonEngine
+			why = k.why(ctx, reason)
+		}
+		if why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+// blame refuses the text i, which failed when it could only be its own fault or the server's. A server that may have died is
+// first asked something known to be good; so is one whose "too long" may be the question's, while nothing has succeeded. If that
+// fails, the whole call does, with its reason ([pieces.why] makes it killed where it says no more), and returns as run does.
+func (k *pieces[T]) blame(ctx context.Context, out []T, i int, reason string) string {
+	if reason == model.ReasonKilled || k.question && !k.answered {
+		if _, bad := k.send(ctx, []int{probe}); bad != "" {
+			return k.why(ctx, bad)
+		}
+	}
+	out[i] = k.refused(reason)
+	return ""
+}
+
+// send sends one request once and sorts what came back. Once ctx is over nothing more is sent, and the call ends: a text that
+// seems at fault is sent again or checked, and that finds ctx over.
 func (k *pieces[T]) send(ctx context.Context, at []int) ([]T, string) {
 	if ctx.Err() != nil {
 		return nil, broken(k.spent.requests > 0)
@@ -223,6 +251,12 @@ func (k *pieces[T]) send(ctx context.Context, at []int) ([]T, string) {
 		k.bytes += len(body)
 	}
 	k.retryAfter = max(k.retryAfter, o.retryAfter)
+	switch o.reason {
+	case "":
+		k.answered, k.failed = true, false
+	case model.ReasonKilled:
+		k.failed = true
+	}
 	return got, o.reason
 }
 
@@ -235,7 +269,9 @@ func (k *pieces[T]) post(ctx context.Context, body []byte, at []int, got *[]T) o
 	if err != nil {
 		return outcome{sent: wrote.Load(), reason: broken(wrote.Load()), cause: "connection"}
 	}
-	defer func() { _ = res.Body.Close() }()
+	// The body as it came: textStatus puts what it read in its place, and closing that would leave the connection open.
+	answer := res.Body
+	defer func() { _ = answer.Close() }()
 	o := outcome{sent: true, status: res.StatusCode, reason: model.ReasonKilled, cause: "status"}
 	if res.StatusCode != http.StatusOK {
 		k.c.textStatus(&o, res)
@@ -263,8 +299,9 @@ func (k *pieces[T]) post(ctx context.Context, body []byte, at []int, got *[]T) o
 	if o.usage.InputTokens != nil && o.usage.OutputTokens == nil {
 		o.usage.OutputTokens = new(uint64)
 	}
-	values, ok := k.read(raw, at)
-	if !ok {
+	values, reason := k.read(raw, at)
+	if reason != "" {
+		o.reason = reason
 		return o
 	}
 	*got, o.reason, o.cause = values, "", ""
