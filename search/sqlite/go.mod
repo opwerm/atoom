@@ -5,17 +5,17 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/search v0.31.0
-	atoom.id/search/conformance v0.31.0
-	atoom.id/search/engine v0.31.0
+	atoom.id/search v0.32.0
+	atoom.id/search/conformance v0.32.0
+	atoom.id/search/engine v0.32.0
 	connectrpc.com/connect v1.21.1
 	modernc.org/sqlite v1.64.0
 )
 
 require (
-	atoom.id/common v0.31.0 // indirect
-	atoom.id/search/words v0.31.0 // indirect
-	atoom.id/socket v0.31.0 // indirect
+	atoom.id/common v0.32.0 // indirect
+	atoom.id/search/words v0.32.0 // indirect
+	atoom.id/socket v0.32.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

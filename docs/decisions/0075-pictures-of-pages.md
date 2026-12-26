@@ -1,6 +1,6 @@
 # 0075. Pages that are pictures: the PDF driver draws them, the host has them read
 
-Status: proposed, 2026-12-26. A design with small trials; the contract, the gate, the kit and `convert/pdf` are built, not yet released. The owner approved the build for after the release 0.31.0. It builds on [0068](0068-convert-is-a-port.md) and takes the step that [0071](0071-ai-is-a-port-for-each-task.md), section 4, left to its own record.
+Status: proposed, 2026-12-26. A design with small trials; the contract, the gate, the kit and `convert/pdf` are built, and released from v0.32.0. The owner approved the build for after the release 0.31.0. It builds on [0068](0068-convert-is-a-port.md) and takes the step that [0071](0071-ai-is-a-port-for-each-task.md), section 4, left to its own record.
 
 ## Context
 
