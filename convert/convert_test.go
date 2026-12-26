@@ -159,7 +159,7 @@ func TestSendSortsARefusalByItsReason(t *testing.T) {
 	}
 	for reason, want := range map[string]convert.Class{
 		convert.ReasonEncrypted: convert.Never, convert.ReasonSlow: convert.Retry, convert.ReasonKilled: convert.Retry,
-		convert.ReasonEngine: convert.Sick, "nonsense": convert.Sick,
+		convert.ReasonEngine: convert.Sick, "nonsense": convert.Retry,
 	} {
 		e.fail = convert.Refuse(reason)
 		_, err = convert.Send(t.Context(), c, source(2), strings.NewReader("ok"))
@@ -167,10 +167,10 @@ func TestSendSortsARefusalByItsReason(t *testing.T) {
 			t.Errorf("%s: class %d, want %d (%v)", reason, class, want, err)
 		}
 	}
-	// A driver's own error reaches the host as engine, with nothing of its text.
+	// A driver's own error reaches the host as killed, with nothing of its text.
 	e.fail = errors.New("the file says hello")
 	_, err = convert.Send(t.Context(), c, source(2), strings.NewReader("ok"))
-	if _, reason := convert.Classify(err); reason != convert.ReasonEngine || strings.Contains(err.Error(), "hello") {
+	if _, reason := convert.Classify(err); reason != convert.ReasonKilled || strings.Contains(err.Error(), "hello") {
 		t.Errorf("a driver's own error: %v", err)
 	}
 }

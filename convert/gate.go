@@ -25,7 +25,7 @@ type Stream interface {
 //
 // Write gets the bytes in order and must not keep the slice. Convert returns the answer, or a refusal made with [Refuse], returned
 // as it is; it stops when ctx ends. Any other error of Write or Convert (a wrapped refusal too), and any error of Close, is the
-// driver's and not the file's: the host is told engine, and nothing of the error.
+// driver's: the host is told killed, and nothing of the error.
 type Job interface {
 	io.Writer
 	Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, error)
@@ -174,7 +174,7 @@ func receive[J staged, R any](ctx context.Context, g *Gate, u upload, open func(
 	}
 	defer func() {
 		if cerr := job.Close(); cerr != nil && err == nil {
-			res, err = nil, refuse(ReasonEngine, "")
+			res, err = nil, refuse(ReasonKilled, "")
 		}
 	}()
 
@@ -206,7 +206,7 @@ func receive[J staged, R any](ctx context.Context, g *Gate, u upload, open func(
 	case err != nil:
 		return nil, driverError(ctx, err)
 	case res == nil:
-		return nil, refuse(ReasonEngine, "")
+		return nil, refuse(ReasonKilled, "")
 	}
 	return res, nil
 }
@@ -254,5 +254,5 @@ func driverError(ctx context.Context, err error) error {
 		}
 		return out
 	}
-	return refuse(ReasonEngine, "")
+	return refuse(ReasonKilled, "")
 }

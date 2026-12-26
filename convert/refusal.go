@@ -17,9 +17,9 @@ const (
 	ReasonEncrypted = "encrypted" // it needs a password
 	ReasonBroken    = "broken"    // the engine ended with a normal error exit
 	ReasonSlow      = "slow"      // it took longer than the driver's limit
-	ReasonKilled    = "killed"    // the engine was killed and nothing says why
+	ReasonKilled    = "killed"    // the engine or the model server failed on it and nothing says why
 	ReasonBusy      = "busy"      // the driver has no free place
-	ReasonEngine    = "engine"    // the driver or its engine cannot work
+	ReasonEngine    = "engine"    // the driver, its engine or its model server cannot work now
 	ReasonSchema    = "schema"    // the request is wrong
 	ReasonReach     = "reach"     // the driver sends further than the call allows
 	ReasonDeclined  = "declined"  // the model or a filter would not answer
@@ -77,7 +77,7 @@ func refuseField(field string) *connect.Error {
 }
 
 // Refuse makes the refusal of a [Job]: kind, encrypted, broken, slow, killed, engine, bound, declined, quota or denied. It names no
-// field and holds nothing of the file. Any other word becomes engine. The gate keeps it only when the job returns it as it is,
+// field and holds nothing of the file. Any other word becomes killed. The gate keeps it only when the job returns it as it is,
 // wrapped in nothing.
 func Refuse(reason string) *connect.Error { return RefuseSent(reason, nil) }
 
@@ -85,7 +85,7 @@ func Refuse(reason string) *connect.Error { return RefuseSent(reason, nil) }
 // counted, and becomes the Attempt detail of the refusal. It holds nothing of the file or of the answer.
 func RefuseSent(reason string, attempt *convertv1alpha1.Attempt) *connect.Error {
 	if !jobReasons[reason] {
-		reason = ReasonEngine
+		reason = ReasonKilled
 	}
 	made := refuse(reason, "")
 	marked := connect.NewError(made.Code(), &jobRefusal{reason: reason, attempt: proto.CloneOf(attempt)})
@@ -138,11 +138,12 @@ const (
 	Unexplained Class = iota
 	// Never is bound, kind, encrypted, broken and declined: never with this build (bound: again after the limit goes up).
 	Never
-	// Retry is slow and killed: try a limited number of times.
+	// Retry is slow and killed: try a limited number of times. Before a killed is counted, a host sends a small sample that it knows
+	// is good: if that fails too, it was the server.
 	Retry
 	// Later is busy: try later; it is not counted.
 	Later
-	// Sick is engine: wait; never counted against the file.
+	// Sick is engine: pause the task and wait; never counted against the file.
 	Sick
 	// Bug is schema and reach: the host's request, or its wiring or settings, is wrong.
 	Bug

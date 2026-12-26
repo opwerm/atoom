@@ -17,9 +17,9 @@ const (
 	ReasonKind     = model.ReasonKind     // not a recording of a kind this driver takes
 	ReasonBroken   = model.ReasonBroken   // the engine cannot read this recording
 	ReasonSlow     = model.ReasonSlow     // it took longer than the driver's limit
-	ReasonKilled   = "killed"             // the engine failed and nothing says why
+	ReasonKilled   = model.ReasonKilled   // the engine or the model server failed on it and nothing says why
 	ReasonBusy     = model.ReasonBusy     // the driver has no free place
-	ReasonEngine   = model.ReasonEngine   // the driver or its engine cannot work
+	ReasonEngine   = model.ReasonEngine   // the driver, its engine or its model server cannot work now
 	ReasonSchema   = model.ReasonSchema   // the request is wrong
 	ReasonReach    = model.ReasonReach    // the driver sends further than the call allows
 	ReasonDeclined = model.ReasonDeclined // the model or a filter would not answer
@@ -59,7 +59,7 @@ type jobRefusal struct {
 func (r *jobRefusal) Error() string { return r.reason }
 
 // Refuse makes the refusal of a [Job]: kind, broken, slow, killed, engine, bound, declined, quota or denied. It names no field and
-// holds nothing of the recording. Any other word becomes engine. The gate keeps it only when the job returns it as it is, wrapped
+// holds nothing of the recording. Any other word becomes killed. The gate keeps it only when the job returns it as it is, wrapped
 // in nothing.
 func Refuse(reason string) *connect.Error { return RefuseSent(reason, nil) }
 
@@ -67,7 +67,7 @@ func Refuse(reason string) *connect.Error { return RefuseSent(reason, nil) }
 // what it counted, and becomes the Attempt detail of the refusal. It holds nothing of the recording or of the answer.
 func RefuseSent(reason string, attempt *transcribev1alpha1.Attempt) *connect.Error {
 	if !jobReasons[reason] {
-		reason = ReasonEngine
+		reason = ReasonKilled
 	}
 	made := refuse(reason, "")
 	marked := connect.NewError(made.Code(), &jobRefusal{reason: reason, attempt: proto.CloneOf(attempt)})
@@ -121,20 +121,17 @@ type Class = model.Class
 const (
 	Unexplained = model.Unexplained // no reason of this port: it blames nobody
 	Never       = model.Never       // bound, kind, broken, declined: not again with this build
-	Retry       = model.Retry       // slow, killed: a limited number of times
+	Retry       = model.Retry       // slow, killed: a limited number of times; killed after a good sample
 	Pace        = model.Pace        // quota: wait
 	Later       = model.Later       // busy
 	Denied      = model.Denied      // denied: tell a person
-	Sick        = model.Sick        // engine: wait
+	Sick        = model.Sick        // engine: pause and wait, never counted
 	Bug         = model.Bug         // schema, reach
 )
 
 // Classify sorts the error of a call of the port by its reason, and by nothing else: the code alone says nothing about the
 // recording. The reason is "" for [Unexplained].
 func Classify(err error) (Class, string) {
-	if r, ok := refusal.Reason(err); ok && r == ReasonKilled {
-		return Retry, r
-	}
 	class, reason := model.Classify(err)
 	if _, ours := codes[reason]; !ours {
 		return Unexplained, ""
