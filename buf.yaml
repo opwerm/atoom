@@ -48,13 +48,3 @@ lint:
 breaking:
   use:
     - FILE
-  # Voice left the convert port (record 0074): the fields of a recording and TimeSpan are gone from atoom.convert.v1alpha1, the
-  # numbers and names reserved. Allowed by record 0015 while the contracts are v1alpha1 and carried by the pull request's
-  # breaking:convert label. It is compared with the last release, so it stays listed until the tag v0.31.0 exists; the first pull
-  # request after the tag removes it. Only the two deletion rules are waived, so any other break in the file still fails.
-  # The check compares two built images, so a path here is a file's path inside its module.
-  ignore_only:
-    FIELD_NO_DELETE:
-      - atoom/convert/v1alpha1/convert.proto
-    MESSAGE_NO_DELETE:
-      - atoom/convert/v1alpha1/convert.proto
