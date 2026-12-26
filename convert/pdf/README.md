@@ -80,22 +80,28 @@ Fields that PDFium's form must be asked about (choice lists, and fields with a p
 
 ## Pages that are pictures
 
-**The marks.** A page is in `picture_pages` when pictures cover at least a quarter of it and it has under 32 characters of text (white space not counted), and in `picture_text_pages` when they cover at least three quarters and it has 32 or more. What is covered is the union of the boxes of the image objects, those inside forms included, counted on a grid of 100 by 100 over the page's crop box. No picture is decoded for it, and the text of the annotations does not count. The child looks at the pages after it has sent their text and notes, so the marks can cost none of it; after the marks it [looks at the drawings of empty fields](#a-text-that-only-a-fields-drawing-holds). The pages with little text come first. A child that ends while it marks, with such drawings still to be looked at, has both `marks_cut` and `text_unread`.
+**The marks.** A page is in `picture_pages` when pictures cover at least a quarter of it and it has under 32 characters of text (white space not counted), and in `picture_text_pages` when they cover at least three quarters and it has 32 or more. What is covered is the union of the boxes of the image objects, those inside forms included, counted on a grid of 100 by 100 over the page's crop box. No picture is decoded for it, and the text of the annotations does not count. The child looks at the pages after it has sent their text and notes, so the marks can cost none of the text that was read; after the marks it [looks at the drawings of empty fields](#a-text-that-only-a-fields-drawing-holds). The pages with little text come first. Marking takes time before the answer leaves, at most half of what is left of `--wall` then: a caller whose deadline is shorter than `--wall` may get nothing, so a host sets its deadline above it. A child that ends while it marks, with such drawings still to be looked at, has both `marks_cut` and `text_unread`.
 
 `marks_cut` says that a page may be missing from a list: the lists are full (8,192 numbers); the time ran out (the marks get half of the time that the annotations left); the memory could not grow; a page or the file holds more objects than are looked at (20,000 a page, 250,000 a file, forms 16 deep); or the child ended while it marked. The library keeps a handle of every object it was asked for, so the walk is bounded: a long book with much text on each page can have `marks_cut`. Reading it in parts (`first_page`) starts the bound anew.
 
-**`Draw`** draws pages in a child of its own, under the same walls as a child that reads. A page is drawn in grey on white, its longer side the `max_side` asked (0: 2,048, or `--max-side` where that is less), with its annotations and form fields, as a PNG. A form of XFA alone is not drawn, and no JavaScript runs.
+**`Draw`** draws pages in a child of its own, under the same walls as a child that reads. A page is drawn in grey on white, its longer side the `max_side` asked (0: 2,048, or `--max-side` where that is less), with its annotations and form fields, as a PNG. A form of XFA alone is not drawn, and no JavaScript runs. A sticky note shows its icon, not its text.
+
+**No picture shows a password.** What the text does not give as the value of a password field, or cannot tell from one (flags that cannot be read, a field of no known type that holds a value), is taken out of the page in memory before it is drawn: the whole widget, with its own drawing. One rule decides for the text and for the picture; for the picture the form is asked about every widget too, and a widget of no field that PDFium finds is not drawn at all. A page with more than 50,000 annotations or 10,000 widgets cannot be judged and is `failed_pages` with `page`. A file can still show a password where no password field is: in the text of the page, in a drawing of another annotation, in another widget of the same field that says it is none, or in a widget with a type of its own that does not name, as its parent, the field that lists it (the text gives such a widget's value too).
+
+**The pixels are made from a hostile file.** The driver checks that each picture is a PNG of 8 bit grey with no chunk but `IHDR`, `IDAT` and `IEND`, right lengths and check sums and nothing after it; it does not decode the pixels. A host decodes them with care.
 
 | A page that | is |
 | --- | --- |
 | comes out in one colour, and PDFium decodes every picture on it | in `blank_pages` |
 | comes out in one colour, and a picture cannot be decoded, or the page holds more objects than are looked at (20,000, forms 16 deep) | in `failed_pages` with `picture` |
-| PDFium cannot load or draw | in `failed_pages` with `page` |
+| PDFium cannot load or draw, or whose widgets cannot be judged | in `failed_pages` with `page` |
 | cannot be decoded or drawn in the memory, or whose time runs out | the end of the answer: `bound` or `slow` when it is the first asked |
 
 A damaged picture can decode to a part of a page or to noise with no error: **the driver cannot know that a picture is whole.** A host takes a marked page that comes back blank, or is read with no text, as not read.
 
-An answer holds a first part of the pages asked: it ends at `--draw-bytes`, `--draw-wall` or the memory, and the host asks for the rest. A page that is not in the file is `schema`.
+An answer holds a first part of the pages asked: it ends at `--draw-bytes`, `--draw-wall` or the memory, and the host asks for the rest. A page that is not in the file is `schema`. The bounds of the objects looked at, to tell a blank page from one that cannot be decoded, are those of one page in a `Draw`.
+
+**`Draw` shares the places of `--concurrency` with `Convert`.** One `Draw` can hold a place for `--draw-wall` (2 minutes), so slow files can make `Convert` answer `busy`. A host that must keep conversion free sets `--draw-wall` lower (such as `30s`), or `--concurrency` higher with the memory for it.
 
 ## Outcomes
 
@@ -198,7 +204,7 @@ PDFium needs about 250 bytes for each character of a page. Under the default lim
 
 ### Memory of the container
 
-At least *files at once* × (`memory_bytes` + `input_bytes` + 3 × `draw-bytes`) + 128 MiB, and at least 512 MiB. With the defaults that is 1,170 MiB: give it 1,280 MiB. A driver holds the pictures of a `Draw` and the encoded answer beside the child; 3 × is a margin over the about 2 × that was measured. With less, the kernel may kill a child, and a good file ends as `killed`. The driver cannot check this.
+At least *files at once* × (`memory_bytes` + `input_bytes` + 3 × `draw-bytes`) + 128 MiB, and at least 512 MiB. With the defaults that is 1,170 MiB: give it 1,280 MiB. A driver holds the pictures of a `Draw` and the encoded answer beside the child; 3 × is a margin over the about 2 × that was measured. The place of a call is free when its answer is made, not when it is sent: a host that asks again before it has read the answers adds 3 × `draw-bytes` for each answer still unread. With less, the kernel may kill a child, and a good file ends as `killed`. The driver cannot check this.
 
 Compiling PDFium took about 340 MiB. It happens at start, and again when a driver brings its engine back. Then it runs in the place of one file, so the formula holds while `memory_bytes` + `input_bytes` is at least 340 MiB; below that, add the difference.
 

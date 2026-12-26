@@ -1,6 +1,6 @@
 # 0075. Pages that are pictures: the PDF driver draws them, the host has them read
 
-Status: proposed, 2026-12-26. A design with small trials: no code and no contract yet. The owner approved the build for after the release 0.31.0. It builds on [0068](0068-convert-is-a-port.md) and takes the step that [0071](0071-ai-is-a-port-for-each-task.md), section 4, left to its own record.
+Status: proposed, 2026-12-26. A design with small trials; the contract, the gate, the kit and `convert/pdf` are built, not yet released. The owner approved the build for after the release 0.31.0. It builds on [0068](0068-convert-is-a-port.md) and takes the step that [0071](0071-ai-is-a-port-for-each-task.md), section 4, left to its own record.
 
 ## Context
 
@@ -34,6 +34,7 @@ Status: proposed, 2026-12-26. A design with small trials: no code and no contrac
 - What is covered is the union of the boxes of the image objects, those inside forms included. No image is decoded for it: the facts of a page cost 5 ms at most, and asking for an image's metadata cost 850 ms on a JPEG 2000 page.
 - The lists hold at most 8,192 numbers together, so they fit beside the text; `extent.marks_cut` says that more were left out.
 - The quarter, the three quarters and the 32 are rules of the driver, part of `build`, and **not measured** on real files. Text drawn as lines is in neither list; a host may ask `Draw` for any page.
+- **No picture shows a password.** A widget that the text does not give, as the value of a password field or one that cannot be told from it, is taken out of the page in memory before it is drawn; where the widgets of a page cannot all be judged, the page is failed. The PNG is checked chunk by chunk in the parent, which does not decode its pixels: they are made from a hostile file, and a host decodes them with care.
 - **As built:** the child marks after it has sent the text and the notes, in a pass of its own, so a death there costs marks and no text (`marks_cut`). It has half of the time the annotations left. Coverage is counted on a grid of 100 by 100 over the page's crop box. The library keeps a handle of every object it is asked for, so at most 20,000 objects of a page, 250,000 of a file and forms 16 deep are looked at, the pages with little text first; a page that could not be judged sets `marks_cut`. After the marks the child looks at the drawings of fields with no value ([the driver's page](../../convert/pdf/README.md#a-text-that-only-a-fields-drawing-holds)), with a share of the time of its own; it has said by then that the marks are whole, so a death there keeps them and says `text_unread`. The same walk asks for the bitmaps of a one-colour drawing, and a page with more objects than are looked at is `failed_pages` with `picture`, not blank.
 
 ## How a page is drawn
