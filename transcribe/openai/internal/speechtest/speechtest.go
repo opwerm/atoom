@@ -207,9 +207,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func answer(w http.ResponseWriter, r *http.Request, text, language string) {
 	behaviour, rest, _ := strings.Cut(text, " ")
 	switch behaviour {
-	case "!429", "!401", "!503", "!500", "!400", "!415":
-		w.WriteHeader(map[string]int{"!429": 429, "!401": 401, "!503": 503, "!500": 500, "!400": 400, "!415": 415}[behaviour])
+	case "!429", "!401", "!503", "!502", "!500", "!400", "!415":
+		w.WriteHeader(map[string]int{"!429": 429, "!401": 401, "!503": 503, "!502": 502, "!500": 500, "!400": 400, "!415": 415}[behaviour])
 		_, _ = io.WriteString(w, `{"error":"`+rest+`"}`)
+		return
+	case "!dies":
+		// The connection closes with no answer, as of a server that died.
+		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = c.Close()
+		}
 		return
 	case "!garbage":
 		_, _ = io.WriteString(w, "<html>"+rest)

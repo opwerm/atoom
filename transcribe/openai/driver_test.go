@@ -182,8 +182,10 @@ func TestEndings(t *testing.T) {
 		"fails on the file": {"!500 " + secret, "killed"},
 		"cannot read it":    {"!400 " + secret, "broken"},
 		"takes no such":     {"!415 " + secret, "broken"},
-		"no answer":         {"!garbage " + secret, "engine"},
-		"sends elsewhere":   {"!redirect " + secret, "engine"},
+		"no answer":         {"!garbage " + secret, "killed"},
+		"sends elsewhere":   {"!redirect " + secret, "killed"},
+		"dies":              {"!dies " + secret, "killed"},
+		"behind a gateway":  {"!502 " + secret, "engine"},
 		"silent":            {"!stall " + secret, "slow"},
 	} {
 		t.Run(name, func(t *testing.T) {

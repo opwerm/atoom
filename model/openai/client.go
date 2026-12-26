@@ -197,6 +197,24 @@ func (d *Client) token(ctx context.Context) (string, error) {
 	return "", nil
 }
 
+// noToken is the reason when there is no token to send. A token file that cannot be read, or holds no token, is a credential that
+// a person has to repair: waiting does not. A token source in code may be a service that is away for a while.
+func (d *Client) noToken() string {
+	if d.o.TokenFile != "" {
+		return model.ReasonDenied
+	}
+	return model.ReasonEngine
+}
+
+// broken is the reason of a request that did not end in an answer: a server that was not reached is away (engine), and one that had
+// the request failed on it with nothing to say why (killed).
+func broken(sent bool) string {
+	if sent {
+		return model.ReasonKilled
+	}
+	return model.ReasonEngine
+}
+
 // outcome is what came of one request.
 type outcome struct {
 	sent       bool // it left the driver for the server
@@ -222,17 +240,17 @@ func count(n *uint64) uint64 {
 func (d *Client) Ask(ctx context.Context, q *model.Question) (*model.Result, error) {
 	body, err := json.Marshal(d.request(q))
 	if err != nil {
-		return nil, model.Refuse(model.ReasonEngine, nil)
+		return nil, model.Refuse(model.ReasonKilled, nil)
 	}
 	token, err := d.token(ctx)
 	if err != nil {
 		d.o.Logger.LogAttrs(ctx, slog.LevelError, "model: the token cannot be read")
-		return nil, model.Refuse(model.ReasonEngine, nil)
+		return nil, model.Refuse(d.noToken(), nil)
 	}
 	start := time.Now()
 	o := d.post(ctx, body, token, q)
-	// The wall time is over: whatever the server did meanwhile.
-	if o.reason != "" && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	// The wall time is over: whatever the server did meanwhile. A request that never left waited for the server, not for the input.
+	if o.sent && o.reason != "" && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		o.reason, o.usage = model.ReasonSlow, nil
 	}
 	if o.usage == nil {
@@ -337,7 +355,7 @@ func (d *Client) post(ctx context.Context, body []byte, token string, q *model.Q
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { wrote.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint.url, bytes.NewReader(body))
 	if err != nil {
-		return outcome{reason: model.ReasonEngine, cause: "request"}
+		return outcome{reason: model.ReasonKilled, cause: "request"}
 	}
 	req.GetBody = nil // never sent again
 	req.Header.Set("Content-Type", "application/json")
@@ -347,10 +365,10 @@ func (d *Client) post(ctx context.Context, body []byte, token string, q *model.Q
 	}
 	res, err := d.client.Do(req)
 	if err != nil {
-		return outcome{sent: wrote.Load(), reason: model.ReasonEngine, cause: "connection"}
+		return outcome{sent: wrote.Load(), reason: broken(wrote.Load()), cause: "connection"}
 	}
 	defer func() { _ = res.Body.Close() }()
-	o := outcome{sent: true, status: res.StatusCode, reason: model.ReasonEngine, cause: "status"}
+	o := outcome{sent: true, status: res.StatusCode, reason: model.ReasonKilled, cause: "status"}
 	if res.StatusCode != http.StatusOK {
 		d.status(&o, res)
 		return o
@@ -362,7 +380,7 @@ func (d *Client) post(ctx context.Context, body []byte, token string, q *model.Q
 		o.cause = "read"
 		return o
 	case int64(len(raw)) > limit:
-		o.reason, o.cause = model.ReasonBound, "size"
+		o.cause = "size"
 		return o
 	}
 	d.answer(&o, raw, q)
@@ -396,7 +414,14 @@ func (d *Client) status(o *outcome, res *http.Response) {
 		none(model.ReasonBound)
 	case code == http.StatusRequestTimeout:
 		o.reason = model.ReasonSlow
+	case unavailable(code):
+		o.reason = model.ReasonEngine
 	}
+}
+
+// unavailable says that a status is the word that the server cannot work now: it is loading, or a gateway cannot reach it.
+func unavailable(status int) bool {
+	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
 }
 
 // tooLong says that a status 400 is an input that does not fit the context: llama.cpp names it in the type, OpenAI in the code, and

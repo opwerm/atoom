@@ -42,6 +42,11 @@ const (
 	TooLarge     Behaviour = "413"           // the request is too large
 	Broken       Behaviour = "500"           // the server fails
 	Loading      Behaviour = "503"           // the model is still loading
+	BadGateway   Behaviour = "502"           // a gateway in front of the server cannot reach it
+	NoAnswer     Behaviour = "504"           // a gateway in front of the server got no answer in time
+	Rejected     Behaviour = "400"           // the server does not take the request, and names no cause a driver knows
+	Dies         Behaviour = "dies"          // takes the request and closes the connection with no answer
+	BrokenOff    Behaviour = "broken-off"    // starts an answer of 200 and closes the connection in the middle of it
 	Stall        Behaviour = "stall"         // never answers
 	Garbage      Behaviour = "garbage"       // 200 with something that is no answer
 	Redirect     Behaviour = "redirect"      // sends the caller to another path
@@ -239,6 +244,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(time.Minute):
 		}
 		return
+	case Dies, BrokenOff:
+		die(w, rep.behaviour == BrokenOff)
+		return
 	case Redirect:
 		http.Redirect(w, r, redirectedPath, http.StatusTemporaryRedirect)
 		return
@@ -255,6 +263,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w = &padded{ResponseWriter: w, left: min(max(n, 0), 64<<20)}
 	}
 	sh.write(w, rep)
+}
+
+// die closes the connection, after the start of an answer when half is set: what a caller sees of a server that died.
+func die(w http.ResponseWriter, half bool) {
+	c, buf, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	if half {
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"choices\":[")
+		_ = buf.Flush()
+	}
+	_ = c.Close()
 }
 
 // padded puts white space, which JSON allows, before the first bytes of the body: a whole and good answer that is too large.
@@ -296,6 +317,9 @@ var statuses = map[Behaviour]struct {
 	TooLarge:     {http.StatusRequestEntityTooLarge, "invalid_request_error"},
 	Broken:       {http.StatusInternalServerError, "server_error"},
 	Loading:      {http.StatusServiceUnavailable, "unavailable_error"},
+	BadGateway:   {http.StatusBadGateway, "server_error"},
+	NoAnswer:     {http.StatusGatewayTimeout, "server_error"},
+	Rejected:     {http.StatusBadRequest, "invalid_request_error"},
 }
 
 func writeStatus(w http.ResponseWriter, r reply) bool {

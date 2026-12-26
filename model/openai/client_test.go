@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"atoom.id/model"
+	"atoom.id/model/modeltest"
 	"atoom.id/model/openai"
 )
 
@@ -113,21 +114,22 @@ func TestOutcomesOfStatusesTheStandInDoesNotHave(t *testing.T) {
 		reason string
 	}{
 		{400, `{"error":{"code":"context_length_exceeded","type":"invalid_request_error"}}`, "bound"},
-		{400, `{"error":{"code":400,"type":"invalid_request_error"}}`, "engine"},
-		{400, `not json`, "engine"},
+		{400, `{"error":{"code":400,"type":"invalid_request_error"}}`, "killed"},
+		{400, `not json`, "killed"},
 		{400, `{"error":{"code":400,"type":"BadRequestError","param":"input_tokens"}}`, "bound"},
 		{400, `{"error":{"code":400,"type":"BadRequestError","param":"input_text"}}`, "bound"},
-		{400, `{"error":{"code":400,"type":"BadRequestError","param":"max_tokens"}}`, "engine"},
-		{400, `{"error":{"code":400,"type":"BadRequestError","param":null}}`, "engine"},
-		{500, `{"error":{"code":500,"type":"server_error","message":"JSON schema error"}}`, "engine"},
+		{400, `{"error":{"code":400,"type":"BadRequestError","param":"max_tokens"}}`, "killed"},
+		{400, `{"error":{"code":400,"type":"BadRequestError","param":null}}`, "killed"},
+		{500, `{"error":{"code":500,"type":"server_error","message":"JSON schema error"}}`, "killed"},
 		{408, ``, "slow"},
 		{502, ``, "engine"},
+		{503, ``, "engine"},
 		{504, ``, "engine"},
-		{201, answer, "engine"},
-		{200, `{"choices":[]}`, "engine"},
-		{200, `{"choices":[{"finish_reason":"tool_calls","message":{}}]}`, "engine"},
-		{200, `{"choices":[{"message":{"content":"x"}}]}`, "engine"},
-		{200, `{"choices":[{"finish_reason":"stop","message":{"content":"x"}},{"finish_reason":"stop","message":{"content":"y"}}]}`, "engine"},
+		{201, answer, "killed"},
+		{200, `{"choices":[]}`, "killed"},
+		{200, `{"choices":[{"finish_reason":"tool_calls","message":{}}]}`, "killed"},
+		{200, `{"choices":[{"message":{"content":"x"}}]}`, "killed"},
+		{200, `{"choices":[{"finish_reason":"stop","message":{"content":"x"}},{"finish_reason":"stop","message":{"content":"y"}}]}`, "killed"},
 	} {
 		status.Store(tc.status)
 		body.Store(tc.body)
@@ -162,6 +164,27 @@ func TestABadCountIsNotKnown(t *testing.T) {
 	}
 }
 
+// A server that dies in the middle of a request fails that call with killed, and the next call, which it never gets, with engine.
+func TestAServerThatDies(t *testing.T) {
+	stand := modeltest.New()
+	address, stop, err := stand.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newDriver(t, options(address))
+	q := task()
+	q.Inputs = []model.Input{{Text: modeltest.Mark(modeltest.Dies, "")}}
+	_, err = d.do(t.Context(), q)
+	stop()
+	if _, reason := model.Classify(err); reason != "killed" || stand.Count() != 1 {
+		t.Fatalf("a server that dies: %v, %d requests", err, stand.Count())
+	}
+	_, err = ask(t, d)
+	if _, reason := model.Classify(err); reason != "engine" {
+		t.Fatalf("the next call: %v", err)
+	}
+}
+
 // A request that never left has no attempt: nothing can be billed.
 func TestAServerThatIsNotThereAndATokenThatIsGone(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -189,7 +212,7 @@ func TestAServerThatIsNotThereAndATokenThatIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = ask(t, d)
-	if _, reason := model.Classify(err); reason != "engine" || n.Load() != 1 {
+	if _, reason := model.Classify(err); reason != "denied" || n.Load() != 1 {
 		t.Fatalf("no token: %v, %d requests", err, n.Load())
 	}
 }

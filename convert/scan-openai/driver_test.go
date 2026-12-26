@@ -133,15 +133,17 @@ func TestEndings(t *testing.T) {
 		pieces int
 		cut    bool
 	}{
-		"no text":           {text: "", pieces: 0},
-		"cut with text":     {text: "!cut " + secret, pieces: 1, cut: true},
-		"cut before text":   {text: "!cut ", pieces: 0, cut: true},
-		"filtered":          {text: "!filtered " + secret, reason: "declined", sent: true},
-		"an empty answer":   {text: "!empty " + secret, reason: "killed", sent: true},
-		"too many requests": {text: "!429 " + secret, reason: "quota", sent: true},
-		"no credential":     {text: "!401 " + secret, reason: "denied", sent: true},
-		"a failing server":  {text: "!500 " + secret, reason: "engine", sent: true},
-		"a silent server":   {text: "!stall " + secret, reason: "slow", sent: true},
+		"no text":            {text: "", pieces: 0},
+		"cut with text":      {text: "!cut " + secret, pieces: 1, cut: true},
+		"cut before text":    {text: "!cut ", pieces: 0, cut: true},
+		"filtered":           {text: "!filtered " + secret, reason: "declined", sent: true},
+		"an empty answer":    {text: "!empty " + secret, reason: "killed", sent: true},
+		"too many requests":  {text: "!429 " + secret, reason: "quota", sent: true},
+		"no credential":      {text: "!401 " + secret, reason: "denied", sent: true},
+		"a failing server":   {text: "!500 " + secret, reason: "killed", sent: true},
+		"a loading server":   {text: "!503 " + secret, reason: "engine", sent: true},
+		"a server that dies": {text: "!dies " + secret, reason: "killed", sent: true},
+		"a silent server":    {text: "!stall " + secret, reason: "slow", sent: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := send(t, c, nil, scantest.PNG(want.text))
