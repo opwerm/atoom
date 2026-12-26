@@ -112,7 +112,7 @@ A reader takes the newest entry it can open, and then the header in the file. Th
 - A small program for the rehearsal: open one file or a folder with the recovery key alone, and say which files do not open.
 - The form on one page, and test vectors that are never edited ([0079](0079-the-key-and-seal-contracts-do-not-break.md)): a file with both recipients, one with a post-quantum recovery key, a list with a newer header, and files that must be refused.
 
-It does not keep a catalogue, choose names, talk to a store or delete. Those stay with the host. Encryption inside the `blob` port is not part of this.
+It does not keep a catalogue, choose names, talk to a store or delete. Those stay with the host. A layer that seals files behind the `blob` port is [0082](0082-encryption-that-a-host-does-not-notice.md).
 
 ## Consequences
 
