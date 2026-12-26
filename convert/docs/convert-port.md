@@ -69,9 +69,9 @@ A refusal holds no text, name or byte of the file. Only the reason blames a file
 | `engine` | `unavailable` | the driver's engine or model server cannot work now: not reached, loading (503), 502, 504, or a failed self-check | pauses the task, never counts it against an input, and tells a person when it lasts |
 | `killed` | `aborted` | the request got there, or the driver was at work on it, and failed with nothing to say why: 500 or another unknown status, a connection that broke, an unreadable or oversized answer | sends a small sample that it knows is good. If that fails too, it was the server: nothing is counted. Else counts it against the file and tries a limited number of times |
 
-A power cut or a server stopped in the middle gives `killed` to an innocent file, so the sample comes first. The next call after a server died answers `engine`.
+A power cut or a server stopped in the middle gives `killed` to an innocent file, so the sample comes first. The next call after a server died answers `engine` when the server is not reached; behind a forwarder that accepts a connection and then closes it, it can stay `killed`, which is why the host sends the sample.
 
-**A driver of an earlier release** answers `engine` for both: while a host has one, it counts `engine` for each file too, with a high limit. **A host of an earlier release** that does not know the word `killed` (of the `describe` port) sorts it with `Classify` as `Unexplained`, which blames nobody; hosts of `convert` and `transcribe` know it already.
+**A driver of an earlier release** answers `engine` for both: while a host has one, it counts `engine` for each file too, with a high limit. **A host of an earlier release** of this port knows the word `killed` already.
 
 ### A limit for each file
 
