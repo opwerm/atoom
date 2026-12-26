@@ -51,7 +51,7 @@ func draw(c Config, inst pdfium.Pdfium, out *bufio.Writer, exhausted func() bool
 	if wire.Write(out, wire.Record{Kind: wire.Header, A: uint32(total)}) != nil { //nolint:gosec // PDFium's page count is an int32
 		return wire.ExitSetup
 	}
-	p := &painter{inst: inst, doc: doc, side: int(c.Side), exhausted: exhausted, walk: newWalker(inst)} //nolint:gosec // at most 4096
+	p := &painter{inst: inst, doc: doc, side: int(c.Side), exhausted: exhausted} //nolint:gosec // at most 4096
 	// A form of XFA alone is drawn by a program of its own, which nothing here runs.
 	kind, err := inst.FPDF_GetFormType(&requests.FPDF_GetFormType{Document: doc})
 	if err != nil {
@@ -61,6 +61,9 @@ func draw(c Config, inst pdfium.Pdfium, out *bufio.Writer, exhausted func() bool
 	var size uint64
 	covered := 0
 	for _, n := range c.Draw {
+		// The bound of the objects that are looked at is that of one page here: a page is judged the same wherever it is asked.
+		// The time of the call is the bound of the whole.
+		p.walk = newWalker(inst)
 		page, status := p.page(int(n) - 1)
 		// A memory that could not grow may have left the page with less than it holds.
 		if exhausted() {
@@ -115,6 +118,18 @@ func (p *painter) page(i int) (drawn, int) {
 		return failedOn(err, wire.FailedLoad)
 	}
 	defer func() { _, _ = p.inst.FPDF_ClosePage(&requests.FPDF_ClosePage{Page: loaded.Page}) }()
+	// No picture shows what the text does not give as a password, or cannot tell from one.
+	widgets := &annotations{inst: p.inst, doc: p.doc}
+	ok, err := widgets.conceal(loaded.Page)
+	if err != nil {
+		return failedOn(err, wire.FailedLoad)
+	}
+	if !ok {
+		return drawn{failed: wire.FailedLoad}, wire.ExitOK
+	}
+	if p.exhausted() {
+		return drawn{}, wire.ExitMemory
+	}
 	// The longer side is exactly p.side. Grey is on white, and PDFium draws what it cannot decode as nothing.
 	res, err := p.inst.RenderPageInPixels(&requests.RenderPageInPixels{
 		Page: requests.Page{ByReference: &loaded.Page}, Width: p.side, Height: p.side,

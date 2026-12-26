@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/png"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -268,6 +271,26 @@ func run(args []string) int {
 			}
 			_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Picture, A: cfg.Draw[0], B: uint32(out.Len()), Text: out.Bytes()}) //nolint:gosec // small
 			return drawEnd(1)
+		case "chunk", "trailing", "sum", "plain": // a PNG with more in it than a picture, or a wrong check sum, or as it should be
+			var out bytes.Buffer
+			if png.Encode(&out, image.NewGray(image.Rect(0, 0, 2, 2))) != nil {
+				return wire.ExitSetup
+			}
+			data := out.Bytes()
+			switch how {
+			case "chunk": // a chunk of text between the header and the pixels
+				const head = 8 + 25
+				text := []byte("\x00\x00\x00\x04tEXta\x00bc")
+				text = binary.BigEndian.AppendUint32(text, crc32.ChecksumIEEE(text[4:]))
+				data = slices.Concat(data[:head], text, data[head:])
+			case "trailing":
+				data = append(data, "more"...)
+			case "sum":
+				data[len(data)-1]++
+			}
+			_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Picture, A: cfg.Draw[0], B: uint32(len(data)), Text: data}) //nolint:gosec // small
+			blank(cfg.Draw[1])
+			return drawEnd(2)
 		case "spin":
 			time.Sleep(time.Hour)
 		}
