@@ -26,8 +26,8 @@ func tokenizer(c *Client) *Client {
 // error, made with [model.Refuse], is as that of [Embedder.Embed]; a server that cannot count (404, 501) is denied, a wrong
 // setting.
 func (e *Embedder) Tokens(ctx context.Context, text string) (uint64, error) {
-	if !sendable(text) {
-		return 0, model.Refuse(model.ReasonBroken, nil)
+	if !sendable(text) { // encoding/json would change it, and another text would be counted
+		return 0, model.Refuse(model.ReasonKilled, nil)
 	}
 	if ctx.Err() != nil {
 		return 0, model.Refuse(model.ReasonEngine, nil)
@@ -52,13 +52,17 @@ func (e *Embedder) Tokens(ctx context.Context, text string) (uint64, error) {
 	if o.sent && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		o.reason = model.ReasonSlow
 	}
-	switch {
-	case o.status == http.StatusNotFound || o.status == http.StatusNotImplemented:
+	switch o.status {
+	case http.StatusNotFound, http.StatusNotImplemented:
 		o.reason = model.ReasonDenied
 		d.o.Logger.LogAttrs(ctx, slog.LevelError, "model: the server cannot count tokens (it has no /tokenize): "+
 			"set no limit of tokens, or use a server that has it", slog.Int("status", o.status))
-	case !errors.Is(ctx.Err(), context.Canceled):
-		d.o.Logger.LogAttrs(ctx, slog.LevelInfo, "model: a count of tokens", slog.String("outcome", o.reason),
+	default:
+		outcome := o.reason
+		if errors.Is(ctx.Err(), context.Canceled) {
+			outcome = "cancelled"
+		}
+		d.o.Logger.LogAttrs(ctx, slog.LevelInfo, "model: a count of tokens", slog.String("outcome", outcome),
 			slog.Int("status", o.status), slog.String("failed_at", o.cause), slog.Int("request_bytes", len(body)))
 	}
 	var attempt *model.Attempt

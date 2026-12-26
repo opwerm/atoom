@@ -34,7 +34,6 @@ const (
 	NoValue         Behaviour = "no-value"       // the entry has no vector or score field
 	NullVector      Behaviour = "null-vector"    // the vector is null
 	EmptyVector     Behaviour = "empty-vector"   // the vector is an empty array
-	NoTokenizer     Behaviour = "501"            // /tokenize is not supported
 )
 
 // Dimensions is the length of the stand-in's vectors.
@@ -94,10 +93,6 @@ func (tokenize) write(w http.ResponseWriter, r reply) {
 	case r.behaviour == Loading:
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{
 			"message": "Loading model", "type": "unavailable_error", "code": http.StatusServiceUnavailable,
-		}})
-	case r.behaviour == NoTokenizer:
-		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": map[string]any{
-			"message": "not supported: " + r.echo, "type": "not_supported_error", "code": http.StatusNotImplemented,
 		}})
 	case writeStatus(w, r):
 	case r.behaviour == NoValue:

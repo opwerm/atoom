@@ -218,6 +218,7 @@ func TestEachFailureOfAnEmbedding(t *testing.T) {
 		{mark: modeltest.NoKey, call: "denied", requests: 1, knownTokens: true},
 		{mark: modeltest.Forbidden, call: "denied", requests: 1, knownTokens: true},
 		{mark: modeltest.NoModel, call: "denied", requests: 1, knownTokens: true},
+		{mark: modeltest.NotSupported, call: "denied", requests: 1, knownTokens: true},
 	} {
 		t.Run(string(tc.mark), func(t *testing.T) {
 			s, url := stand(t, nil)

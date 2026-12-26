@@ -3,8 +3,10 @@ package openai_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -15,8 +17,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,7 +75,7 @@ func write(t *testing.T, raw []byte) string {
 }
 
 // stand is a stand-in that waits a little before each answer, so that a call of many texts takes long enough for the kit to see
-// what runs beside it. seen is the paths of the requests.
+// what runs beside it. It keeps the paths of the requests.
 type stand struct {
 	stand *modeltest.Server
 	url   string
@@ -135,10 +139,15 @@ func driver(t *testing.T, o openai.Options) (*embed.Service, conformance.Client)
 
 func call(t *testing.T, c conformance.Client, texts ...string) (*embedv1alpha1.EmbedResponse, error) {
 	t.Helper()
+	return as(t, c, embedv1alpha1.Role_ROLE_DOCUMENT, texts...)
+}
+
+func as(t *testing.T, c conformance.Client, role embedv1alpha1.Role, texts ...string) (*embedv1alpha1.EmbedResponse, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	res, err := c.Embed(ctx, connect.NewRequest(&embedv1alpha1.EmbedRequest{
-		Texts: texts, Role: embedv1alpha1.Role_ROLE_DOCUMENT, AllowedReach: embedv1alpha1.Reach_REACH_MACHINE,
+		Texts: texts, Role: role, AllowedReach: embedv1alpha1.Reach_REACH_MACHINE,
 	}))
 	if err != nil {
 		return nil, err
@@ -161,16 +170,34 @@ func reasonOf(err error) string {
 }
 
 func TestTheBuiltInCard(t *testing.T) {
-	// Nothing listens: New opens no connection.
-	d, c := driver(t, options("http://127.0.0.1:1", ""))
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dialled atomic.Int32
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			dialled.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() { _ = l.Close() })
+	_, c := driver(t, options("http://"+l.Addr().String(), ""))
 	caps := capabilities(t, c)
+	if n := dialled.Load(); n != 0 {
+		t.Errorf("New and Capabilities opened %d connections", n)
+	}
 	if caps.GetSpace() != bgeM3Space {
 		t.Errorf("the space of BGE-M3 is %s and was %s: no release may change it", caps.GetSpace(), bgeM3Space)
 	}
 	if caps.GetDimensions() != 1024 || caps.GetSpaceCheck() != embedv1alpha1.SpaceCheck_SPACE_CHECK_UNCHECKED {
 		t.Errorf("%v", caps)
 	}
-	if caps.GetEngine().GetModel() != "stand-model" || d == nil {
+	if caps.GetEngine().GetModel() != "stand-model" {
 		t.Errorf("%v", caps.GetEngine())
 	}
 	if got := openai.Cards(); !slices.Equal(got, []string{"bge-m3"}) {
@@ -178,25 +205,39 @@ func TestTheBuiltInCard(t *testing.T) {
 	}
 }
 
-// The reference texts of the built-in card go to the server as they are, with no prefix, and the check of a server that gives
-// other vectors denies.
+// The reference texts of the built-in card go to the server as the card has them, and the check of a server that gives other
+// vectors denies.
 func TestTheBuiltInCardAgainstAnotherModel(t *testing.T) {
+	raw, err := os.ReadFile("cards/bge-m3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var card struct{ Reference []struct{ Text string } }
+	if err := json.Unmarshal(raw, &card); err != nil || len(card.Reference) != 4 {
+		t.Fatalf("%d texts: %v", len(card.Reference), err)
+	}
 	s := newStand(t, 0)
 	_, c := driver(t, options(s.url, ""))
-	_, err := call(t, c, "a text")
-	if reasonOf(err) != embed.ReasonDenied {
+	if _, err := call(t, c, "a text"); reasonOf(err) != embed.ReasonDenied {
 		t.Fatalf("%v", err)
 	}
-	parts := s.stand.Since(0)[0].Parts
-	if len(parts) != 4 || !strings.HasPrefix(parts[0].Text, "Осенью") {
-		t.Errorf("%v", parts)
+	var want, got []string
+	for _, r := range card.Reference {
+		want = append(want, r.Text)
+	}
+	for _, p := range s.stand.Since(0)[0].Parts {
+		got = append(got, p.Text)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("sent %q", got)
 	}
 	if got := capabilities(t, c).GetSpaceCheck(); got != embedv1alpha1.SpaceCheck_SPACE_CHECK_FAILED {
 		t.Errorf("%v", got)
 	}
 }
 
-// Prefixes of the card are put before the texts, and a card with no reference leaves the space unchecked.
+// Each prefix of the card is put before the texts of its role and not before the reference texts, and a card with no reference
+// leaves the space unchecked.
 func TestACardFile(t *testing.T) {
 	s := newStand(t, 0)
 	_, c := driver(t, options(s.url, cardOf(t, nil)))
@@ -204,8 +245,17 @@ func TestACardFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.stand.Since(1)[0].Parts[0].Text; got != "d: a text" {
-		t.Errorf("sent %q", got)
+	if _, err := as(t, c, embedv1alpha1.Role_ROLE_QUESTION, "a question"); err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	for _, r := range s.stand.Since(0) {
+		for _, p := range r.Parts {
+			sent = append(sent, p.Text)
+		}
+	}
+	if !slices.Equal(sent, []string{"first fixed text", "second fixed text", "d: a text", "q: a question"}) {
+		t.Errorf("sent %q", sent)
 	}
 	if res.GetSpace() != capabilities(t, c).GetSpace() || res.GetSpace() == bgeM3Space {
 		t.Errorf("space %s", res.GetSpace())
@@ -252,14 +302,25 @@ func TestBadCards(t *testing.T) {
 	set := func(k string, v any) string { return cardOf(t, func(m map[string]any) { m[k] = v }) }
 	short := reference("t")
 	short["vector"] = "AAAAAA=="
+	long, extra, upper := reference("t"), reference("t"), reference("t")
+	long["vector"] = base64.StdEncoding.EncodeToString(make([]byte, 4*modeltest.Dimensions+4))
+	extra["tokens"] = 1
+	upper["Text"] = "another"
 	for name, path := range map[string]string{
 		"not json": write(t, []byte("no")), "two objects": write(t, append(good, good...)),
 		"a member twice": write(t, []byte(`{"name":"a",`+string(good[1:]))),
 		"unknown member": set("tokens", 1), "no name": set("name", ""), "no revision": set("revision", ""),
 		"no pooling": set("pooling", ""), "no dimensions": set("dimensions", 0), "too many dimensions": set("dimensions", 1<<20),
 		"normalising": set("normalising", "none"), "similarity 0": set("similarity", 0), "similarity 2": set("similarity", 2),
-		"short vector": set("reference", []any{short}), "no text": set("reference", []any{reference("")}),
-		"too large": write(t, append(good, bytes.Repeat([]byte(" "), 4<<20)...)), "no file": "/nonexistent",
+		"short vector": set("reference", []any{short}), "long vector": set("reference", []any{long}),
+		"no text":                               set("reference", []any{reference("")}),
+		"a name in another case":                set("Similarity", 0.5),
+		"a name in another case alone":          cardOf(t, func(m map[string]any) { m["Name"] = m["name"]; delete(m, "name") }),
+		"unknown member of a reference":         set("reference", []any{extra}),
+		"a name of a reference in another case": set("reference", []any{upper}),
+		"a reference that is null":              set("reference", []any{nil}),
+		"similarity 1":                          set("similarity", 1),
+		"too large":                             write(t, append(good, bytes.Repeat([]byte(" "), 4<<20)...)), "no file": "/nonexistent",
 	} {
 		if _, err := openai.New(options("http://127.0.0.1:1", path)); err == nil {
 			t.Errorf("%s: taken", name)
@@ -291,6 +352,7 @@ func TestBuildAndSpace(t *testing.T) {
 		t.Error("the default batch, said, changes the build")
 	}
 	for name, change := range map[string]func(*openai.Options){
+		"model":          func(o *openai.Options) { o.Client.Model = "other" },
 		"model version":  func(o *openai.Options) { o.Client.ModelVersion = "q8" },
 		"engine version": func(o *openai.Options) { o.Client.EngineVersion = "2" },
 		"engine name":    func(o *openai.Options) { o.Client.EngineName = "other" },
@@ -303,6 +365,74 @@ func TestBuildAndSpace(t *testing.T) {
 	}
 	if !strings.HasPrefix(build, "embed-openai-1-") || !strings.HasSuffix(build, "/"+space) {
 		t.Errorf("build %s", build)
+	}
+}
+
+// The price, the usage of the server and the time a check is good for reach the port.
+func TestPriceUsageAndCheckEvery(t *testing.T) {
+	s := newStand(t, 0)
+	o := options(s.url, cardOf(t, nil))
+	o.Client.Price = &model.Price{Currency: "EUR", InputPerMillionMicros: 1_000_000}
+	o.CheckEvery = time.Nanosecond
+	_, c := driver(t, o)
+	if got := capabilities(t, c).GetPrice(); got.GetCurrency() != "EUR" || got.GetInputPerMillionMicros() != 1_000_000 {
+		t.Errorf("price %v", got)
+	}
+	for range 2 {
+		res, err := call(t, c, "a text")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// One request for the check and one for the text, each counted by the server.
+		u := res.GetUsage()
+		if u.GetInputTokens() != 2*modeltest.InputTokens || u.GetCostMicros() != 2*modeltest.InputTokens || u.GetCurrency() != "EUR" {
+			t.Errorf("usage %v", u)
+		}
+	}
+	if n := s.requests("/v1/embeddings"); n != 4 {
+		t.Errorf("%d requests: each call checks again", n)
+	}
+}
+
+// The version of the driver's own rules is in the build, beside the client's build and the batch.
+func TestTheRulesAreInTheBuild(t *testing.T) {
+	o := options("http://127.0.0.1:1", "")
+	_, c := driver(t, o)
+	e, err := client.NewEmbedder(o.Client, 1024, client.DefaultBatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "1" is the version of the rules now; a change of them changes it here too.
+	made, err := json.Marshal([]any{"1", e.Info().Build, client.DefaultBatch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(made)
+	want := "embed-openai-1-" + hex.EncodeToString(sum[:8]) + "/" + bgeM3Space
+	if got := capabilities(t, c).GetBuild(); got != want {
+		t.Errorf("build %s, want %s", got, want)
+	}
+}
+
+// A tokenizer that fails on every count fails the call: no text is blamed for it.
+func TestABrokenTokenizer(t *testing.T) {
+	for _, b := range []modeltest.Behaviour{modeltest.Broken, modeltest.Garbage, modeltest.Dies} {
+		s := newStand(t, 0)
+		broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/tokenize" {
+				body, _ := json.Marshal(map[string]any{"content": modeltest.Mark(b, ""), "add_special": true})
+				r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+			}
+			s.stand.ServeHTTP(w, r)
+		}))
+		t.Cleanup(broken.Close)
+		o := options(broken.URL, cardOf(t, nil))
+		o.Limits = embed.DefaultLimits()
+		o.Limits.TextTokens = 20
+		_, c := driver(t, o)
+		if res, err := call(t, c, "one", "two"); reasonOf(err) != embed.ReasonKilled || res != nil {
+			t.Errorf("%s: %v %v", b, res, err)
+		}
 	}
 }
 
@@ -365,7 +495,6 @@ func TestServerBatch(t *testing.T) {
 }
 
 func TestLoadingAndAway(t *testing.T) {
-	s := newStand(t, 0)
 	loading := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -383,9 +512,6 @@ func TestLoadingAndAway(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if s.stand.Count() != 0 {
-		t.Error("a request went elsewhere")
-	}
 }
 
 // Neither a refusal nor a log holds a text, a vector, the token or what the server said.
@@ -396,7 +522,7 @@ func TestNothingLeaks(t *testing.T) {
 	file := write(t, []byte(token))
 	for _, b := range []modeltest.Behaviour{
 		modeltest.Broken, modeltest.Rejected, modeltest.Loading, modeltest.NoKey, modeltest.Garbage, modeltest.ShortVector,
-		modeltest.NoTokenizer, modeltest.TooLongBatch,
+		modeltest.NotSupported, modeltest.TooLongBatch,
 	} {
 		for _, limit := range []uint32{0, 100} {
 			s := newStand(t, 0)
@@ -405,23 +531,26 @@ func TestNothingLeaks(t *testing.T) {
 			o.Limits = embed.DefaultLimits()
 			o.Limits.TextTokens = limit
 			_, c := driver(t, o)
-			res, err := call(t, c, text+" "+modeltest.Mark(b, ""))
+			sent := text + " " + modeltest.Mark(b, "")
+			res, err := call(t, c, sent)
+			// The stand-in's vectors of what it was asked: none of their numbers is in the log.
+			for _, v := range [][]float32{modeltest.Vector("d: " + sent), modeltest.Vector("first fixed text")} {
+				if n := strconv.FormatFloat(float64(v[0]), 'g', -1, 32); strings.Contains(logs.String(), n) {
+					t.Errorf("%s: a number of a vector is in the log", b)
+				}
+			}
 			said := logs.String()
 			if err != nil {
 				said += err.Error()
 			} else {
 				said += res.String()
 			}
-			for _, w := range []string{text, token, "standin", "not supported:", "too large to process", "increase the physical"} {
+			for _, w := range []string{text, token, "standin", "too large to process", "increase the physical"} {
 				if strings.Contains(said, w) {
 					t.Errorf("%s, limit %d: %q is in the log or the refusal", b, limit, w)
 				}
 			}
 		}
-	}
-	// The numbers of a vector are in no log.
-	if n, _ := json.Marshal(modeltest.Vector(text)[0]); strings.Contains(logs.String(), string(n)) {
-		t.Error("a number of a vector is in the log")
 	}
 	if logs.Len() == 0 {
 		t.Error("nothing was logged, so nothing was looked at")

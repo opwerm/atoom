@@ -109,6 +109,15 @@ func TestWhatIsTooLongOfAPair(t *testing.T) {
 	}
 }
 
+// A server that was started to embed, not to re-rank, is a wrong setting.
+func TestAServerThatDoesNotRerank(t *testing.T) {
+	_, url := stand(t, nil)
+	got, err := rerank(t, url, 0, "q", modeltest.Mark(modeltest.NotSupported, ""))
+	if reasonOf(err) != "denied" || got.Scores != nil {
+		t.Errorf("%v %+v", err, got.Scores)
+	}
+}
+
 // Half a ranking is none: a server that stops half way fails the call.
 func TestAServerThatStopsHalfWayThroughARanking(t *testing.T) {
 	for _, tc := range []struct {

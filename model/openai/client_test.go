@@ -123,6 +123,8 @@ func TestOutcomesOfStatusesTheStandInDoesNotHave(t *testing.T) {
 		{400, `{"error":{"code":400,"type":"BadRequestError","param":null}}`, "killed"},
 		{500, `{"error":{"code":500,"type":"server_error","message":"JSON schema error"}}`, "killed"},
 		{408, ``, "slow"},
+		// For the chat call a 501 says nothing that is known; the endpoints of texts deny it.
+		{501, ``, "killed"},
 		{502, ``, "engine"},
 		{503, ``, "engine"},
 		{504, ``, "engine"},

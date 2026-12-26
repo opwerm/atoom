@@ -1,7 +1,6 @@
 package openai
 
 import (
-	"bytes"
 	"embed"
 	"encoding/base64"
 	"encoding/binary"
@@ -100,16 +99,30 @@ func readCard(path string) ([]byte, error) {
 	return raw, err
 }
 
+// exactNames says that raw is one JSON object in which every member, also of a reference, has exactly the name of one of a card.
+func exactNames(raw []byte) bool {
+	o, ok := strictjson.ParseObject(raw)
+	if !ok || !o.Only("name", "revision", "pooling", "dimensions", "normalising", "question_prefix", "document_prefix",
+		"similarity", "reference") {
+		return false
+	}
+	references, _ := o.Arr("reference")
+	for _, r := range references {
+		if r, ok := r.(*strictjson.Object); !ok || !r.Only("name", "text", "vector") {
+			return false
+		}
+	}
+	return true
+}
+
 func parseCard(raw []byte) (card, error) {
 	bad := func(format string, args ...any) (card, error) {
 		return card{}, fmt.Errorf("openai: the card: "+format, args...)
 	}
 	var f cardFile
-	// The strict reader refuses a member twice; the decoder refuses a member that is not of a card.
-	_, ok := strictjson.ParseObject(raw)
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if !ok || d.Decode(&f) != nil {
+	// encoding/json takes a member whose name differs in case only, so the names are checked first; the strict reader also refuses
+	// a member twice.
+	if !exactNames(raw) || json.Unmarshal(raw, &f) != nil {
 		return bad("not one JSON object of the form of a card")
 	}
 	switch {
@@ -119,8 +132,8 @@ func parseCard(raw []byte) (card, error) {
 		return bad("dimensions is 1 to %d", port.MaxDimensions)
 	case f.Normalising != "l2":
 		return bad(`normalising is "l2": the port gives vectors of length 1`)
-	case f.Similarity != nil && !(*f.Similarity > 0 && *f.Similarity <= 1):
-		return bad("similarity is above 0 and at most 1")
+	case f.Similarity != nil && !(*f.Similarity > 0 && *f.Similarity < 1):
+		return bad("similarity is above 0 and below 1")
 	}
 	c := card{model: port.Model{
 		Name: f.Name, Revision: f.Revision, Pooling: f.Pooling, Dimensions: f.Dimensions,

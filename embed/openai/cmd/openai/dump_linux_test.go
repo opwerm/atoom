@@ -27,7 +27,8 @@ func TestServeChild(t *testing.T) {
 		"--service", "local", "--reach", "machine"}, io.Discard, os.Stderr)
 }
 
-// The program that serves holds files of the host: another process of its user cannot read its memory, environment or open files.
+// The program that serves holds texts of the host: it is not dumpable, so another process of its user cannot read its
+// environment, nor what /proc guards the same way.
 func TestTheServingProgramIsNotDumpable(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root reads the memory of any process")
