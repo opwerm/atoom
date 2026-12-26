@@ -46,7 +46,9 @@ An unsealed software root may serve something real for a time when **all** of th
 
 When one of these stops being true, for instance the first application that reads the identity, the exception ends first.
 
-**Anchor keys need the same yes.** 0049 asks for a KMS key or a card for every anchor purpose on a production host. A program whose sign-in key is registered by hand at an issuer has such a key, and as a software file it is a second exception. It is worth more to a thief than the root: with it he can present himself to the issuer as the program, until the registration is changed. So the exception names it, and says who takes it out of the issuer and how fast.
+**Anchor keys need the same yes.** 0049 asks for a KMS key or a card for every anchor purpose on a production host. A program whose sign-in key is registered by hand at an issuer has such a key, and as a software file it is a second exception. It is worth more to a thief than the root: with it he can present himself to the issuer as the program, until the registration is changed. So the exception names it and says who takes it out of the issuer, and how: a removal that was prepared and tried in advance, and that the owner can apply alone. A time is promised only where somebody is on watch.
+
+**This part of the exception ends** on the date of condition 8, or earlier: on the day the issuer reads the program's public keys from an address of the program. The key is then a working key of 0049 under the sealed root, and it rotates. No card is needed for it. A program whose address the issuer cannot reach keeps the anchor key, and with it the date.
 
 **Is a software root with conditions enough for a home as the normal way? No.** The conditions are about what is behind the root, and that grows with every application. A sealed root has no such list to keep true.
 
