@@ -12,12 +12,15 @@ Libraries that changed since v0.32.0:
 - `convert/scan-openai`
 - `describe`
 - `describe/openai`
+- `embed` (new)
+- `embed/conformance` (new)
 - `model`
 - `transcribe`
 - `transcribe/openai`
 
 ### Added
 
+- **The port `embed`** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), [the port page](embed/docs/embed-port.md)): `atoom.embed.v1alpha1.EmbedService` gives a vector for each text, with the `space` that says which vectors may be compared. With the Go library a driver sits on, a conformance kit and a driver for tests only. No driver for a real model yet.
 - **`model/openai`: embeddings and re-ranking** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), step 2): `Embedder` (`/v1/embeddings`) and `Reranker` (`/v1/rerank`), for the drivers of the ports `embed` and `rerank`, which are not built yet. Texts go in small pieces, one at a time; a piece that failed is sent once more, one text at a time, so that one bad text does not cost the others. Vectors are made of length 1 and nothing is cut. `modeltest` stands in for both endpoints. Not tried against a real server.
 
 ### Changed

@@ -1,6 +1,6 @@
 # model
 
-What the drivers of AI tasks share when they ask a language or vision model ([record 0071](../docs/decisions/0071-ai-is-a-port-for-each-task.md)). It is a library and no port: it has no contract of its own, no program and no image. A program never asks "a model". It asks a task, and the driver of the task holds the model, the instructions, the form of the answer and the checks. The drivers that use it are `describe/openai`, `convert/scan-openai` and `transcribe/openai` (the last for its client); the port `transcribe` uses its bounds of the upload and its classes of reasons.
+What the drivers of AI tasks share when they ask a language or vision model ([record 0071](../docs/decisions/0071-ai-is-a-port-for-each-task.md)). It is a library and no port: it has no contract of its own, no program and no image. A program never asks "a model". It asks a task, and the driver of the task holds the model, the instructions, the form of the answer and the checks. The drivers that use it are `describe/openai`, `convert/scan-openai` and `transcribe/openai` (the last for its client); the port `transcribe` uses its bounds of the upload and its classes of reasons, and the port `embed` also its gate.
 
 | Package | What it has |
 | --- | --- |

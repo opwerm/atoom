@@ -1,6 +1,6 @@
 # 0078. Embed and rerank are two ports
 
-Status: proposed, 2026-12-26. Built: the two reasons of section 7; the rest is design. It adds to [0071](0071-ai-is-a-port-for-each-task.md) and, in [section 7](#7-reasons-of-refusal-in-every-ai-port), changes the outcomes of the AI ports of 0071 and [0074](0074-voice-is-a-port-of-its-own.md).
+Status: proposed, 2026-12-26. Built: the two reasons of section 7 and the port `embed` with no driver yet; the rest is design. It adds to [0071](0071-ai-is-a-port-for-each-task.md) and, in [section 7](#7-reasons-of-refusal-in-every-ai-port), changes the outcomes of the AI ports of 0071 and [0074](0074-voice-is-a-port-of-its-own.md).
 
 ## Context
 
