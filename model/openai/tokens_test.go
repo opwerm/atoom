@@ -53,7 +53,7 @@ func TestTokens(t *testing.T) {
 
 func TestTokensFailures(t *testing.T) {
 	for behaviour, want := range map[modeltest.Behaviour]string{
-		modeltest.NoModel: model.ReasonDenied, modeltest.NoTokenizer: model.ReasonDenied, modeltest.NoKey: model.ReasonDenied,
+		modeltest.NoModel: model.ReasonDenied, modeltest.NotSupported: model.ReasonDenied, modeltest.NoKey: model.ReasonDenied,
 		modeltest.Loading: model.ReasonEngine, modeltest.BadGateway: model.ReasonEngine, modeltest.Broken: model.ReasonKilled,
 		modeltest.Dies: model.ReasonKilled, modeltest.BrokenOff: model.ReasonKilled, modeltest.Garbage: model.ReasonKilled,
 		modeltest.Redirect: model.ReasonKilled, modeltest.NoValue: model.ReasonKilled, modeltest.Busy: model.ReasonQuota,
@@ -76,7 +76,7 @@ func TestTokensFailures(t *testing.T) {
 			if s.Redirected() != 0 {
 				t.Error("a redirect was followed")
 			}
-			for _, w := range []string{secret, "standin", "refused:", "not supported:"} {
+			for _, w := range []string{secret, "standin", "refused:"} {
 				if strings.Contains(logs.String(), w) || strings.Contains(err.Error(), w) {
 					t.Errorf("%q is in the log or the error:\n%s\n%v", w, logs.String(), err)
 				}
@@ -84,7 +84,7 @@ func TestTokensFailures(t *testing.T) {
 			if strings.Count(logs.String(), "\n") != 1 {
 				t.Errorf("want one line:\n%s", logs.String())
 			}
-			cannot := behaviour == modeltest.NoModel || behaviour == modeltest.NoTokenizer
+			cannot := behaviour == modeltest.NoModel || behaviour == modeltest.NotSupported
 			if strings.Contains(logs.String(), "cannot count tokens") != cannot {
 				t.Errorf("the line:\n%s", logs.String())
 			}
@@ -169,5 +169,46 @@ func TestTokensDeadline(t *testing.T) {
 	}
 	if _, err := e.Tokens(ctx, "a text"); reasonOf(err) != model.ReasonEngine {
 		t.Errorf("after the deadline: %v", err)
+	}
+}
+
+func TestTokensRetryAfter(t *testing.T) {
+	_, url := stand(t, nil)
+	_, err := embedder(t, options(url), 0).Tokens(t.Context(), modeltest.Mark(modeltest.BusyRetry, ""))
+	if a, ok := model.AttemptOf(err); !ok || a.RetryAfter != modeltest.RetryAfterSeconds*time.Second {
+		t.Errorf("%v %+v", err, a)
+	}
+}
+
+// A text that cannot be sent as it is: encoding/json would change bytes that are not UTF-8, and another text would be counted.
+func TestTokensOfATextThatIsNotSent(t *testing.T) {
+	s, url := stand(t, nil)
+	e := embedder(t, options(url), 0)
+	for _, text := range []string{"", "bad \xff"} {
+		if _, err := e.Tokens(t.Context(), text); reasonOf(err) != model.ReasonKilled || s.Count() != 0 {
+			t.Errorf("%q: %v, %d requests", text, err, s.Count())
+		}
+	}
+}
+
+// A caller that gives up is named in the log, as for the other calls.
+func TestTokensCancelled(t *testing.T) {
+	var logs bytes.Buffer
+	s, url := stand(t, nil)
+	o := options(url)
+	o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	e := embedder(t, o, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		for s.Count() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+	}()
+	if _, err := e.Tokens(ctx, modeltest.Mark(modeltest.Stall, "")); err == nil {
+		t.Fatal("counted")
+	}
+	if got := logs.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "outcome=cancelled") {
+		t.Errorf("%s", got)
 	}
 }
