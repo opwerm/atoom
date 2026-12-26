@@ -239,6 +239,7 @@ func refusedFile(status int) bool {
 // fault is the reason for a status that may be about the file, and whether the server took a sample of silence of the same
 // container, sent with the same language; nil when the driver has no sample of that container.
 //
+//   - The wall time is over before the sample is read: "slow". The recording was sent and used the time, so it is a try to count.
 //   - The sample fails too: the server cannot work ("engine"), which counts against no file.
 //   - The sample is read and the status is 400 or 415: it is this file ("broken").
 //   - Else nothing tells the file from the server ("killed"): a limited number of tries.
@@ -247,9 +248,14 @@ func (d *Driver) fault(ctx context.Context, mediaType, language string, status i
 	if !ok {
 		return transcribe.ReasonKilled, nil
 	}
-	_, err := d.speech.Transcribe(ctx, client.Audio{Data: data, Name: "audio." + extension, Language: language})
+	heard, err := d.speech.Transcribe(ctx, client.Audio{Data: data, Name: "audio." + extension, Language: language})
 	read := err == nil
 	switch {
+	case !read && errors.Is(ctx.Err(), context.DeadlineExceeded):
+		if !heard.Sent {
+			return transcribe.ReasonSlow, nil
+		}
+		return transcribe.ReasonSlow, &read
 	case !read:
 		return transcribe.ReasonEngine, &read
 	case status == http.StatusInternalServerError:

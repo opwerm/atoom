@@ -3,11 +3,14 @@ package openai_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -312,6 +315,39 @@ func TestTheSampleThatTellsTheFileFromTheServer(t *testing.T) {
 				t.Errorf("%s: the sample was %+v", call.mediaType, seen[1])
 			}
 		}
+	}
+}
+
+// The recording was sent and used the time: engine would have the host wait and send the same one for ever.
+func TestTheWallTimeEndsAtTheSample(t *testing.T) {
+	for name, sent := range map[string]bool{"before it is sent": false, "while the server has it": true} {
+		t.Run(name, func(t *testing.T) {
+			stand := &speechtest.Server{}
+			var requests, tokens atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if requests.Add(1) == 2 {
+					_, _ = io.Copy(io.Discard, r.Body)
+					<-r.Context().Done()
+					return
+				}
+				stand.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			o := options(t, stand, &logged{})
+			o.Client.Address, o.Wall = srv.URL, time.Second
+			o.Client.Token = func(ctx context.Context) (string, error) {
+				if tokens.Add(1) == 2 && !sent {
+					<-ctx.Done()
+				}
+				return "t", nil
+			}
+			_, err := send(t, serve(t, o), "audio/wav", speechtest.File("audio/wav", "!400 x"), "ru")
+			_, reason := transcribe.Classify(err)
+			a, told := transcribe.AttemptOf(err)
+			if reason != transcribe.ReasonSlow || !told || (a.SampleRead != nil) != sent || a.GetSampleRead() || (requests.Load() == 2) != sent {
+				t.Errorf("%v, %d requests, attempt %v", err, requests.Load(), a)
+			}
+		})
 	}
 }
 

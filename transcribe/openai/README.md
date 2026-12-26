@@ -42,6 +42,7 @@ It has no login: a network rule is its only wall. It does one recording after an
 | the server cannot read it (400, 415) and then takes a sample of the same container | `broken` |
 | the server fails on it (500) and then takes the sample | `killed`: a limited number of tries. The whisper.cpp server with `--convert` answers so for a damaged file |
 | it refuses or fails on the file and on the sample | `engine`: the server cannot work, such as one without `--convert` for a voice message |
+| the time is over before the sample is read | `slow`: the recording was sent, so it is a try to count |
 | the server is not reached, is loading, or answers 502, 503 or 504 | `engine` |
 | another status, a broken connection, an answer that is no transcript or is too large | `killed` |
 | the token file cannot be read or holds no token | `denied` |
