@@ -34,6 +34,7 @@ Status: proposed, 2026-12-26. A design with small trials: no code and no contrac
 - What is covered is the union of the boxes of the image objects, those inside forms included. No image is decoded for it: the facts of a page cost 5 ms at most, and asking for an image's metadata cost 850 ms on a JPEG 2000 page.
 - The lists hold at most 8,192 numbers together, so they fit beside the text; `extent.marks_cut` says that more were left out.
 - The quarter, the three quarters and the 32 are rules of the driver, part of `build`, and **not measured** on real files. Text drawn as lines is in neither list; a host may ask `Draw` for any page.
+- **As built:** the child marks after it has sent the text and the notes, in a pass of its own, so a death there costs marks and no text (`marks_cut`). It has half of the time the annotations left. Coverage is counted on a grid of 100 by 100 over the page's crop box. The library keeps a handle of every object it is asked for, so at most 20,000 objects of a page, 250,000 of a file and forms 16 deep are looked at, the pages with little text first; a page that could not be judged sets `marks_cut`. The same walk asks for the bitmaps of a one-colour drawing, and a page with more objects than are looked at is `failed_pages` with `picture`, not blank.
 
 ## How a page is drawn
 
@@ -131,6 +132,7 @@ Each call sends the whole file again, so the limits of an answer are **settings 
 | `--draw-pages` | 32 | 256 |
 | `--draw-bytes` (least 17 MiB, one picture of any kind) | 32 MiB | 128 MiB |
 | `--draw-wall`, and CPU time with it | 2 min | as `--wall` |
+| `--max-side` | 4096 | 4096 |
 
 A file of 400 MiB with 1,000 grey noisy scans, at 2048 a PNG of 1.3 MiB each:
 

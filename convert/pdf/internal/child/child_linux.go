@@ -23,6 +23,7 @@ import (
 
 	"github.com/klippa-app/go-pdfium"
 	pdfiumerrors "github.com/klippa-app/go-pdfium/errors"
+	"github.com/klippa-app/go-pdfium/references"
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/webassembly"
 	"github.com/tetratelabs/wazero"
@@ -46,17 +47,32 @@ type Config struct {
 	TextBytes  uint64 // the text that is kept: reading stops once it is passed
 	OutputByte uint64 // the most bytes of text the child writes
 	Walls      uint64 // the walls (wire.Landlock, wire.Seccomp) without which the child does not read the file
-	// Wall is the wall time that the driver gives the child: the reading of annotations takes a share of it. 0 is none.
+	// Wall is the wall time that the driver gives the child: the reading of annotations, and then the marking of pages, take a share
+	// of it. 0 is none.
 	Wall time.Duration
+	// First is the first page that is read, from 1; 0 is 1. Pages counts from it.
+	First uint64
+	// Draw are the pages to draw, from 1 and rising, at most [convert.MaxDrawPages]. With them the child draws, and reads no text.
+	Draw []uint32
+	// Side is the longer side of a picture, in pixels.
+	Side uint64
+	// DrawBytes is the most bytes of pictures that the child writes.
+	DrawBytes uint64
 }
 
 // Args are the arguments that say c.
 func (c Config) Args() []string {
+	pages := make([]string, len(c.Draw))
+	for i, p := range c.Draw {
+		pages[i] = strconv.FormatUint(uint64(p), 10)
+	}
 	return []string{
 		"--cache", c.Cache, "--module-memory", strconv.FormatUint(c.ModuleMax, 10), "--data-memory", strconv.FormatUint(c.Bounds.Data, 10),
 		"--cpu", strconv.FormatUint(c.Bounds.CPU, 10), "--pages", strconv.FormatUint(c.Pages, 10),
 		"--text-bytes", strconv.FormatUint(c.TextBytes, 10), "--output-bytes", strconv.FormatUint(c.OutputByte, 10),
-		"--walls", strconv.FormatUint(c.Walls, 10), "--wall", c.Wall.String(),
+		"--walls", strconv.FormatUint(c.Walls, 10), "--wall", c.Wall.String(), "--first", strconv.FormatUint(c.First, 10),
+		"--draw", strings.Join(pages, ","), "--side", strconv.FormatUint(c.Side, 10),
+		"--draw-bytes", strconv.FormatUint(c.DrawBytes, 10),
 	}
 }
 
@@ -74,8 +90,24 @@ func Parse(args []string) (Config, error) {
 	fs.Uint64Var(&c.OutputByte, "output-bytes", 0, "")
 	fs.Uint64Var(&c.Walls, "walls", 0, "")
 	fs.DurationVar(&c.Wall, "wall", 0, "")
+	fs.Uint64Var(&c.First, "first", 0, "")
+	draw := fs.String("draw", "", "")
+	fs.Uint64Var(&c.Side, "side", 0, "")
+	fs.Uint64Var(&c.DrawBytes, "draw-bytes", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return c, err
+	}
+	if *draw != "" {
+		for _, s := range strings.Split(*draw, ",") {
+			p, err := strconv.ParseUint(s, 10, 32)
+			if err != nil || p == 0 || len(c.Draw) == convert.MaxDrawPages {
+				return c, errors.New("child: wrong pages")
+			}
+			c.Draw = append(c.Draw, uint32(p))
+		}
+		if c.Side == 0 || c.Side > convert.MaxDrawSide || c.DrawBytes == 0 {
+			return c, errors.New("child: wrong size of a drawing")
+		}
 	}
 	if c.Cache == "" || fs.NArg() != 0 {
 		return c, errors.New("child: wrong arguments")
@@ -130,7 +162,12 @@ func Run(args []string) int {
 		return wire.ExitSetup
 	}
 	out := bufio.NewWriterSize(os.Stdout, 64<<10)
-	code := read(c, instance, out, began, exhausted.Load)
+	var code int
+	if len(c.Draw) > 0 {
+		code = draw(c, instance, out, exhausted.Load)
+	} else {
+		code = read(c, instance, out, began, exhausted.Load)
+	}
 	// A memory that could not grow may have left PDFium with less than the file holds, whatever it said afterwards.
 	if exhausted.Load() {
 		return wire.ExitMemory
@@ -190,39 +227,55 @@ func file() ([]byte, error) {
 // maxFailedPages is after how many pages that failed, with none that worked, the file is given up.
 const maxFailedPages = 100
 
-// read writes the records of the file: the text of the pages first, then what their annotations show. began is when the child
-// started, and exhausted says that a growth of the memory was refused.
-func read(c Config, inst pdfium.Pdfium, out *bufio.Writer, began time.Time, exhausted func() bool) int {
+// open opens the file and returns the document and the number of its pages. Nothing is closed: the process ends with the file, and
+// its memory with it. A status other than ExitOK is the answer.
+func open(inst pdfium.Pdfium) (references.FPDF_DOCUMENT, int, int) {
 	data, err := file()
 	if err != nil {
-		return wire.ExitSetup
+		return "", 0, wire.ExitSetup
 	}
 	doc, err := inst.OpenDocument(&requests.OpenDocument{File: &data})
 	if err != nil {
-		return failure(err)
+		return "", 0, failure(err)
 	}
-	// Nothing is closed: the process ends here, and its memory with it.
 	count, err := inst.FPDF_GetPageCount(&requests.FPDF_GetPageCount{Document: doc.Document})
 	if err != nil {
-		return failure(err)
+		return "", 0, failure(err)
 	}
-	total := max(count.PageCount, 0)
+	return doc.Document, max(count.PageCount, 0), wire.ExitOK
+}
+
+// read writes the records of the file: the text of the pages first, then what their annotations show, then which pages are
+// pictures. began is when the child started, and exhausted says that a growth of the memory was refused.
+func read(c Config, inst pdfium.Pdfium, out *bufio.Writer, began time.Time, exhausted func() bool) int {
+	doc, total, status := open(inst)
+	if status != wire.ExitOK {
+		return status
+	}
+	first := 0 // the index of the first page that is read
+	if c.First > 1 {
+		if c.First > uint64(total) { //nolint:gosec // not negative
+			return wire.ExitRange
+		}
+		first = int(c.First) - 1 //nolint:gosec // at most total
+	}
 	if wire.Write(out, wire.Record{Kind: wire.Header, A: uint32(total)}) != nil { //nolint:gosec // PDFium's page count is an int32
 		return wire.ExitSetup
 	}
 	limit := total
-	if c.Pages > 0 && uint64(limit) > c.Pages {
-		limit = int(c.Pages) //nolint:gosec // below total
+	if c.Pages > 0 && uint64(limit-first) > c.Pages { //nolint:gosec // not negative
+		limit = first + int(c.Pages) //nolint:gosec // below total
 	}
 	var (
 		kept, written uint64
 		pages, failed int
 		cut           bool
 		annotated     []int // the pages that have annotations
+		few, many     []int // the pages to mark, by the characters of their text
 	)
-	for i := 0; i < limit && !cut; i++ {
+	for i := first; i < limit && !cut; i++ {
 		// A page with no text of its own still costs a record head; the rest of the output is text.
-		text, more, annots, err := page(inst, requests.FPDF_LoadPage{Document: doc.Document, Index: i}, c.OutputByte-written)
+		text, more, annots, err := page(inst, requests.FPDF_LoadPage{Document: doc, Index: i}, c.OutputByte-written)
 		if err != nil {
 			if code := failure(err); code == wire.ExitTrap {
 				return code
@@ -241,6 +294,12 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer, began time.Time, exha
 			annotated = append(annotated, i)
 		}
 		text = convert.Clean(unhyphen(text))
+		switch {
+		case enoughText(text):
+			many = append(many, i)
+		case !more: // of a page that is cut, too few characters says nothing
+			few = append(few, i)
+		}
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
@@ -269,21 +328,37 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer, began time.Time, exha
 	if wire.Write(out, done) != nil || out.Flush() != nil {
 		return wire.ExitSetup
 	}
-	annots := &annotations{inst: inst, doc: doc.Document, stop: share(c.Wall, time.Duration(c.Bounds.CPU)*time.Second, began)} //nolint:gosec // seconds of the driver's setting
+	cpu := time.Duration(c.Bounds.CPU) * time.Second //nolint:gosec // seconds of the driver's setting
+	annots := &annotations{inst: inst, doc: doc, stop: share(c.Wall, cpu, began)}
 	more, status := annotate(c, annots, out, annotated, c.OutputByte-written, exhausted)
 	if status != wire.ExitOK {
 		return status
 	}
-	// Last, when every value is sent: whether a widget with no value shows text all the same. It gives the mark alone.
+	noted := wire.Record{Kind: wire.NotesEnd, A: done.A, B: done.B}
+	if more {
+		noted.B |= wire.Cut
+	}
+	if annots.unread {
+		noted.B |= wire.Unread
+	}
+	// The text is complete and sent off before the pages are marked: a child that ends from here on has given it all.
+	if wire.Write(out, noted) != nil || out.Flush() != nil {
+		return wire.ExitSetup
+	}
+	marked := &marker{inst: inst, doc: doc, out: out, exhausted: exhausted, stop: share(c.Wall, cpu, began)}
+	if status := marked.mark(few, many); status != wire.ExitOK {
+		return status
+	}
+	// Last, when every value and mark is sent: whether a widget with no value shows text all the same. It gives the mark alone.
 	if status := annots.lookAtDrawings(more); status != wire.ExitOK {
 		return status
 	}
-	end := wire.Record{Kind: wire.End, A: done.A, B: done.B}
-	if more {
-		end.B |= wire.Cut
-	}
+	end := wire.Record{Kind: wire.End, A: done.A, B: noted.B}
 	if annots.unread {
 		end.B |= wire.Unread
+	}
+	if marked.cut {
+		end.B |= wire.MarksCut
 	}
 	if wire.Write(out, end) != nil {
 		return wire.ExitSetup

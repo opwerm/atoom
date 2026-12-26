@@ -1,6 +1,6 @@
 # convert/pdf
 
-The PDF driver of the [convert port](../docs/convert-port.md): a PDF goes in, the text of its pages comes out. The engine is [PDFium](https://pdfium.googlesource.com/pdfium/), compiled to WebAssembly and run by [wazero](https://wazero.io) through [go-pdfium](https://github.com/klippa-app/go-pdfium). The program is pure Go (no cgo) and there is no second program to install. It runs on Linux.
+The PDF driver of the [convert port](../docs/convert-port.md): a PDF goes in, the text of its pages comes out, and it names the pages that are pictures and draws them ([record 0075](../../docs/decisions/0075-pictures-of-pages.md)). The engine is [PDFium](https://pdfium.googlesource.com/pdfium/), compiled to WebAssembly and run by [wazero](https://wazero.io) through [go-pdfium](https://github.com/klippa-app/go-pdfium). The program is pure Go (no cgo) and there is no second program to install. It runs on Linux.
 
 ```
 atoom-convert-pdf serve --socket /run/atoom/convert.sock
@@ -13,7 +13,8 @@ atoom-convert-pdf --version
 ## What an answer holds
 
 - One piece for each page that has text, with the page number. A page with no text, or only white space, is left out; the numbers of the other pages stay right.
-- `pages_total` is the number of pages of the file. `input_cut` is set when the file has more pages than the limit. `text_cut` is set when text was left out at the text or output limit.
+- `pages_total` is the number of pages of the file. `input_cut` is set when the file goes on after the last page read, because of the page limit. `text_cut` is set when text was left out at the text or output limit. A source with a `first_page` is read from that page, and `extent.first_page` always says the page that was read from; a page beyond the file is `schema`.
+- `picture_pages` and `picture_text_pages` name the pages that are pictures ([below](#pages-that-are-pictures)).
 - `text_unread` is set when the file holds, or may hold, text that the driver does not read on purpose ([below](#forms-and-annotations)). An answer with no piece and no `text_unread` says that the driver found no text.
 - The engine is `pdfium`, its version is the PDFium branch of the module (`chromium/8111`), and `service` is what `--service` says (`local`).
 - `build` is `pdfium/<branch> go-pdfium/<version> wazero/<version> rules/<number>`. The number goes up when the driver's own rules on the text change.
@@ -77,6 +78,25 @@ The child writes the text of all pages first and sends it off, and only then loa
 
 Fields that PDFium's form must be asked about (choice lists, and fields with a parent) take longer the more fields the file has. On one page under the default limits, 5,000 of them were read in under 3 s; 10,000 with a parent took about the whole share of 7.5 s of CPU time, so that on a loaded machine it was used up before the last.
 
+## Pages that are pictures
+
+**The marks.** A page is in `picture_pages` when pictures cover at least a quarter of it and it has under 32 characters of text (white space not counted), and in `picture_text_pages` when they cover at least three quarters and it has 32 or more. What is covered is the union of the boxes of the image objects, those inside forms included, counted on a grid of 100 by 100 over the page's crop box. No picture is decoded for it, and the text of the annotations does not count. The child looks at the pages after it has sent their text and notes, so the marks can cost none of it. The pages with little text come first.
+
+`marks_cut` says that a page may be missing from a list: the lists are full (8,192 numbers); the time ran out (the marks get half of the time that the annotations left); the memory could not grow; a page or the file holds more objects than are looked at (20,000 a page, 250,000 a file, forms 16 deep); or the child ended while it marked. The library keeps a handle of every object it was asked for, so the walk is bounded: a long book with much text on each page can have `marks_cut`. Reading it in parts (`first_page`) starts the bound anew.
+
+**`Draw`** draws pages in a child of its own, under the same walls as a child that reads. A page is drawn in grey on white, its longer side the `max_side` asked (0: 2,048, or `--max-side` where that is less), with its annotations and form fields, as a PNG. A form of XFA alone is not drawn, and no JavaScript runs.
+
+| A page that | is |
+| --- | --- |
+| comes out in one colour, and PDFium decodes every picture on it | in `blank_pages` |
+| comes out in one colour, and a picture cannot be decoded, or the page holds more objects than are looked at (20,000, forms 16 deep) | in `failed_pages` with `picture` |
+| PDFium cannot load or draw | in `failed_pages` with `page` |
+| cannot be decoded or drawn in the memory, or whose time runs out | the end of the answer: `bound` or `slow` when it is the first asked |
+
+A damaged picture can decode to a part of a page or to noise with no error: **the driver cannot know that a picture is whole.** A host takes a marked page that comes back blank, or is read with no text, as not read.
+
+An answer holds a first part of the pages asked: it ends at `--draw-bytes`, `--draw-wall` or the memory, and the host asks for the rest. A page that is not in the file is `schema`.
+
 ## Outcomes
 
 | What happened | Answer |
@@ -105,7 +125,11 @@ The driver reads a small PDF of its own at start and after a child was killed fo
 | `--wall` | 20s | the longest one file may take |
 | `--cpu` | 15s | the CPU time of one child, in whole seconds |
 | `--memory-bytes` | 400 MiB | the data memory of one child; at least 208 MiB |
-| `--concurrency` | 2 | the files read at once |
+| `--concurrency` | 2 | the files read or drawn at once |
+| `--draw-pages` | 32 | the most pages of one call of `Draw` (at most 256) |
+| `--draw-bytes` | 32 MiB | the most bytes of pictures of one answer (17 to 128 MiB) |
+| `--draw-wall` | 2m | the longest one call of `Draw` may take, with as much CPU time (at most a day) |
+| `--max-side` | 4096 | the longest side of a picture, in pixels (at most 4096) |
 | `--scratch` | the temporary directory | where the compiled PDFium is kept |
 | `--service` | `local` | the `service` of every answer |
 | `--allow-unconfined` | off | start on a host that has neither Landlock nor seccomp |
@@ -157,7 +181,7 @@ Some kernels and container runtimes give no Landlock or no seccomp to a process,
 
 `Confinement()` of the library says what the host has. That is found at start. A later child that cannot put up one of the walls that were there then does not read the file: the answer is `engine`.
 
-The log has one line for each file: the outcome, the size, the pages and the time. When the engine cannot work, one more line says why (how the child failed before it read anything). Never a text, a name or a digest.
+The log has one line for each call: the outcome, the size, the pages and the time. When the engine cannot work, one more line says why (how the child failed before it read anything). Never a text, a name or a digest.
 
 ## What bounds the memory of a child
 

@@ -24,14 +24,43 @@ const (
 	TextEnd = 'T'
 	// Note is what the annotations of one page show, as a Page is its text. They follow TextEnd.
 	Note = 'N'
-	// End comes last: A is the pages that were read, B says what was not read ([Cut], [Unread]).
+	// NotesEnd follows the last Note: A is as of TextEnd, B says [Cut] and [Unread] of the text and the notes. The text of the
+	// answer is then complete, whatever becomes of the child afterwards; what follows are the marks.
+	NotesEnd = 'U'
+	// Mark is a page that is a picture: A is the page, B says which list it is in ([MarkPicture], [MarkPictureText]).
+	Mark = 'M'
+	// End comes last: A is the pages that were read, B says what was not read ([Cut], [Unread]) and [MarksCut].
 	End = 'E'
+
+	// The records of a drawing, which follow Header. Each is one page that was asked for, in their order.
+	//
+	// Picture is the picture of a page: A is the page, and B is the bytes of PNG that follow.
+	Picture = 'I'
+	// Blank is a page that is one colour: A is the page.
+	Blank = 'B'
+	// Failed is a page that could not be drawn: A is the page, and B says why ([FailedLoad], [FailedPicture]).
+	Failed = 'F'
+	// DrawEnd comes last: A is the pages that were drawn, or named blank or failed.
+	DrawEnd = 'D'
+)
+
+// The values of B of a Mark record.
+const (
+	MarkPicture     = 1
+	MarkPictureText = 2
+)
+
+// The values of B of a Failed record.
+const (
+	FailedLoad    = 1
+	FailedPicture = 2
 )
 
 // The bits of B of an End record.
 const (
-	Cut    = 1 << iota // text was left out at a limit
-	Unread             // the file holds, or may hold, text that is not read on purpose
+	Cut      = 1 << iota // text was left out at a limit
+	Unread               // the file holds, or may hold, text that is not read on purpose
+	MarksCut             // the marks leave pages out
 )
 
 // The bits of a Ready record.
@@ -49,12 +78,13 @@ const (
 	ExitSetup     = 12 // the child could not set its limits or start PDFium: not the file's fault
 	ExitMemory    = 14 // PDFium asked for more memory than it may have
 	ExitTrap      = 15 // PDFium stopped in the middle of its work
+	ExitRange     = 16 // the file does not have the pages that were asked for
 )
 
 // size is the length of a record's head: the kind and two numbers.
 const size = 9
 
-// Record is one record. Text is set for a Page and a Note alone.
+// Record is one record. Text is set for a Page, a Note and a Picture alone.
 type Record struct {
 	Kind byte
 	A, B uint32
@@ -89,9 +119,9 @@ func Read(r io.Reader, limit int) (Record, error) {
 	}
 	rec := Record{Kind: head[0], A: binary.BigEndian.Uint32(head[1:]), B: binary.BigEndian.Uint32(head[5:])}
 	switch rec.Kind {
-	case Ready, Header, TextEnd, End:
+	case Ready, Header, TextEnd, NotesEnd, Mark, End, Blank, Failed, DrawEnd:
 		return rec, nil
-	case Page, Note:
+	case Page, Note, Picture:
 	default:
 		return Record{}, ErrFormat
 	}

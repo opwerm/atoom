@@ -10,9 +10,10 @@ const (
 	// goPDFiumVersion and wazeroVersion are the versions of the go.mod; a test holds them to it.
 	goPDFiumVersion = "1.22.0"
 	wazeroVersion   = "1.12.0"
-	// rulesVersion is the version of the driver's own rules on the text: raise it when a file can give another text or another
-	// refusal than before with the same engine, or another mark.
-	rulesVersion = "3"
+	// rulesVersion is the version of the driver's own rules: raise it when a file can give another text, another refusal or other
+	// marks than before with the same engine. 3: a drawn text of a field with no value is marked; 4: the pages that are pictures
+	// are marked.
+	rulesVersion = "4"
 )
 
 // build is the build of every answer.

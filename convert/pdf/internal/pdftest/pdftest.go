@@ -248,7 +248,7 @@ func BrokenPage() []byte {
 }
 
 // Files makes the conformance kit's files of application/pdf.
-func Files() conformance.Files { return files{} }
+func Files() conformance.Drawable { return files{} }
 
 type files struct{}
 
