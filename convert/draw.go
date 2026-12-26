@@ -139,10 +139,11 @@ func SendDraw(ctx context.Context, client convertv1alpha1connect.ConvertServiceC
 // ErrDrawnPages says that a driver answered Draw with pages that are not a first part of those asked.
 var ErrDrawnPages = errors.New("convert: the answer of Draw is not of the first pages asked")
 
-// firstPart reports whether the pictures, blank and failed pages of res are the first pages of asked, each once.
+// firstPart reports whether the pictures, blank and failed pages of res are the first pages of asked, each once, and at least one:
+// a host that asks for the rest until there is none would else never end.
 func firstPart(asked []uint32, res *convertv1alpha1.DrawResponse) bool {
 	n := len(res.GetPictures()) + len(res.GetBlankPages()) + len(res.GetFailedPages())
-	return n <= len(asked) && slices.Equal(Remaining(asked, res), asked[n:])
+	return n > 0 && n <= len(asked) && slices.Equal(Remaining(asked, res), asked[n:])
 }
 
 // DrawReadLimit is the least read limit a client needs for the answers of Draw of a driver with these drawing.bytes: twice that,

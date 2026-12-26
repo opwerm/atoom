@@ -125,6 +125,7 @@ func TestSendDrawTakesTheFirstPagesAskedAlone(t *testing.T) {
 		answered []uint32
 		taken    bool
 	}{
+		"none":         {[]uint32{}, false},
 		"the first":    {[]uint32{2}, true},
 		"all":          {[]uint32{2, 5}, true},
 		"the second":   {[]uint32{5}, false},
