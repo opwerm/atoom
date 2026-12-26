@@ -193,9 +193,11 @@ func run(args []string) int {
 	}
 	textEnd := func() { _ = wire.Write(os.Stdout, wire.Record{Kind: wire.TextEnd, A: 1}) }
 	notesEnd := func() { _ = wire.Write(os.Stdout, wire.Record{Kind: wire.NotesEnd, A: 1}) }
+	marksEnd := func() { _ = wire.Write(os.Stdout, wire.Record{Kind: wire.MarksEnd, A: 1}) }
 	end := func() int {
 		textEnd()
 		notesEnd()
+		marksEnd()
 		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.End, A: 1})
 		return wire.ExitOK
 	}
@@ -217,6 +219,26 @@ func run(args []string) int {
 			_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Mark, A: 1, B: wire.MarkPictureText})
 		}
 		return wire.ExitOK
+	}
+	// "marking-" and "look-", and how a child that still has drawings to look at ends: while it marks the pages, or after the marks,
+	// in the look.
+	stage, way, staged := strings.Cut(mode, "-")
+	if staged && (stage == "marking" || stage == "look") {
+		header()
+		say("the page")
+		textEnd()
+		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.NotesEnd, A: 1, B: wire.ToLook})
+		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Mark, A: 1, B: wire.MarkPicture})
+		if stage == "look" {
+			marksEnd()
+		}
+		switch way {
+		case "trap":
+			return wire.ExitTrap
+		case "spin":
+			time.Sleep(time.Hour)
+		}
+		return 1
 	}
 	// "draw-", and what a child that draws does wrong. The file has 9 pages to it.
 	if how, ok := strings.CutPrefix(mode, "draw-"); ok {

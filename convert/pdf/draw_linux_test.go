@@ -182,6 +182,40 @@ func TestAChildThatEndsAfterTheNotes(t *testing.T) {
 	}
 }
 
+// A child that ends in its look at the drawings of fields, which comes after the marks, has given them: nothing is said to be cut
+// from them, and the answer says that text may be unread. One that ends while it marks says both.
+func TestAChildThatEndsInTheLookAtDrawings(t *testing.T) {
+	d := start(t, standInBin, func(o *pdf.Options) { o.Limits.WallMs = 4000 })
+	for mode, marksCut := range map[string]bool{"look-trap": false, "look-spin": false, "look-exit": false, "marking-trap": true} {
+		res := d.answered(t, misbehave(mode))
+		e := res.GetExtent()
+		if pieces(res) != "1:the page" || e.GetMarksCut() != marksCut || !e.GetTextUnread() || !slices.Equal(res.GetPicturePages(), []uint32{1}) {
+			t.Errorf("%s: %q, extent %v, marks %v", mode, pieces(res), e, res.GetPicturePages())
+		}
+		d.answered(t, goodFile())
+	}
+}
+
+// A file with a page that is a picture and a field whose drawing alone shows a text has both said.
+func TestMarksAndADrawnText(t *testing.T) {
+	d := start(t, driverBin, nil)
+	var doc pdftest.Doc
+	scan := doc.Scan()
+	page := doc.Reserve()
+	tree := doc.Reserve()
+	field := doc.Field(page, 600, fmt.Sprintf("/FT /Tx /T (a) /AP << /N %d 0 R >>", drawing(&doc, "", shows("drawn only"))))
+	resources, content := pdftest.Image(scan, pdftest.Full())
+	stream := doc.Stream("", content)
+	doc.Set(page, fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources %s /Contents %d 0 R /Annots [%d 0 R] >>",
+		tree, resources, stream, field))
+	doc.Set(tree, fmt.Sprintf("<< /Type /Pages /Kids [%d 0 R] /Count 1 >>", page))
+	res := d.answered(t, doc.Bytes(doc.Add(fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R /AcroForm << /Fields [%d 0 R] >> >>", tree, field))))
+	e := res.GetExtent()
+	if !e.GetTextUnread() || e.GetMarksCut() || !slices.Equal(res.GetPicturePages(), []uint32{1}) {
+		t.Errorf("%q, extent %v, marks %v", pieces(res), e, res.GetPicturePages())
+	}
+}
+
 // A child that draws and does not do its work: what arrived whole and right is the answer, else the call is refused.
 func TestDrawingChildrenThatMisbehave(t *testing.T) {
 	d := start(t, standInBin, func(o *pdf.Options) { o.DrawWall = 3 * time.Second })
