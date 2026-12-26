@@ -61,11 +61,28 @@ The software driver, which refuses the three calls with `unlocked` or `no_pin` t
 
 ### 6. The words
 
-The comments of the contract name no product, no record of a product and no document of one. "Node" stays; "boundary" becomes "group" in the prose. The refusal words that a carrier reads stay the same.
+The comments of the contract name no product, no record of a product and no document of one. "Node" stays; "boundary" becomes "group" in the prose.
+
+**The refusal words stay, but for one,** and a test holds the list:
+
+| Word | When |
+| --- | --- |
+| `unlocked` | `Begin`: the driver holds a PIN already |
+| `locked`, `no_pin` | `Seal`: the driver holds no PIN to give |
+| `one_time_key`, `sealed` | `Finish`: no request is open, or the sealed PIN does not open |
+| `pin_refused` | the card refused a released PIN before: a person unlocks the board |
+| `request_text`, `answer_text` | the text is not of the form, or not for this board or this request |
+| `signature` | the signature does not verify with the other board's key |
+| `peer` | the other board is this one, or the host lists no key for it |
+| `boundary` | the text is of another group. The word stays, because it is the name in the signed text |
+| **`peer_keys`**, was `key_plan` | the host's own list of keys is missing or refused |
+| `refused`, new | the host's `Allow` said no |
 
 ### 7. The way there
 
 One release does it, for `key/yubikeypiv` and `key/yubikey` together, and the changelog names the break. There are no old calls beside the new ones: the only user has the carrier and the driver in one build and asked for none. `proto-breaking.sh` can leave out a removed module today, not removed calls, so this release needs one named exception there. It is the last one for the key package.
+
+The changelog line of the break names what a carrier must change: a driver without a PIN answered `unlocked` or `no_pin` and now answers `unimplemented`, which a carrier reads as "nothing to do"; and `key_plan` is `peer_keys`.
 
 ## Consequences
 
