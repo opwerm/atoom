@@ -137,6 +137,7 @@ func New() *Server {
 		"/v1/chat/completions": openAI{},
 		"/v1/embeddings":       texts{s: s},
 		"/v1/rerank":           texts{s: s, rerank: true},
+		"/tokenize":            tokenize{},
 	}
 	return s
 }

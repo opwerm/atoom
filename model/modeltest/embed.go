@@ -34,6 +34,7 @@ const (
 	NoValue         Behaviour = "no-value"       // the entry has no vector or score field
 	NullVector      Behaviour = "null-vector"    // the vector is null
 	EmptyVector     Behaviour = "empty-vector"   // the vector is an empty array
+	NoTokenizer     Behaviour = "501"            // /tokenize is not supported
 )
 
 // Dimensions is the length of the stand-in's vectors.
@@ -69,6 +70,45 @@ func Score(question, candidate string) float32 {
 		}
 	}
 	return n - float32(len(candidate))/100000
+}
+
+// Tokens is the stand-in's count of the tokens of a text: its words and two marks.
+func Tokens(text string) int { return len(strings.Fields(text)) + 2 }
+
+// tokenize is the shape of the llama.cpp server's /tokenize.
+type tokenize struct{}
+
+func (tokenize) decode(_ *http.Request, body []byte) (*Seen, error) {
+	var req struct {
+		Content    string `json:"content"`
+		AddSpecial bool   `json:"add_special"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil || req.Content == "" || !req.AddSpecial {
+		return nil, errors.New("openai: not a request to count the tokens of a text with its marks")
+	}
+	return &Seen{Shape: "tokenize", Parts: []Part{{Text: req.Content}}}, nil
+}
+
+func (tokenize) write(w http.ResponseWriter, r reply) {
+	switch {
+	case r.behaviour == Loading:
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{
+			"message": "Loading model", "type": "unavailable_error", "code": http.StatusServiceUnavailable,
+		}})
+	case r.behaviour == NoTokenizer:
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": map[string]any{
+			"message": "not supported: " + r.echo, "type": "not_supported_error", "code": http.StatusNotImplemented,
+		}})
+	case writeStatus(w, r):
+	case r.behaviour == NoValue:
+		writeJSON(w, http.StatusOK, map[string]any{})
+	default:
+		ids := make([]int, Tokens(r.parts[0].Text))
+		for i := range ids {
+			ids[i] = 1000 + i
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tokens": ids})
+	}
 }
 
 // texts is the shape of an endpoint that takes texts.

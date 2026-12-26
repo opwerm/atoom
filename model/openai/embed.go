@@ -20,6 +20,7 @@ const MaxDimensions = 1 << 14
 // Embedder asks one server with the OpenAI shape for the vectors of texts (POST /v1/embeddings). It has the walls of [Client].
 type Embedder struct {
 	c          *Client
+	tokens     *Client // the server's /tokenize
 	dimensions int
 	batch      int
 }
@@ -39,7 +40,7 @@ func NewEmbedder(o Options, dimensions, batch int) (*Embedder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Embedder{c: c, dimensions: dimensions, batch: batch}, nil
+	return &Embedder{c: c, tokens: tokenizer(c), dimensions: dimensions, batch: batch}, nil
 }
 
 // Info says which model is asked and where the texts go. It asks the server nothing.
