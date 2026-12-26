@@ -211,7 +211,9 @@ message DrawResponse {
   string build = 5;
 }
 
-// PagePicture is one page as a picture, upright, in grey on white, with what lies over its pictures: text, stamps and notes.
+// PagePicture is one page as a picture, upright, in grey on white, with what lies over its pictures: text, stamps, the fields of a
+// form and the icons of notes (a sticky note shows its icon, not its text). A password field is not drawn. data is a PNG of 8 bit
+// grey with no chunk but IHDR, IDAT and IEND; its pixels are made from a file that may be hostile, so a host decodes it with care.
 message PagePicture {
   uint32 page = 1;
   string media_type = 2;
@@ -223,7 +225,7 @@ message PagePicture {
 // FailedPage is a page that was not drawn and will not be with this build. It names nothing of the file.
 message FailedPage {
   uint32 page = 1;
-  string reason = 2;  // "page": the engine cannot load it; "picture": it cannot decode a picture of it
+  string reason = 2;  // "page": the engine cannot load it, or draw it safely; "picture": it cannot decode a picture of it
 }
 
 // Piece is one text and where it is. The text is UTF-8 with no control character but line feed and tab, and none of U+115F,
