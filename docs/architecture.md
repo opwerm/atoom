@@ -128,8 +128,8 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 | `convert` | [convert port](../convert/docs/convert-port.md) | a document in, its text out, with where each piece is | `pdf`, `scan-openai` |
 | `describe` | [describe port](../describe/docs/describe-port.md) | a picture in, a description of it for search out | `openai` |
 | `transcribe` | [transcribe port](../transcribe/docs/transcribe-port.md) | a recording in, what is said out, by time and language | `openai` |
-| `notify` | [notify port](../notify/docs/notify-port.md) | a short notice of a configured sentence to a configured destination; send only | `mail` |
-| `ask` | [ask port](../ask/docs/ask-port.md) | a question with 2 to 4 fixed answers and one answer; never a proof | none yet |
+| `notify` | [notify port](../notify/docs/notify-port.md) | a short notice of a configured sentence to a configured destination; send only | `mail`, `telegram` |
+| `ask` | [ask port](../ask/docs/ask-port.md) | a question with 2 to 4 fixed answers and one answer; never a proof | `telegram` |
 | `directory` | [directory port](../directory/docs/directory-port.md) | a company directory: tenant, accounts, groups, direct members; read only | `google`, `entra`, `memory` |
 
 `common` is not a port: it holds the types every port speaks ([refusal](../common/docs/refusal.md)).
