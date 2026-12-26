@@ -38,5 +38,7 @@ convert-scan-openai	go	convert/scan-openai	./cmd/scan-openai	portable	linux,darw
 describe-openai	go	describe/openai	./cmd/openai	portable	linux,darwin	-	-	-	-	-	The driver of the describe port for a model server with the OpenAI shape (llama.cpp, vLLM): a description of a picture, served on a UNIX socket
 transcribe-openai	go	transcribe/openai	./cmd/openai	portable	linux,darwin	-	-	-	-	-	The driver of the transcribe port that writes down speech with a Whisper model on a server with the OpenAI shape, served on a UNIX socket
 notify-mail	go	notify/mail	./cmd/mail	portable	linux,darwin	extension	-	-	-	-	The mail driver of the notify port: a short notice of a configured sentence, sent by SMTP over TLS, served on a UNIX socket
+notify-telegram	go	notify/telegram	./cmd/telegram	portable	linux,darwin	extension	-	-	-	-	The Telegram bot driver of the notify port: a short notice of a configured sentence, sent by a bot, served on a UNIX socket
+ask-telegram	go	ask/telegram	./cmd/telegram	portable	linux,darwin	-	-	-	-	-	The Telegram bot driver of the ask port: a question with fixed answers as buttons of a bot, served on a UNIX socket
 block-token	go	blocks/token	./cmd/token	portable	linux,darwin	-	-	-	-	-	The token block: compact JWS signed by purpose through the seal block, its key set and verification, served on a UNIX socket
 block-state	rust	blocks/state	atoom-blocks-state:block-state	portable	linux	-	-	-	-	-	The state block: items of declared kinds over store drivers, config and secrets over source drivers, served on a UNIX socket

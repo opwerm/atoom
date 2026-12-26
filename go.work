@@ -7,6 +7,7 @@ toolchain go1.27.5
 use (
 	./ask
 	./ask/conformance
+	./ask/telegram
 	./blob
 	./blob/s3
 	./blocks/seal
@@ -42,6 +43,7 @@ use (
 	./notify
 	./notify/conformance
 	./notify/mail
+	./notify/telegram
 	./policy
 	./programs/aws
 	./search
@@ -74,6 +76,8 @@ use (
 replace atoom.id/ask v0.31.0 => ./ask
 
 replace atoom.id/ask/conformance v0.31.0 => ./ask/conformance
+
+replace atoom.id/ask/telegram v0.31.0 => ./ask/telegram
 
 replace atoom.id/blob v0.31.0 => ./blob
 
@@ -144,6 +148,8 @@ replace atoom.id/notify v0.31.0 => ./notify
 replace atoom.id/notify/conformance v0.31.0 => ./notify/conformance
 
 replace atoom.id/notify/mail v0.31.0 => ./notify/mail
+
+replace atoom.id/notify/telegram v0.31.0 => ./notify/telegram
 
 replace atoom.id/policy v0.31.0 => ./policy
 
