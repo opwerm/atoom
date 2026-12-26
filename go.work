@@ -29,6 +29,7 @@ use (
 	./directory/memory
 	./driver
 	./embed
+	./embed/conformance
 	./index
 	./key
 	./key/awskms
@@ -121,6 +122,8 @@ replace atoom.id/directory/memory v0.32.0 => ./directory/memory
 replace atoom.id/driver v0.32.0 => ./driver
 
 replace atoom.id/embed v0.32.0 => ./embed
+
+replace atoom.id/embed/conformance v0.32.0 => ./embed/conformance
 
 replace atoom.id/index v0.32.0 => ./index
 
