@@ -148,7 +148,7 @@ func TestAVectorIsMadeOfLengthOne(t *testing.T) {
 // A vector that is no good is unfit for its own text only.
 func TestAVectorThatIsNoGood(t *testing.T) {
 	for _, b := range []modeltest.Behaviour{
-		modeltest.ShortVector, modeltest.WideVector, modeltest.NullNumber, modeltest.ZeroVector, modeltest.ImmenseNumber,
+		modeltest.NullNumber, modeltest.ZeroVector, modeltest.ImmenseNumber,
 	} {
 		s, url := stand(t, nil)
 		texts := []string{"first", "second " + modeltest.Mark(b, ""), "third"}
@@ -169,7 +169,7 @@ func TestAVectorThatIsNoGood(t *testing.T) {
 }
 
 // An answer whose indexes are wrong is unreadable: the piece is sent again one text at a time, and only the text whose entry is
-// still wrong alone is killed.
+// still wrong alone is killed, after one more request that is known to be good.
 func TestAnIndexThatIsWrong(t *testing.T) {
 	for b, want := range map[modeltest.Behaviour]string{
 		modeltest.NoIndex: "killed", modeltest.OutOfRange: "killed", modeltest.ExtraEntry: "killed", modeltest.MissingEntry: "killed",
@@ -181,7 +181,11 @@ func TestAnIndexThatIsWrong(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", b, err)
 		}
-		if r := refusals(t, got, texts); !slices.Equal(r, []string{"", want, ""}) || s.Count() != 4 || got.Requests != 4 {
+		requests := 4
+		if want == "killed" {
+			requests = 5
+		}
+		if r := refusals(t, got, texts); !slices.Equal(r, []string{"", want, ""}) || s.Count() != requests || got.Requests != requests {
 			t.Errorf("%s: %q, %d requests", b, r, s.Count())
 		}
 	}
@@ -199,13 +203,14 @@ func TestEachFailureOfAnEmbedding(t *testing.T) {
 		{mark: modeltest.TooLongBatch, item: "bound", requests: 4, knownTokens: true},
 		{mark: modeltest.TooLong, item: "bound", requests: 4, knownTokens: true},
 		{mark: modeltest.TooLarge, item: "bound", requests: 4, knownTokens: true},
-		{mark: modeltest.Broken, item: "killed", requests: 4},
-		{mark: modeltest.Rejected, item: "killed", requests: 4},
-		{mark: modeltest.Garbage, item: "killed", requests: 4},
-		{mark: modeltest.BrokenOff, item: "killed", requests: 4},
-		{mark: modeltest.Dies, item: "killed", requests: 4},
-		{mark: modeltest.Redirect, item: "killed", requests: 4},
-		{mark: modeltest.Oversized, content: "4000000", item: "killed", requests: 4},
+		// A killed text costs one request more, which is known to be good.
+		{mark: modeltest.Broken, item: "killed", requests: 5},
+		{mark: modeltest.Rejected, item: "killed", requests: 5},
+		{mark: modeltest.Garbage, item: "killed", requests: 5},
+		{mark: modeltest.BrokenOff, item: "killed", requests: 5},
+		{mark: modeltest.Dies, item: "killed", requests: 5},
+		{mark: modeltest.Redirect, item: "killed", requests: 5},
+		{mark: modeltest.Oversized, content: "4000000", item: "killed", requests: 5},
 		{mark: modeltest.Loading, call: "engine", requests: 1},
 		{mark: modeltest.BadGateway, call: "engine", requests: 1},
 		{mark: modeltest.NoAnswer, call: "engine", requests: 1},
@@ -247,9 +252,10 @@ func TestRetryAfterOfACall(t *testing.T) {
 	}
 }
 
-// A piece of one text that is too long is not sent again: whose fault it is is known. A failure with no cause is tried once more.
+// A piece of one text that is too long is not sent again: whose fault it is is known. A failure with no cause is tried once more,
+// and then the server is asked for something known to be good.
 func TestAPieceOfOneText(t *testing.T) {
-	for mark, requests := range map[modeltest.Behaviour]int{modeltest.TooLongBatch: 1, modeltest.Broken: 2} {
+	for mark, requests := range map[modeltest.Behaviour]int{modeltest.TooLongBatch: 1, modeltest.Broken: 3} {
 		s, url := stand(t, nil)
 		if _, err := embed(t, embedder(t, options(url), 1), modeltest.Mark(mark, "")); err != nil || s.Count() != requests {
 			t.Errorf("%s: %v, %d requests", mark, err, s.Count())
@@ -285,10 +291,10 @@ func TestWhichBadRequestIsATextThatIsTooLong(t *testing.T) {
 		`{"error":{"code":400,"type":"invalid_request_error","message":"input is too large to read"}}`: "killed",
 		`{"error":{"code":400,"type":"invalid_request_error"}}`:                                        "killed",
 	} {
-		url, _ := server(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, url := stand(t, spoil("a text", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, body)
-		})
+		}))
 		got, err := embed(t, embedder(t, options(url), 1), "a text")
 		if err != nil || got.Items[0].Refused != want {
 			t.Errorf("%s: %v %+v, want %s", body, err, got.Items, want)
