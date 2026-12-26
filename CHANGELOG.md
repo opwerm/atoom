@@ -16,6 +16,10 @@ Libraries that changed since v0.32.0:
 - `transcribe`
 - `transcribe/openai`
 
+### Added
+
+- **`model/openai`: embeddings and re-ranking** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), step 2): `Embedder` (`/v1/embeddings`) and `Reranker` (`/v1/rerank`), for the drivers of the ports `embed` and `rerank`, which are not built yet. Texts go in small pieces, one at a time; a piece that failed is sent once more, one text at a time, so that one bad text does not cost the others. Vectors are made of length 1 and nothing is cut. `modeltest` stands in for both endpoints. Not tried against a real server.
+
 ### Changed
 
 - **The AI ports tell "the server is away" from "it failed on this input"** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), section 7; `describe`, `convert`, `transcribe` and their model drivers). `engine` now means only that the engine or the model server cannot work now: not reached, loading, 502, 503, 504, a failed self-check. What failed with nothing to say why is `killed`: a 500 or another unknown status, a broken connection, an unreadable or oversized answer (`bound` before), an unexplained error inside a driver. A token file that cannot be read is `denied` (`engine` before). **What a host does:** pause the task on `engine` and count nothing; before it counts a `killed`, send a small sample it knows is good, and if that fails too, count nothing. A host of `describe` built with an earlier release reads `killed` as an error that blames nobody; raise the version to have it sorted as a limited retry. While a driver is older than the host, keep counting `engine` for each input. The codes of the existing words are unchanged.
