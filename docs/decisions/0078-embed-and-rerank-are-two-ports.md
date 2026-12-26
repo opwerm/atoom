@@ -1,6 +1,6 @@
 # 0078. Embed and rerank are two ports
 
-Status: proposed, 2026-12-26. Built: the two reasons of section 7 and the port `embed` with no driver yet; the rest is design. It adds to [0071](0071-ai-is-a-port-for-each-task.md) and, in [section 7](#7-reasons-of-refusal-in-every-ai-port), changes the outcomes of the AI ports of 0071 and [0074](0074-voice-is-a-port-of-its-own.md).
+Status: proposed, 2026-12-26. Built: the two reasons of section 7, the port `embed` and its driver [`embed/openai`](../../embed/openai/README.md); the rest is design. It adds to [0071](0071-ai-is-a-port-for-each-task.md) and, in [section 7](#7-reasons-of-refusal-in-every-ai-port), changes the outcomes of the AI ports of 0071 and [0074](0074-voice-is-a-port-of-its-own.md).
 
 ## Context
 
@@ -125,7 +125,7 @@ A test pins the name of every listed model, first BGE-M3; a change of it breaks 
 2. It compares a question with vectors of the same `space` only. Another `space` in the answer to a question means: do not search by meaning, and say so.
 3. At a change of model it fills a **second space beside the first**: a second driver instance embeds the documents, and the questions of the old space still go to the old one. A person switches; then the old vectors are dropped. Both take room for that time.
 
-**The space is a claim, and the driver checks it.** A driver cannot see how a server pools. llama.cpp takes `--pooling none|mean|cls|last|rank`, and BGE-M3 wants `cls` ([pooling config](https://huggingface.co/BAAI/bge-m3/raw/main/1_Pooling/config.json)); with a wrong one the answers look fine. So for each model in its table the driver carries a few fixed texts and their vectors from the model's reference library. When the server first answers, after it may have been away, and when the last pass is older than a setting (10 minutes by default), the driver embeds them and compares (cosine at least 0.99, a figure to be measured). "May have been away" is wide: a request that is `engine`, `killed` or too slow, an item refused `killed`, an answer with the wrong number of items. A call at work when that happens checks once more before it answers. So a server replaced while no call fails is noticed after at most that setting. A server that refuses the reference texts fails the check. The same check is what lets two machines, or two quantisations, be one space. For a model that is not in the table the installer gives such a file.
+**The space is a claim, and the driver checks it.** A driver cannot see how a server pools. llama.cpp takes `--pooling none|mean|cls|last|rank`, and BGE-M3 wants `cls` ([pooling config](https://huggingface.co/BAAI/bge-m3/raw/main/1_Pooling/config.json)); with a wrong one the answers look fine. So for each model in its table the driver carries a few fixed texts and their vectors from the model's reference library. When the server first answers, after it may have been away, and when the last pass is older than a setting (10 minutes by default), the driver embeds them and compares (cosine at least 0.99 for each text; measured 2026-12-26 with BGE-M3 on an x86-64 CPU over its four texts, the lowest of a right setting is 0.9988 and the highest of a wrong one 0.939). "May have been away" is wide: a request that is `engine`, `killed` or too slow, an item refused `killed`, an answer with the wrong number of items. A call at work when that happens checks once more before it answers. So a server replaced while no call fails is noticed after at most that setting. A server that refuses the reference texts fails the check. The same check is what lets two machines, or two quantisations, be one space. For a model that is not in the table the installer gives such a file.
 
 `Capabilities.space_check` says **checked** (the last check passed and no call failed since), **unchecked** (no reference file, no pass yet, or a call failed since) or **failed**. After a failed check every call is refused `denied`, not `engine`: waiting repairs nothing, and `denied` says "stop and tell a person, count nothing against the input". The word was made for a refused account, so the log and `Capabilities` say which it is. While failed, the driver checks again at each call, so a repaired server needs no restart of the driver.
 
@@ -248,9 +248,10 @@ About 6,000 lines written by hand with their tests, and the generated stubs.
 
 ## To be tried
 
-- llama.cpp: both models on one machine, in two processes or in router mode; what `/v1/embeddings` and `/v1/rerank` answer while loading and for a text that is too long (its error may come as a 500, which would be `killed`: the token count comes first for this); the largest text and pair with the chosen batch sizes.
-- The vectors of the server against the reference library, on CPU and GPU and for each quantisation; the threshold of the check.
-- That a piece at a time keeps a question short enough, and what it costs in throughput.
+Answered for `embed` on 2026-12-26, with llama.cpp b13721 and BGE-M3 on an x86-64 CPU ([the driver's page](../../embed/openai/README.md)): `/v1/embeddings` and `/tokenize` answer 503 while the model loads; a text over the batch is a 400 with a fixed message, not a 500; a piece at a time keeps a question short, at little cost in throughput.
+
+- llama.cpp: both models on one machine, in two processes or in router mode; what `/v1/rerank` answers while loading and for a pair that is too long; the largest pair with the chosen batch sizes.
+- The vectors of the server against the reference library on a GPU and on ARM; the threshold holds only for what was measured.
 - That the score of a pair is the same alone and in a request.
 
 ## Roads not taken
