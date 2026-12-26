@@ -101,12 +101,22 @@ A reader takes the newest entry it can open, and then the header in the file. Th
 - **Writing needs public keys** (and the seal block, when the service is a recipient). It never needs a private one.
 - **Every written and every opened file is a call to the key service,** when the service is a recipient. `Open` takes up to 64 keys in one call, `Seal` takes one. The speed on a small board is measured before a host converts an archive; if it is too slow, a `Seal` for many values is an addition to the seal contract.
 - **The writer says how long the header is.** Its length differs with the recipients, and a host that computes the size of an object or the place of a piece needs it. The library gives it at writing and reads it from the first octets.
-- **A copy is a copy of the sealed octets,** never a second sealing. Two stores can then be compared without a key.
+- **A copy is a copy of the sealed octets,** never a second sealing. Two stores can then be compared without a key. An export in another shape, such as a bundle (below), is not a copy in this sense: it is sealed anew, and the host compares by its own list of hashes.
 - **The size of a file is not hidden.** Somebody who sees the store sees sizes, times and ids.
 - **Who wrote a file is NOT proven.** Public keys are enough to write one, so whoever may write to the store can put a new false file there, or a whole false backup, and it opens. The id does not help against that. A host compares with what it keeps elsewhere: the hash in its database, or a signed list. A restore without the database needs such a list, and so does a dump of the database itself. The list is the host's; this form does not have one.
 - **Hardening:** a program that opens file keys of others holds opened keys ([0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)).
 
-### 6. What is delivered
+### 6. Bundles of small files
+
+Some stores bill a least size and a least time for each object, so many small files are cheaper as one. **For this form a bundle is one file:** one id, one key, one content. Nothing in the form changes. What a host accepts with it:
+
+- **One key opens the whole bundle.** The rule of a key for each file holds for the bundle, not for what is in it.
+- **Erasing one file means a new bundle** without it, made from the host's own store, and then the end of the old one as in section 4: the object, its copies and its list entries. A store that bills a least time bills the old one to the end of it.
+- **One file can be read alone:** the table comes first, and the reader by offset takes the place from there.
+
+**The table is the host's.** It is best an ordinary form, for example a tar file whose first entry is the table, so that a restore with the recovery key, a plain age program and tar works without the host's own program. The library gets such a table when a second host needs one.
+
+### 7. What is delivered
 
 - A Go library, with the writer, the reader by offset and as a stream, the two recipients, and the making of a new header.
 - A small program for the rehearsal: open one file or a folder with the recovery key alone, and say which files do not open.
