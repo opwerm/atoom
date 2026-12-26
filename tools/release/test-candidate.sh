@@ -190,7 +190,7 @@ if check_table "$tmp/t-deep.tsv"; then no "check-table: a block row below blocks
     expect "no zip in a trial on amd64" "" "$(ATOOM_ARCHES=amd64 lambda_arches)"
     with=$(for i in $(ATOOM_DRIVERS='' driver_ids); do read_driver "$i"; [ "$lambda" != extension ] || echo "$i"; done | tr '\n' ' ')
     # The Lambda column of docs/packages.md.
-    expect "the rows with a Lambda extension" "key-software aws store-memory source-file transport-nats " "$with"
+    expect "the rows with a Lambda extension" "key-software aws store-memory source-file transport-nats notify-mail notify-telegram " "$with"
     [ "$fails" -eq 0 ]
 ) || fails=$((fails + 1))
 awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "key-yubikeypiv" { $7 = "extension" } { print }' "$table" >"$tmp/t-native-lambda.tsv"
