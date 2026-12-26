@@ -90,7 +90,7 @@ A driver that asks a model or a service puts `usage` on its answer and the price
 
 ## Pages that are pictures
 
-A scanned page holds a picture and no text. A driver with `drawing` in `Capabilities` draws such pages, and **the host** has them read by a driver of pictures, such as [`convert/scan-openai`](../scan-openai/README.md). No driver calls another ([record 0075](../../docs/decisions/0075-pictures-of-pages.md)). **No released driver has `drawing` yet**: the contract, the gate and the kit are here first.
+A scanned page holds a picture and no text. A driver with `drawing` in `Capabilities` draws such pages, and **the host** has them read by a driver of pictures, such as [`convert/scan-openai`](../scan-openai/README.md). No driver calls another ([record 0075](../../docs/decisions/0075-pictures-of-pages.md)). [`convert/pdf`](../pdf/README.md#pages-that-are-pictures) is a driver that draws.
 
 ### The loop of a host
 
@@ -113,11 +113,13 @@ For each page: its mark, the text of `Convert`, and the read text, **each with i
 
 | In the answer | What it says |
 | --- | --- |
-| `pictures` | the page, grey on white, upright, as a viewer shows it, `image/png`; no script of the file ran |
+| `pictures` | the page, grey on white, upright, as a viewer shows it, `image/png`; no script of the file ran. A note shows only its icon, and no password field is drawn |
 | `blank_pages` | the page came out in one colour, and the engine decoded what it holds |
-| `failed_pages` | `page`: the engine cannot load it; `picture`: it cannot decode a picture of it |
+| `failed_pages` | `page`: the engine cannot load it, or cannot draw it safely; `picture`: it cannot decode a picture of it |
 
 When the driver's time, memory or bytes run out, the answer holds what is done and the host asks for the rest. Only when the **first** page asked cannot be done is the call refused (`bound`, `slow`, `killed`): that is about this page. A page beyond the file, a number twice, numbers that do not rise, more pages than `drawing.pages`, a side over `drawing.max_side` or a `first_page` is `schema`. Everything else of [the stream](#the-stream) and [the outcomes](#outcomes) is as for `Convert`, and the places are the same ones.
+
+**The pixels are made from a file that may be hostile.** A driver checks the shape of each PNG (8 bit grey, no chunk but `IHDR`, `IDAT` and `IEND`), not what is in it: a host and a scan driver decode it with care, under a limit of memory. `convert.SendDraw` takes only an answer of a first part of the pages asked (`convert.ErrDrawnPages`).
 
 `drawing.bytes` bounds the pictures of one answer. **A host raises its client's read limit for them** (`convert.DrawReadLimit`). Each call sends the whole file again.
 

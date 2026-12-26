@@ -72,7 +72,7 @@ The host sets them when it starts the driver. A host with two needs runs two ins
 | wall time; CPU time of the child | 20 s; 15 s | 5 min; 4 min |
 | memory of the child | 400 MiB | 1 GiB |
 | files at once | 2 | 1 |
-| memory of the container, at least | 1 GiB | 2.5 GiB |
+| memory of the container, at least | 1 GiB; 1,280 MiB once a host calls `Draw` ([0075](0075-pictures-of-pages.md)) | 2.5 GiB |
 
 `memory_bytes` is the data memory of the child, not its address space: the PDF driver needs about 1 GiB of address space to start and about 130 MiB of data.
 
