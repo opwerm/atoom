@@ -39,7 +39,9 @@ The layers above never name a provider: they call the `SealService` contract, or
 
 When the two questions pull in different directions, the owner of the program decides. The speed of the key service with very many small files is not measured; it is measured before a host chooses it for them.
 
-A key service does not stop an attacker who is inside the program: until he is noticed and the program's right is taken away, he can ask for every value it may open.
+**A key service is one place to protect well, not a place without this risk.** It is a seal block too, and holds the opened data keys of all its clients: who takes it over can open everything it serves.
+
+It also does not stop an attacker who is inside a program: until he is noticed and the program's right is taken away, he can ask for every value it may open.
 
 ### An own block whose key a key service locks
 
