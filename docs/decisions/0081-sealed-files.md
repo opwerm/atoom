@@ -32,19 +32,81 @@ Tried on 2026-12-26, twice and apart from each other, with its Go library `filip
 | The header of another file beside it, a wrong id, one changed bit | refused |
 | Another **whole** file under this name | not noticed by age alone; noticed with the id in the header (section 3) |
 | A file cut short, also exactly between two pieces | refused by offset at once; as a stream only **at the end**, after the plain bytes before it were handed out |
-| Overhead | about 300 octets for an empty file with one P-384 recipient, about 200 more for a second (longer names add to it), 16 for each 64 KiB |
+| Overhead | with a recipient for P-384 alone: about 300 octets for an empty file, about 200 more for a second; 16 for each 64 KiB of any file. With the pair of section 2 it is much more, see there |
 | Speed on a PC, one core | about 1,300 MiB/s; a new header for two recipients in 1.3 ms. Not measured on a small board |
 
 ### 2. The recipients
 
-age allows other kinds of recipients. **Two are ours. Both bind the sealed key to the id of the file,** and both name their version.
+age allows other kinds of recipients. **Two are ours. Both bind the sealed key to the id of the file,** and both name their version. A third is age's own.
 
-- **`recovery`:** ECDH on P-384 with a one-time key, HKDF-SHA384, AES-256-GCM. The recipient is named by the RFC 7638 thumbprint of its public key, the way the seal block names its recipients. The private key may be on a card.
-- **`service`:** the file key as an envelope of the seal block (`Seal` and `Open`), with the purpose and scope the host names, and an address of two parts: the name of this form and the id of the file.
+| Recipient | What it is | Who can hold the private key |
+| --- | --- | --- |
+| **`pair`** | the file key sealed by HPKE for a pair of keys: ML-KEM-1024 (post-quantum) together with ECDH P-384. HKDF-SHA384, AES-256-GCM | a person who restores (a recovery key), or a key service |
+| **`service`** | the file key as an envelope of the seal block (`Seal` and `Open`), with the purpose and scope the host names, and an address of two parts: the name of this form and the id of the file | a running seal block |
+| age's own `mlkem768x25519` | ML-KEM-768 together with X25519 | software only |
 
-age's own post-quantum recipient can take the place of `recovery`. It does not bind to the id: there only the id in the header protects, through age's check of the header.
+**Why a pair:** whoever wants to open it must break both halves. A sealed file can be copied today and kept until a large quantum computer exists, and P-384 alone does not hold against one. ML-KEM alone would rest on a young algorithm. An earlier draft of this record had a recipient for P-384 alone; it is gone before anything was built, so there is one kind less to read for ever.
 
-**The two kinds of recovery key do not mix in one file.** age refuses it (tried), because the weaker one would decide. So a file has P-384 recovery keys or post-quantum ones. The `service` recipient goes with both: what the store sees of it is symmetric. That holds as long as the wraps of its data key are not in the same hands as the files, and the page says so. A newer header is made by our library, not by age, so the library refuses the mix there too.
+#### The pair
+
+- **The P-384 half may be on a card or in another process.** The library asks for one agreement for each file and never for the private key: anything that serves `Ecdh` of the [key port](../../key/docs/key-port.md) will do. The cards in use here cannot hold ML-KEM.
+- **The ML-KEM half is 64 octets in software.** It never lies inside a backup that the pair opens, nor in the store of the program it belongs to: it would travel with what it protects.
+- **A key of the pair is used for nothing else.** The P-384 half is a key of its own, not the one a seal block or a signature uses. A new half never joins an old one: a new pair is new on both sides.
+- **The stanza** has a name with the version of our form, a label of the recipient (a hash of the whole public key), the sealed key of the pair and the sealed file key. The `info` of HPKE holds the name with the version and the id of the file.
+- **Each recovery pair opens a file alone.** Two or more are recommended; losing one half ends that pair.
+
+**The way the two halves are joined is a draft,** `MLKEM1024-P384` of draft-ietf-hpke-pq-05 (6 July 2026, KEM number 0x0051). Both halves are finished standards. So:
+
+- The version in the name stands for the exact draft. When the draft changes, our form gets a new version with the same keys; the library goes on reading the old one, with its test vectors ([0079](0079-the-key-and-seal-contracts-do-not-break.md)).
+- **Until it is final, a file that is kept for years has a recovery key of age's own post-quantum kind,** alone, or beside a `pair` for a key service that must open the file too. It opens with a plain age program, whatever becomes of the draft; when the draft changes, only the part for the service is made again, as a newer header beside the file (section 4). No card holds a key of that kind, so this recovery key is in software. A key on a card is added later, also as a newer header.
+
+#### Which kinds go together
+
+age lets recipients share a file only when their labels are equal, so that a weak one does not decide for the others. The pair has age's label `postquantum`.
+
+| In one file | Result |
+| --- | --- |
+| `pair` for a recovery key, `pair` for a key service | yes |
+| `pair` and age's own post-quantum kind | **yes**, and each opens the file alone |
+| `pair` and X25519, or P-384 alone | refused by age |
+| `service` and any of the first two | yes, the library gives it the same label |
+
+**The last row is a promise that the host must keep.** What the store of the files sees of `service` is symmetric. The wraps of its data key are for P-384 alone today, so whoever has the files and a copy of those wraps has P-384 only ([0082](0082-encryption-that-a-host-does-not-notice.md), section 5, proposes to change that). A newer header is made by our library, not by age, so the library refuses a wrong mix there too.
+
+#### A key service: `service` or `pair`
+
+| | `service` | `pair` held by the service |
+| --- | --- | --- |
+| Writing while the service is away | no, one `Seal` for each file | **yes**, public keys are enough |
+| Who can write | whoever the service allows | whoever has the public key |
+| Reading | one `Open`, up to 64 keys in one call | the service opens the sealed key and gives back the file key; how many in one call is its own contract |
+| In each file | small | about 2.3 KB |
+| A new key of the service | `Rewrap`, no file is touched | new headers, or the old pair is kept as long as its files |
+| Making the files of one scope unreadable for the service | `Erase` | not possible: one pair opens all of them |
+
+**Neither is the rule.** An archive or a backup that must go on storing while the service is away takes `pair`. Files that must become unreadable for one scope take `service`. With `pair`, the service is told the id of the file: it is part of what is checked, so the service knows which file it opens and can refuse by it. The library has this step as a function that a service calls; the call over the network belongs to the service, and atoom has no contract for it yet.
+
+#### Opening with a plain age program
+
+A recovery key must not depend on our library. A small plugin in age's own plugin form, `age-plugin-` and a name, opens the `pair`: `age -d -i <identity file>`. The identity file says where each half is; it holds the ML-KEM half, or asks for it, and names the card. Without the plugin age says that it is missing. The plugin lies beside every recovery key, as a program and as source.
+
+#### Tried on 2026-12-26
+
+Go 1.27.5 has the pair in its standard library (`crypto/hpke`), and it takes a P-384 half that only answers `ECDH`.
+
+| Question | Result |
+| --- | --- |
+| A test vector of the draft opens with the standard library | yes (the first message of the vector for this pair) |
+| The P-384 half behind a function | yes, one agreement for each opened file |
+| The P-384 half on a **simulated** card, through `key/yubikey` from another module, with PIN and touch for each use | yes; without the PIN or the touch it is refused |
+| A wrong half of either kind, or a wrong id | refused |
+| The stock `age` program with a plugin | opens and writes; refuses X25519 beside it in both orders |
+| An empty file | one pair 2.4 KB, two pairs 4.7 KB, a pair and age's own kind 4.0 KB, age's own kind alone 1.7 KB |
+| Speed on a PC, one core | sealing the key for one pair 0.75 ms, opening it 0.64 ms (both halves in software) |
+
+**Not tried:** a real card, a small board, a program in Rust.
+
+#### Rules for keys
 
 **A file with no recovery key is refused,** by the writer and by the check of a stored file.
 
@@ -56,7 +118,9 @@ What a change of keys asks of the files:
 | `Rotate` of the service's data key | nothing: old files open under the old generation |
 | a new recovery key | new headers (section 4) |
 | `MarkCompromised` of the data key | the files of that generation are sealed again, content too: a newer header takes nothing away |
-| a recovery key that somebody else has | the same, for every file with that key |
+| a recovery key that somebody else has, both halves | the same, for every file with that key |
+| one half of a pair is lost, or somebody else has it | a new pair, and new headers. Nothing opens with one half, but the pair is only as strong as the other one |
+| the draft of the pair changes | new headers, with the same keys |
 | `Erase` of the scope | the service opens none of them again; the recovery keys still do |
 
 ### 3. The id, and what lies inside
@@ -88,7 +152,7 @@ The library hides both: a host counts only in octets of the content. A reader by
 | Way | Pro | Contra |
 | --- | --- | --- |
 | in the file only | one object, nothing to lose | a new recovery key writes every file again |
-| beside it only | a few hundred octets to rewrite | a lost small object is a lost file |
+| beside it only | a few KB to rewrite | a lost small object is a lost file |
 | **in the file, and newer ones beside it** | a cheap rewrite; a lost list costs nothing but the rewrite | two places to read |
 
 An entry of a list is the id and a whole header. A list is a new object with a higher number and never overwrites an older one. How files are grouped into lists is the host's choice; the library reads and writes the entries.
@@ -125,14 +189,16 @@ Some stores bill a least size and a least time for each object, so many small fi
 ### 7. What is delivered
 
 - A Go library, with the writer, the reader by offset and as a stream, the two recipients, and the making of a new header.
+- The plugin for a plain age program (section 2).
 - A small program for the rehearsal: open one file or a folder with the recovery key alone, and say which files do not open.
-- The form on one page, and test vectors that are never edited ([0079](0079-the-key-and-seal-contracts-do-not-break.md)): a file with both recipients, one with a post-quantum recovery key, a list with a newer header, one whose end block lies across two pieces, and files that must be refused.
+- The form on one page, and test vectors that are never edited ([0079](0079-the-key-and-seal-contracts-do-not-break.md)): a file with both recipients, one with a pair and age's own post-quantum kind, a list with a newer header, a file whose end block lies across two pieces, and files that must be refused.
 
 It does not keep a catalogue, choose names, talk to a store or delete. Those stay with the host. A layer that seals files behind the `blob` port is [0082](0082-encryption-that-a-host-does-not-notice.md).
 
 ## Consequences
 
-- Three users share one form and one way to restore. A file with a recovery key can also be read by any age program that gets a plugin for the recipient.
+- Three users share one form and one way to restore. A file with a recovery key can also be read by any age program that gets the plugin.
+- Each pair adds about 2.3 KB to each file. For 100,000 files with two pairs that is about 460 MB. Hosts with very many tiny files put them in bundles.
 - atoom gets a new dependency, `filippo.io/age`, in this library only.
 - The same content sealed twice gives different octets. A host that wants to store it once looks for its hash in its own list before it writes.
 
@@ -141,13 +207,16 @@ It does not keep a catalogue, choose names, talk to a store or delete. Those sta
 | Way | Pro | Why not |
 | --- | --- | --- |
 | A form of our own | everything as we want it, the id in every piece | a body in pieces is easy to get wrong, and nobody else could read it |
-| age with its own recipients only | no code for recipients | no P-384, so no key on the cards in use here, no key service, and no binding to the id |
+| age with its own recipients only | no code for recipients | no P-384, so no half on the cards in use here; no key service; no binding to the id |
+| A recipient for P-384 alone | small, a card holds the whole key | does not hold against a large quantum computer, and does not mix with the kinds that do |
+| ML-KEM-768 with P-256, which age has for hardware | code exists | P-256 where everything else here uses P-384 |
+| Waiting until the draft of the pair is final | one version less | files written before then would need the change later; a version in the name costs little |
 | One master key and the hash of the content | the same file gives the same octets | one key opens everything, and one file cannot be erased by deleting its key |
 | A larger limit in the seal block | one contract | the content would travel through the key service, and a restore would need it |
 
 ## Open
 
-- **The key of an age file has 128 bits.** That is the form's choice, and enough against today's attacks. The rest of atoom uses 256. To be accepted or not.
-- **Computers of the future:** P-384 does not hold against a large quantum computer, and stored files wait for one. age has a recipient that holds (`mlkem768x25519`): about 1.5 KB more for each key in each file, which counts when files are small, and the cards in use here cannot hold its key. The two kinds do not mix in one file (section 2), so the choice is one kind for all recovery keys of a host. **Proposed: the library takes either, and each host chooses.** A host whose recovery keys are not on a card, and whose store is with somebody else, has a reason for the second kind from the start: files sealed before a change can be copied today and opened later.
+- **The key of an age file has 128 bits.** That is the form's choice. The rest of atoom uses 256. ML-KEM-1024 and P-384 do not raise it: the reason for this pair is that cards hold P-384, not more bits. To be accepted or not.
+- **What the key service offers for `pair`:** the call is not designed. Its limits, its rights and its log are the service's.
 - **A range without reading the last piece first.** It would save one request for a file that is read once. The age library always reads it, so this needs our own code that opens pieces. The host would then rely on the size it wrote down. Proposed: not at first; measured with a real store.
-- Not tried yet: a range from one stream, a program in Rust, files of several GB, a real store in the cloud, a recovery key on a card, and the speed on a small board.
+- Not tried yet: a range from one stream, a program in Rust, files of several GB, a real store in the cloud, a half on a real card, and the speed on a small board.

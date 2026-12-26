@@ -75,7 +75,7 @@ host -> blob port -> [sealing layer] -> blob port -> copies -> drivers (fs, s3)
 | **Names** | Paths stay readable: `List` by prefix needs them. A host puts nothing private in a path. |
 | **The id of the file** (0081, section 3) | The SHA-256 of a store name the host gives and the path. An object moved to another path does not open. 0081 warns against ids that say something to whoever holds the store; here the path stands beside it anyway. |
 | **A file that does not open** | `permission_denied` / `open`, one answer for every cause, as the seal block gives. The word is new for this port. It must not look like `absent`, or a host would write it again. A key service that is away is `unavailable` / `engine`. |
-| **Very small files** | About 0.5 KB more for each file with one recovery key and the service. Many tiny files are better packed by the host. |
+| **Very small files** | About 2.7 KB more for each file with one recovery pair and the service, 5 KB with two. Many tiny files are better packed by the host. |
 
 **How it is proven:** the kit of the `blob` port runs against the layer over `fs` and over the S3 stand-in, unchanged. That is what "does not notice" means. Beside it: no octet of the content is found below, and every object opens with the recovery key alone.
 
@@ -112,13 +112,34 @@ What it can do: conditions compare versions and never values, so `Transact` work
 
 A restore needs two steps with the recovery key: open the file, then open the values. The second works only when the recovery key is also a **recipient of the seal block,** so that a wrap for it lies among the items ([0059](0059-a-data-key-under-a-root-may-also-be-wrapped-for-a-recovery-recipient.md) has this for a root). A host that forgets this has a copy that nobody can read once its key service is lost, so the rehearsal opens one value and not only the file.
 
-**The kind of the recovery key.** The recipients of the seal block are P-384 keys, so one P-384 recovery key opens the file and the wraps. A key of the post-quantum kind opens the file only. A host that wants post-quantum files and also has wraps does this:
+**The recovery key and the wraps.** The recovery key of a sealed file is a pair, ML-KEM-1024 with P-384 (0081, section 2). The recipients of the seal block are P-384 keys. A key of a pair is used for nothing else, so **today a restore needs two recovery keys:** the pair for the file, and a P-384 key as a recipient of the seal block. Losing the first loses the whole export; losing the second loses the sealed values in it. They are kept and rehearsed together.
 
-- **It keeps two recovery keys:** the post-quantum one for the file, and a P-384 one as a recipient of the seal block. A restore needs both. Losing the first loses the whole export; losing the second loses the sealed values in it.
-- **It keeps and rehearses them together,** each with its own copies. They are no safer than the one with fewer copies.
-- **It knows what is covered.** The export is safe against a later quantum computer, because the wraps lie inside the file. The wraps in the running store are not: whoever copied that store has P-384 only. The same holds for a file that also has the `service` recipient, if its wraps were copied.
+The export itself is safe against a later quantum computer, because the wraps lie inside the file. The wraps in the running store are not: whoever copied that store has P-384 only.
 
-The other way is an export with the values opened, in a post-quantum file: one key is enough, but the program that makes the copy then reads every secret. It is not proposed. A post-quantum recipient of the seal block would remove the second key; it is a new stored form under 0079, and nobody has asked for it.
+The other way is an export with the values opened: one key is enough, but the program that makes the copy then reads every secret. It is not proposed.
+
+### Proposed: a second form of the wrap in the seal block, for a pair
+
+It removes the second key and closes the gap in the running store. The envelope of a sealed value does not change, and no value is sealed again: only the wraps of the data keys are.
+
+| | Today | With the pair |
+| --- | --- | --- |
+| The wrap of a data key | ECDH-ES on P-384, HKDF-SHA384, AES key wrap | HPKE with the pair of 0081, the same bound context (domain, installation, scope, purpose, generation, recipient) as `info` |
+| Size of one wrap | about 0.2 KB | about 1.8 KB, for each recipient and each generation |
+| What the key port gives | one `Ecdh` | the same one `Ecdh`, for the P-384 half |
+| The other half | none | 64 octets the host gives at the start, never in the store it opens |
+| Recipient label | RFC 7638 thumbprint of the EC key | a hash of the whole public key |
+
+**What changes:** the stored message gets a field for the form, and an unknown form is refused; the Go option that names the recipients takes both kinds of public key, which breaks callers at compile time; the block's page, [0040](0040-one-wrap-method-for-the-seal-block.md) ("one wrap method") and [0059](0059-a-data-key-under-a-root-may-also-be-wrapped-for-a-recovery-recipient.md). `Rewrap` moves an installation from one form to the other. The calls of the contract stay as they are.
+
+**What must come first:**
+
+1. A record of its own, because it replaces a part of 0040.
+2. The choice of each host where the ML-KEM half lies. A half beside the wraps gives nothing.
+3. The same test vectors for the pair as in 0081.
+4. Best before the promise of 0079 starts, and before the first installation with real data. Afterwards it is still possible, but the old form must then be read for ever, and the new one is written one release after the first that reads it.
+
+**While the draft of the pair is not final,** a wrap may use it with less care than a file: a change of the form costs one `Rewrap`, as long as the installation runs. A wrap inside an old export stays in the old form.
 
 ## 6. Moving from one provider to another
 
