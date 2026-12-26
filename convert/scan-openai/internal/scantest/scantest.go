@@ -219,13 +219,19 @@ func answer(w http.ResponseWriter, r *http.Request, text string) {
 		finish, message["content"] = "content_filter", ""
 	case "!empty":
 		message["content"] = ""
-	case "!429", "!401", "!500":
-		code := map[string]int{"!429": 429, "!401": 401, "!500": 500}[behaviour]
+	case "!429", "!401", "!503", "!500":
+		code := map[string]int{"!429": 429, "!401": 401, "!503": 503, "!500": 500}[behaviour]
 		if code == 429 {
 			w.Header().Set("Retry-After", "7")
 		}
 		w.WriteHeader(code)
 		_, _ = io.WriteString(w, `{"error":{"message":"`+rest+`"}}`)
+		return
+	case "!dies":
+		// The connection closes with no answer, as of a server that died.
+		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = c.Close()
+		}
 		return
 	case "!stall":
 		select {

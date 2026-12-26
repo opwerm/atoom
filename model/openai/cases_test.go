@@ -290,7 +290,7 @@ var codes = map[string]connect.Code{
 	"bound": connect.CodeFailedPrecondition, "kind": connect.CodeFailedPrecondition, "broken": connect.CodeFailedPrecondition,
 	"reach": connect.CodeFailedPrecondition, "cut": connect.CodeFailedPrecondition, "declined": connect.CodeFailedPrecondition,
 	"unfit": connect.CodeAborted, "slow": connect.CodeDeadlineExceeded, "quota": connect.CodeResourceExhausted,
-	"busy": connect.CodeResourceExhausted, "denied": connect.CodePermissionDenied, "engine": connect.CodeUnavailable,
+	"busy": connect.CodeResourceExhausted, "denied": connect.CodePermissionDenied, "engine": connect.CodeUnavailable, "killed": connect.CodeAborted,
 	"schema": connect.CodeInvalidArgument,
 }
 
@@ -572,7 +572,7 @@ func endings(r *run) {
 		{"a cut answer with a schema", modeltest.Cut, `{"title":"x","total":1,"kind":"photo"}`, true, "cut"},
 		{"a filter", modeltest.Filtered, "", false, "declined"},
 		{"a refusal of the model", modeltest.Refused, "", false, "declined"},
-		{"an unknown way to end", modeltest.UnknownStop, "text", false, "engine"},
+		{"an unknown way to end", modeltest.UnknownStop, "text", false, "killed"},
 		{"no text at all", modeltest.OK, " \n ", false, "unfit"},
 		{"half a JSON value", modeltest.OK, `{"title":"x","total":`, true, "unfit"},
 		{"two JSON values", modeltest.OK, `{"title":"x","total":1,"kind":"photo"}{}`, true, "unfit"},
@@ -608,9 +608,14 @@ func serviceErrors(r *run) {
 		{modeltest.TooLong, "bound", true},
 		{modeltest.TooLongNamed, "bound", true},
 		{modeltest.TooLarge, "bound", true},
-		{modeltest.Broken, "engine", false},
+		{modeltest.Broken, "killed", false},
+		{modeltest.Rejected, "killed", false},
 		{modeltest.Loading, "engine", false},
-		{modeltest.Garbage, "engine", false},
+		{modeltest.BadGateway, "engine", false},
+		{modeltest.NoAnswer, "engine", false},
+		{modeltest.Garbage, "killed", false},
+		{modeltest.Dies, "killed", false},
+		{modeltest.BrokenOff, "killed", false},
 	} {
 		a := r.sent(string(c.b), r.send(r.marked(c.b, "")), c.want)
 		if a == nil {
@@ -636,7 +641,7 @@ func serviceErrors(r *run) {
 
 func redirect(r *run) {
 	before := r.stand.Redirected()
-	r.sent("a redirect", r.send(r.marked(modeltest.Redirect, "")), "engine")
+	r.sent("a redirect", r.send(r.marked(modeltest.Redirect, "")), "killed")
 	if n := r.stand.Redirected() - before; n != 0 {
 		r.Errorf("the redirect was followed %d times", n)
 	}
@@ -834,7 +839,7 @@ func limits(r *run) {
 	// More than any answer of answer_bytes can take, however it is escaped, with room for the rest of the response: the client
 	// stops reading. What follows the space is a good answer, so a client that reads it all gives it.
 	size := 6*l.AnswerBytes + 9<<20
-	r.sent("a response far over answer_bytes", r.send(r.marked(modeltest.Oversized, strconv.FormatUint(size, 10))), "bound")
+	r.sent("a response far over answer_bytes", r.send(r.marked(modeltest.Oversized, strconv.FormatUint(size, 10))), "killed")
 
 	if len(r.info.PictureTypes) == 0 {
 		return

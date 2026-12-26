@@ -254,6 +254,9 @@ func (d *Driver) refused(err error) (*convertv1alpha1.ConvertResponse, error) {
 		if sent {
 			return d.response("", true, a.Engine, a.Usage), nil
 		}
+		reason = model.ReasonKilled
+	case model.ReasonBusy:
+		// The model's gate has no place: nothing of the file's, and a job cannot say busy.
 		reason = model.ReasonEngine
 	case model.ReasonUnfit:
 		// The model gave no text and not the word for none. Another try may give it.

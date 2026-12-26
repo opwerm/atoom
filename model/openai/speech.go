@@ -109,12 +109,12 @@ type Heard struct {
 }
 
 // Transcribe asks for the transcript of one recording: one request, no retry. An error is a refusal made with [model.Refuse]
-// (engine, quota, denied, slow or bound), with no attempt. When Status says that the server would not take the file (400, 415 or
-// 500), the reason is engine: the caller decides whose fault it is.
+// (engine, killed, quota, denied, slow or bound), with no attempt. When Status says that the server would not take the file (400,
+// 415 or 500), the reason is killed: the caller, who can send a sample, may know better.
 func (s *Speech) Transcribe(ctx context.Context, a Audio) (Heard, error) {
 	var h Heard
 	fail := func(reason, cause string, start time.Time) (Heard, error) {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if h.Sent && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			reason = model.ReasonSlow
 		}
 		s.log(ctx, reason, cause, h, len(a.Data), start)
@@ -125,10 +125,10 @@ func (s *Speech) Transcribe(ctx context.Context, a Audio) (Heard, error) {
 	w := multipart.NewWriter(&body)
 	file, err := w.CreateFormFile("file", a.Name)
 	if err != nil {
-		return fail(model.ReasonEngine, "request", start)
+		return fail(model.ReasonKilled, "request", start)
 	}
 	if _, err := file.Write(a.Data); err != nil {
-		return fail(model.ReasonEngine, "request", start)
+		return fail(model.ReasonKilled, "request", start)
 	}
 	fields := [][2]string{{"model", s.c.o.Model}, {"response_format", "verbose_json"}, {"temperature", fmt.Sprint(s.c.o.Temperature)}}
 	// The whisper.cpp server answers verbose_json with its segments cut at 60 characters, also inside a word, unless it is told
@@ -141,22 +141,22 @@ func (s *Speech) Transcribe(ctx context.Context, a Audio) (Heard, error) {
 	}
 	for _, f := range fields {
 		if err := w.WriteField(f[0], f[1]); err != nil {
-			return fail(model.ReasonEngine, "request", start)
+			return fail(model.ReasonKilled, "request", start)
 		}
 	}
 	if err := w.Close(); err != nil {
-		return fail(model.ReasonEngine, "request", start)
+		return fail(model.ReasonKilled, "request", start)
 	}
 	token, err := s.c.token(ctx)
 	if err != nil {
-		return fail(model.ReasonEngine, "token", start)
+		return fail(s.c.noToken(), "token", start)
 	}
 
 	var wrote atomic.Bool
 	tctx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { wrote.Store(true) }})
 	req, err := http.NewRequestWithContext(tctx, http.MethodPost, s.c.endpoint.url, bytes.NewReader(body.Bytes()))
 	if err != nil {
-		return fail(model.ReasonEngine, "request", start)
+		return fail(model.ReasonKilled, "request", start)
 	}
 	req.GetBody = nil // never sent again
 	req.Header.Set("Content-Type", w.FormDataContentType())
@@ -167,7 +167,7 @@ func (s *Speech) Transcribe(ctx context.Context, a Audio) (Heard, error) {
 	res, err := s.c.client.Do(req)
 	if err != nil {
 		h.Sent = wrote.Load()
-		return fail(model.ReasonEngine, "connection", start)
+		return fail(broken(h.Sent), "connection", start)
 	}
 	defer func() { _ = res.Body.Close() }()
 	h.Sent, h.Status = true, res.StatusCode
@@ -181,19 +181,21 @@ func (s *Speech) Transcribe(ctx context.Context, a Audio) (Heard, error) {
 		return fail(model.ReasonBound, "status", start)
 	case http.StatusRequestTimeout:
 		return fail(model.ReasonSlow, "status", start)
-	default:
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return fail(model.ReasonEngine, "status", start)
+	default:
+		return fail(model.ReasonKilled, "status", start)
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxTranscriptBytes+1))
 	switch {
 	case err != nil:
-		return fail(model.ReasonEngine, "read", start)
+		return fail(model.ReasonKilled, "read", start)
 	case len(raw) > maxTranscriptBytes:
-		return fail(model.ReasonBound, "size", start)
+		return fail(model.ReasonKilled, "size", start)
 	}
 	t, ok := transcript(raw)
 	if !ok {
-		return fail(model.ReasonEngine, "body", start)
+		return fail(model.ReasonKilled, "body", start)
 	}
 	h.Transcript = t
 	s.log(ctx, "ok", "", h, len(a.Data), start)

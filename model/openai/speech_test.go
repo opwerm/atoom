@@ -55,3 +55,59 @@ func TestTheRequestOfATranscription(t *testing.T) {
 		t.Errorf("fields %v, want %v", got, want)
 	}
 }
+
+func TestWhoseFaultATranscriptionThatFailed(t *testing.T) {
+	hijacked := func(w http.ResponseWriter) {
+		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = c.Close()
+		}
+	}
+	for name, c := range map[string]struct {
+		status int // 0 closes the connection with no answer
+		body   string
+		reason string
+	}{
+		"bad gateway":     {502, "", "engine"},
+		"loading":         {503, "", "engine"},
+		"gateway timeout": {504, "", "engine"},
+		"server error":    {500, "", "killed"},
+		"bad request":     {400, "", "killed"},
+		"unknown status":  {418, "", "killed"},
+		"no answer":       {200, "<html>", "killed"},
+		"dies":            {0, "", "killed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := speechServer(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if c.status == 0 {
+					hijacked(w)
+					return
+				}
+				w.WriteHeader(c.status)
+				_, _ = io.WriteString(w, c.body)
+			})
+			_, err := transcribe(t, s)
+			if _, got := model.Classify(err); got != c.reason {
+				t.Errorf("%v, want %s", err, c.reason)
+			}
+		})
+	}
+}
+
+// A server that is not there was not reached: engine.
+func TestATranscriptionServerThatIsAway(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	address := srv.URL
+	srv.Close()
+	s, err := openai.NewSpeech(openai.Options{
+		Address: address, Model: "m", EngineVersion: "1", Service: "local", Reach: model.ReachMachine,
+		Logger: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := transcribe(t, s)
+	if _, got := model.Classify(err); got != "engine" || h.Sent {
+		t.Errorf("%v, sent %v", err, h.Sent)
+	}
+}
