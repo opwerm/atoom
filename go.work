@@ -5,6 +5,8 @@ toolchain go1.27.5
 // Every Go module of the repository, listed explicitly (docs/archive/extraction-plan.md, section 5). Development only: a consumer resolves the
 // modules through their own go.mod files and the tags of one release.
 use (
+	./ask
+	./ask/conformance
 	./blob
 	./blob/s3
 	./blocks/seal
@@ -66,6 +68,10 @@ use (
 	./transport/nats
 	./transport/sqs
 )
+
+replace atoom.id/ask v0.31.0 => ./ask
+
+replace atoom.id/ask/conformance v0.31.0 => ./ask/conformance
 
 replace atoom.id/blob v0.31.0 => ./blob
 
