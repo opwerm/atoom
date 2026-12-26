@@ -59,13 +59,14 @@ Also not read, with no mark: the captions of push buttons, the targets of links,
 
 A field's appearance is the drawing that a person sees. The driver does not read it. It does look whether there is text in it, for a text field or a drop-down that is seen and has no value: none, an empty one or spaces, rich text alone, or a number or a list. Where there is, `text_unread` is set. A border, a background and an empty appearance set nothing, so a form that is not filled in is not marked. A password field is not looked at this way: a file is not meant to keep its value, and what its appearance shows stands for letters.
 
-The appearances are looked at last, when the page text and every value are sent, so they cost none of them. At most 100,000 drawn objects are looked at, and drawings in one another to a depth of 8. Past that, when the time for annotations is used up, or when values were left out at a limit, the mark is set: the file may hold such a text.
+The appearances are looked at last, when the page text and every value are sent, so they cost none of them. At most 100,000 drawn objects are looked at, and drawings in one another to a depth of 8. Past that, or when the time for annotations is used up, the mark is set, because the file may hold such a text. A large form can pass the first bound and be marked although nobody filled it in. When values were left out at a limit, no appearance is looked at. The mark is set then too, if such a field came before the limit; one that comes after it is not known, and the answer says only that text was cut.
 
 Still not noticed, with no mark:
 
 - a field whose drawing shows another text than its value, such as a formatted number: the value is taken;
 - of two fields with one name, the value of one may be given for both;
-- a value that is a number or a list, on a field with no appearance: it gives nothing.
+- a value that is a number or a list, on a field with no appearance: it gives nothing;
+- an appearance that PDFium cannot read, or whose text it gives no size, as it may with a missing font.
 
 ### What the form cannot cost
 
