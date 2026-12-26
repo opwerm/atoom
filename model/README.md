@@ -6,7 +6,7 @@ What the drivers of AI tasks share when they ask a language or vision model ([re
 | --- | --- |
 | `atoom.id/model` | `Task` and `Result`; `Gate` and `Do`, which hold the reach of the data, the limits and the places for calls at once; `ParseSchema`, `Answer`, `Clean`; `Refuse` and `Classify`; `SetCost`; the walls of an upload (`ReadMaxBytes`, `LimitUpload`, `SendChunks`) |
 | `atoom.id/model/picture` | a picture is judged by its own bytes, and made smaller |
-| `atoom.id/model/openai` | the client of a server with the OpenAI shape (llama.cpp, vLLM), and `Speech` for its transcripts (a Whisper server) |
+| `atoom.id/model/openai` | the client of a server with the OpenAI shape (llama.cpp, vLLM), `Speech` for its transcripts (a Whisper server), and `Embedder` and `Reranker` for vectors and scores of texts ([record 0078](../docs/decisions/0078-embed-and-rerank-are-two-ports.md)) |
 | `atoom.id/model/modeltest` | a stand-in for such a server, for tests |
 
 ## The rules
@@ -17,6 +17,8 @@ What the drivers of AI tasks share when they ask a language or vision model ([re
 - **The answer is checked** against the schema of the task, and its control characters, those that turn the direction of text and some that show as nothing are taken out (`Clean`). A cut answer is never taken for JSON.
 - **A refusal says what to do next** (`Classify`): never again, with more tokens, again later, slower, or look at the service. It carries no words of the server and none of the data. `engine` is a server that cannot work now (not reached, loading, 502, 503, 504): wait, count nothing. `killed` is a request that failed with nothing to say why (500, a broken connection, an unreadable answer): check a known sample, then try a limited number of times. A token file that cannot be read is `denied`.
 - **A missing count stays unknown**, and no cost is made from half the counts.
+- **Vectors and scores are the exception to one request a call.** Texts go in small pieces, one at a time, and a piece that the server refused or failed on is sent once more, one text at a time; each request is counted in the usage.
+- **A text that is too long for the llama.cpp server** is told from another status 400 by the type and the whole fixed form of its message, which is matched and passed on nowhere.
 
 ## Tests
 
