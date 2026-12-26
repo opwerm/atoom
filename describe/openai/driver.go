@@ -232,6 +232,10 @@ func (d *Driver) question(ctx context.Context, call *describe.Call, q *model.Que
 		case !sent:
 			// Nothing of the second question left: the first one did, and is told.
 			_, reason := model.Classify(err)
+			// The wall time is over and the first question used it: a try to count, not a server to wait for.
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				reason = model.ReasonSlow
+			}
 			return nil, refuse(reason)
 		default:
 			usage = sum(usage, a.Usage)
