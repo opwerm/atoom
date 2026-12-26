@@ -62,143 +62,143 @@ use (
 	./store/dynamodb
 	./store/postgres
 	./strictjson
+	./telegram
+	./telegram/bot
 	./tools
 	./transcribe
 	./transcribe/conformance
 	./transcribe/openai
-	./telegram
-	./telegram/bot
 	./transport
 	./transport/nats
 	./transport/sqs
 )
 
-replace atoom.id/ask v0.31.0 => ./ask
+replace atoom.id/ask v0.32.0 => ./ask
 
-replace atoom.id/ask/conformance v0.31.0 => ./ask/conformance
+replace atoom.id/ask/conformance v0.32.0 => ./ask/conformance
 
-replace atoom.id/ask/telegram v0.31.0 => ./ask/telegram
+replace atoom.id/ask/telegram v0.32.0 => ./ask/telegram
 
-replace atoom.id/blob v0.31.0 => ./blob
+replace atoom.id/blob v0.32.0 => ./blob
 
-replace atoom.id/blob/s3 v0.31.0 => ./blob/s3
+replace atoom.id/blob/s3 v0.32.0 => ./blob/s3
 
-replace atoom.id/blocks/seal v0.31.0 => ./blocks/seal
+replace atoom.id/blocks/seal v0.32.0 => ./blocks/seal
 
-replace atoom.id/blocks/state v0.31.0 => ./blocks/state
+replace atoom.id/blocks/state v0.32.0 => ./blocks/state
 
-replace atoom.id/blocks/token v0.31.0 => ./blocks/token
+replace atoom.id/blocks/token v0.32.0 => ./blocks/token
 
-replace atoom.id/common v0.31.0 => ./common
+replace atoom.id/common v0.32.0 => ./common
 
-replace atoom.id/convert v0.31.0 => ./convert
+replace atoom.id/convert v0.32.0 => ./convert
 
-replace atoom.id/convert/conformance v0.31.0 => ./convert/conformance
+replace atoom.id/convert/conformance v0.32.0 => ./convert/conformance
 
-replace atoom.id/convert/pdf v0.31.0 => ./convert/pdf
+replace atoom.id/convert/pdf v0.32.0 => ./convert/pdf
 
-replace atoom.id/convert/scan-openai v0.31.0 => ./convert/scan-openai
+replace atoom.id/convert/scan-openai v0.32.0 => ./convert/scan-openai
 
-replace atoom.id/describe v0.31.0 => ./describe
+replace atoom.id/describe v0.32.0 => ./describe
 
-replace atoom.id/describe/conformance v0.31.0 => ./describe/conformance
+replace atoom.id/describe/conformance v0.32.0 => ./describe/conformance
 
-replace atoom.id/describe/openai v0.31.0 => ./describe/openai
+replace atoom.id/describe/openai v0.32.0 => ./describe/openai
 
-replace atoom.id/destination v0.31.0 => ./destination
+replace atoom.id/destination v0.32.0 => ./destination
 
-replace atoom.id/directory v0.31.0 => ./directory
+replace atoom.id/directory v0.32.0 => ./directory
 
-replace atoom.id/directory/conformance v0.31.0 => ./directory/conformance
+replace atoom.id/directory/conformance v0.32.0 => ./directory/conformance
 
-replace atoom.id/directory/entra v0.31.0 => ./directory/entra
+replace atoom.id/directory/entra v0.32.0 => ./directory/entra
 
-replace atoom.id/directory/google v0.31.0 => ./directory/google
+replace atoom.id/directory/google v0.32.0 => ./directory/google
 
-replace atoom.id/directory/memory v0.31.0 => ./directory/memory
+replace atoom.id/directory/memory v0.32.0 => ./directory/memory
 
-replace atoom.id/driver v0.31.0 => ./driver
+replace atoom.id/driver v0.32.0 => ./driver
 
-replace atoom.id/index v0.31.0 => ./index
+replace atoom.id/index v0.32.0 => ./index
 
-replace atoom.id/key v0.31.0 => ./key
+replace atoom.id/key v0.32.0 => ./key
 
-replace atoom.id/key/awskms v0.31.0 => ./key/awskms
+replace atoom.id/key/awskms v0.32.0 => ./key/awskms
 
-replace atoom.id/key/conformance v0.31.0 => ./key/conformance
+replace atoom.id/key/conformance v0.32.0 => ./key/conformance
 
-replace atoom.id/key/pinrelease v0.31.0 => ./key/pinrelease
+replace atoom.id/key/pinrelease v0.32.0 => ./key/pinrelease
 
-replace atoom.id/key/pivattest v0.31.0 => ./key/pivattest
+replace atoom.id/key/pivattest v0.32.0 => ./key/pivattest
 
-replace atoom.id/key/slotplan v0.31.0 => ./key/slotplan
+replace atoom.id/key/slotplan v0.32.0 => ./key/slotplan
 
-replace atoom.id/key/software v0.31.0 => ./key/software
+replace atoom.id/key/software v0.32.0 => ./key/software
 
-replace atoom.id/key/usbccid v0.31.0 => ./key/usbccid
+replace atoom.id/key/usbccid v0.32.0 => ./key/usbccid
 
-replace atoom.id/key/yubikey v0.31.0 => ./key/yubikey
+replace atoom.id/key/yubikey v0.32.0 => ./key/yubikey
 
-replace atoom.id/key/yubikeypiv v0.31.0 => ./key/yubikeypiv
+replace atoom.id/key/yubikeypiv v0.32.0 => ./key/yubikeypiv
 
-replace atoom.id/model v0.31.0 => ./model
+replace atoom.id/model v0.32.0 => ./model
 
-replace atoom.id/notify v0.31.0 => ./notify
+replace atoom.id/notify v0.32.0 => ./notify
 
-replace atoom.id/notify/conformance v0.31.0 => ./notify/conformance
+replace atoom.id/notify/conformance v0.32.0 => ./notify/conformance
 
-replace atoom.id/notify/mail v0.31.0 => ./notify/mail
+replace atoom.id/notify/mail v0.32.0 => ./notify/mail
 
-replace atoom.id/notify/telegram v0.31.0 => ./notify/telegram
+replace atoom.id/notify/telegram v0.32.0 => ./notify/telegram
 
-replace atoom.id/policy v0.31.0 => ./policy
+replace atoom.id/policy v0.32.0 => ./policy
 
-replace atoom.id/programs/aws v0.31.0 => ./programs/aws
+replace atoom.id/programs/aws v0.32.0 => ./programs/aws
 
-replace atoom.id/search v0.31.0 => ./search
+replace atoom.id/search v0.32.0 => ./search
 
-replace atoom.id/search/conformance v0.31.0 => ./search/conformance
+replace atoom.id/search/conformance v0.32.0 => ./search/conformance
 
-replace atoom.id/search/engine v0.31.0 => ./search/engine
+replace atoom.id/search/engine v0.32.0 => ./search/engine
 
-replace atoom.id/search/postgres v0.31.0 => ./search/postgres
+replace atoom.id/search/postgres v0.32.0 => ./search/postgres
 
-replace atoom.id/search/sqlite v0.31.0 => ./search/sqlite
+replace atoom.id/search/sqlite v0.32.0 => ./search/sqlite
 
-replace atoom.id/search/words v0.31.0 => ./search/words
+replace atoom.id/search/words v0.32.0 => ./search/words
 
-replace atoom.id/sentence v0.31.0 => ./sentence
+replace atoom.id/sentence v0.32.0 => ./sentence
 
-replace atoom.id/socket v0.31.0 => ./socket
+replace atoom.id/socket v0.32.0 => ./socket
 
-replace atoom.id/source v0.31.0 => ./source
+replace atoom.id/source v0.32.0 => ./source
 
-replace atoom.id/source/appconfig v0.31.0 => ./source/appconfig
+replace atoom.id/source/appconfig v0.32.0 => ./source/appconfig
 
-replace atoom.id/source/file v0.31.0 => ./source/file
+replace atoom.id/source/file v0.32.0 => ./source/file
 
-replace atoom.id/source/ssm v0.31.0 => ./source/ssm
+replace atoom.id/source/ssm v0.32.0 => ./source/ssm
 
-replace atoom.id/store v0.31.0 => ./store
+replace atoom.id/store v0.32.0 => ./store
 
-replace atoom.id/store/dynamodb v0.31.0 => ./store/dynamodb
+replace atoom.id/store/dynamodb v0.32.0 => ./store/dynamodb
 
-replace atoom.id/store/postgres v0.31.0 => ./store/postgres
+replace atoom.id/store/postgres v0.32.0 => ./store/postgres
 
-replace atoom.id/strictjson v0.31.0 => ./strictjson
+replace atoom.id/strictjson v0.32.0 => ./strictjson
 
-replace atoom.id/transcribe v0.31.0 => ./transcribe
+replace atoom.id/telegram v0.32.0 => ./telegram
 
-replace atoom.id/transcribe/conformance v0.31.0 => ./transcribe/conformance
+replace atoom.id/telegram/bot v0.32.0 => ./telegram/bot
 
-replace atoom.id/transcribe/openai v0.31.0 => ./transcribe/openai
+replace atoom.id/transcribe v0.32.0 => ./transcribe
 
-replace atoom.id/telegram v0.31.0 => ./telegram
+replace atoom.id/transcribe/conformance v0.32.0 => ./transcribe/conformance
 
-replace atoom.id/telegram/bot v0.31.0 => ./telegram/bot
+replace atoom.id/transcribe/openai v0.32.0 => ./transcribe/openai
 
-replace atoom.id/transport v0.31.0 => ./transport
+replace atoom.id/transport v0.32.0 => ./transport
 
-replace atoom.id/transport/nats v0.31.0 => ./transport/nats
+replace atoom.id/transport/nats v0.32.0 => ./transport/nats
 
-replace atoom.id/transport/sqs v0.31.0 => ./transport/sqs
+replace atoom.id/transport/sqs v0.32.0 => ./transport/sqs
