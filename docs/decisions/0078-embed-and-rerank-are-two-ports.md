@@ -91,6 +91,10 @@ So **the driver sends documents in small pieces, one piece at a time, and keeps 
 
 A piece that the server refuses or fails on is sent once more, one text at a time, to find the bad one: at most one more request for each text, each counted in the usage. If the server is gone by then, the whole call is refused `killed`, and a host sends those texts one by one ([after a sample](#7-reasons-of-refusal-in-every-ai-port)). If the server is away from the start, the whole call is `engine`.
 
+A server that dies half way must not give a partial result. So before a text that was sent alone is refused `killed`, the driver sends a request that is known to be good (the text "a"): **one more request for each killed text,** counted too. If it succeeds, the text is at fault and the call goes on. If it fails, the whole call fails at once, with that request's reason where it says more than `killed` or `engine`, and else `killed`.
+
+A vector with another number of values than the dimensions refuses the whole call `denied`: the model or a setting is wrong, waiting repairs nothing, and no text is to blame. An entry with no vector at all makes the answer unreadable (`killed`); a vector that is null, empty, not finite or all zero is `unfit` for its text. The same holds for a score.
+
 ## 4. Spaces: which vectors may be compared
 
 **Vectors of two models mean nothing to each other.** The numbers have the same length and type, and a search over a mix returns wrong hits with no error.
@@ -156,7 +160,8 @@ message Score {
 | sorting and ties | the host sorts. Equal scores keep the host's own order |
 | limits | `Capabilities` gives `candidates` (default 50; more is `bound`) and `pair_bytes` and `pair_tokens` of a question with one candidate (0 tokens: the driver cannot count) |
 | too long | a candidate is refused `bound` and the others are scored; a question that is too long refuses the call. Nothing is cut |
-| partial answers | only for a candidate that is itself at fault. If the server stops half way, the whole call fails: half a ranking is none |
+| partial answers | only for a candidate that is itself at fault. If the server stops half way, the whole call fails: half a ranking is none. As [with embed](#failures-inside-a-call), the question with the candidate "a" is sent before a candidate is refused `killed` |
+| a question that is too long | the server counts it with each candidate. So when the first candidate is `bound` and nothing has succeeded yet, the question is tried once with the candidate "a": if that fails too, the call is refused |
 | cancel and time | the host's deadline is the limit. The driver closes its connection and sends no further piece |
 
 **The driver may split one call** into several requests to the server, so that they fit the server's batch. That is safe within one answer only if each pair is scored alone. A cross-encoder reads one pair at a time, and no normalising across documents was found in llama.cpp, TEI or vLLM. The kit holds a driver to it: a candidate scored alone and among others gets the same score, within a tolerance.
