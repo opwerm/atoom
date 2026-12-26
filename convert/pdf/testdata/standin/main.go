@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/netip"
 	"os"
@@ -190,10 +192,64 @@ func run(args []string) int {
 		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Page, A: 1, B: uint32(len(text)), Text: []byte(text)}) //nolint:gosec // short
 	}
 	textEnd := func() { _ = wire.Write(os.Stdout, wire.Record{Kind: wire.TextEnd, A: 1}) }
+	notesEnd := func() { _ = wire.Write(os.Stdout, wire.Record{Kind: wire.NotesEnd, A: 1}) }
 	end := func() int {
 		textEnd()
+		notesEnd()
 		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.End, A: 1})
 		return wire.ExitOK
+	}
+	// "marks-", and what the child does once the text and the notes are complete, as one that stops while it marks the pages.
+	if how, ok := strings.CutPrefix(mode, "marks-"); ok {
+		header()
+		say("the page")
+		textEnd()
+		notesEnd()
+		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Mark, A: 1, B: wire.MarkPicture})
+		switch how {
+		case "trap":
+			return wire.ExitTrap
+		case "spin":
+			time.Sleep(time.Hour)
+		case "outside": // a mark of a page that was not read
+			_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Mark, A: 2, B: wire.MarkPicture})
+		case "twice":
+			_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Mark, A: 1, B: wire.MarkPictureText})
+		}
+		return wire.ExitOK
+	}
+	// "draw-", and what a child that draws does wrong. The file has 9 pages to it.
+	if how, ok := strings.CutPrefix(mode, "draw-"); ok {
+		if len(cfg.Draw) < 2 {
+			return wire.ExitSetup
+		}
+		ready()
+		_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Header, A: 9})
+		blank := func(page uint32) { _ = wire.Write(os.Stdout, wire.Record{Kind: wire.Blank, A: page}) }
+		drawEnd := func(n uint32) int {
+			_ = wire.Write(os.Stdout, wire.Record{Kind: wire.DrawEnd, A: n})
+			return wire.ExitOK
+		}
+		switch how {
+		case "one": // one page, and then the engine stops
+			blank(cfg.Draw[0])
+			return wire.ExitTrap
+		case "other": // a page that was not asked for
+			blank(cfg.Draw[1])
+			return drawEnd(1)
+		case "nothing":
+			return drawEnd(0)
+		case "picture": // a picture wider than the side
+			var out bytes.Buffer
+			if png.Encode(&out, image.NewGray(image.Rect(0, 0, int(cfg.Side)+1, 1))) != nil { //nolint:gosec // at most 4096
+				return wire.ExitSetup
+			}
+			_ = wire.Write(os.Stdout, wire.Record{Kind: wire.Picture, A: cfg.Draw[0], B: uint32(out.Len()), Text: out.Bytes()}) //nolint:gosec // small
+			return drawEnd(1)
+		case "spin":
+			time.Sleep(time.Hour)
+		}
+		return 1
 	}
 	// "after-", and what the child does once it has sent the text of its page and a note, as one that stops in its reading of the
 	// annotations.

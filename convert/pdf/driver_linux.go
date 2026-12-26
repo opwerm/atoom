@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -49,7 +50,7 @@ func New(ctx context.Context, opts Options) (*Driver, error) {
 	if err != nil {
 		return nil, err
 	}
-	gate, err := convert.NewGate([]string{MediaType}, opts.Limits)
+	gate, err := convert.NewGate([]string{MediaType}, opts.Limits, convert.WithDrawing(opts.drawing()))
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +113,7 @@ func (d *Driver) selfTest(ctx context.Context) (outcome, error) {
 	if _, err := file.Write(selfTestPDF()); err != nil {
 		return outcome{}, errEngine
 	}
-	res, err := d.convertFile(ctx, file)
+	res, err := d.convertFile(ctx, file, 1)
 	if err != nil {
 		return outcome{}, fmt.Errorf("pdf: the self-test: %w", err)
 	}
@@ -208,7 +209,16 @@ func (d *Driver) Capabilities(context.Context, *connect.Request[convertv1alpha1.
 		Limits:     proto.CloneOf(d.opts.Limits),
 		Build:      build,
 		Data:       &convertv1alpha1.DataFlow{Reach: convertv1alpha1.Reach_REACH_MACHINE},
+		Drawing:    d.opts.drawing(),
 	}), nil
+}
+
+// drawing is what the driver says of its Draw.
+func (o Options) drawing() *convertv1alpha1.Drawing {
+	return &convertv1alpha1.Drawing{
+		MediaTypes: []string{convert.PictureType}, MaxSide: o.MaxSide, Pages: o.DrawPages, Bytes: o.DrawBytes,
+		WallMs: uint64(o.DrawWall / time.Millisecond), //nolint:gosec // at most a day
+	}
 }
 
 func (d *Driver) engine() *convertv1alpha1.Engine {
@@ -217,12 +227,31 @@ func (d *Driver) engine() *convertv1alpha1.Engine {
 
 // Convert takes one file.
 func (d *Driver) Convert(ctx context.Context, stream *connect.ClientStream[convertv1alpha1.ConvertRequest]) (*connect.Response[convertv1alpha1.ConvertResponse], error) {
-	res, err := d.gate.Do(ctx, stream, func(*convertv1alpha1.Source) (convert.Job, error) {
+	res, err := d.gate.Do(ctx, stream, func(src *convertv1alpha1.Source) (convert.Job, error) {
 		f, err := memoryFile()
 		if err != nil {
 			return nil, err
 		}
-		return &job{d: d, file: f}, nil
+		return &job{d: d, file: f, first: max(src.GetFirstPage(), 1)}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(res), nil
+}
+
+// Draw takes one file and draws pages of it.
+func (d *Driver) Draw(ctx context.Context, stream *connect.ClientStream[convertv1alpha1.DrawRequest]) (*connect.Response[convertv1alpha1.DrawResponse], error) {
+	res, err := d.gate.Draw(ctx, stream, func(asked *convertv1alpha1.DrawSource) (convert.DrawJob, error) {
+		f, err := memoryFile()
+		if err != nil {
+			return nil, err
+		}
+		side := asked.GetMaxSide()
+		if side == 0 {
+			side = min(drawnSide, d.opts.MaxSide)
+		}
+		return &drawJob{job: job{d: d, file: f}, pages: asked.GetPages(), side: side}, nil
 	})
 	if err != nil {
 		return nil, err
@@ -232,9 +261,10 @@ func (d *Driver) Convert(ctx context.Context, stream *connect.ClientStream[conve
 
 // job is one file in the driver's hands.
 type job struct {
-	d    *Driver
-	file *os.File
-	size uint64
+	d     *Driver
+	file  *os.File
+	size  uint64
+	first uint32 // the page a Convert reads from
 }
 
 func (j *job) Write(p []byte) (int, error) {
@@ -275,31 +305,102 @@ func (j *job) Convert(ctx context.Context) (res *convertv1alpha1.ConvertResponse
 		j.d.opts.Logger.Info("convert", "outcome", outcome, "bytes", j.size, "pages", pages, "ms", time.Since(start).Milliseconds())
 	}()
 
+	if err := j.ready(ctx); err != nil {
+		return nil, err
+	}
+	out, err := j.d.convertFile(ctx, j.file, j.first)
+	unfinished = out.unfinished
+	if out.reason == reasonRange && j.first > 1 {
+		return nil, convert.RefuseFirstPage()
+	}
+	if err := j.d.refusal(ctx, out.reason, err); err != nil {
+		return nil, err
+	}
+	return j.d.answer(out, j.first), nil
+}
+
+// ready reports why the file cannot be given to a child, or nil.
+func (j *job) ready(ctx context.Context) error {
 	var head [len(header)]byte
 	if _, err := j.file.ReadAt(head[:], 0); err != nil || string(head[:]) != header {
-		return nil, convert.Refuse(convert.ReasonKind)
+		return convert.Refuse(convert.ReasonKind)
 	}
 	if !j.d.healthy(ctx) {
-		return nil, convert.Refuse(convert.ReasonEngine)
+		return convert.Refuse(convert.ReasonEngine)
 	}
-	out, err := j.d.convertFile(ctx, j.file)
-	unfinished = out.unfinished
+	return nil
+}
+
+// refusal is the answer of a call whose child gave none, for its reason or the driver's error; nil when there is an answer.
+func (d *Driver) refusal(ctx context.Context, reason string, err error) error {
 	switch {
 	case ctx.Err() != nil:
-		return nil, ctx.Err()
+		return ctx.Err()
 	case err != nil:
-		j.d.opts.Logger.Error("convert: the engine cannot work", "cause", err)
-		j.d.fallSick()
-		return nil, convert.Refuse(convert.ReasonEngine)
-	case out.reason == convert.ReasonKilled:
-		if !j.d.suspect(ctx) {
-			return nil, convert.Refuse(convert.ReasonEngine)
+		d.opts.Logger.Error("convert: the engine cannot work", "cause", err)
+		d.fallSick()
+		return convert.Refuse(convert.ReasonEngine)
+	case reason == convert.ReasonKilled || reason == reasonRange: // a range that was not asked for is a child gone wrong
+		if !d.suspect(ctx) {
+			return convert.Refuse(convert.ReasonEngine)
 		}
-		return nil, convert.Refuse(convert.ReasonKilled)
-	case out.reason != "":
-		return nil, convert.Refuse(out.reason)
+		return convert.Refuse(convert.ReasonKilled)
+	case reason != "":
+		return convert.Refuse(reason)
 	}
-	return j.d.answer(out), nil
+	return nil
+}
+
+// drawJob is one file of which pages are drawn.
+type drawJob struct {
+	job
+	pages []uint32
+	side  uint32
+}
+
+// Draw draws the pages in a child.
+func (j *drawJob) Draw(ctx context.Context) (res *convertv1alpha1.DrawResponse, err error) {
+	start := time.Now()
+	defer func() {
+		// Outcome, size and time, and nothing of the file.
+		outcome := "pictures"
+		if err != nil {
+			outcome = convert.ReasonEngine
+			var cerr *connect.Error
+			if errors.As(err, &cerr) && cerr.Unwrap() != nil {
+				outcome = cerr.Unwrap().Error() // the reason of convert.Refuse
+			}
+			if ctx.Err() != nil {
+				outcome = "gone"
+			}
+		}
+		pages := len(res.GetPictures()) + len(res.GetBlankPages()) + len(res.GetFailedPages())
+		j.d.opts.Logger.Info("draw", "outcome", outcome, "bytes", j.size, "pages", pages, "ms", time.Since(start).Milliseconds())
+	}()
+	if err := j.ready(ctx); err != nil {
+		return nil, err
+	}
+	out, err := j.d.drawFile(ctx, j.file, j.pages, j.side)
+	if out.reason == reasonRange {
+		return nil, convert.RefusePages()
+	}
+	if err := j.d.refusal(ctx, out.reason, err); err != nil {
+		return nil, err
+	}
+	res = &convertv1alpha1.DrawResponse{Engine: j.d.engine(), Build: build}
+	for _, p := range out.pages {
+		switch {
+		case p.blank:
+			res.BlankPages = append(res.BlankPages, p.number)
+		case p.failed != "":
+			res.FailedPages = append(res.FailedPages, &convertv1alpha1.FailedPage{Page: p.number, Reason: p.failed})
+		default:
+			res.Pictures = append(res.Pictures, &convertv1alpha1.PagePicture{
+				Page: p.number, MediaType: convert.PictureType, Data: p.png, Width: p.width, Height: p.height,
+			})
+		}
+	}
+	return res, nil
 }
 
 // fitting are the notes that fit into what the text of the pages leaves of textBytes, as [convert.Cut] counts it: what the
@@ -359,8 +460,8 @@ func withNotes(pages, notes []pageText) []pageText {
 	return out
 }
 
-// answer makes the answer of what a child read.
-func (d *Driver) answer(out outcome) *convertv1alpha1.ConvertResponse {
+// answer makes the answer of what a child read from the page first.
+func (d *Driver) answer(out outcome, first uint32) *convertv1alpha1.ConvertResponse {
 	notes, notesCut := fitting(out.pages, out.notes, d.opts.Limits.GetTextBytes())
 	pages := withNotes(out.pages, notes)
 	pieces := make([]*convertv1alpha1.Piece, 0, len(pages))
@@ -369,16 +470,23 @@ func (d *Driver) answer(out outcome) *convertv1alpha1.ConvertResponse {
 	}
 	pieces, cut := convert.Cut(pieces, d.opts.Limits.GetTextBytes())
 	limit := d.opts.Limits.GetPages()
+	slices.Sort(out.picture)
+	slices.Sort(out.pictureText)
+	picture, pictureText, marksCut := convert.CutMarks(out.picture, out.pictureText)
 	return &convertv1alpha1.ConvertResponse{
 		Pieces: pieces,
 		Extent: &convertv1alpha1.Extent{
 			PagesTotal: out.total,
 			PagesRead:  out.read,
-			InputCut:   limit > 0 && out.total > limit,
+			InputCut:   limit > 0 && uint64(out.total) > uint64(first)-1+uint64(limit),
 			TextCut:    cut || notesCut || out.textCut,
 			TextUnread: out.textUnread,
+			MarksCut:   marksCut || out.marksCut,
+			FirstPage:  first,
 		},
-		Engine: d.engine(),
-		Build:  build,
+		PicturePages:     picture,
+		PictureTextPages: pictureText,
+		Engine:           d.engine(),
+		Build:            build,
 	}
 }

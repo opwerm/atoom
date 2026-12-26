@@ -36,6 +36,10 @@ func serve(args []string, stderr io.Writer) int {
 	fs.DurationVar(&opts.CPUTime, "cpu", pdf.DefaultCPUTime, "the CPU time of the child of one file, in whole seconds")
 	fs.Uint64Var(&limits.MemoryBytes, "memory-bytes", limits.MemoryBytes, "the data memory of the child of one file")
 	concurrency := fs.Uint("concurrency", uint(limits.Concurrency), "the files read at once")
+	drawPages := fs.Uint("draw-pages", pdf.DefaultDrawPages, "the most pages of one call of Draw")
+	fs.Uint64Var(&opts.DrawBytes, "draw-bytes", pdf.DefaultDrawBytes, "the most bytes of pictures of one answer of Draw, at least 17 MiB")
+	fs.DurationVar(&opts.DrawWall, "draw-wall", pdf.DefaultDrawWall, "the longest one call of Draw may take, with as much CPU time")
+	side := fs.Uint("max-side", uint(pdf.DefaultMaxSide), "the longest side of a picture, in pixels")
 	fs.StringVar(&opts.Scratch, "scratch", "", "where the compiled PDFium is kept; empty is the temporary directory")
 	fs.BoolVar(&opts.AllowUnconfined, "allow-unconfined", false, "start on a host that gives neither Landlock nor seccomp")
 	fs.StringVar(&opts.Service, "service", pdf.DefaultService, "where the engine runs, as every answer says")
@@ -52,6 +56,10 @@ func serve(args []string, stderr io.Writer) int {
 	if *pages > 1<<24 || *concurrency > 1024 || *wall < time.Millisecond {
 		return usage("--pages, --concurrency or --wall is out of bounds")
 	}
+	if *drawPages < 1 || *drawPages > 256 || *side < 1 || *side > 4096 || opts.DrawBytes == 0 || opts.DrawWall < time.Second {
+		return usage("--draw-pages, --draw-bytes, --draw-wall or --max-side is out of bounds")
+	}
+	opts.DrawPages, opts.MaxSide = uint32(*drawPages), uint32(*side)
 	limits.Pages, limits.Concurrency = uint32(*pages), uint32(*concurrency)
 	limits.WallMs = uint64(*wall / time.Millisecond)
 	opts.Limits = limits

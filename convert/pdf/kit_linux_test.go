@@ -22,10 +22,10 @@ func TestKit(t *testing.T) {
 		flags   []string
 		skipped []string
 	}{
-		"default": {nil, []string{"a_large_answer_arrives_whole", "a_file_is_not_sent_further_than_allowed"}},
+		"default": {nil, []string{"a_large_answer_arrives_whole", "a_file_is_not_sent_further_than_allowed", "a_draw_is_not_sent_further_than_allowed"}},
 		"large": {
 			[]string{"--text-bytes", "6291456", "--pages", "100", "--concurrency", "1", "--wall", "2m", "--cpu", "90s"},
-			[]string{"a_file_is_not_sent_further_than_allowed"},
+			[]string{"a_file_is_not_sent_further_than_allowed", "a_draw_is_not_sent_further_than_allowed"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -68,7 +68,7 @@ func TestContainer(t *testing.T) {
 	if socket == "" {
 		t.Skip("run by container-test.sh, which sets ATOOM_PDF_SOCKET")
 	}
-	runKit(t, socket, []string{"a_large_answer_arrives_whole", "a_file_is_not_sent_further_than_allowed"})
+	runKit(t, socket, []string{"a_large_answer_arrives_whole", "a_file_is_not_sent_further_than_allowed", "a_draw_is_not_sent_further_than_allowed"})
 }
 
 // runKit runs every case of the kit against the driver on the socket; only those in skip may be skipped.
@@ -89,7 +89,7 @@ func runKit(t *testing.T, socket string, skip []string) {
 		}
 	}
 	t.Logf("%d cases in %v", len(results), time.Since(began))
-	if !slices.Equal(names, conformance.Cases()) {
+	if !slices.Equal(names, slices.Concat(conformance.Cases(), conformance.DrawCases())) {
 		t.Errorf("cases run: %q", names)
 	}
 	if !slices.Equal(skipped, skip) {
