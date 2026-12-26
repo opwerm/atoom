@@ -44,7 +44,16 @@ age allows other kinds of recipients. **Both bind the sealed key to the id of th
 
 **A file with no `recovery` recipient is refused,** by the writer and by the check of a stored file.
 
-**A renewed wrapping key of the service touches no file.** The seal block's `Rewrap` does it. Only a new recovery key needs new headers.
+What a change of keys asks of the files:
+
+| Change | The files |
+| --- | --- |
+| a new wrapping key of the service, or a new machine | nothing: `Rewrap` of the seal block does it |
+| `Rotate` of the service's data key | nothing: old files open under the old generation |
+| a new recovery key | new headers (section 4) |
+| `MarkCompromised` of the data key | the files of that generation are sealed again, content too: a newer header takes nothing away |
+| a recovery key that somebody else has | the same, for every file with that key |
+| `Erase` of the scope | the service opens none of them again; the recovery keys still do |
 
 ### 3. The id, and what lies inside
 

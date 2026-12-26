@@ -22,7 +22,7 @@ Unlocking and the setup of a card already have services of their own (`UnlockSer
 
 | Call | Request | Answer |
 | --- | --- | --- |
-| `Begin` | the request id | the one-time public key, the text of the request, its signature |
+| `Begin` | the request id, or none: then the driver makes it | the one-time public key, the text of the request, its signature |
 | `Seal` | the text of the request, its signature | the text of the answer, its signature |
 | `Finish` | the text of the answer, its signature | nothing: the card took the PIN |
 
@@ -38,11 +38,18 @@ Unlocking and the setup of a card already have services of their own (`UnlockSer
 
 The field `key_plan` goes. It let the caller hand in the document that lists the keys, which the host then had to compare with its own. The hook of the driver loses that argument and becomes `PeerKey(ctx, node)`. A host that has no list releases nothing.
 
-The checks a host adds (is the other board still active, how old is the request, was this id answered before) belong in this hook or before it, not in the contract.
+**A second hook, `Allow(ctx, request)`, runs in `Seal`** after the signature of the request is proven and before the PIN is sealed. It gets what the driver read from the proven text: the node, the request id and the group. A refusal seals nothing.
+
+- `PeerKey` comes before the signature is checked, because it names the key for that check. A host can refuse a board there that is no longer active, and nothing else.
+- The age of a request and "answered before" are judged in `Allow`. Judged earlier, a carrier could use up ids with false texts.
+- A driver whose host sets no `Allow` does not start with the PIN release on. A host that makes these checks elsewhere says so by a hook that allows all.
+- `Finish` needs no second hook: the driver holds the request that the answer must belong to.
+
+**The request id may be left empty,** and the driver then makes it (UUIDv7, which holds the time). A host that does not trust its carrier refuses an id that the carrier chose.
 
 ### 4. The texts and the seal do not change
 
-The texts of request and answer, the domains of their signatures and the seal of the PIN (P-384, HKDF-SHA384, AES-256-GCM) stay **byte for byte** as [key/pinrelease](../../key/pinrelease/README.md) has them. Boards are updated one at a time, so an old and a new board must release to each other. The words of the texts stay too, also where the contract now uses a general one.
+The texts of request and answer, the domains of their signatures and the seal of the PIN (P-384, HKDF-SHA384, AES-256-GCM) stay **byte for byte** as [key/pinrelease](../../key/pinrelease/README.md) has them. Boards are updated one at a time, so an old and a new board must release to each other. If a later record gives them a new form, the old one is accepted for a stated time only (0079, section 2). The words of the texts stay too, also where the contract now uses a general one.
 
 Test vectors for both texts and for the seal are kept in that package and are never edited (0079, section 2).
 
