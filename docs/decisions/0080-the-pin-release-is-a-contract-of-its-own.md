@@ -38,14 +38,14 @@ Unlocking and the setup of a card already have services of their own (`UnlockSer
 
 The field `key_plan` goes. It let the caller hand in the document that lists the keys, which the host then had to compare with its own. The hook of the driver loses that argument and becomes `PeerKey(ctx, node)`. A host that has no list releases nothing.
 
-**A second hook, `Allow(ctx, request)`, runs in `Seal`** after the signature of the request is proven and before the PIN is sealed. It gets what the driver read from the proven text: the node, the request id and the group. A refusal seals nothing.
+**A second hook, `Allow(ctx, request)`, runs in `Seal`** after the signature of the request is proven and before the PIN is sealed. It gets what the driver read from the proven text: the node, the request id, its time and the group. A refusal seals nothing.
 
 - `PeerKey` comes before the signature is checked, because it names the key for that check. A host can refuse a board there that is no longer active, and nothing else.
 - The age of a request and "answered before" are judged in `Allow`. Judged earlier, a carrier could use up ids with false texts.
-- A driver whose host sets no `Allow` does not start with the PIN release on. A host that makes these checks elsewhere says so by a hook that allows all.
+- A driver whose host sets no `Allow` does not start with the PIN release on. What a host cannot see from there, such as an id answered before a restart, its carrier checks before the call.
 - `Finish` needs no second hook: the driver holds the request that the answer must belong to.
 
-**The request id may be left empty,** and the driver then makes it (UUIDv7, which holds the time). A host that does not trust its carrier refuses an id that the carrier chose.
+**The request id may be left empty,** and the driver then makes it, in the same form. **The id carries the time of the request** (UUIDv7, `NewID` of key/pinrelease), and `Allow` gets this time as a field of its own, so that no host reads it out of the id. A host that does not trust its carrier refuses an id that the carrier chose.
 
 ### 4. The texts and the seal do not change
 
