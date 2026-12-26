@@ -17,14 +17,40 @@ A host that writes files or items would like them sealed without code of its own
 
 ## 1. Where the keys come from
 
-**The host's process runs a seal block, and the seal block gets its key from the key port.** The layers above never name a provider.
+The layers above never name a provider: they call the `SealService` contract, or need recovery public keys only. Behind it are three forms, and **no one of them is right for every program.**
 
-| Way | Calls for each file | The opened data key is |
+| Form | Calls for each file | What somebody who takes over the program can carry away |
 | --- | --- | --- |
-| **the seal block in the host's process,** over a key driver (software, card, KMS) | none: one key agreement for each data key every 15 minutes | in the host's memory, so the host hardens its process ([0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)) |
-| **a key service that serves `SealService`** over the network | one to write, one to read; `Open` takes up to 64 keys at once | only in the key service |
+| **own block:** a seal block in the program's process, over a key driver | none; one key agreement for each data key every 15 minutes | the data keys, and with them everything sealed under them, also later. With a software key the wrapping key too; a card or KMS keeps that one |
+| **key service:** `SealService` over the network | one to write, one to read; `Open` takes up to 64 | the values and file keys he has opened while he is there. The rest stays closed once he is out |
+| **recovery public keys only** | none | nothing that opens a file |
 
-Both are the same contract, so the layer takes either. With very many small files the first costs almost nothing, and the second is measured before it is chosen. The trade is where an opened key lies.
+**Two questions choose:**
+
+1. May a copied key open everything, also years later?
+2. Must the program go on while the key service is away?
+
+| The program | Form |
+| --- | --- |
+| needs values for each request, and they live a short time | own block |
+| keeps files for years, or data that cannot be made worthless | key service |
+| shares data with other programs that have other rights | key service |
+| only writes, and must never open | recovery public keys, or a key service that allows it `Seal` alone. An own block cannot do this: its data key opens what it seals |
+
+When the two questions pull in different directions, the owner of the program decides. The speed of the key service with very many small files is not measured; it is measured before a host chooses it for them.
+
+A key service does not stop an attacker who is inside the program: until he is noticed and the program's right is taken away, he can ask for every value it may open.
+
+### An own block whose key a key service locks
+
+The program keeps a software wrapping key, sealed as one value by the key service, and opens it at each start. After that it does not need the service.
+
+- **The sealed key lies beside the program's own wraps,** and in the same backup. Neither is of use without the other.
+- **The recovery key is a recipient of the program's own block.** Otherwise a restore also needs the store of the key service.
+- **Making the first key is a step of its own,** never part of a start. Replacing it is an administrator's step.
+- **At a start, service away or locked:** the program waits, is not ready, asks again, and raises an alert. It never makes a new key. **A refusal is not "away":** the program stops and says so.
+- **It compares the opened key with the public key in its settings,** so an older value put back is noticed.
+- **Missing in atoom:** `key/software` reads its keys from files in a directory only. It needs a way to take opened octets from the host, without a file.
 
 ## 2. Files: a sealing layer over `blob`
 
@@ -97,15 +123,16 @@ The other way is an export with the values opened, in a post-quantum file: one k
 | From, to | What happens | The files |
 | --- | --- | --- |
 | **the same seal block, another key** (a software key today, a card or KMS tomorrow) | the new public key becomes a second recipient; `Rewrap`; the new instance starts; the old recipient is removed; `Rotate` | nothing |
-| **the software key itself is kept, but locked by a key service** | its octets are sealed once as a value and opened at each start | nothing |
+| **the software key itself is kept, but locked by a key service** (section 1) | its octets are sealed once as a value and opened at each start | nothing |
+| **a key service changes its own key** (software today, a card tomorrow) | it is a seal block too, so this is the first row, inside the service | nothing |
 | **from the host's own seal block to a key service with data keys of its own** | the data keys do not move. New headers, made with the recovery key or while both providers run (0081, section 4) | the content is not touched |
 | **values sealed by the seal block, to such a service** | opened with the old and sealed with the new, or both kept until the old ones have expired | every value |
 
 **A move does not repair a leak.** Whoever copied the old software key and an old wrap can still open what was sealed before. If the old key lay somewhere in the clear, the content is sealed again after the move.
 
-**The first row is the reason to begin with a seal block,** also with a software key: the provider changes later without touching a file. The names that go into the sealed data (installation, scope, purpose, domain, the order of an address) can never change, so they are chosen for the final place at the start.
+**A program that will have its own block can begin today** with a software key: the provider changes later without touching a file. A program that will use a key service is better off waiting for it, or it pays for new headers once. The names that go into the sealed data (installation, scope, purpose, domain, the order of an address) can never change, so they are chosen for the final place at the start.
 
-A trap to avoid: the software driver makes a **new** key when its file is missing. A host in the middle of a move must refuse to start then.
+A trap to avoid: the software driver makes a **new** key when its file is missing. A host whose key should be there must refuse to start then.
 
 ## Order of work, when it is wanted
 
@@ -126,4 +153,4 @@ A trap to avoid: the software driver makes a **new** key when its file is missin
 ## Open
 
 - Whether the layer may run with the key service away, for writing only. A writer with recovery public keys alone could go on, and the service's header would be added later in a list. Useful for backups; it makes "sealed for the service" a promise for later.
-- The speed on a small board, for both ways of section 1.
+- The speed on a small board, for the first two forms of section 1.
