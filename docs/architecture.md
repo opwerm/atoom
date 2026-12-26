@@ -63,6 +63,9 @@ atoom/
   describe/              port: a picture in, a description out: conformance/ with a driver for tests only, the driver openai/ (record 0071)
   transcribe/            port: a recording in, what is said out: conformance/ with a driver for tests only, the driver openai/ (record 0074)
   model/                 what the drivers of AI tasks share: the gate of a model call, picture/, the client openai/ and the stand-in modeltest/; no port (record 0071)
+  notify/  ask/          ports: a notice of a configured sentence, and a question with one answer: conformance/ with a driver for tests only; the drivers mail/ (notify) and telegram/ (both) (record 0073)
+  telegram/              the Telegram module: ids, lengths, secret files; bot/, the Bot API client and its fake (not ports)
+  sentence/              what notify and ask share: typed templates, their checks, limits and the key memory (not a port)
   driver/                the registry: a host binds drivers by name, in process or over a socket, checked at start (record 0037)
   strictjson/            the strict JSON reader of a config document, with no engine: shared by policy, the state block and the key port's declaration of purposes (records 0052, 0058)
   programs/              programs, one directory each: aws/ (atoom-aws, record 0072)
@@ -125,6 +128,8 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 | `convert` | [convert port](../convert/docs/convert-port.md) | a document in, its text out, with where each piece is | `pdf`, `scan-openai` |
 | `describe` | [describe port](../describe/docs/describe-port.md) | a picture in, a description of it for search out | `openai` |
 | `transcribe` | [transcribe port](../transcribe/docs/transcribe-port.md) | a recording in, what is said out, by time and language | `openai` |
+| `notify` | [notify port](../notify/docs/notify-port.md) | a short notice of a configured sentence to a configured destination; send only | `mail` |
+| `ask` | [ask port](../ask/docs/ask-port.md) | a question with 2 to 4 fixed answers and one answer; never a proof | none yet |
 | `directory` | [directory port](../directory/docs/directory-port.md) | a company directory: tenant, accounts, groups, direct members; read only | `google`, `entra`, `memory` |
 
 `common` is not a port: it holds the types every port speaks ([refusal](../common/docs/refusal.md)).
