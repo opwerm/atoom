@@ -30,6 +30,7 @@ use (
 	./driver
 	./embed
 	./embed/conformance
+	./embed/openai
 	./index
 	./key
 	./key/awskms
@@ -124,6 +125,8 @@ replace atoom.id/driver v0.32.0 => ./driver
 replace atoom.id/embed v0.32.0 => ./embed
 
 replace atoom.id/embed/conformance v0.32.0 => ./embed/conformance
+
+replace atoom.id/embed/openai v0.32.0 => ./embed/openai
 
 replace atoom.id/index v0.32.0 => ./index
 
