@@ -130,14 +130,16 @@ It removes the second key and closes the gap in the running store. The envelope 
 | The other half | none | 64 octets the host gives at the start, never in the store it opens |
 | Recipient label | RFC 7638 thumbprint of the EC key | a hash of the whole public key |
 
-**What changes:** the stored message gets a field for the form, and an unknown form is refused; the Go option that names the recipients takes both kinds of public key, which breaks callers at compile time; the block's page, [0040](0040-one-wrap-method-for-the-seal-block.md) ("one wrap method") and [0059](0059-a-data-key-under-a-root-may-also-be-wrapped-for-a-recovery-recipient.md). `Rewrap` moves an installation from one form to the other. The calls of the contract stay as they are.
+**What changes:** the stored message gets a field for the form, and an unknown form is refused; a new Go option names recipients of the pair, beside the one for P-384, so a host that does not want the pair changes nothing; the block's page, [0040](0040-one-wrap-method-for-the-seal-block.md) ("one wrap method") and [0059](0059-a-data-key-under-a-root-may-also-be-wrapped-for-a-recovery-recipient.md). `Rewrap` moves an installation from one form to the other. The calls of the contract stay as they are.
 
 **What must come first:**
 
 1. A record of its own, because it replaces a part of 0040.
 2. The choice of each host where the ML-KEM half lies. A half beside the wraps gives nothing.
 3. The same test vectors for the pair as in 0081.
-4. Best before the promise of 0079 starts, and before the first installation with real data. Afterwards it is still possible, but the old form must then be read for ever, and the new one is written one release after the first that reads it.
+4. For a new installation, before its first real data: it then never has a wrap of the old form.
+
+**The old form stays readable in any case:** released products use the seal block, and what they wrote must open. So the pair is a second form, not a replacement, and a host turns it on. Two instances of neighbouring releases on one store need the rule of 0079: a release reads the new form before any release writes it.
 
 **While the draft of the pair is not final,** a wrap may use it with less care than a file: a change of the form costs one `Rewrap`, as long as the installation runs. A wrap inside an old export stays in the old form.
 
