@@ -1,0 +1,111 @@
+# 0081. Sealed files
+
+Status: proposed, 2026-12-26. Nothing of it is built. It is about a form of a file and a library that reads and writes it. It adds nothing to a contract.
+
+## Context
+
+Some files must be unreadable for whoever holds the store: the originals of an archive, a database dump, the regular copy of a service's own data. Three users ask for this, and today they would each make a form of their own.
+
+What they need:
+
+- **A key for each file,** so that deleting a file and its key is the end of it, and one leaked key opens one file.
+- **The key is sealed for a list of recovery public keys** (required) and for a running key service (optional). A key service that is lost cannot open its own backup, so its own copy is sealed for recovery keys only.
+- **A writer needs public keys only.** A program that makes a dump at night cannot read the older ones.
+- **Reading from the middle,** for large files over a network.
+- **New recovery keys without writing the content again.** An archive has very many files, most of them small, and its store may lock objects for a time.
+- **A restore with the recovery key alone,** practised, without the service, its database or its names.
+
+The [seal block](../../blocks/seal/docs/seal-block.md) does not fit: it takes values up to 1 MiB, in one piece, and always needs the running service.
+
+## Decision
+
+### 1. The form is `age`, with a recipient of our own
+
+**A sealed file is an [age](https://age-encryption.org/v1) v1 file.** age is a public, small and stable form with implementations in several languages. It has a random key for each file, a header that carries this key for each recipient, and a body in pieces of 64 KiB, each bound to its place and to being the last.
+
+Tried on 2026-12-26, twice and apart from each other, with its Go library `filippo.io/age` v1.4.0 (BSD-3-Clause) and a recipient for ECDH P-384 written for the test:
+
+| Question | Result |
+| --- | --- |
+| Reading from the middle | yes (`DecryptReaderAt`), with the recovery key alone |
+| A header apart from the body | yes: read alone, and a **new** header with a new recovery key opened the unchanged file |
+| The header of another file beside it, a wrong id, one changed bit | refused |
+| Another **whole** file under this name | not noticed by age alone; noticed with the id in the header (section 3) |
+| A file cut short, also exactly between two pieces | refused by offset at once; as a stream only **at the end**, after the plain bytes before it were handed out |
+| Overhead | about 300 octets for an empty file with one P-384 recipient, about 200 more for a second (longer names add to it), 16 for each 64 KiB |
+| Speed on a PC, one core | about 1,300 MiB/s; a new header for two recipients in 1.3 ms. Not measured on a small board |
+
+### 2. Two recipients of our own
+
+age allows other kinds of recipients. **Both bind the sealed key to the id of the file,** so a header cannot be moved to another file, and both name their version.
+
+- **`recovery`:** ECDH on P-384 with a one-time key, HKDF-SHA384, AES-256-GCM. The recipient is named by the RFC 7638 thumbprint of its public key, the way the seal block names its recipients. The private key may be on a card.
+- **`service`:** the file key as an envelope of the seal block (`Seal` and `Open`), with the purpose and scope the host names, and an address of two parts: the name of this form and the id of the file.
+
+**A file with no `recovery` recipient is refused,** by the writer and by the check of a stored file.
+
+**A renewed wrapping key of the service touches no file.** The seal block's `Rewrap` does it. Only a new recovery key needs new headers.
+
+### 3. The id, and what lies inside
+
+**The host gives each file an id: an opaque text, at most 255 octets.** It can be random, or a keyed hash of the content that is also the name of the object. It must not be a plain hash of the content or a path, because it can be read by whoever holds the store.
+
+- The id stands in the header in a stanza of its own. age's own check of the header covers it, and every age program skips a stanza it does not know, so the file stays readable for them.
+- The reader is told which id it expects, and compares before it opens a key. So another whole file under this name is refused.
+
+**Encrypted, in a short block in front of the content:** the version of this form, the size and the SHA-256 of the content, and a few fields of the host (a name, a type, a time). A restore needs no database for them. A host that broke off between the upload and its own database row can check the object by this block and take it, although a second try would make other octets.
+
+### 4. Where the sealed keys are
+
+**The first header is in the file, as age has it. Newer headers may stand beside it, and one object may hold the newer headers of many files.**
+
+| Way | Pro | Contra |
+| --- | --- | --- |
+| in the file only | one object, nothing to lose | a new recovery key writes every file again |
+| beside it only | a few hundred octets to rewrite | a lost small object is a lost file |
+| **in the file, and newer ones beside it** | a cheap rewrite; a lost list costs nothing but the rewrite | two places to read |
+
+An entry of a list is the id and a whole header. A list is a new object with a higher number and never overwrites an older one. How files are grouped into lists is the host's choice; the library reads and writes the entries.
+
+**A list adds a key. It does not take one away:** the header in the file still opens with the old one. After a recovery key was lost to somebody else, the files must be sealed again, content and all, and the old objects deleted. Where a store locks objects, an erasure is finished only when the lock has ended.
+
+A reader takes the newest entry it can open, and then the header in the file. The key from the header of another file is refused before any content: the header in the file is authenticated with the file's own key.
+
+### 5. Rules of the library
+
+- **The end is checked before the content is trusted.** Reading by offset checks the last piece first. A stream hands out pieces before its end is known, so the call says so, and gives the result "complete" only after the last piece. A restore writes to a temporary place and renames after that.
+- **Writing needs public keys** (and the seal block, when the service is a recipient). It never needs a private one.
+- **The writer says how long the header is.** Its length differs with the recipients, and a host that computes the size of an object or the place of a piece needs it. The library gives it at writing and reads it from the first octets.
+- **A copy is a copy of the sealed octets,** never a second sealing. Two stores can then be compared without a key.
+- **The size of a file is not hidden.** Somebody who sees the store sees sizes, times and ids.
+- **Who wrote a file is NOT proven.** Public keys are enough to write one, so whoever may write to the store can put a new false file there, or a whole false backup, and it opens. The id does not help against that. A host compares with what it keeps elsewhere: the hash in its database, or a signed list. A restore without the database needs such a list, and so does a dump of the database itself. The list is the host's; this form does not have one.
+- **Hardening:** a program that opens file keys of others holds opened keys ([0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)).
+
+### 6. What is delivered
+
+- A Go library, with the writer, the reader by offset and as a stream, the two recipients, and the making of a new header.
+- A small program for the rehearsal: open one file or a folder with the recovery key alone, and say which files do not open.
+- The form on one page, and test vectors that are never edited ([0079](0079-the-key-and-seal-contracts-do-not-break.md)): a file with both recipients, a list with a newer header, and files that must be refused.
+
+It does not keep a catalogue, choose names, talk to a store or delete. Those stay with the host. Encryption inside the `blob` port is not part of this.
+
+## Consequences
+
+- Three users share one form and one way to restore. A file with a recovery key can also be read by any age program that gets a plugin for the recipient.
+- atoom gets a new dependency, `filippo.io/age`, in this library only.
+- The same content sealed twice gives different octets. A host that wants to store it once compares a keyed hash of the content (`Mac` of the seal block) before it writes.
+
+## Roads not taken
+
+| Way | Pro | Why not |
+| --- | --- | --- |
+| A form of our own | everything as we want it, the id in every piece | a body in pieces is easy to get wrong, and nobody else could read it |
+| age with its own recipients only | no code for recipients | no P-384, so no key on the cards in use here, no key service, and no binding to the id |
+| One master key and the hash of the content | the same file gives the same octets | one key opens everything, and one file cannot be erased by deleting its key |
+| A larger limit in the seal block | one contract | the content would travel through the key service, and a restore would need it |
+
+## Open
+
+- **The key of an age file has 128 bits.** That is the form's choice, and enough against today's attacks. The rest of atoom uses 256. To be accepted or not.
+- **Computers of the future:** P-384 does not hold against a large quantum computer, and stored files wait for one. The `service` recipient does not show this to the store: its envelope is symmetric, and the wrap of its data key is in the service's own store. The `recovery` recipient does. age has a recipient that holds (`mlkem768x25519`): about 1.5 KB more for each key in each file, which counts when files are small, and the cards in use here cannot hold its key. Ways: P-384 only; the age recipient only; the host chooses for each recovery key. **Proposed: the host chooses,** because both are recipients of the same form.
+- Not tried yet: a program in Rust, files of several GB, a real store in the cloud, a recovery key on a card, and the speed on a small board.

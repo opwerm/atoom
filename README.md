@@ -32,8 +32,8 @@ Each product keeps its own repository and pins the atoom version it uses. What e
 | [audit](https://github.com/truvity/audit) | The `seal` block, with its key and store drivers, in its seal service; blob, store and transport drivers in its writer; the source driver in its config reader; the transport port in its emitter. | In use, in Go and in Rust. |
 | [quota](https://github.com/truvity/quota) | The store port, [common](common/README.md), [socket](socket/README.md) and the transport port. quota is a block that lives in its own repository and moves here at its second consumer. | In use. |
 | [url-shortener](https://github.com/truvity/url-shortener) | quota, and from atoom the store port with its postgres driver, the transport port with its NATS driver, [common](common/README.md) and [socket](socket/README.md). It is quota's first consumer. | In use, on older pins (0.17 and 0.18). |
-| [ritueel](https://github.com/truvity/ritueel) | The key port and its [software](key/software/README.md) driver, in process, for the keys of a test root. | In use, pinned at 0.10.0 on purpose. |
-| [sluis](https://github.com/truvity/sluis) | v1 does not use atoom. v2 uses the store, key, source, blob, transport, index and destination ports with drivers, and its store actor hosts the `state` block. | In development. |
+| [ritueel](https://github.com/opwerm/ritueel) | The key port and its [software](key/software/README.md) driver, in process, for the keys of a test root. | In use, pinned at 0.10.0 on purpose. |
+| [sluis](https://github.com/opwerm/sluis) | v1 does not use atoom. v2 uses the store, key, source, blob, transport, index and destination ports with drivers, and its store actor hosts the `state` block. | In development. |
 
 ## Status
 
@@ -64,7 +64,7 @@ The shared libraries are [common](common/README.md) (the types every port speaks
 
 A Go host binds drivers by name through the registry [driver](driver/README.md): it adds the entries of the drivers it links and one socket entry, and each binding is checked against the driver's `Capabilities` at start ([record 0037](docs/decisions/0037-driver-selection-and-registration.md)).
 
-Planned: the block `export`, the rest of the block `state`, the rest of the YubiKey driver (its card contract, the PIN release and a thin main) and more drivers (rqlite and PostgreSQL indexes). The Lambda extension zips are released since 0.15.0, untested on real Lambda. The order is the [plan](docs/plan.md).
+Planned: the block `export`, the rest of the block `state`, the rest of the YubiKey driver (its card contract, the PIN release and a thin main) and more drivers (rqlite and PostgreSQL indexes). The Lambda extension zips are released since 0.15.0; one ran on real Lambda on 2026-12-25, in front of a table and a bucket ([tried on real AWS](programs/aws/README.md#tried-on-real-aws)). A program that opens keys does not run on Lambda ([record 0055](docs/decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)). The order is the [plan](docs/plan.md).
 
 ## Documents
 
