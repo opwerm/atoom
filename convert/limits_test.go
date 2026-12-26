@@ -62,12 +62,12 @@ func TestOnlyAJobsOwnRefusalIsKept(t *testing.T) {
 	}{
 		"its own":                     {convert.Refuse(convert.ReasonBroken), convert.ReasonBroken},
 		"its own, a limit seen late":  {convert.Refuse(convert.ReasonBound), convert.ReasonBound},
-		"its own, wrapped":            {fmt.Errorf("staging: %w", convert.Refuse(convert.ReasonBroken)), convert.ReasonEngine},
-		"busy is not a job's":         {convert.Refuse(convert.ReasonBusy), convert.ReasonEngine},
-		"schema is not a job's":       {convert.Refuse(convert.ReasonSchema), convert.ReasonEngine},
-		"another service":             {other, convert.ReasonEngine},
-		"another service, wrapped":    {fmt.Errorf("staging store: %w", other), convert.ReasonEngine},
-		"a reason made with refusal.": {refusal.New(connect.CodeFailedPrecondition, "encrypted", ""), convert.ReasonEngine},
+		"its own, wrapped":            {fmt.Errorf("staging: %w", convert.Refuse(convert.ReasonBroken)), convert.ReasonKilled},
+		"busy is not a job's":         {convert.Refuse(convert.ReasonBusy), convert.ReasonKilled},
+		"schema is not a job's":       {convert.Refuse(convert.ReasonSchema), convert.ReasonKilled},
+		"another service":             {other, convert.ReasonKilled},
+		"another service, wrapped":    {fmt.Errorf("staging store: %w", other), convert.ReasonKilled},
+		"a reason made with refusal.": {refusal.New(connect.CodeFailedPrecondition, "encrypted", ""), convert.ReasonKilled},
 	} {
 		e.fail = tc.returned
 		_, err := convert.Send(t.Context(), c, source(2), strings.NewReader("ok"))
