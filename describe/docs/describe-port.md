@@ -55,10 +55,22 @@ A host never asks a model anything. The driver holds the model, the instructions
 | `quota` | `resource_exhausted` | waits (`Attempt.retry_after_ms`) and slows down |
 | `busy` | `resource_exhausted` | tries later; not counted |
 | `denied` | `permission_denied` | stops using the driver and tells a person |
-| `engine` | `unavailable` | waits; counts the `engine` answers for each picture and stops after a few: a picture can be what makes a server fail |
+| `engine` | `unavailable` | pauses; not counted ([below](#engine-and-killed)) |
+| `killed` | `aborted` | sends a sample, then tries a limited number of times ([below](#engine-and-killed)) |
 | `reach`, `schema` | `failed_precondition`, `invalid_argument` | a bug of the host, or of its wiring |
 
 A refusal holds no byte of the picture, of the hints or of an answer. When the request left the driver for the model, the error also has an `Attempt` detail (`describe.AttemptOf`): the service may bill it. An error with no reason (a cut connection, the caller's own deadline) blames nobody, and the model may have been asked. `describe.Classify` sorts an error so.
+
+### `engine` and `killed`
+
+| Reason | Code | What happened | What the host does |
+| --- | --- | --- | --- |
+| `engine` | `unavailable` | the driver's engine or model server cannot work now: not reached, loading (503), 502, 504, or a failed self-check | pauses the task, never counts it against an input, and tells a person when it lasts |
+| `killed` | `aborted` | the request got there, or the driver was at work on it, and failed with nothing to say why: 500 or another unknown status, a connection that broke, an unreadable or oversized answer | sends a small sample that it knows is good. If that fails too, it was the server: nothing is counted. Else counts it against the picture and tries a limited number of times |
+
+A power cut or a server stopped in the middle gives `killed` to an innocent picture, so the sample comes first. The next call after a server died answers `engine`.
+
+**A driver of an earlier release** answers `engine` for both: while a host has one, it counts `engine` for each picture too, with a high limit. **A host of an earlier release** that does not know the word `killed` (of the `describe` port) sorts it with `Classify` as `Unexplained`, which blames nobody; hosts of `convert` and `transcribe` know it already.
 
 ## Build
 

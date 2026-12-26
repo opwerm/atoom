@@ -62,9 +62,9 @@ The limits below or above which a text is doubtful are the host's: the values ar
 | `bound` | `failed_precondition` | never with this build; again after the limit goes up |
 | `kind`, `broken` | `failed_precondition` | never with this build |
 | `slow` | `deadline_exceeded` | tries a limited number of times |
-| `killed` | `aborted` | tries a limited number of times |
+| `killed` | `aborted` | sends a sample, then tries a limited number of times ([below](#engine-and-killed)) |
 | `busy` | `resource_exhausted` | tries later; not counted |
-| `engine` | `unavailable` | waits; not the recording's fault, but limited for each recording |
+| `engine` | `unavailable` | pauses; not counted ([below](#engine-and-killed)) |
 | `schema` | `invalid_argument` | a bug of the host |
 | `reach` | `failed_precondition` | a bug of the host or of the wiring: the driver sends further than the call allows |
 | `declined` | `failed_precondition` | the model or a filter would not answer; never with this build |
@@ -75,7 +75,18 @@ A refusal holds no text, name or byte of the recording. Only the reason blames i
 
 `broken` is said only when the engine says that it cannot read the recording; a driver that asks a server says it only when the server has just read a known sample of the same container, and `Attempt.sample_read` says whether it took the sample.
 
-**A host counts, for each recording, how often it ended in `engine`, and stops after a few:** it sets the recording aside and tells a person. It does the same with `slow`. A long recording whose header hides its length can make a server fail or take long, and a host that waits for it without a limit sends it for ever.
+### `engine` and `killed`
+
+| Reason | Code | What happened | What the host does |
+| --- | --- | --- | --- |
+| `engine` | `unavailable` | the driver's engine or model server cannot work now: not reached, loading (503), 502, 504, or a failed self-check | pauses the task, never counts it against an input, and tells a person when it lasts |
+| `killed` | `aborted` | the request got there, or the driver was at work on it, and failed with nothing to say why: 500 or another unknown status, a connection that broke, an unreadable or oversized answer | sends a small sample that it knows is good. If that fails too, it was the server: nothing is counted. Else counts it against the recording and tries a limited number of times |
+
+A power cut or a server stopped in the middle gives `killed` to an innocent recording, so the sample comes first. The next call after a server died answers `engine`.
+
+**A driver of an earlier release** answers `engine` for both: while a host has one, it counts `engine` for each recording too, with a high limit. **A host of an earlier release** that does not know the word `killed` (of the `describe` port) sorts it with `Classify` as `Unexplained`, which blames nobody; hosts of `convert` and `transcribe` know it already.
+
+**A host counts, for each recording, how often it ended in `slow`, and stops after a few:** it sets the recording aside and tells a person. A long recording whose header hides its length can make a server take long, and a host that waits for it without a limit sends it for ever.
 
 ## Where the recording goes
 

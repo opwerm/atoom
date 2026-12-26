@@ -38,6 +38,10 @@ The built-in text of the description is: "Describe this photo in 2-3 plain Engli
 
 `languages` and `describe` are required. With more than one language, `describe` holds `{language}`, which becomes the tag of the answer's language. The version is then `file-sha256:<digest>`. The form of the answer and the checks cannot be replaced. A file for `fields` names the two fields, `description` and `text_seen`.
 
+## When the server fails
+
+A server that is not reached, is loading, or answers 502, 503 or 504 is `engine`. A 500 or another status, a broken connection, or an answer that is no answer is `killed`. A token file that cannot be read or holds no token is `denied`: waiting does not repair it. [What a host does](../docs/describe-port.md#engine-and-killed).
+
 ## Settings
 
 | Flag | Default | What it is |

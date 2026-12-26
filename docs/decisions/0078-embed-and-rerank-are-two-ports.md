@@ -1,6 +1,6 @@
 # 0078. Embed and rerank are two ports
 
-Status: proposed, 2026-12-26. Design only; nothing is built. It adds to [0071](0071-ai-is-a-port-for-each-task.md) and, in [section 7](#7-reasons-of-refusal-in-every-ai-port), changes the outcomes of the AI ports of 0071 and [0074](0074-voice-is-a-port-of-its-own.md).
+Status: proposed, 2026-12-26. Built: the two reasons of section 7; the rest is design. It adds to [0071](0071-ai-is-a-port-for-each-task.md) and, in [section 7](#7-reasons-of-refusal-in-every-ai-port), changes the outcomes of the AI ports of 0071 and [0074](0074-voice-is-a-port-of-its-own.md).
 
 ## Context
 
@@ -187,9 +187,11 @@ Today `engine` means two things: the server is away or loading, and something in
 | Reason | Code | Means | What a host does |
 | --- | --- | --- | --- |
 | `engine` | `unavailable` | the model server cannot work now: not reached, loading (503), 502, 504, a driver's own engine that fails its self-test | **pauses the task**, never counts it against an input, tells a person when it lasts |
-| `killed` | `aborted` | the request got there, or the driver was at work on it, and failed with nothing to say why: 500, a connection that broke after sending, an unreadable answer, a status or ending that is not known | checks the server with a sample, then counts it against the input and tries a limited number of times |
+| `killed` | `aborted` | the request got there, or the driver was at work on it, and failed with nothing to say why: 500, a connection that broke after sending, an unreadable or oversized answer, a status or ending that is not known | checks the server with a sample, then counts it against the input and tries a limited number of times |
 
 **The trap:** a power cut or a stopped server in the middle of a call gives `killed` to an innocent input. So **before a host counts a `killed`, it sends a small sample that it knows is good.** If the sample fails too, it was the server: nothing is counted, and the host pauses. The next call after a server died answers `engine`.
+
+A token file that cannot be read, or holds no token, sends nothing and waiting does not repair it: it is `denied`. A token source in code that fails may be a service that is away: `engine`. A deadline that passes before anything was sent is `engine` too, not `slow`. The kits speak only the contract and cannot order a server to fail: the cases of this section are tests of the drivers and of `model/openai`, against the stand-in.
 
 It holds for `describe`, `convert`, `transcribe`, `embed` and `rerank`. `convert` and `transcribe` have `killed` already, with this meaning; `describe`, `model` and the two new ports take it.
 

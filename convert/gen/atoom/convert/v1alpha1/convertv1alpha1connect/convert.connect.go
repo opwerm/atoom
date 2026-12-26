@@ -12,9 +12,11 @@
 //   encrypted  failed_precondition  it needs a password: never with this build
 //   broken     failed_precondition  the engine ended with a normal error exit: never with this build
 //   slow       deadline_exceeded    it took longer than the driver's limit: the host may try again, a limited number of times
-//   killed     aborted              the engine was killed and nothing says why: a limited number of times, as slow
+//   killed     aborted              the engine or the model server failed on it and nothing says why: check a known sample, then a
+//                                   limited number of times, as slow
 //   busy       resource_exhausted   the driver has no free place: not the file's fault
-//   engine     unavailable          the driver or its engine cannot work: never the file's fault
+//   engine     unavailable          the driver, its engine or its model server cannot work now (not reached, loading): pause,
+//                                   never counted against the file
 //   schema     invalid_argument     the request is wrong: the host's fault
 //
 // And for a driver that asks a model or a service (record 0071):

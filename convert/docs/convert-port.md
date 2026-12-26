@@ -47,9 +47,9 @@ A host that sends a large file slowly (behind `socket.Serve`, less than one `Chu
 | `bound` | `failed_precondition` | never with this build; again after the limit goes up |
 | `kind`, `encrypted`, `broken` | `failed_precondition` | never with this build |
 | `slow` | `deadline_exceeded` | tries a limited number of times |
-| `killed` | `aborted` | tries a limited number of times |
+| `killed` | `aborted` | sends a sample, then tries a limited number of times ([below](#engine-and-killed)) |
 | `busy` | `resource_exhausted` | tries later; not counted |
-| `engine` | `unavailable` | waits; not the file's fault, but limited for each file ([below](#a-limit-for-each-file)) |
+| `engine` | `unavailable` | pauses; not counted ([below](#engine-and-killed)) |
 | `schema` | `invalid_argument` | a bug of the host |
 | `reach` | `failed_precondition` | a bug of the host or of the wiring: the driver sends further than the call allows |
 | `declined` | `failed_precondition` | the model or a filter would not answer; never with this build |
@@ -62,9 +62,20 @@ A refusal holds no text, name or byte of the file. Only the reason blames a file
 
 `broken` is only a normal error exit of the engine. An engine that ends by a signal the driver did not send for a limit is `killed`.
 
+### `engine` and `killed`
+
+| Reason | Code | What happened | What the host does |
+| --- | --- | --- | --- |
+| `engine` | `unavailable` | the driver's engine or model server cannot work now: not reached, loading (503), 502, 504, or a failed self-check | pauses the task, never counts it against an input, and tells a person when it lasts |
+| `killed` | `aborted` | the request got there, or the driver was at work on it, and failed with nothing to say why: 500 or another unknown status, a connection that broke, an unreadable or oversized answer | sends a small sample that it knows is good. If that fails too, it was the server: nothing is counted. Else counts it against the file and tries a limited number of times |
+
+A power cut or a server stopped in the middle gives `killed` to an innocent file, so the sample comes first. The next call after a server died answers `engine`.
+
+**A driver of an earlier release** answers `engine` for both: while a host has one, it counts `engine` for each file too, with a high limit. **A host of an earlier release** that does not know the word `killed` (of the `describe` port) sorts it with `Classify` as `Unexplained`, which blames nobody; hosts of `convert` and `transcribe` know it already.
+
 ### A limit for each file
 
-**A host counts, for each file, how often it ended in `engine`, and stops after a few:** it sets the file aside and tells a person. It does the same with `slow`, with a higher limit than for `killed`. `engine` is not the file's fault as far as the driver can tell, but a file can be what makes a server fail or take long. A host that waits for such a file without a limit sends it for ever, and pays for each try where the server charges.
+**A host counts, for each file, how often it ended in `killed` or `slow`, and stops after a few:** it sets the file aside and tells a person. The limit for `slow` is higher than for `killed`. A file can be what makes a server fail or take long, and a host that waits for such a file without a limit sends it for ever, and pays for each try where the server charges.
 
 ## Where the file goes
 
@@ -183,7 +194,7 @@ res, err := gate.Do(ctx, stream, func(src *convertv1alpha1.Source) (convert.Job,
 
 The driver supplies:
 
-- the `Job`: where the bytes go, the engine, and the removal of what it holds. `Convert` returns the answer or `convert.Refuse(reason)`: `kind`, `encrypted`, `broken`, `slow`, `killed` or `engine`, `bound` for a limit that shows only while the file is read, and for a model or a service `declined`, `quota` or `denied`. A job that had already sent the file uses `convert.RefuseSent(reason, attempt)`. The gate keeps such a refusal only when the job returns it as it is, wrapped in nothing. Any other error, the refusal of another service too, reaches the host as `engine`, with nothing of its text or field path.
+- the `Job`: where the bytes go, the engine, and the removal of what it holds. `Convert` returns the answer or `convert.Refuse(reason)`: `kind`, `encrypted`, `broken`, `slow`, `killed` or `engine`, `bound` for a limit that shows only while the file is read, and for a model or a service `declined`, `quota` or `denied`. A job that had already sent the file uses `convert.RefuseSent(reason, attempt)`. The gate keeps such a refusal only when the job returns it as it is, wrapped in nothing. Any other error, the refusal of another service too, reaches the host as `killed`, with nothing of its text or field path.
 - its own wall time and the other limits of the engine; it stops when the context ends.
 - `Capabilities`, with `build`, and the same engine and build on every answer.
 - the text: `convert.Clean` and `convert.Cut` make it fit.
