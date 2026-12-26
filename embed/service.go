@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http"
 	"slices"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -31,6 +30,9 @@ const (
 
 // DefaultSimilarity is the least cosine between a reference vector and the server's for the same text.
 const DefaultSimilarity = 0.99
+
+// DefaultCheckEvery is how long a passed check is good: a server replaced while no call failed is noticed after at most this.
+const DefaultCheckEvery = 10 * time.Minute
 
 // DefaultLimits are the limits of a driver whose host sets none: one small model on a small machine at home.
 func DefaultLimits() *embedv1alpha1.Limits {
@@ -88,7 +90,9 @@ type Config struct {
 	Reference []Reference
 	// Similarity is the least cosine of the check; 0 is [DefaultSimilarity].
 	Similarity float64
-	// Logger gets a line when a check fails. Never a text or a vector. Nil is slog.Default().
+	// CheckEvery is how long a passed check is good: the next call after it checks again. 0 is [DefaultCheckEvery].
+	CheckEvery time.Duration
+	// Logger gets a line when a check fails or cannot run. Never a text or a vector. Nil is slog.Default().
 	Logger *slog.Logger
 }
 
@@ -99,9 +103,8 @@ type Service struct {
 	space                string
 	build                string
 	documents, questions *model.Gate
-	// state is the SpaceCheck in force. checking lets one call at a time run the check.
-	state    atomic.Int32
-	checking chan struct{}
+	state                spaceState
+	checking             chan struct{} // lets one call at a time run the check
 }
 
 var _ embedv1alpha1connect.EmbedServiceHandler = (*Service)(nil)
@@ -114,6 +117,9 @@ func New(c Config) (*Service, error) {
 	c.Limits = proto.CloneOf(c.Limits)
 	if c.Similarity == 0 {
 		c.Similarity = DefaultSimilarity
+	}
+	if c.CheckEvery == 0 {
+		c.CheckEvery = DefaultCheckEvery
 	}
 	if c.Logger == nil {
 		c.Logger = slog.Default()
@@ -140,8 +146,10 @@ func New(c Config) (*Service, error) {
 		return nil, fmt.Errorf("embed: text_bytes is set and call_bytes is 1 to %d", MaxCallBytes)
 	case l.GetTextTokens() > 0 && !counts:
 		return nil, errors.New("embed: text_tokens needs a backend that counts tokens")
-	case c.Similarity < 0 || c.Similarity > 1:
+	case math.IsNaN(c.Similarity) || c.Similarity <= 0 || c.Similarity > 1:
 		return nil, errors.New("embed: the similarity is above 0 and at most 1")
+	case c.CheckEvery < 0:
+		return nil, errors.New("embed: the time a check is good for is not negative")
 	}
 	c.Reference = slices.Clone(c.Reference)
 	for i, r := range c.Reference {
@@ -153,7 +161,7 @@ func New(c Config) (*Service, error) {
 	}
 	s := &Service{c: c, space: SpaceName(m), checking: make(chan struct{}, 1)}
 	s.build = c.Build + "/" + s.space
-	s.state.Store(int32(embedv1alpha1.SpaceCheck_SPACE_CHECK_UNCHECKED))
+	s.state.now, s.state.every = time.Now, c.CheckEvery
 	// The gate of a model call holds the reach, the places and the wall time. It needs limits of a task that this port has not.
 	gate := func(places uint32) (*model.Gate, error) {
 		return model.NewGate(model.GateConfig{
@@ -186,7 +194,7 @@ func (s *Service) Handler() (string, http.Handler) { return NewHandler(s, model.
 func (s *Service) Capabilities(context.Context, *connect.Request[embedv1alpha1.CapabilitiesRequest]) (*connect.Response[embedv1alpha1.CapabilitiesResponse], error) {
 	return connect.NewResponse(&embedv1alpha1.CapabilitiesResponse{
 		Engine: engineProto(s.c.Engine), Build: s.build, Space: s.space, Dimensions: s.c.Model.Dimensions,
-		SpaceCheck: embedv1alpha1.SpaceCheck(s.state.Load()), Limits: proto.CloneOf(s.c.Limits),
+		SpaceCheck: s.state.spaceCheck(), Limits: proto.CloneOf(s.c.Limits),
 		Data: &embedv1alpha1.DataFlow{
 			Reach: embedv1alpha1.Reach(s.c.Data.Reach), Destination: s.c.Data.Destination, Regions: slices.Clone(s.c.Data.Regions), //nolint:gosec // 1 to 3
 		},
@@ -261,69 +269,96 @@ func (s *Service) answer(ctx context.Context, prefix string, texts []string) (*e
 		}
 	}
 	call := &tally{s: s}
-	// After a failed check every call is denied, one with nothing to send too.
-	if len(send) > 0 || s.state.Load() == int32(embedv1alpha1.SpaceCheck_SPACE_CHECK_FAILED) {
+	since := s.state.awayCount()
+	if len(send) > 0 {
 		if reason := s.check(ctx, call); reason != "" {
 			return nil, call.refusal(reason)
 		}
 	}
-	if limit := uint64(s.c.Limits.GetTextTokens()); limit > 0 {
-		counter := s.c.Backend.(TokenCounter) // New saw to it that it is one
-		n := 0
-		for k, text := range send {
-			tokens, err := counter.Tokens(ctx, text)
-			switch {
-			case err != nil:
-				_, said := model.Classify(err)
-				reason := call.failed(ctx, err)
-				// A server that is away is not one text's fault, also after one that was.
-				if said == ReasonEngine || reason != ReasonKilled && reason != ReasonBound {
-					return nil, call.refusal(reason)
-				}
-				items[at[k]] = refused(reason)
-				continue
-			case tokens > limit:
-				items[at[k]] = refused(ReasonBound)
-			default:
-				at[n], send[n] = at[k], text
-				n++
-			}
-			call.sent = true
-		}
-		at, send = at[:n], send[:n]
+	at, send, reason := s.count(ctx, call, items, at, send)
+	if reason == "" && len(send) > 0 {
+		reason = s.ask(ctx, call, items, at, send)
 	}
-	if len(send) > 0 {
-		out, reason := call.embed(ctx, send)
-		if reason == "" && len(out.Items) != len(send) {
-			reason = ReasonKilled
-		}
-		if reason != "" {
-			return nil, call.refusal(reason)
-		}
-		for k, e := range out.Items {
-			switch {
-			case e.Refused != "":
-				items[at[k]] = refused(itemReason(e.Refused))
-			case len(e.Vector) == 0:
-				items[at[k]] = refused(ReasonKilled)
-			case len(e.Vector) != int(s.c.Model.Dimensions):
-				// Another length is another model, not a bad text.
-				s.wrongModel(ctx, "dimensions")
-				return nil, call.refusal(ReasonDenied)
-			default:
-				v, ok := unit(e.Vector)
-				if !ok {
-					items[at[k]] = refused(ReasonUnfit)
-					continue
-				}
-				items[at[k]] = &embedv1alpha1.Item{Result: &embedv1alpha1.Item_Vector{Vector: &embedv1alpha1.Vector{Values: v}}}
-			}
-		}
+	// The server was lost or found wrong while this call was at work: its vectors may be another model's. One more check, no loop.
+	// After a failed check this denies a call with nothing to send too.
+	if reason == "" && s.state.doubtful(since) {
+		reason = s.check(ctx, call)
+	}
+	if reason != "" {
+		return nil, call.refusal(reason)
 	}
 	return &embedv1alpha1.EmbedResponse{
 		Items: items, Space: s.space, Dimensions: s.c.Model.Dimensions, Engine: engineProto(s.c.Engine), Build: s.build,
 		Usage: usageProto(call.total()),
 	}, nil
+}
+
+// count refuses the texts over text_tokens, or that the server cannot count, in their items. It returns those left to send, or the
+// reason why the call failed. A driver with no limit of tokens sends all.
+func (s *Service) count(ctx context.Context, call *tally, items []*embedv1alpha1.Item, at []int, send []string) ([]int, []string, string) {
+	limit := uint64(s.c.Limits.GetTextTokens())
+	if limit == 0 {
+		return at, send, ""
+	}
+	counter := s.c.Backend.(TokenCounter) // New saw to it that it is one
+	n := 0
+	for k, text := range send {
+		tokens, err := counter.Tokens(ctx, text)
+		switch {
+		case err != nil:
+			_, said := model.Classify(err)
+			reason := call.failed(ctx, err)
+			oneText := reason == ReasonKilled || reason == ReasonBound || reason == ReasonDeclined || reason == ReasonUnfit
+			// A server that is away is not one text's fault, also after one that was.
+			if said == ReasonEngine || !oneText {
+				return nil, nil, reason
+			}
+			items[at[k]] = refused(reason)
+			continue
+		case tokens > limit:
+			items[at[k]] = refused(ReasonBound)
+		default:
+			at[n], send[n] = at[k], text
+			n++
+		}
+		call.sent = true
+	}
+	return at[:n], send[:n], ""
+}
+
+// ask sends the texts and fills their items. It returns "" or the reason why the call failed.
+func (s *Service) ask(ctx context.Context, call *tally, items []*embedv1alpha1.Item, at []int, send []string) string {
+	out, reason := call.embed(ctx, send)
+	if reason != "" {
+		return reason
+	}
+	if len(out.Items) != len(send) {
+		s.state.lost()
+		return ReasonKilled
+	}
+	for k, e := range out.Items {
+		switch {
+		case e.Refused != "":
+			items[at[k]] = refused(itemReason(e.Refused))
+		case len(e.Vector) == 0:
+			items[at[k]] = refused(ReasonKilled)
+		case len(e.Vector) != int(s.c.Model.Dimensions):
+			// Another length is another model, not a bad text.
+			s.wrongModel(ctx, "dimensions")
+			return ReasonDenied
+		default:
+			v, ok := unit(e.Vector)
+			if !ok {
+				items[at[k]] = refused(ReasonUnfit)
+				continue
+			}
+			items[at[k]] = &embedv1alpha1.Item{Result: &embedv1alpha1.Item_Vector{Vector: &embedv1alpha1.Vector{Values: v}}}
+		}
+		if items[at[k]].GetRefused() == ReasonKilled {
+			s.state.lost()
+		}
+	}
+	return ""
 }
 
 // unit makes the length of a vector 1. False: a value that is no finite number, or all zero.
@@ -343,11 +378,10 @@ func unit(v []float32) ([]float32, bool) {
 	return out, true
 }
 
-// check compares the server with the reference vectors, unless it did and the server was not away since. It returns "" or the
-// reason why the call failed. After a failed check the reason is denied until one passes: waiting repairs nothing.
+// check compares the server with the reference vectors, unless a pass is still good. It returns "" or the reason why the call
+// failed. After a failed check the reason is denied until one passes: waiting repairs nothing.
 func (s *Service) check(ctx context.Context, call *tally) string {
-	checked := int32(embedv1alpha1.SpaceCheck_SPACE_CHECK_CHECKED)
-	if len(s.c.Reference) == 0 || s.state.Load() == checked {
+	if len(s.c.Reference) == 0 || s.state.good() {
 		return ""
 	}
 	select {
@@ -356,43 +390,53 @@ func (s *Service) check(ctx context.Context, call *tally) string {
 	case <-ctx.Done():
 		return ReasonEngine
 	}
-	state := s.state.Load()
-	if state == checked {
+	if s.state.good() { // another call ran it while this one waited
 		return ""
 	}
-	failed := state == int32(embedv1alpha1.SpaceCheck_SPACE_CHECK_FAILED)
+	start := s.state.start()
 	texts := make([]string, len(s.c.Reference))
 	for i, r := range s.c.Reference {
 		texts[i] = r.Text
 	}
-	out, reason := call.embed(ctx, texts)
 	var why string
-	if reason == "" {
+	out, reason := call.embed(ctx, texts)
+	switch reason {
+	case "":
 		why, reason = s.compare(out.Items)
+	case ReasonBound, ReasonDeclined, ReasonUnfit:
+		// The texts are fixed and good: a server that will not take them is not set up for the model.
+		why = "the reference texts were refused: " + reason
+	case ReasonSlow:
+		reason = ReasonEngine // no text of the call is to blame
 	}
 	switch {
 	case why != "":
 		s.wrongModel(ctx, why)
 		return ReasonDenied
 	case reason != "": // the check could not run
-		if failed {
+		s.say(ctx, slog.LevelWarn, "embed: the space check could not run", slog.String("reason", reason))
+		if s.state.isFailed() {
 			return ReasonDenied
 		}
 		return reason
 	}
-	s.state.Store(checked)
+	if !s.state.pass(start) {
+		return ReasonDenied
+	}
 	return ""
 }
 
 // compare says why the check failed, or the reason why it could not be judged, or neither.
 func (s *Service) compare(got []Embedding) (why, reason string) {
 	if len(got) != len(s.c.Reference) {
+		s.state.lost()
 		return "", ReasonKilled
 	}
 	for i, e := range got {
 		if e.Refused == ReasonKilled || e.Refused == "" && len(e.Vector) == 0 {
+			s.state.lost()
 			reason = ReasonKilled
-			continue
+			continue // another text may still show a wrong model
 		}
 		want := s.c.Reference[i].Vector
 		v, ok := unit(e.Vector)
@@ -417,10 +461,20 @@ func (s *Service) compare(got []Embedding) (why, reason string) {
 
 // wrongModel marks the space as failed, when there is something to check it again with.
 func (s *Service) wrongModel(ctx context.Context, why string) {
-	s.c.Logger.LogAttrs(ctx, slog.LevelError, "embed: the server is not the model of this space: calls are denied",
-		slog.String("space", s.space), slog.String("failed", why))
-	if len(s.c.Reference) > 0 {
-		s.state.Store(int32(embedv1alpha1.SpaceCheck_SPACE_CHECK_FAILED))
+	if len(s.c.Reference) == 0 {
+		s.c.Logger.LogAttrs(ctx, slog.LevelError, "embed: the server is not the model of this space: only this call is denied",
+			slog.String("space", s.space), slog.String("failed", why))
+		return
+	}
+	s.state.fail()
+	s.say(ctx, slog.LevelError, "embed: the server is not the model of this space: calls are denied", slog.String("failed", why))
+}
+
+// say logs a line about the check when it differs from the last one, so that a server that stays away or wrong does not fill the log.
+// The value is a word of this package, never one of the server.
+func (s *Service) say(ctx context.Context, level slog.Level, msg string, a slog.Attr) {
+	if s.state.news(msg + a.Value.String()) {
+		s.c.Logger.LogAttrs(ctx, level, msg, slog.String("space", s.space), a)
 	}
 }
 
@@ -473,8 +527,18 @@ func (t *tally) embed(ctx context.Context, texts []string) (Output, string) {
 	return out, ""
 }
 
-// failed sorts an error of the backend.
+// failed sorts an error of the backend and notes what it says about the server.
 func (t *tally) failed(ctx context.Context, err error) string {
+	reason := t.sort(ctx, err)
+	// Down, broken or hung: whatever answers next may be another server.
+	if reason == ReasonEngine || reason == ReasonKilled || reason == ReasonSlow {
+		t.s.state.lost()
+	}
+	return reason
+}
+
+// sort is the reason an error of the backend gives the call.
+func (t *tally) sort(ctx context.Context, err error) string {
 	_, reason := model.Classify(err)
 	if a, ok := model.AttemptOf(err); ok {
 		t.sent = true
@@ -495,10 +559,6 @@ func (t *tally) failed(ctx context.Context, err error) string {
 		reason = ReasonKilled // what failed first may be what stopped the server
 	}
 	t.killed = t.killed || reason == ReasonKilled
-	// The server may have been away: it is checked again when it answers.
-	if reason == ReasonEngine || reason == ReasonKilled {
-		t.s.state.CompareAndSwap(int32(embedv1alpha1.SpaceCheck_SPACE_CHECK_CHECKED), int32(embedv1alpha1.SpaceCheck_SPACE_CHECK_UNCHECKED))
-	}
 	return reason
 }
 
