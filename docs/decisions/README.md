@@ -88,6 +88,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0080](0080-the-pin-release-is-a-contract-of-its-own.md) | The PIN release is a contract of its own, `atoom.key.pinrelease.v1alpha1`, and the key contract names no product (proposed) | 2026-12-26 |
 | [0081](0081-sealed-files.md) | Sealed files: the form is age, with a recipient for a P-384 recovery key and one for the seal block, and newer headers beside the file (proposed) | 2026-12-26 |
 | [0082](0082-encryption-that-a-host-does-not-notice.md) | Encryption that a host does not notice: a sealing layer over the file port, none over the item port for now, exports as sealed files, and what a change of key provider costs (proposed) | 2026-12-26 |
+| [0083](0083-the-root-of-an-installation-without-a-cloud-key-service.md) | The root of an installation without a cloud key service: a sealed root is the normal one, a software root is a named exception with an end, and a root driver over `Seal` and `Open` (proposed) | 2026-12-26 |
 
 0039 is not used.
 
