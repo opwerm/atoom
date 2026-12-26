@@ -274,6 +274,10 @@ func read(c Config, inst pdfium.Pdfium, out *bufio.Writer, began time.Time, exha
 	if status != wire.ExitOK {
 		return status
 	}
+	// Last, when every value is sent: whether a widget with no value shows text all the same. It gives the mark alone.
+	if status := annots.lookAtDrawings(more); status != wire.ExitOK {
+		return status
+	}
 	end := wire.Record{Kind: wire.End, A: done.A, B: done.B}
 	if more {
 		end.B |= wire.Cut

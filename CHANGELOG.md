@@ -11,6 +11,7 @@ Libraries that changed since v0.31.0:
 - `ask` (new)
 - `ask/conformance` (new)
 - `ask/telegram` (new)
+- `convert/pdf`
 - `notify` (new)
 - `notify/conformance` (new)
 - `notify/mail` (new)
@@ -25,6 +26,10 @@ Libraries that changed since v0.31.0:
 - **`notify/mail`, the program `atoom-notify-mail`**: notices by SMTP, TLS required, plain text.
 - **`sentence`**: what the two ports share.
 - **`telegram`, `telegram/bot`, `notify/telegram`, `ask/telegram`**, the programs `atoom-notify-telegram` and `atoom-ask-telegram`: the bot drivers of both ports, by long polling. Tried once with a test bot on the real Telegram, one person in a private chat: a notice, both answers, an expired question and an old button after a restart. Groups were not tried.
+
+### Changed
+
+- **`convert/pdf`:** a text field or drop-down that is seen, has no value (none, an empty one, rich text alone, a number or a list) and whose appearance shows text now sets `text_unread`. The drawn text is still not read, and the text of an answer is the same as before; only the mark can differ. The driver's `build` changes (`rules/3`): a host that wants the mark converts its PDF files again.
 
 ## v0.31.0 - 2026-12-26
 
