@@ -5,6 +5,7 @@ package openai_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -249,6 +250,41 @@ func TestTextAndScan(t *testing.T) {
 	got := s.stand.Since(0)
 	if len(got) != 2 || len(got[1].Parts) != 1 || !strings.HasPrefix(got[1].System[0], "Write down all text on this page exactly") {
 		t.Fatalf("%d requests", len(got))
+	}
+}
+
+// The second question never leaves: whose fault it is depends on why, and what the first one spent is told either way.
+func TestASecondQuestionThatNeverLeft(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before func(context.Context, *httptest.Server) // runs before the second question is sent
+		reason string
+		code   connect.Code
+	}{
+		"the wall time is over": {func(ctx context.Context, _ *httptest.Server) { <-ctx.Done() }, describe.ReasonSlow, connect.CodeDeadlineExceeded},
+		"the server is away":    {func(_ context.Context, srv *httptest.Server) { srv.Close() }, describe.ReasonEngine, connect.CodeUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStand(t)
+			srv := httptest.NewServer(s.stand)
+			t.Cleanup(srv.Close)
+			o := s.options()
+			o.Client.Address, o.Ask = srv.URL, openai.AskTextAndScan
+			// The token is asked for before each question, so this is the place between the two.
+			questions := 0
+			o.Client.Token = func(ctx context.Context) (string, error) {
+				if questions++; questions == 2 {
+					tc.before(ctx, srv)
+				}
+				return "t", nil
+			}
+			_, err := told(t, serve(t, o), modeltest.OK, "A sign.")
+			if _, reason := describe.Classify(err); reason != tc.reason || connect.CodeOf(err) != tc.code || s.stand.Count() != 1 {
+				t.Fatalf("%v, %d requests, want %s", err, s.stand.Count(), tc.reason)
+			}
+			if a, ok := describe.AttemptOf(err); !ok || a.GetUsage().GetInputTokens() != modeltest.InputTokens {
+				t.Errorf("attempt %v", a)
+			}
+		})
 	}
 }
 
