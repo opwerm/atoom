@@ -130,7 +130,12 @@ func TestAServerThatMayBeAnotherOneIsCheckedAgain(t *testing.T) {
 	}
 	tokens := func(reason string) func(*scripted) {
 		return func(b *scripted) {
-			b.tokens = func(string) (uint64, error) { return 0, model.Refuse(reason, nil) }
+			b.tokens = func(text string) (uint64, error) {
+				if text == "a" { // the probe of a killed count
+					return 1, nil
+				}
+				return 0, model.Refuse(reason, nil)
+			}
 		}
 	}
 	text := func(f does) func(*scripted) { return func(b *scripted) { b.set("d: x", f) } }
@@ -560,6 +565,7 @@ func TestSimilarityAndCheckEveryThatAreRefused(t *testing.T) {
 		"not a number":   func(c *embed.Config) { c.Similarity = math.NaN() },
 		"below zero":     func(c *embed.Config) { c.Similarity = -0.5 },
 		"just over one":  func(c *embed.Config) { c.Similarity = 1.0000001 },
+		"one":            func(c *embed.Config) { c.Similarity = 1 },
 		"negative every": func(c *embed.Config) { c.CheckEvery = -time.Second },
 	} {
 		c := config(&server{}, nil)

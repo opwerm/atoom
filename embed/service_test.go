@@ -282,11 +282,14 @@ func TestVectorsAreMadeOfLengthOne(t *testing.T) {
 // counter is a server that counts the bytes as tokens, and fails on the word "bad".
 type counter struct {
 	*server
-	away, dies bool // dies: away for every text but "bad"
+	away, dies bool   // dies: away for every text but "bad"
+	broken     string // the reason every count fails with
 }
 
 func (c counter) Tokens(_ context.Context, text string) (uint64, error) {
 	switch {
+	case c.broken != "":
+		return 0, model.Refuse(c.broken, nil)
 	case c.away || c.dies && !strings.Contains(text, "bad"):
 		return 0, model.Refuse(model.ReasonEngine, nil)
 	case strings.Contains(text, "bad"):
@@ -318,6 +321,102 @@ func TestTokensAreCountedWithThePrefix(t *testing.T) {
 	c.Backend = counter{server: b, dies: true}
 	_, err = documents(t, service(t, c), "bad", "one")
 	want(t, "a counter that dies", err, embed.ReasonKilled, false)
+}
+
+// A count that fails for every text fails the call: no text is blamed before a count of "a" works.
+func TestABrokenTokenizerFailsTheCall(t *testing.T) {
+	for broken, reason := range map[string]string{
+		model.ReasonKilled: embed.ReasonKilled, model.ReasonEngine: embed.ReasonEngine, model.ReasonDenied: embed.ReasonDenied,
+	} {
+		b := &server{does: gives(1, 0)}
+		c := config(counter{server: b, broken: broken}, nil)
+		c.Reference, c.Limits = nil, embed.DefaultLimits()
+		c.Limits.TextTokens = 100
+		res, err := documents(t, service(t, c), "one", "two")
+		want(t, broken, err, reason, false)
+		if res != nil || len(b.calls()) != 0 {
+			t.Errorf("%s: %v, sent %q", broken, res, b.calls())
+		}
+	}
+}
+
+// probes counts with a function, and keeps the texts it was asked to count.
+type probes struct {
+	*server
+	asked *[]string
+	does  func(nth int, text string) error
+}
+
+func (p probes) Tokens(_ context.Context, text string) (uint64, error) {
+	*p.asked = append(*p.asked, text)
+	return 1, p.does(len(*p.asked), text)
+}
+
+// One count of "a" for each killed text, and what it says: the call fails with its reason where that says more.
+func TestTheProbeOfAKilledCount(t *testing.T) {
+	killed, gone := model.Refuse(model.ReasonKilled, nil), model.Refuse(model.ReasonEngine, nil)
+	for name, tc := range map[string]struct {
+		does  func(nth int, text string) error
+		want  string
+		asked []string
+	}{
+		"a text alone": {func(_ int, text string) error {
+			if text == "d: bad" {
+				return killed
+			}
+			return nil
+		}, "ok", []string{"d: one", "d: bad", "a", "d: bad", "a", "d: two"}},
+		"the probe has a quota": {func(_ int, text string) error {
+			switch text {
+			case "d: bad":
+				return killed
+			case "a":
+				return model.Refuse(model.ReasonQuota, nil)
+			}
+			return nil
+		}, embed.ReasonQuota, []string{"d: one", "d: bad", "a"}},
+		// The probe passed, so the server that is gone later was not stopped by the text.
+		"gone after a good probe": {func(_ int, text string) error {
+			switch text {
+			case "d: bad":
+				return killed
+			case "d: two":
+				return gone
+			}
+			return nil
+		}, embed.ReasonEngine, []string{"d: one", "d: bad", "a", "d: bad", "a", "d: two"}},
+		"dies on a text": {func(nth int, _ string) error {
+			switch {
+			case nth == 2:
+				return killed
+			case nth > 2:
+				return gone
+			}
+			return nil
+		}, embed.ReasonKilled, []string{"d: one", "d: bad", "a"}},
+	} {
+		var asked []string
+		c := config(probes{server: &server{does: gives(1, 0)}, asked: &asked, does: tc.does}, nil)
+		c.Reference, c.Limits = nil, embed.DefaultLimits()
+		c.Limits.TextTokens = 100
+		res, err := documents(t, service(t, c), "one", "bad", "bad", "two")
+		if got, _ := outcome(err); got != tc.want || !slices.Equal(asked, tc.asked) {
+			t.Errorf("%s: %q, asked %q", name, got, asked)
+		}
+		if tc.want != "ok" {
+			if res != nil {
+				t.Errorf("%s: a part of an answer", name)
+			}
+			continue
+		}
+		var got []string
+		for _, it := range res.GetItems() {
+			got = append(got, it.GetRefused())
+		}
+		if !slices.Equal(got, []string{"", "killed", "killed", ""}) {
+			t.Errorf("%s: refused %q", name, got)
+		}
+	}
 }
 
 func TestTheReasonsOfAFailedCall(t *testing.T) {
