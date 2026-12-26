@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -31,6 +32,7 @@ var cases = []testCase{
 	{"never_over_the_input_limit", overInput},
 	{"one_page_more_than_the_limit_is_input_cut", inputCut},
 	{"text_over_the_limit_is_cut", textCut},
+	{"a_long_file_is_converted_from_a_page", fromPage},
 	{"request_without_a_source_first", noSource},
 	{"request_with_two_sources", twoSources},
 	{"request_with_no_media_type", noMediaTypeAtAll},
@@ -296,6 +298,70 @@ func (r *run) checkPieces(res *convertv1alpha1.ConvertResponse) (total uint64) {
 		total += uint64(len(p.GetText()))
 	}
 	return total
+}
+
+// fromPage holds a driver to the rule of Source.first_page: a driver that knows the field says in extent.first_page, in every
+// answer, the page it read from; one that says nothing (0) read from page 1, whatever was asked. A host can so never take one for the
+// other. A driver with drawing knows the field.
+func fromPage(r *run) {
+	n := 4
+	if most := int(r.caps.GetLimits().GetPages()); most > 0 && most < n {
+		n = most
+	}
+	if r.onePart() {
+		n = 1
+	}
+	texts := make([]string, n)
+	for i := range texts {
+		texts[i] = "word" + strconv.Itoa(i+1) + "x"
+	}
+	data := r.file(texts...).Data
+	ask := func(first uint32) (*convertv1alpha1.ConvertResponse, error) {
+		src := r.source(len(data))
+		src.FirstPage = first
+		return r.raw(sourceMessage(src), chunkMessage(data))
+	}
+	res, err := ask(0)
+	if err != nil {
+		r.fatalf("first_page 0: %w", err)
+	}
+	knows := res.GetExtent().GetFirstPage() != 0
+	if !knows && r.caps.GetDrawing() != nil {
+		r.errorf("a driver with drawing leaves extent.first_page 0")
+	}
+	firsts := []uint32{0, 1}
+	for _, p := range []uint32{2, uint32(n)} {
+		if p <= uint32(n) && p > firsts[len(firsts)-1] {
+			firsts = append(firsts, p)
+		}
+	}
+	for _, first := range firsts {
+		res, err := ask(first)
+		if err != nil {
+			r.fatalf("first_page %d: %w", first, err)
+		}
+		from, echo := uint32(1), uint32(0)
+		if knows {
+			from = max(first, 1)
+			echo = from
+		}
+		if got := res.GetExtent().GetFirstPage(); got != echo {
+			r.errorf("first_page %d: extent.first_page %d, want %d", first, got, echo)
+		}
+		text := allText(res)
+		for i, word := range texts {
+			if want := uint32(i+1) >= from; strings.Contains(text, word) != want {
+				r.errorf("first_page %d: page %d read is %v, want %v", first, i+1, !want, want)
+			}
+		}
+		if p := res.GetPieces(); len(p) > 0 && p[0].GetPage() != 0 && p[0].GetPage() != from {
+			r.errorf("first_page %d: the first piece is of page %d, want %d", first, p[0].GetPage(), from)
+		}
+	}
+	if knows {
+		_, err = ask(uint32(n + 1))
+		r.refused("a first_page beyond the file", err, convert.ReasonSchema)
+	}
 }
 
 func textCut(r *run) {

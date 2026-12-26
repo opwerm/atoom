@@ -37,6 +37,10 @@ const maxEmptyReads = 100
 // ErrSize says that the reader held fewer or more bytes than the source's size.
 var ErrSize = errors.New("convert: the file is not of the size it was said to be")
 
+// ErrFirstPage says that the driver did not read from the Source.first_page asked: it does not know the field, and its answer, which
+// [Send] does not give back, is of the pages from 1. It blames no file; the host uses another driver or converts from page 1.
+var ErrFirstPage = errors.New("convert: the driver did not read from the first page asked")
+
 // ReadError is a failure of the host's own reader, so the call was cancelled. It says nothing about the driver.
 type ReadError struct{ Err error }
 
@@ -53,14 +57,21 @@ func (e *ReadError) Unwrap() error { return e.Err }
 //
 // A deadline or a cancellation of ctx ends the call: Send looks at ctx before each read. One Read that blocks cannot be interrupted,
 // and Send returns only when it does; a host whose reader can block gives it a deadline of its own, or closes it when ctx ends.
+//
+// With a src.FirstPage above 1, an answer whose extent.first_page is not it is [ErrFirstPage]: a host never takes the pages from 1
+// for those it asked for.
 func Send(ctx context.Context, client convertv1alpha1connect.ConvertServiceClient, src *convertv1alpha1.Source, r io.Reader) (*convertv1alpha1.ConvertResponse, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	return send(ctx, cancel, client.Convert(ctx),
+	res, err := send(ctx, cancel, client.Convert(ctx),
 		&convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Source{Source: src}},
 		func(b []byte) *convertv1alpha1.ConvertRequest {
 			return &convertv1alpha1.ConvertRequest{Content: &convertv1alpha1.ConvertRequest_Chunk{Chunk: b}}
 		}, src.GetSize(), r)
+	if err == nil && src.GetFirstPage() > 1 && res.GetExtent().GetFirstPage() != src.GetFirstPage() {
+		return nil, ErrFirstPage
+	}
+	return res, err
 }
 
 // outgoing is the stream of a call that takes a file, as a client has it.

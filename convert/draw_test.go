@@ -167,6 +167,49 @@ func TestDrawKeepsAJobsRefusalOfAPage(t *testing.T) {
 	}
 }
 
+// A driver that sends a file further than the source allows refuses before the bytes, for Draw as for Convert.
+func TestDrawHoldsTheReach(t *testing.T) {
+	data := &convertv1alpha1.DataFlow{Reach: convertv1alpha1.Reach_REACH_NETWORK}
+	for name, tc := range map[string]struct {
+		allowed convertv1alpha1.Reach
+		refused bool
+	}{
+		"no reach": {0, true},
+		"narrower": {convertv1alpha1.Reach_REACH_MACHINE, true},
+		"as far":   {convertv1alpha1.Reach_REACH_NETWORK, false},
+	} {
+		p, c := servePainter(t, convert.WithData(data), convert.WithDrawing(settings()))
+		d := ask(2, 1)
+		d.Source.AllowedReach = tc.allowed
+		_, err := convert.SendDraw(t.Context(), c, d, strings.NewReader("ok"))
+		if !tc.refused {
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		if _, reason := convert.Classify(err); reason != convert.ReasonReach || fieldOf(t, err) != "source.source.allowed_reach" {
+			t.Errorf("%s: %v", name, err)
+		}
+		if p.opened.Load() != 0 {
+			t.Errorf("%s: a job was opened", name)
+		}
+	}
+}
+
+// Send gives no answer of a driver that ignored a first_page above 1: the echo driver knows no such field.
+func TestSendTakesNoAnswerOfADriverThatIgnoredFirstPage(t *testing.T) {
+	_, c := serve(t, 100)
+	for first, want := range map[uint32]error{0: nil, 1: nil, 501: convert.ErrFirstPage} {
+		src := source(2)
+		src.FirstPage = first
+		res, err := convert.Send(t.Context(), c, src, strings.NewReader("ok"))
+		if !errors.Is(err, want) || (want != nil) != (res == nil) {
+			t.Errorf("first_page %d: %v, %v", first, res, err)
+		}
+	}
+}
+
 func TestAGateWithoutDrawingDrawsNothing(t *testing.T) {
 	p, c := servePainter(t)
 	_, err := convert.SendDraw(t.Context(), c, ask(2, 1), strings.NewReader("ok"))

@@ -8,7 +8,6 @@ import (
 	"io"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,7 +22,6 @@ import (
 var drawCases = []testCase{
 	{"drawing_names_its_limits", drawingLimits},
 	{"pages_that_are_pictures_are_marked", marks},
-	{"a_long_file_is_converted_from_a_page", fromPage},
 	{"each_page_asked_is_drawn_once_in_order", drawnInOrder},
 	{"a_page_is_drawn_as_a_viewer_shows_it", asShown},
 	{"a_blank_page_is_named_and_not_sent", blankPages},
@@ -35,6 +33,7 @@ var drawCases = []testCase{
 	{"no_refusal_of_draw_holds_a_word_of_the_file", drawNoEcho},
 	{"a_draw_is_not_sent_further_than_allowed", drawFurther},
 	{"a_draw_cancelled_while_bytes_are_sent", drawCancelled},
+	{"a_draw_cancelled_while_the_engine_draws", drawCancelledDrawing},
 	{"a_stalled_draw_upload_frees_its_place", drawStalled},
 	{"many_draws_at_once_answer_or_say_busy", manyDraws},
 }
@@ -281,53 +280,6 @@ func marks(r *run) {
 	if res.GetExtent().GetMarksCut() {
 		r.errorf("marks_cut is set")
 	}
-}
-
-// convertFrom converts data from a page.
-func (r *run) convertFrom(data []byte, first uint32) (*convertv1alpha1.ConvertResponse, error) {
-	return r.patiently(func() (*convertv1alpha1.ConvertResponse, error) {
-		ctx, cancel := r.callContext()
-		defer cancel()
-		src := r.source(len(data))
-		src.FirstPage = first
-		return convert.Send(ctx, r.c, src, reader(data))
-	})
-}
-
-func fromPage(r *run) {
-	n := 4
-	if most := int(r.caps.GetLimits().GetPages()); most > 0 && most < n {
-		n = most
-	}
-	if n < 2 || r.onePart() {
-		r.skip("the driver reads one page of a file")
-	}
-	texts := make([]string, n)
-	for i := range texts {
-		texts[i] = "word" + strconv.Itoa(i+1) + "x"
-	}
-	data := r.file(texts...).Data
-	for _, first := range []uint32{0, 1, 2, uint32(n)} {
-		res, err := r.convertFrom(data, first)
-		if err != nil {
-			r.fatalf("first_page %d: %w", first, err)
-		}
-		from := max(first, 1)
-		if got := res.GetExtent().GetFirstPage(); got != from {
-			r.errorf("first_page %d: extent.first_page %d", first, got)
-		}
-		text := allText(res)
-		for i, word := range texts {
-			if want := uint32(i+1) >= from; strings.Contains(text, word) != want {
-				r.errorf("first_page %d: page %d read is %v, want %v", first, i+1, !want, want)
-			}
-		}
-		if len(res.GetPieces()) > 0 && res.GetPieces()[0].GetPage() != from {
-			r.errorf("first_page %d: the first piece is of page %d", first, res.GetPieces()[0].GetPage())
-		}
-	}
-	_, err := r.convertFrom(data, uint32(n+1))
-	r.refused("a first_page beyond the file", err, convert.ReasonSchema)
 }
 
 func drawnInOrder(r *run) {
@@ -631,6 +583,89 @@ func drawCancelled(r *run) {
 		r.drawFreed(data, "after draws that were cancelled while their bytes were sent")
 		cancel()
 	}
+}
+
+// drawCancelledDrawing cancels calls of Draw whose requests are closed, so that the engine draws or is about to, at places spread
+// over the whole life of a call, as cancelledConverting does for Convert. The driver is free again after each, and draws.
+func drawCancelledDrawing(r *run) {
+	n := uint32(1)
+	if !r.onePart() {
+		n = min(r.caps.GetDrawing().GetPages(), 4)
+	}
+	data := r.pages(scans(int(n))...)
+	asked := make([]uint32, n)
+	for i := range asked {
+		asked[i] = uint32(i + 1)
+	}
+	took, _ := r.drawingOnce(data, asked, nil, 0)
+	for _, at := range cancelPoints {
+		if at.held && !r.fillable() {
+			continue
+		}
+		for range 10 { // again while the call found no place
+			now, placed := r.drawingOnce(data, asked, &at, took)
+			if now > 0 {
+				took = now
+			}
+			if placed {
+				break
+			}
+		}
+	}
+	r.drawAll(data, r.side(), asked...)
+}
+
+// drawingOnce makes one call of Draw and cancels it at its point, or not at all, with every other place held. It returns how long the
+// call took when it was answered, and whether it found a place.
+func (r *run) drawingOnce(data []byte, asked []uint32, at *cancelAt, took time.Duration) (answered time.Duration, placed bool) {
+	const what = "after a draw that was cancelled while the engine drew"
+	ctx, cancel := r.callContext()
+	defer cancel()
+	if r.fillable() {
+		held := r.fillDraws(ctx, data, 0)
+		r.finishDraws(held[:1])
+		defer r.finishDraws(held[1:])
+	}
+	victim, give := context.WithCancel(ctx)
+	defer give()
+	stream := r.c.Draw(victim)
+	if stream.Send(drawSourceMessage(r.drawSource(len(data), r.side(), asked...))) == nil {
+		_ = stream.Send(drawChunkMessage(data))
+	}
+	start := time.Now()
+	done := make(chan error, 1)
+	go func() {
+		_, err := stream.CloseAndReceive()
+		done <- err
+	}()
+	var err error
+	var later <-chan time.Time
+	if at != nil {
+		for at.held && len(done) == 0 && !r.probeDraw(data, "beside a call that draws") {
+			time.Sleep(time.Millisecond)
+		}
+		later = time.After(took * at.num / at.den)
+	}
+	select {
+	case err = <-done:
+	case <-later:
+		give()
+		err = <-done
+	}
+	switch {
+	case err == nil:
+		answered = time.Since(start)
+	case isBusy(err):
+		return 0, false
+	case victim.Err() == nil:
+		r.fatalf("a draw whose request was closed: %w", err)
+	}
+	if !r.fillable() {
+		time.Sleep(settle)
+	}
+	r.drawFreed(data, what)
+	r.drawFreed(data, what)
+	return answered, true
 }
 
 func drawStalled(r *run) {
