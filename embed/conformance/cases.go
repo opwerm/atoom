@@ -46,6 +46,13 @@ const tooShort = 100 * time.Millisecond
 // overlap is how long after the first call a second one is sent, to find the first at work.
 const overlap = 30 * time.Millisecond
 
+// sameText is the least cosine of two vectors of one text, alone or in a batch. A compressed model does not repeat itself exactly:
+// measured with a real server, at least 0.9998 with 8 bits and 0.995 with a very strong compression.
+const sameText = 0.99
+
+// oneVector is the cosine above which two texts have the same vector.
+const oneVector = 0.99999
+
 type response = embedv1alpha1.EmbedResponse
 
 // request is a good call.
@@ -192,7 +199,7 @@ func order(r *run) {
 	alone := make([][]float32, len(texts))
 	for i, t := range texts {
 		alone[i] = r.vector(t)
-		if cosine(alone[i], r.vector(t)) < 0.999 {
+		if cosine(alone[i], r.vector(t)) < sameText {
 			r.errorf("the same text twice gives two vectors")
 		}
 	}
@@ -202,7 +209,7 @@ func order(r *run) {
 			batch[k] = texts[i]
 		}
 		for k, it := range r.answer(r.request(document, batch...)).GetItems() {
-			if cosine(it.GetVector().GetValues(), alone[at[k]]) < 0.999 {
+			if cosine(it.GetVector().GetValues(), alone[at[k]]) < sameText {
 				r.errorf("order %v: item %d has not the vector of its text alone", at, k)
 			}
 		}
@@ -217,7 +224,7 @@ func (r *run) inItsItem(what, bad, reason string) {
 		r.errorf("%s: refused %q, want %s", what, got, reason)
 	}
 	for i, t := range map[int]string{0: "before", 2: "after"} {
-		if cosine(items[i].GetVector().GetValues(), r.vector(t)) < 0.999 {
+		if cosine(items[i].GetVector().GetValues(), r.vector(t)) < sameText {
 			r.errorf("%s: a good text beside it has not its vector", what)
 		}
 	}
@@ -241,27 +248,63 @@ func longText(r *run) {
 	}
 }
 
-// nothingCut sends two texts as long as a text may be that differ only at their end: each is refused, or their vectors differ.
+// shortWords are ordinary words, of about one token each for most models.
+var shortWords = strings.Fields("the old man sat by a red door and read his book while it was warm")
+
+// cutTries bounds how often nothingCut shortens its texts, each time by a sixteenth.
+const cutTries = 32
+
+// words is a text of at most n words and size bytes that ends in end.
+func words(n, size int, end string) string {
+	var b strings.Builder
+	for i := range n - 1 {
+		w := shortWords[i%len(shortWords)] + " "
+		if b.Len()+len(w)+len(end) > size {
+			break
+		}
+		b.WriteString(w)
+	}
+	b.WriteString(end)
+	return b.String()
+}
+
+// nothingCut sends two texts near the largest the driver takes that differ only in their last word: their vectors differ, or the end
+// was cut off. Where the driver counts tokens they are just under text_tokens: a text over it is refused and shows nothing.
 func nothingCut(r *run) {
 	l := r.caps.GetLimits()
-	n := int(min(l.GetTextBytes(), l.GetCallBytes())) //nolint:gosec // at most 3 MiB
-	if n < 8 {
-		r.skipf("text_bytes %d is too small", n)
+	size := int(min(l.GetTextBytes(), l.GetCallBytes())) //nolint:gosec // at most 3 MiB
+	n := size
+	if tokens := int(l.GetTextTokens()); tokens > 0 {
+		n = min(tokens, size)
 	}
-	var vectors [][]float32
-	for _, end := range []string{" yes", " not"} {
-		it := r.answer(r.request(document, strings.Repeat("x", n-len(end))+end)).GetItems()[0]
-		if it.GetVector() == nil {
-			if it.GetRefused() != embed.ReasonBound {
-				r.errorf("a long text is refused with %q", it.GetRefused())
+	for range cutTries {
+		var vectors [][]float32
+		var sent int
+		for _, end := range []string{"yes", "not"} {
+			text := words(n, size, end)
+			sent = len(strings.Fields(text))
+			it := r.answer(r.request(document, text)).GetItems()[0]
+			if it.GetVector() == nil {
+				if it.GetRefused() != embed.ReasonBound {
+					r.errorf("a long text is refused with %q", it.GetRefused())
+					return
+				}
+				break
+			}
+			vectors = append(vectors, it.GetVector().GetValues())
+		}
+		if len(vectors) == 2 {
+			if cosine(vectors[0], vectors[1]) > oneVector {
+				r.errorf("two texts that differ at their end have one vector: the end was cut off")
 			}
 			return
 		}
-		vectors = append(vectors, it.GetVector().GetValues())
+		n = sent - max(1, sent/16)
+		if n < 2 {
+			break
+		}
 	}
-	if slices.Equal(vectors[0], vectors[1]) {
-		r.errorf("two texts that differ at their end have one vector: the end was cut off")
-	}
+	r.skipf("the driver takes no long text of ordinary words: the case cannot be built")
 }
 
 func overLimits(r *run) {
@@ -459,6 +502,10 @@ func deniedAfterFailure(r *run) {
 			_, err := r.send(r.request(role, text))
 			if _, reason := embed.Classify(err); reason != embed.ReasonDenied || connect.CodeOf(err) != connect.CodePermissionDenied {
 				r.errorf("a call after a failed check: %v, want denied", err)
+			}
+			// The reference texts went to the server before the denial.
+			if _, ok := embed.AttemptOf(err); err != nil && !ok {
+				r.errorf("a denial after a failed check has no attempt")
 			}
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,15 +101,20 @@ type (
 	call     = func(context.Context, *request) (*response, error)
 )
 
-// wrong is the test driver with one thing changed around its Embed.
+// wrong is the test driver with one thing changed around its Embed or in its Capabilities.
 type wrong struct {
 	embedv1alpha1connect.UnimplementedEmbedServiceHandler
 	right *embed.Service
 	embed func(context.Context, *request, call) (*response, error)
+	caps  func(*embedv1alpha1.CapabilitiesResponse)
 }
 
 func (w wrong) Capabilities(ctx context.Context, r *connect.Request[embedv1alpha1.CapabilitiesRequest]) (*connect.Response[embedv1alpha1.CapabilitiesResponse], error) {
-	return w.right.Capabilities(ctx, r)
+	res, err := w.right.Capabilities(ctx, r)
+	if err == nil && w.caps != nil {
+		w.caps(res.Msg)
+	}
+	return res, err
 }
 
 func (w wrong) Embed(ctx context.Context, r *request) (*response, error) {
@@ -168,6 +175,49 @@ type noCount struct{ *plain.Server }
 
 func (noCount) Tokens(context.Context, string) (uint64, error) { return 1, nil }
 
+// counted is the test driver's server with another count of tokens.
+type counted struct {
+	*plain.Server
+	count func(words uint64) uint64
+}
+
+func (c counted) Tokens(ctx context.Context, text string) (uint64, error) {
+	n, err := c.Server.Tokens(ctx, text)
+	return c.count(n), err
+}
+
+// A driver whose tokens are not words: the case looks for a text the driver takes, and says so when there is none.
+func TestNothingIsCutFindsItsSize(t *testing.T) {
+	const cut = "nothing_is_cut"
+	two := func(n uint64) uint64 { return 2 * n }
+	for name, tc := range map[string]struct {
+		count         func(uint64) uint64
+		embed         change
+		failed, skips bool
+	}{
+		"two tokens a word": {count: two},
+		"and cuts long texts": {count: two, failed: true, embed: asked(func(q *embedv1alpha1.EmbedRequest) {
+			for i, t := range q.Texts {
+				q.Texts[i] = t[:min(len(t), 500)]
+			}
+		})},
+		"takes no long text": {count: func(n uint64) uint64 {
+			if n > 1 && n < 600 {
+				return 1000
+			}
+			return n
+		}, skips: true},
+	} {
+		c := plain.Config(plain.Options{Delay: delay})
+		c.Backend = counted{c.Backend.(*plain.Server), tc.count}
+		c.Reference = nil
+		failed, skipped := run(t, name, wrong{right: service(t, c), embed: tc.embed}, options())
+		if slices.Contains(failed, cut) != tc.failed || slices.Contains(skipped, cut) != tc.skips {
+			t.Errorf("%s: failed %q, skipped %q", name, failed, skipped)
+		}
+	}
+}
+
 // The kit fails a driver that does not hold a rule, in the case that is about the rule.
 func TestTheKitCatchesWrongDrivers(t *testing.T) {
 	// Places that the two roles share.
@@ -176,12 +226,70 @@ func TestTheKitCatchesWrongDrivers(t *testing.T) {
 	gate := make(chan struct{}, 1)
 	gate <- struct{}{}
 
+	// What the two stand-ins with a memory have seen.
+	var mu sync.Mutex
+	seen := map[string]int{}
+	times := func(q *embedv1alpha1.EmbedRequest) int {
+		mu.Lock()
+		defer mu.Unlock()
+		key := q.GetRole().String() + "/" + strings.Join(q.GetTexts(), "/")
+		seen[key]++
+		return seen[key]
+	}
+
 	for name, tc := range map[string]struct {
 		embed  change
+		caps   func(*embedv1alpha1.CapabilitiesResponse)
 		config func(*embed.Config)
 		o      plain.Options
 		failed string
 	}{
+		"an answer with no build": {
+			embed: answered(func(r *embedv1alpha1.EmbedResponse) { r.Build = "" }), failed: "vectors_have_the_form",
+		},
+		"an answer with no engine": {
+			embed: answered(func(r *embedv1alpha1.EmbedResponse) { r.Engine = nil }), failed: "vectors_have_the_form",
+		},
+		"the same text twice gives another vector": {
+			embed: func(ctx context.Context, r *request, next call) (*response, error) {
+				res, err := next(ctx, r)
+				if err == nil && slices.Equal(r.Msg.Texts, []string{"the cat sat on the mat"}) && times(r.Msg) == 2 {
+					slices.Reverse(res.Msg.Items[0].GetVector().Values)
+				}
+				return res, err
+			},
+			failed: "item_i_belongs_to_text_i",
+		},
+		"a call over the limits is answered": {
+			embed:  asked(func(q *embedv1alpha1.EmbedRequest) { q.Texts = q.Texts[:min(len(q.Texts), 32)] }),
+			failed: "a_call_over_a_limit_is_bound",
+		},
+		"other regions are answered": {
+			o: plain.Options{Reach: embedv1alpha1.Reach_REACH_HOSTED}, config: func(c *embed.Config) { c.Data.Regions = []string{"here-1"} },
+			embed:  asked(func(q *embedv1alpha1.EmbedRequest) { q.AllowedRegions = nil }),
+			failed: reachCase,
+		},
+		"no space_check": {
+			caps:   func(c *embedv1alpha1.CapabilitiesResponse) { c.SpaceCheck = 0 },
+			failed: "capabilities_are_set",
+		},
+		"a denial with no attempt": {
+			o: plain.Options{Check: plain.CheckWrong},
+			embed: onRefusal(embed.ReasonDenied, func(context.Context, *request, call, error) (*response, error) {
+				return nil, refusal.New(connect.CodePermissionDenied, embed.ReasonDenied, "")
+			}),
+			failed: failedCase,
+		},
+		"a repeated call after a failed check is answered": {
+			o: plain.Options{Check: plain.CheckWrong},
+			embed: func(ctx context.Context, r *request, next call) (*response, error) {
+				if slices.Equal(r.Msg.Texts, []string{"a text"}) && times(r.Msg) > 1 {
+					return connect.NewResponse(&embedv1alpha1.EmbedResponse{}), nil
+				}
+				return next(ctx, r)
+			},
+			failed: failedCase,
+		},
 		"items in another order": {
 			embed:  answered(func(r *embedv1alpha1.EmbedResponse) { slices.Reverse(r.Items) }),
 			failed: "item_i_belongs_to_text_i",
@@ -311,7 +419,7 @@ func TestTheKitCatchesWrongDrivers(t *testing.T) {
 			embed: func(ctx context.Context, r *request, next call) (*response, error) {
 				res, err := next(ctx, r)
 				if err != nil {
-					return nil, connect.NewError(connect.CodeOf(err), errors.New(r.Msg.Texts[0]))
+					return nil, connect.NewError(connect.CodeOf(err), errors.New(strings.Join(r.Msg.Texts, " ")))
 				}
 				return res, nil
 			},
@@ -332,8 +440,9 @@ func TestTheKitCatchesWrongDrivers(t *testing.T) {
 				tc.config(&c)
 			}
 			o := options()
-			o.FailedCheck = name == "a failed check is told as engine"
-			failed, _ := run(t, name, wrong{right: service(t, c), embed: tc.embed}, o)
+			// A run that expects the check to fail is one whose stand-in is about the denial.
+			o.FailedCheck = tc.failed == failedCase
+			failed, _ := run(t, name, wrong{right: service(t, c), embed: tc.embed, caps: tc.caps}, o)
 			if !slices.Contains(failed, tc.failed) {
 				t.Errorf("failed cases %q, want %s among them", failed, tc.failed)
 			}
