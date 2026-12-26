@@ -1,0 +1,162 @@
+// Command openai is the thin main of the embed driver for servers with the OpenAI shape: it serves the port on a UNIX socket, and
+// does nothing else. The library (atoom.id/embed/openai) is the driver.
+//
+//	openai [serve] --socket PATH --address URL --model NAME --engine-version V --service NAME --reach machine|network|hosted
+//	              [--card NAME | --card-file FILE] [--region NAME]... [--token-file FILE]
+//	              [limits, price and engine flags]
+//	              [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	openai version  (also --version)
+//
+// The flags, the limits and their defaults are in the driver's README. The socket is guarded (atoom.id/socket,
+// docs/socket-guard.md): mode 0600 and the uid of the process by default. The exit status is 0 on success, 1 on a failure and 2 on
+// a usage error.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"strings"
+	"syscall"
+	"time"
+
+	"atoom.id/common/nodump"
+	"atoom.id/embed"
+	"atoom.id/embed/openai"
+	"atoom.id/model"
+	client "atoom.id/model/openai"
+	atoomsocket "atoom.id/socket"
+)
+
+// version is stamped at build time (-ldflags "-X main.version=..."); a build without it reports the module version.
+var version = ""
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	verb := ""
+	if len(args) > 0 {
+		verb = args[0]
+	}
+	switch {
+	case verb == "version" || verb == "--version":
+		_, _ = fmt.Fprintln(stdout, versionString())
+		return 0
+	case verb == "serve":
+		return serve(ctx, args[1:], stderr)
+	case strings.HasPrefix(verb, "-"):
+		// A container names flags alone.
+		return serve(ctx, args, stderr)
+	}
+	_, _ = fmt.Fprintln(stderr, "usage: openai serve|version")
+	return 2
+}
+
+func versionString() string {
+	if version != "" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
+		return bi.Main.Version
+	}
+	return "(devel)"
+}
+
+// settings reads the flags of serve into the options of the driver and the path of the socket.
+func settings(args []string, stderr io.Writer) (openai.Options, atoomsocket.Config, error) {
+	fs := flag.NewFlagSet("openai serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var guard atoomsocket.Flags
+	guard.Register(fs)
+	socket := fs.String("socket", "", "the UNIX socket to serve on (required)")
+	l := embed.DefaultLimits()
+	var o openai.Options
+	c := &o.Client
+	fs.StringVar(&c.Address, "address", "", "the server: http://host:port, https://... or unix:/path (required)")
+	fs.BoolVar(&c.AllowPlainHTTP, "allow-plain-http", false, "speak http without TLS to an address that is not loopback")
+	fs.StringVar(&c.Model, "model", "", "the model the server is asked for (required)")
+	fs.StringVar(&c.ModelVersion, "model-version", "", "the version or digest of the model file")
+	fs.StringVar(&c.EngineName, "engine-name", client.DefaultEngineName, "the serving program")
+	fs.StringVar(&c.EngineVersion, "engine-version", "", "the version of the serving program (required)")
+	fs.StringVar(&c.Service, "service", "", "where the model runs, as every answer says (required)")
+	reach := fs.String("reach", "", "how far the texts travel: machine, network or hosted (required)")
+	fs.Func("region", "a region where a hosted service may process the texts (repeatable)", func(s string) error {
+		c.Regions = append(c.Regions, s)
+		return nil
+	})
+	fs.StringVar(&c.TokenFile, "token-file", "", "the file of the bearer token, read at each call")
+
+	fs.StringVar(&o.Card, "card", "", "the built-in card of the model: "+strings.Join(openai.Cards(), ", ")+" (default "+openai.DefaultCard+")")
+	fs.StringVar(&o.CardFile, "card-file", "", "a card that replaces the built-in one")
+	batch := fs.Uint("server-batch", client.DefaultBatch, "texts in one request to the server")
+	texts := fs.Uint("texts", uint(l.Texts), "texts in one call")
+	textBytes := fs.Uint64("text-bytes", l.TextBytes, "bytes of one text")
+	textTokens := fs.Uint("text-tokens", 0, "tokens of one text, counted by the server's /tokenize; 0 counts none")
+	callBytes := fs.Uint64("call-bytes", l.CallBytes, "bytes of the texts of one call")
+	wall := fs.Duration("wall", time.Duration(l.WallMs)*time.Millisecond, "the longest one call may take") //nolint:gosec // the default
+	concurrency := fs.Uint("concurrency", uint(l.Concurrency), "calls with documents at once")
+	questions := fs.Uint("question-concurrency", uint(l.QuestionConcurrency), "calls with questions at once")
+	fs.DurationVar(&o.CheckEvery, "check-every", embed.DefaultCheckEvery, "how long a passed check of the space is good")
+
+	currency := fs.String("price-currency", "", "the currency of the price, such as EUR; empty is no price")
+	in := fs.Uint64("price-input-micros", 0, "millionths of the currency for a million input tokens")
+	out := fs.Uint64("price-output-micros", 0, "millionths of the currency for a million output tokens")
+
+	if err := fs.Parse(args); err != nil {
+		return o, atoomsocket.Config{}, err
+	}
+	switch {
+	case *socket == "" || c.Address == "" || fs.NArg() != 0:
+		return o, atoomsocket.Config{}, fmt.Errorf("--socket and --address are required, and there are no arguments")
+	case *batch == 0 || *batch > embed.MaxTexts || max(*texts, *textTokens, *concurrency, *questions) > 1<<30 || *wall < time.Millisecond:
+		return o, atoomsocket.Config{}, fmt.Errorf("a limit is out of bounds")
+	case *currency == "" && (*in != 0 || *out != 0):
+		return o, atoomsocket.Config{}, fmt.Errorf("a price needs --price-currency")
+	}
+	if *reach != "" {
+		c.Reach = map[string]model.Reach{"machine": model.ReachMachine, "network": model.ReachNetwork, "hosted": model.ReachHosted}[*reach]
+	}
+	o.ServerBatch = int(*batch)
+	l.Texts, l.TextBytes, l.TextTokens, l.CallBytes = uint32(*texts), *textBytes, uint32(*textTokens), *callBytes //nolint:gosec // bounded above
+	l.Concurrency, l.QuestionConcurrency = uint32(*concurrency), uint32(*questions)                               //nolint:gosec // bounded above
+	l.WallMs = uint64(*wall / time.Millisecond)
+	o.Limits = l
+	if *currency != "" {
+		c.Price = &model.Price{Currency: *currency, InputPerMillionMicros: *in, OutputPerMillionMicros: *out}
+	}
+	cfg, err := guard.Config(*socket)
+	return o, cfg, err
+}
+
+func serve(ctx context.Context, args []string, stderr io.Writer) int {
+	o, cfg, err := settings(args, stderr)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "openai serve:", err)
+		return 2
+	}
+	// No core dump holds a text, and no other process of this user reads this one's memory or open files.
+	if err := nodump.Process(); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	d, err := openai.New(o)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 2
+	}
+	path, h := d.Handler()
+	if err := atoomsocket.Serve(ctx, cfg, path, h); err != nil {
+		_, _ = fmt.Fprintln(stderr, "openai:", err)
+		return 1
+	}
+	return 0
+}
