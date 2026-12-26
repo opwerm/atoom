@@ -88,7 +88,8 @@ type Config struct {
 	Limits *embedv1alpha1.Limits
 	// Reference are the texts the server is checked with; none: the space stays unchecked.
 	Reference []Reference
-	// Similarity is the least cosine of the check; 0 is [DefaultSimilarity].
+	// Similarity is the least cosine of the check, below 1: the cosine of a vector with itself comes out a little under 1. 0 is
+	// [DefaultSimilarity].
 	Similarity float64
 	// CheckEvery is how long a passed check is good: the next call after it checks again. 0 is [DefaultCheckEvery].
 	CheckEvery time.Duration
@@ -146,8 +147,8 @@ func New(c Config) (*Service, error) {
 		return nil, fmt.Errorf("embed: text_bytes is set and call_bytes is 1 to %d", MaxCallBytes)
 	case l.GetTextTokens() > 0 && !counts:
 		return nil, errors.New("embed: text_tokens needs a backend that counts tokens")
-	case math.IsNaN(c.Similarity) || c.Similarity <= 0 || c.Similarity > 1:
-		return nil, errors.New("embed: the similarity is above 0 and at most 1")
+	case math.IsNaN(c.Similarity) || c.Similarity <= 0 || c.Similarity >= 1:
+		return nil, errors.New("embed: the similarity is above 0 and below 1")
 	case c.CheckEvery < 0:
 		return nil, errors.New("embed: the time a check is good for is not negative")
 	}
@@ -293,6 +294,9 @@ func (s *Service) answer(ctx context.Context, prefix string, texts []string) (*e
 	}, nil
 }
 
+// probe is a text that any tokenizer can count.
+const probe = "a"
+
 // count refuses the texts over text_tokens, or that the server cannot count, in their items. It returns those left to send, or the
 // reason why the call failed. A driver with no limit of tokens sends all.
 func (s *Service) count(ctx context.Context, call *tally, items []*embedv1alpha1.Item, at []int, send []string) ([]int, []string, string) {
@@ -312,6 +316,14 @@ func (s *Service) count(ctx context.Context, call *tally, items []*embedv1alpha1
 			// A server that is away is not one text's fault, also after one that was.
 			if said == ReasonEngine || !oneText {
 				return nil, nil, reason
+			}
+			// A server that fails on every count must not refuse every text: before one is blamed, a count that is known to be
+			// good. If that fails, the call does.
+			if reason == ReasonKilled {
+				if _, bad := counter.Tokens(ctx, probe); bad != nil {
+					return nil, nil, call.failed(ctx, bad)
+				}
+				call.killed = false // the server is there: what comes later is not this text's doing
 			}
 			items[at[k]] = refused(reason)
 			continue
