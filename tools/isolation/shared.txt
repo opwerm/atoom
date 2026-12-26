@@ -45,3 +45,8 @@ model
 # What the notify and ask ports share (record 0073): the configured sentence with typed fields, its checks, the limits and the key memory. Both
 # ports and their kits require it, and neither port may require the other. It is not a port.
 sentence
+
+# The Telegram module (record 0073): the core (ids, lengths, secret files) and the Bot API client, which the bot drivers of notify and ask
+# share. Neither is a port or a driver.
+telegram
+telegram/bot

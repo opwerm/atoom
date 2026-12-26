@@ -64,6 +64,8 @@ use (
 	./transcribe
 	./transcribe/conformance
 	./transcribe/openai
+	./telegram
+	./telegram/bot
 	./transport
 	./transport/nats
 	./transport/sqs
@@ -184,6 +186,10 @@ replace atoom.id/transcribe v0.31.0 => ./transcribe
 replace atoom.id/transcribe/conformance v0.31.0 => ./transcribe/conformance
 
 replace atoom.id/transcribe/openai v0.31.0 => ./transcribe/openai
+
+replace atoom.id/telegram v0.31.0 => ./telegram
+
+replace atoom.id/telegram/bot v0.31.0 => ./telegram/bot
 
 replace atoom.id/transport v0.31.0 => ./transport
 
