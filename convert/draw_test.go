@@ -25,6 +25,8 @@ type painter struct {
 	convertv1alpha1connect.UnimplementedConvertServiceHandler
 	gate *convert.Gate
 	fail error // what Draw returns, when set
+	// answered, when set, are the pages the answer is of, instead of those asked.
+	answered []uint32
 
 	opened, closed atomic.Int32
 }
@@ -40,7 +42,11 @@ func (j *paintJob) Draw(context.Context) (*convertv1alpha1.DrawResponse, error) 
 		return nil, j.p.fail
 	}
 	res := &convertv1alpha1.DrawResponse{}
-	for _, n := range j.asked.GetPages() {
+	pages := j.asked.GetPages()
+	if j.p.answered != nil {
+		pages = j.p.answered
+	}
+	for _, n := range pages {
 		res.Pictures = append(res.Pictures, &convertv1alpha1.PagePicture{Page: n, MediaType: convert.PictureType, Data: j.Bytes()})
 	}
 	return res, nil
@@ -109,6 +115,28 @@ func TestSendDrawSendsTheWholeFileAndTakesThePages(t *testing.T) {
 	var re *convert.ReadError
 	if !errors.As(err, &re) || !errors.Is(err, convert.ErrSize) {
 		t.Errorf("a short file: %v", err)
+	}
+}
+
+// An answer that is not of the first pages asked, each once, is not taken.
+func TestSendDrawTakesTheFirstPagesAskedAlone(t *testing.T) {
+	p, c := servePainter(t, convert.WithDrawing(settings()))
+	for name, tc := range map[string]struct {
+		answered []uint32
+		taken    bool
+	}{
+		"the first":    {[]uint32{2}, true},
+		"all":          {[]uint32{2, 5}, true},
+		"the second":   {[]uint32{5}, false},
+		"another":      {[]uint32{3}, false},
+		"one twice":    {[]uint32{2, 2}, false},
+		"one too many": {[]uint32{2, 5, 7}, false},
+	} {
+		p.answered = tc.answered
+		res, err := convert.SendDraw(t.Context(), c, ask(3, 2, 5), strings.NewReader("abc"))
+		if tc.taken != (err == nil) || !tc.taken && (!errors.Is(err, convert.ErrDrawnPages) || res != nil) {
+			t.Errorf("%s: %v %v", name, res, err)
+		}
 	}
 }
 

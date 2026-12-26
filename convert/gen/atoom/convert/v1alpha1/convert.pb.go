@@ -1261,7 +1261,9 @@ func (x *DrawResponse) GetBuild() string {
 	return ""
 }
 
-// PagePicture is one page as a picture, upright, in grey on white, with what lies over its pictures: text, stamps and notes.
+// PagePicture is one page as a picture, upright, in grey on white, with what lies over its pictures: text, stamps, the fields of a
+// form and the icons of notes (a sticky note shows its icon, not its text). A password field is not drawn. data is a PNG of 8 bit
+// grey with no chunk but IHDR, IDAT and IEND; its pixels are made from a file that may be hostile, so a host decodes it with care.
 type PagePicture struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Page          uint32                 `protobuf:"varint,1,opt,name=page,proto3" json:"page,omitempty"`
@@ -1342,7 +1344,7 @@ func (x *PagePicture) GetHeight() uint32 {
 type FailedPage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Page          uint32                 `protobuf:"varint,1,opt,name=page,proto3" json:"page,omitempty"`
-	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"` // "page": the engine cannot load it; "picture": it cannot decode a picture of it
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"` // "page": the engine cannot load it, or draw it safely; "picture": it cannot decode a picture of it
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

@@ -120,15 +120,29 @@ func (g *Gate) Draw(ctx context.Context, stream DrawStream, open func(*convertv1
 }
 
 // SendDraw asks for the pictures of pages of one file, as [Send] converts it: ask.Source.Size bytes of r follow the request. The
-// client's read limit must hold the answer ([DrawReadLimit]).
+// client's read limit must hold the answer ([DrawReadLimit]). An answer that is not of a first part of the pages asked, each once,
+// is [ErrDrawnPages]: a host must not take the picture of one page for that of another.
 func SendDraw(ctx context.Context, client convertv1alpha1connect.ConvertServiceClient, ask *convertv1alpha1.DrawSource, r io.Reader) (*convertv1alpha1.DrawResponse, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	return send(ctx, cancel, client.Draw(ctx),
+	res, err := send(ctx, cancel, client.Draw(ctx),
 		&convertv1alpha1.DrawRequest{Content: &convertv1alpha1.DrawRequest_Source{Source: ask}},
 		func(b []byte) *convertv1alpha1.DrawRequest {
 			return &convertv1alpha1.DrawRequest{Content: &convertv1alpha1.DrawRequest_Chunk{Chunk: b}}
 		}, ask.GetSource().GetSize(), r)
+	if err == nil && !firstPart(ask.GetPages(), res) {
+		return nil, ErrDrawnPages
+	}
+	return res, err
+}
+
+// ErrDrawnPages says that a driver answered Draw with pages that are not a first part of those asked.
+var ErrDrawnPages = errors.New("convert: the answer of Draw is not of the first pages asked")
+
+// firstPart reports whether the pictures, blank and failed pages of res are the first pages of asked, each once.
+func firstPart(asked []uint32, res *convertv1alpha1.DrawResponse) bool {
+	n := len(res.GetPictures()) + len(res.GetBlankPages()) + len(res.GetFailedPages())
+	return n <= len(asked) && slices.Equal(Remaining(asked, res), asked[n:])
 }
 
 // DrawReadLimit is the least read limit a client needs for the answers of Draw of a driver with these drawing.bytes: twice that,
