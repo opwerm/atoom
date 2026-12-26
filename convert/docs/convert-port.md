@@ -123,7 +123,7 @@ When the driver's time, memory or bytes run out, the answer holds what is done a
 
 ### A long file in parts
 
-`Convert` reads at most `limits.pages` pages from `source.first_page` (0 and 1: from the start; beyond the file: `schema`). `input_cut` says that the file goes on after the last page read: ask again from the next one, or, after `text_cut`, from the page that was cut. Pieces and marks carry the page numbers of the file. **Check that `extent.first_page` is what you asked**: a driver that does not know the field starts at page 1.
+`Convert` reads at most `limits.pages` pages from `source.first_page` (0 and 1: from the start; beyond the file: `schema`). `input_cut` says that the file goes on after the last page read: ask again from the next one, or, after `text_cut`, from the page that was cut. Pieces and marks carry the page numbers of the file. A driver that knows `first_page` says in `extent.first_page`, in every answer, the page it read from (1 when you asked 0). A driver that does not know it starts at page 1 and leaves `extent.first_page` 0. **So when you ask for a page above 1, take the answer only if `extent.first_page` is that page**; `convert.Send` does so and returns `convert.ErrFirstPage` otherwise.
 
 ## Build and limits
 

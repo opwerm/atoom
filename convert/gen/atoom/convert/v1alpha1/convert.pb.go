@@ -852,8 +852,10 @@ type Source struct {
 	AllowedReach Reach `protobuf:"varint,4,opt,name=allowed_reach,json=allowedReach,proto3,enum=atoom.convert.v1alpha1.Reach" json:"allowed_reach,omitempty"`
 	// Not empty: a hosted driver refuses with reach unless every region it states is in this list.
 	AllowedRegions []string `protobuf:"bytes,5,rep,name=allowed_regions,json=allowedRegions,proto3" json:"allowed_regions,omitempty"`
-	// The first page to read, from 1, for a long file that is converted in parts; 0 is 1. A page beyond the file is schema. A driver
-	// that does not know the field starts at page 1, so a host checks Extent.first_page. It is not set in a DrawSource (schema).
+	// The first page to read, from 1, for a long file that is converted in parts; 0 is 1. A page beyond the file is schema. It is not
+	// set in a DrawSource (schema). A driver that does not know the field starts at page 1 and leaves Extent.first_page 0: a host
+	// that asked for a page above 1 takes an answer only when Extent.first_page is what it asked, else it would take the pages from 1
+	// for the pages it asked for.
 	FirstPage     uint32 `protobuf:"varint,6,opt,name=first_page,json=firstPage,proto3" json:"first_page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1566,7 +1568,8 @@ type Extent struct {
 	// large for its time. Each driver's page says which; a driver that never says so leaves it false.
 	TextUnread bool `protobuf:"varint,7,opt,name=text_unread,json=textUnread,proto3" json:"text_unread,omitempty"`
 	MarksCut   bool `protobuf:"varint,8,opt,name=marks_cut,json=marksCut,proto3" json:"marks_cut,omitempty"` // picture_pages and picture_text_pages leave pages out
-	// The first page that was read, from 1, as Source.first_page asked. 0: the driver does not know first_page and started at 1.
+	// The page the driver read from. A driver that knows Source.first_page sets it in every answer: that page, or 1 when the source
+	// named 0. 0: the driver does not know the field and read from page 1.
 	// With input_cut, the file goes on after the last page read; with text_cut, the last page that was read may be cut.
 	FirstPage     uint32 `protobuf:"varint,9,opt,name=first_page,json=firstPage,proto3" json:"first_page,omitempty"`
 	unknownFields protoimpl.UnknownFields

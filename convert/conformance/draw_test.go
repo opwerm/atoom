@@ -73,6 +73,74 @@ func TestTheDrawnDriverPasses(t *testing.T) {
 	}
 }
 
+// A driver with drawing that leaves its machine passes when it holds the reach of Draw, and is caught when it does not.
+func TestTheKitHoldsTheReachOfDraw(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ignores bool
+		want    []string
+	}{
+		"holds":   {false, nil},
+		"ignores": {true, []string{"a_draw_is_not_sent_further_than_allowed"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, err := drawn.NewClaiming(plain.DefaultLimits(), drawn.DefaultDrawing(), convertv1alpha1.Reach_REACH_NETWORK)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := painting{Driver: d}
+			if tc.ignores {
+				p.request = func(s *convertv1alpha1.DrawSource) {
+					if s.GetSource() != nil {
+						s.Source.AllowedReach = convertv1alpha1.Reach_REACH_HOSTED
+					}
+				}
+			}
+			path, h := convert.NewHandler(p, convert.Upload{})
+			c, stop := conformance.InProcess(path, h)
+			defer stop()
+			var failed []string
+			for _, r := range conformance.Run(t.Context(), c, drawnOptions()) {
+				if r.Err != nil {
+					t.Logf("%s: %v", r.Name, r.Err)
+					failed = append(failed, r.Name)
+				}
+			}
+			if !slices.Equal(failed, tc.want) {
+				t.Errorf("failed cases %q, want %q", failed, tc.want)
+			}
+		})
+	}
+}
+
+// More marked pages than the port's most: the answer holds the lowest 8,192 and says marks_cut.
+func TestMoreMarksThanAnAnswerHolds(t *testing.T) {
+	limits := plain.DefaultLimits()
+	limits.Pages = 0
+	d, err := drawn.New(limits, drawn.DefaultDrawing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, h := d.Handler()
+	c, stop := conformance.InProcess(path, h)
+	defer stop()
+	pages := make([]conformance.Page, convert.MaxMarkedPages+1)
+	for i := range pages {
+		pages[i] = conformance.Page{Kind: conformance.PageScan}
+	}
+	data, err := conformance.Drawn().Pages(pages)
+	if err != nil || data == nil {
+		t.Fatal("no file", err)
+	}
+	res, err := convert.Send(t.Context(), c, &convertv1alpha1.Source{Size: uint64(len(data)), MediaType: conformance.DrawnMediaType}, bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := res.GetPicturePages()
+	if !res.GetExtent().GetMarksCut() || len(marked) != convert.MaxMarkedPages || marked[len(marked)-1] != convert.MaxMarkedPages {
+		t.Errorf("marks_cut %v, %d marks", res.GetExtent().GetMarksCut(), len(marked))
+	}
+}
+
 // painting is a deliberately wrong driver with drawing: it changes what comes in or what goes out.
 type painting struct {
 	*drawn.Driver

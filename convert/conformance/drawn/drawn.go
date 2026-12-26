@@ -74,7 +74,13 @@ var _ convertv1alpha1connect.ConvertServiceHandler = (*Driver)(nil)
 
 // New makes a driver under limits, with these settings of Draw.
 func New(limits *convertv1alpha1.Limits, drawing *convertv1alpha1.Drawing) (*Driver, error) {
-	data := &convertv1alpha1.DataFlow{Reach: convertv1alpha1.Reach_REACH_MACHINE}
+	return NewClaiming(limits, drawing, convertv1alpha1.Reach_REACH_MACHINE)
+}
+
+// NewClaiming makes a driver that says it sends the file as far as reach. It sends it nowhere: it is for the kit's and a host's
+// tests of the reach.
+func NewClaiming(limits *convertv1alpha1.Limits, drawing *convertv1alpha1.Drawing, reach convertv1alpha1.Reach) (*Driver, error) {
+	data := &convertv1alpha1.DataFlow{Reach: reach}
 	gate, err := convert.NewGate([]string{mediaType}, limits, convert.WithData(data), convert.WithDrawing(drawing))
 	if err != nil {
 		return nil, err

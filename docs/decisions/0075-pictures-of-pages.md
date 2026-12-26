@@ -70,7 +70,7 @@ The child of the driver, all 5,000 pages of made-up files, `--text-bytes` 16 MiB
 | 5,000 scanned pages, 231 MiB | 400 MiB | `bound`: the file must fit in the module |
 | the same | 1 GiB | 1 s, 756 MiB peak |
 
-Time and memory are settings (`--input-bytes`, `--pages`, `--wall`, `--cpu`, `--memory-bytes`). Text is not: 16 MiB is the port's most, a dense book of 5,000 pages in a script of two bytes a letter has about twice that, and one call that must end in time reads all or nothing. So `Source` gets **`first_page`**: `Convert` reads at most `--pages` pages from there, and `input_cut` says that the file goes on after the last one read. The next part starts after it, or, when `text_cut`, at it. A driver that does not know the field starts at page 1, so a host checks that `extent.first_page` is what it asked.
+Time and memory are settings (`--input-bytes`, `--pages`, `--wall`, `--cpu`, `--memory-bytes`). Text is not: 16 MiB is the port's most, a dense book of 5,000 pages in a script of two bytes a letter has about twice that, and one call that must end in time reads all or nothing. So `Source` gets **`first_page`**: `Convert` reads at most `--pages` pages from there, and `input_cut` says that the file goes on after the last one read. The next part starts after it, or, when `text_cut`, at it. A driver that knows the field sets `extent.first_page` in **every** answer, the page it read from, 1 when the host sent 0. A driver that does not know it starts at page 1 and leaves it 0. A host that sent a page above 1 takes the answer only when the echo is that page, else it would take the pages from 1 for those it asked for; `convert.Send` enforces this (`ErrFirstPage`), and the kit holds every driver to it: an echo and the pages from there, or 0 and the pages from 1. A driver with `drawing` must know the field. A driver without `drawing` answers `Draw` with `unimplemented`.
 
 ## The contract
 
@@ -146,7 +146,7 @@ A file of 400 MiB with 1,000 grey noisy scans, at 2048 a PNG of 1.3 MiB each:
 
 ### What the conformance kit checks
 
-With files the kit makes: the two lists exactly; each page asked once, in order, a PNG whose longer side is `max_side`; upright with `/Rotate`; stamps and text over a picture; white behind transparency; white pictures in `blank_pages`; junk in `failed_pages`; a very large page scaled; a picture too large to decode `bound`; a partial answer and the rest asked again; `first_page`; the `schema` cases; the never, hygiene and call cases of `Convert`.
+With files the kit makes: the two lists exactly; each page asked once, in order, a PNG whose longer side is `max_side`; upright with `/Rotate`; stamps and text over a picture; white behind transparency; white pictures in `blank_pages`; junk in `failed_pages`; a very large page scaled; a picture too large to decode `bound`; a partial answer and the rest asked again; `first_page` (for every driver: the echo rule above); a `Draw` cancelled while the engine draws; the `schema` cases; the never, hygiene and call cases of `Convert`.
 
 ## One page, two texts
 
