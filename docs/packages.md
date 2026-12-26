@@ -24,6 +24,7 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 | `convert/pdf` | `atoom-convert-pdf` | `atoom-driver-convert-pdf` | `atoom-convert-pdf` | linux | no: not tried; a child needs `memfd` and `/proc` |
 | `convert/scan-openai` | `atoom-convert-scan-openai` | `atoom-driver-convert-scan-openai` | `atoom-convert-scan-openai` | linux, darwin | no: not tried |
 | `describe/openai` | `atoom-describe-openai` | `atoom-driver-describe-openai` | `atoom-describe-openai` | linux, darwin | no: not tried |
+| `embed/openai` | `atoom-embed-openai` | `atoom-driver-embed-openai` | `atoom-embed-openai` | linux, darwin | no: not tried |
 | `transcribe/openai` | `atoom-transcribe-openai` | `atoom-driver-transcribe-openai` | `atoom-transcribe-openai` | linux, darwin | no: not tried |
 | `notify/mail` | `atoom-notify-mail` | `atoom-driver-notify-mail` | `atoom-notify-mail` | linux, darwin | extension zip, untested; the heartbeat and the expected templates do not work there |
 | `notify/telegram` | `atoom-notify-telegram` | `atoom-driver-notify-telegram` | `atoom-notify-telegram` | linux, darwin | extension zip, untested; as `notify/mail` |

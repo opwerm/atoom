@@ -14,14 +14,16 @@ Libraries that changed since v0.32.0:
 - `describe/openai`
 - `embed` (new)
 - `embed/conformance` (new)
+- `embed/openai` (new)
 - `model`
 - `transcribe`
 - `transcribe/openai`
 
 ### Added
 
-- **The port `embed`** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), [the port page](embed/docs/embed-port.md)): `atoom.embed.v1alpha1.EmbedService` gives a vector for each text, with the `space` that says which vectors may be compared. With the Go library a driver sits on, a conformance kit and a driver for tests only. No driver for a real model yet.
-- **`model/openai`: embeddings and re-ranking** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), step 2): `Embedder` (`/v1/embeddings`) and `Reranker` (`/v1/rerank`), for the drivers of the ports `embed` and `rerank`, which are not built yet. Texts go in small pieces, one at a time; a piece that failed is sent once more, one text at a time, so that one bad text does not cost the others. Vectors are made of length 1 and nothing is cut. `modeltest` stands in for both endpoints. Not tried against a real server.
+- **The port `embed`** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), [the port page](embed/docs/embed-port.md)): `atoom.embed.v1alpha1.EmbedService` gives a vector for each text, with the `space` that says which vectors may be compared. With the Go library a driver sits on, a conformance kit and a driver for tests only.
+- **`model/openai`: embeddings and re-ranking** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), step 2): `Embedder` (`/v1/embeddings`) and `Reranker` (`/v1/rerank`), for the drivers of the ports `embed` and `rerank` (the latter is not built yet). Texts go in small pieces, one at a time; a piece that failed is sent once more, one text at a time, so that one bad text does not cost the others. Vectors are made of length 1 and nothing is cut. `Embedder.Tokens` asks llama.cpp's `/tokenize`. `modeltest` stands in for the three endpoints. The embeddings and the tokens were tried against a real llama.cpp server, re-ranking was not.
+- **`embed/openai`: the first driver of the port `embed`** ([its page](embed/openai/README.md)), for a server with the OpenAI shape such as llama.cpp: a new executable, package and image, `atoom-embed-openai`. It carries the card of BGE-M3 with its reference vectors and checks the server against them; a card file replaces it. Counting of tokens is on only with a limit of them. Measured on an x86-64 CPU only.
 
 ### Changed
 

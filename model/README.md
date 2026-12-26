@@ -1,12 +1,12 @@
 # model
 
-What the drivers of AI tasks share when they ask a language or vision model ([record 0071](../docs/decisions/0071-ai-is-a-port-for-each-task.md)). It is a library and no port: it has no contract of its own, no program and no image. A program never asks "a model". It asks a task, and the driver of the task holds the model, the instructions, the form of the answer and the checks. The drivers that use it are `describe/openai`, `convert/scan-openai` and `transcribe/openai` (the last for its client); the port `transcribe` uses its bounds of the upload and its classes of reasons, and the port `embed` also its gate.
+What the drivers of AI tasks share when they ask a language or vision model ([record 0071](../docs/decisions/0071-ai-is-a-port-for-each-task.md)). It is a library and no port: it has no contract of its own, no program and no image. A program never asks "a model". It asks a task, and the driver of the task holds the model, the instructions, the form of the answer and the checks. The drivers that use it are `describe/openai`, `embed/openai`, `convert/scan-openai` and `transcribe/openai` (the last for its client); the port `transcribe` uses its bounds of the upload and its classes of reasons, and the port `embed` also its gate.
 
 | Package | What it has |
 | --- | --- |
 | `atoom.id/model` | `Task` and `Result`; `Gate` and `Do`, which hold the reach of the data, the limits and the places for calls at once; `ParseSchema`, `Answer`, `Clean`; `Refuse` and `Classify`; `SetCost`; the walls of an upload (`ReadMaxBytes`, `LimitUpload`, `SendChunks`) |
 | `atoom.id/model/picture` | a picture is judged by its own bytes, and made smaller |
-| `atoom.id/model/openai` | the client of a server with the OpenAI shape (llama.cpp, vLLM), `Speech` for its transcripts (a Whisper server), and `Embedder` and `Reranker` for vectors and scores of texts ([record 0078](../docs/decisions/0078-embed-and-rerank-are-two-ports.md)) |
+| `atoom.id/model/openai` | the client of a server with the OpenAI shape (llama.cpp, vLLM), `Speech` for its transcripts (a Whisper server), and `Embedder` (which also counts tokens at llama.cpp's `/tokenize`) and `Reranker` for vectors and scores of texts ([record 0078](../docs/decisions/0078-embed-and-rerank-are-two-ports.md)) |
 | `atoom.id/model/modeltest` | a stand-in for such a server, for tests |
 
 ## The rules

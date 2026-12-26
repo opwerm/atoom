@@ -36,6 +36,7 @@ destination-dir	rust	destination/dir	atoom-destination-dir:destination-dir	porta
 convert-pdf	go	convert/pdf	./cmd/pdf	portable	linux	-	-	-	-	-	The PDF driver of the convert port: the text of the pages of a PDF, read with PDFium, served on a UNIX socket
 convert-scan-openai	go	convert/scan-openai	./cmd/scan-openai	portable	linux,darwin	-	-	-	-	-	The driver of the convert port that reads the text of a picture with a vision model on a server with the OpenAI shape (llama.cpp, vLLM), served on a UNIX socket
 describe-openai	go	describe/openai	./cmd/openai	portable	linux,darwin	-	-	-	-	-	The driver of the describe port for a model server with the OpenAI shape (llama.cpp, vLLM): a description of a picture, served on a UNIX socket
+embed-openai	go	embed/openai	./cmd/openai	portable	linux,darwin	-	-	-	-	-	The driver of the embed port for a model server with the OpenAI shape (llama.cpp): a vector for each text, served on a UNIX socket
 transcribe-openai	go	transcribe/openai	./cmd/openai	portable	linux,darwin	-	-	-	-	-	The driver of the transcribe port that writes down speech with a Whisper model on a server with the OpenAI shape, served on a UNIX socket
 notify-mail	go	notify/mail	./cmd/mail	portable	linux,darwin	extension	-	-	-	-	The mail driver of the notify port: a short notice of a configured sentence, sent by SMTP over TLS, served on a UNIX socket
 notify-telegram	go	notify/telegram	./cmd/telegram	portable	linux,darwin	extension	-	-	-	-	The Telegram bot driver of the notify port: a short notice of a configured sentence, sent by a bot, served on a UNIX socket

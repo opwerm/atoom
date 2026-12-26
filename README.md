@@ -52,7 +52,7 @@ The repository moved here from `truvity/atoom`, with the same commits and tags (
 | [convert](convert/README.md) | a document in, its text out by page ([record 0068](docs/decisions/0068-convert-is-a-port.md)) | [pdf](convert/pdf/README.md), [scan-openai](convert/scan-openai/README.md) |
 | [transcribe](transcribe/README.md) | a recording in, what is said out by time and language ([record 0074](docs/decisions/0074-voice-is-a-port-of-its-own.md)) | [openai](transcribe/openai/README.md) |
 | [describe](describe/README.md) | a picture in, a description for search out ([record 0071](docs/decisions/0071-ai-is-a-port-for-each-task.md)) | [openai](describe/openai/README.md) |
-| [embed](embed/README.md) | texts in, a vector for each out, for a search by meaning ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md)) | none yet |
+| [embed](embed/README.md) | texts in, a vector for each out, for a search by meaning ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md)) | [openai](embed/openai/README.md) |
 | [notify](notify/README.md) | a short notice of a configured sentence, send only ([record 0073](docs/decisions/0073-notices-and-questions-are-two-ports-and-telegram-is-a-module-with-drivers.md)) | [mail](notify/mail/README.md), [telegram](notify/telegram/README.md) |
 | [ask](ask/README.md) | a question with fixed answers and one answer | [telegram](ask/telegram/README.md) |
 | [directory](directory/README.md) | a company directory, read only | [google](directory/google/README.md), [entra](directory/entra/README.md), [memory](directory/memory/README.md) ([record 0062](docs/decisions/0062-the-directory-is-a-connectrpc-port.md)) |

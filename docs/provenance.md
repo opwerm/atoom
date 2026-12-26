@@ -455,7 +455,7 @@ New code written for atoom (record [0071](decisions/0071-ai-is-a-port-for-each-t
 
 <a id="embed"></a>
 
-New code written for atoom (record [0078](decisions/0078-embed-and-rerank-are-two-ports.md)). The contract's shared messages and the kit's shape follow [`describe`](#describe); the gate is [`model`](#model)'s.
+New code written for atoom (record [0078](decisions/0078-embed-and-rerank-are-two-ports.md)). The contract's shared messages and the kit's shape follow [`describe`](#describe); the gate is [`model`](#model)'s. `openai/` follows `describe/openai`. The four reference texts of the built-in card `openai/cards/bge-m3.json` were made up for atoom; their vectors were computed with the reference library of [BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3) (MIT), revision `5617a9f61b028005a4858fdac845db406aefb181`.
 
 ## model
 

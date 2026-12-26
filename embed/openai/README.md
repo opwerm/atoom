@@ -1,0 +1,95 @@
+# embed/openai
+
+The driver of the [embed port](../docs/embed-port.md) for a model server with the OpenAI shape, such as the llama.cpp server, at home ([record 0078](../../docs/decisions/0078-embed-and-rerank-are-two-ports.md)). The library is `atoom.id/embed/openai`, the program `atoom-embed-openai`.
+
+It asks one server. The texts go to the address of its settings and nowhere else: no redirect is followed and no proxy is taken from the environment. No text, no vector and no message of the server is logged or put into an error.
+
+```sh
+llama-server -m bge-m3-q8_0.gguf --embeddings -np 8 --kv-unified -c 8192 -b 1536 -ub 1536 -t 8 \
+  --host 127.0.0.1 --port 8081
+
+atoom-embed-openai --socket /run/atoom/embed --address http://127.0.0.1:8081 --model bge-m3 --model-version q8_0 \
+  --engine-name llama.cpp --engine-version b13721 --service local --reach machine --text-tokens 1536
+```
+
+## The model server
+
+- `-b` and `-ub` are **at least the largest text in tokens, and the same**. BGE-M3 reads up to 8,192 tokens.
+- The pooling comes from the model file (`cls` for BGE-M3). Do not set `--pooling`: a wrong one gives vectors that look fine, and only the check finds it.
+- Leave the normalising as it is (L2). The driver makes every vector of length 1 anyway.
+- Do not switch on the logging of inputs.
+
+## The card of a model
+
+A card says what makes the space of a model: name, revision, pooling, dimensions, the normalising (`l2`), the prefix of a question and of a document. It also holds the fixed texts the server is checked with, their vectors from the model's reference library, and the least similarity. The driver has the card **`bge-m3`** (BAAI/bge-m3, `cls`, 1,024 numbers, no prefixes, similarity 0.99, four texts). `--card-file` replaces it:
+
+```json
+{
+  "name": "BAAI/bge-m3", "revision": "5617a9f61b028005a4858fdac845db406aefb181", "pooling": "cls",
+  "dimensions": 1024, "normalising": "l2", "question_prefix": "", "document_prefix": "", "similarity": 0.99,
+  "reference": [{"name": "code", "text": "...", "vector": "<base64 of the float32 values, little endian>"}]
+}
+```
+
+The file is read at start, is at most 4 MiB and is read strictly: an unknown member or a member twice is refused. `similarity` is optional (0.99). With no `reference` the space stays `unchecked`, and only a wrong number of dimensions is found.
+
+## The check
+
+The driver embeds the texts of the card and compares each with its vector: the cosine of every one is at least the similarity of the card. It checks before the first call, after anything that may mean another server now answers, and when the last pass is older than `--check-every`. After a failed check every call is `denied` until a check passes. [More](../docs/embed-port.md#spaces).
+
+## Long texts and tokens
+
+A text over `--text-bytes` is `bound` in its item. With `--text-tokens` the driver asks the server to count each text (`/tokenize`, the marks of the model included, which is what the server counts for an embedding) and refuses a longer one `bound`: one more request for each text. A server with no `/tokenize` is `denied`. Without the flag the server's own refusal of a text over its batch is read as `bound` too (the fixed message of llama.cpp). Nothing is cut.
+
+## The space and the build
+
+The space of BGE-M3 is `emb1-422cca3c22f51157`, in every release. `--model-version`, `--engine-version`, `--engine-name`, `--model` and `--server-batch` change the `build`, never the space.
+
+## When the server fails
+
+A server that is not reached, is loading, or answers 502, 503 or 504 is `engine`. A 500 or another status, a broken connection, or an answer that is no answer is `killed`. A 404, or a token file that cannot be read, is `denied`. [What a host does](../docs/embed-port.md#outcomes-of-a-call).
+
+## Settings
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--address` | required | `http://host:port`, `https://...` or `unix:/path` |
+| `--reach` | required | `machine` (a Unix socket or loopback only), `network` or `hosted` |
+| `--allow-plain-http` | off | http without TLS to an address that is not loopback |
+| `--model`, `--model-version` | required, none | the model the server is asked for, and the version of its file |
+| `--engine-name`, `--engine-version` | `openai-compatible`, required | the serving program |
+| `--service` | required | where the model runs, as every answer says |
+| `--region` | none | for `hosted`: a region that may process the texts (repeatable) |
+| `--token-file` | none | a bearer token, read at each call |
+| `--card`, `--card-file` | `bge-m3`, none | the card of the model; one of the two |
+| `--server-batch` | 4 | texts in one request to the server |
+| `--texts` | 64 | texts in one call |
+| `--text-bytes` | 32 KiB | bytes of one text |
+| `--text-tokens` | 0 | tokens of one text; 0 counts none |
+| `--call-bytes` | 1 MiB | bytes of the texts of one call, at most 3 MiB |
+| `--wall` | 5 min | the longest one call may take |
+| `--concurrency`, `--question-concurrency` | 1, 2 | calls with documents and with questions at once |
+| `--check-every` | 10 min | how long a passed check is good |
+| `--price-currency`, `--price-input-micros`, `--price-output-micros` | none | the price, per million tokens |
+
+The socket flags (`--allow-uid`, `--socket-gid`, `--socket-mode`) are those of [the socket guard](../../docs/socket-guard.md).
+
+## Measured
+
+2026-12-26, **x86-64 CPU only**, llama.cpp b13721, 8 threads, on a machine that was busy with other work, so the times are rough.
+
+| What | Result |
+| --- | --- |
+| cosine to the reference vectors | Q8_0 0.9988 to 0.9996, F16 0.99999 or more: both `checked` |
+| Q8_0 with `--pooling mean`; a Korean fine-tune of BGE-M3 | `failed`, every call `denied` |
+| the conformance kit with Q8_0, with and without `--text-tokens` | all cases that apply pass |
+| two long texts that differ in the last word | cosine at most 0.9998 (10 to 6,000 words); the same text twice gives the same numbers |
+| tokens counted against the server's usage (five texts, up to 1,202 tokens) | equal |
+| one question, nothing else at work | 25 ms |
+| one question while 64 documents (19,550 tokens) are embedded, `--server-batch` 4 | median 0.8 s, at most 1.2 s; the documents took 24 s |
+| the same, `--server-batch` 1 | median 0.2 s, at most 1.8 s; the documents took 30 s |
+| the same, `--server-batch` 64 | the question waited for all the documents, 24 s |
+
+From the measurement of the threshold on the same day: Q4_K_M (0.968 to 0.984) and Q2_K fail the check of this card.
+
+**Not measured:** a GPU, ARM, another build of llama.cpp, vLLM or another server, texts near 8,192 tokens against the reference, the quality of the search.
