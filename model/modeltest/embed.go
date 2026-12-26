@@ -31,6 +31,9 @@ const (
 	ExtraEntry      Behaviour = "extra-entry"    // the entry comes twice
 	MissingEntry    Behaviour = "missing-entry"  // the entry does not come
 	NegativeRanking Behaviour = "negative"       // a score below zero, which is a good one
+	NoValue         Behaviour = "no-value"       // the entry has no vector or score field
+	NullVector      Behaviour = "null-vector"    // the vector is null
+	EmptyVector     Behaviour = "empty-vector"   // the vector is an empty array
 )
 
 // Dimensions is the length of the stand-in's vectors.
@@ -140,6 +143,9 @@ func (t texts) write(w http.ResponseWriter, r reply) {
 		switch b {
 		case MissingEntry:
 			continue
+		case NoValue:
+			delete(e, "embedding")
+			delete(e, "relevance_score")
 		case NoIndex:
 			delete(e, "index")
 		case OutOfRange:
@@ -189,6 +195,10 @@ func vectorValue(b Behaviour, text string) any {
 		out[i] = f
 	}
 	switch b {
+	case NullVector:
+		return nil
+	case EmptyVector:
+		return []any{}
 	case ShortVector:
 		return out[1:]
 	case WideVector:
