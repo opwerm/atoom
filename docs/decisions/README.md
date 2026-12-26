@@ -83,6 +83,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0072](0072-the-aws-drivers-are-one-program.md) | The AWS drivers are one program, `atoom-aws`: one configuration file, one socket per instance, keys refused beside other drivers unless said, one layer and one image (sections 3, 4 and 7 accepted, the rest proposed) | 2026-12-25 |
 | [0073](0073-notices-and-questions-are-two-ports-and-telegram-is-a-module-with-drivers.md) | Notices and questions are two ports, `notify` (send only, named templates) and `ask` (one answer, never a proof), and Telegram is a module with a bot and a read-only account collector (proposed; the two ports, the mail driver and the bot drivers built) | 2026-12-25 |
 | [0074](0074-voice-is-a-port-of-its-own.md) | Voice is a port of its own, `transcribe`: `convert` answers by page, `transcribe` by time and language (partly supersedes 0068 and 0071) | 2026-12-25 |
+| [0078](0078-embed-and-rerank-are-two-ports.md) | Embed and rerank are two ports for a search by meaning; the host keeps the vectors; a `space` says which may be compared; "the server is away" and "it failed on this input" are two reasons in every AI port (proposed) | 2026-12-26 |
 
 0039 is not used.
 
