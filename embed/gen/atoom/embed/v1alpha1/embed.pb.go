@@ -44,14 +44,17 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// SpaceCheck says whether the server was compared with the reference vectors of its space.
+// SpaceCheck says whether the server was compared with the reference vectors of its space. A driver checks again after a call that
+// failed in a way that may mean another server, and when its last pass is older than a setting of the driver. A server that is
+// replaced while no call fails is noticed only then.
 type SpaceCheck int32
 
 const (
 	SpaceCheck_SPACE_CHECK_UNSPECIFIED SpaceCheck = 0 // never said by a driver
-	SpaceCheck_SPACE_CHECK_CHECKED     SpaceCheck = 1
-	SpaceCheck_SPACE_CHECK_UNCHECKED   SpaceCheck = 2 // no reference vectors, or the server has not answered yet
-	SpaceCheck_SPACE_CHECK_FAILED      SpaceCheck = 3 // every call is denied until a check passes
+	SpaceCheck_SPACE_CHECK_CHECKED     SpaceCheck = 1 // the last check passed and no call failed since, however old the pass is
+	// No reference vectors, no check has passed yet, or a call failed since the last pass.
+	SpaceCheck_SPACE_CHECK_UNCHECKED SpaceCheck = 2
+	SpaceCheck_SPACE_CHECK_FAILED    SpaceCheck = 3 // every call is denied until a check passes
 )
 
 // Enum value maps for SpaceCheck.
