@@ -224,13 +224,44 @@ func TestDrawingChildrenThatMisbehave(t *testing.T) {
 		t.Errorf("after one page: %q", got)
 	}
 	for mode, want := range map[string]string{
-		"other": convert.ReasonKilled, "nothing": convert.ReasonKilled, "picture": convert.ReasonKilled, "spin": convert.ReasonSlow,
+		"other": convert.ReasonKilled, "nothing": convert.ReasonKilled, "spin": convert.ReasonSlow,
 	} {
 		_, err := d.draw(t, misbehave("draw-"+mode), 100, 2, 5)
 		if _, reason := convert.Classify(err); reason != want {
 			t.Errorf("%s: %v, want %s", mode, err, want)
 		}
 		d.answered(t, goodFile())
+	}
+}
+
+// The parent passes on a PNG of the shape that its own child writes and nothing else: a page whose picture holds more is failed.
+func TestAPictureThatIsMoreThanAPictureIsNotPassedOn(t *testing.T) {
+	d := start(t, standInBin, nil)
+	for mode, want := range map[string]string{
+		"plain": "2:picture 5:blank", "picture": "2:failed-page", "chunk": "2:failed-page 5:blank", "trailing": "2:failed-page 5:blank",
+		"sum": "2:failed-page 5:blank",
+	} {
+		res := d.drawn(t, misbehave("draw-"+mode), 100, 2, 5)
+		if got := outcomes(res); got != want {
+			t.Errorf("%s: %q, want %q", mode, got, want)
+		}
+	}
+}
+
+// The bound of the objects that are looked at is that of one page: pages of many objects do not fail the pages after them.
+func TestManyObjectsOnEarlierPagesFailNoLaterPage(t *testing.T) {
+	d := start(t, driverBin, nil)
+	var doc pdftest.Doc
+	leaves := make([]pdftest.Leaf, 15)
+	pages := make([]uint32, len(leaves))
+	for i := range leaves {
+		// Objects that are not on the page: each page comes out white, and every object of it is looked at.
+		leaves[i] = pdftest.Leaf{Content: strings.Repeat("-9 -9 1 1 re f ", 19_000)}
+		pages[i] = uint32(i + 1)
+	}
+	res := d.drawn(t, doc.Bytes(doc.Tree(leaves)), 100, pages...)
+	if len(res.GetBlankPages()) != len(pages) {
+		t.Errorf("%q", outcomes(res))
 	}
 }
 

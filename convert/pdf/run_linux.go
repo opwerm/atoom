@@ -5,10 +5,10 @@ package pdf
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
-	"image/color"
-	"image/png"
+	"hash/crc32"
 	"io"
 	"os"
 	"os/exec"
@@ -490,15 +490,16 @@ func drawnRecords(r io.Reader, asked []uint32, side uint32, most uint64) (res []
 		case rec.Kind == wire.Header && ready && !header && slices.Max(asked) <= rec.A:
 			header = true
 		case rec.Kind == wire.Picture && next:
-			cfg, err := png.DecodeConfig(bytes.NewReader(rec.Text))
 			size += uint64(len(rec.Text))
-			if err != nil || cfg.ColorModel != color.GrayModel || cfg.Width < 1 || cfg.Height < 1 ||
-				cfg.Width > int(side) || cfg.Height > int(side) || size > most {
+			if size > most {
 				return res, ready, false, wire.ErrFormat
 			}
-			res = append(res, drawnPage{
-				number: rec.A, png: rec.Text, width: uint32(cfg.Width), height: uint32(cfg.Height), //nolint:gosec // at most side
-			})
+			width, height, ok := plainPNG(rec.Text, side)
+			if !ok {
+				res = append(res, drawnPage{number: rec.A, failed: convert.FailedPageLoad})
+				continue
+			}
+			res = append(res, drawnPage{number: rec.A, png: rec.Text, width: width, height: height})
 		case rec.Kind == wire.Blank && next:
 			res = append(res, drawnPage{number: rec.A, blank: true})
 		case rec.Kind == wire.Failed && next && (rec.B == wire.FailedLoad || rec.B == wire.FailedPicture):
@@ -511,6 +512,46 @@ func drawnRecords(r io.Reader, asked []uint32, side uint32, most uint64) (res []
 			return res, ready, true, nil
 		default:
 			return res, ready, false, wire.ErrFormat
+		}
+	}
+}
+
+// pngMagic begins every PNG.
+const pngMagic = "\x89PNG\r\n\x1a\n"
+
+// plainPNG reports whether data is a PNG of the one shape that the child writes, and nothing besides: an IHDR of 8 bit grey with
+// no interlacing and sides of 1 to side, then IDAT chunks, then an empty IEND with nothing after it, every chunk whole and with its
+// check sum. The pixels are not looked at.
+func plainPNG(data []byte, side uint32) (width, height uint32, ok bool) {
+	rest, found := bytes.CutPrefix(data, []byte(pngMagic))
+	if !found {
+		return 0, 0, false
+	}
+	for n := 0; ; n++ {
+		if len(rest) < 12 {
+			return 0, 0, false
+		}
+		size := binary.BigEndian.Uint32(rest)
+		if uint64(size) > uint64(len(rest))-12 {
+			return 0, 0, false
+		}
+		kind, body := string(rest[4:8]), rest[8:8+size]
+		if crc32.ChecksumIEEE(rest[4:8+size]) != binary.BigEndian.Uint32(rest[8+size:]) {
+			return 0, 0, false
+		}
+		rest = rest[12+size:]
+		switch {
+		case n == 0 && kind == "IHDR" && size == 13:
+			width, height = binary.BigEndian.Uint32(body), binary.BigEndian.Uint32(body[4:])
+			// Depth 8, colour type grey, and the one compression, filter and no interlace.
+			if width < 1 || width > side || height < 1 || height > side || string(body[8:]) != "\x08\x00\x00\x00\x00" {
+				return 0, 0, false
+			}
+		case n > 0 && kind == "IDAT":
+		case n > 1 && kind == "IEND" && size == 0:
+			return width, height, len(rest) == 0
+		default:
+			return 0, 0, false
 		}
 	}
 }

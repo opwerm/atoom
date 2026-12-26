@@ -5,6 +5,7 @@ package child
 // What a page shows in annotations is not in PDFium's text of the page: the values of the fields of a form, and free text. They are
 // read here, from the dictionaries of the file, and nothing is flattened into the page. No action of the file runs: of the calls
 // that show a form, only the two around PDFium's view of a page are made, and those only for a widget that the form does not list.
+// The same judgement says which widgets are taken out of a page before it is drawn (conceal).
 
 import (
 	"bufio"
@@ -348,16 +349,11 @@ func (a *annotations) widgets(page requests.Page, widgets []int, found *notes) e
 			break
 		}
 		if err := a.annot(page, i, func(an references.FPDF_ANNOTATION, _ enums.FPDF_ANNOTATION_SUBTYPE) error {
-			f, ok, err := a.own(an)
+			f, secret, err := a.judge(page, an, &shown, false)
 			if err != nil {
 				return err
 			}
-			if !ok {
-				if f, err = a.ofForm(page, an, &shown); err != nil {
-					return err
-				}
-			}
-			blank, err := a.widget(an, f, found)
+			blank, err := a.widget(an, f, secret, found)
 			if blank {
 				a.blank = append(a.blank, widgetAt{a.reading, i})
 			}
@@ -371,6 +367,109 @@ func (a *annotations) widgets(page requests.Page, widgets []int, found *notes) e
 	}
 	_, err := a.inst.FORM_OnBeforeClosePage(&requests.FORM_OnBeforeClosePage{Page: page, FormHandle: a.form})
 	return err
+}
+
+// judge says what the field of a widget is, and whether the widget holds what no answer may show: the value of a password field,
+// or a value of a field that nothing can tell from one. It decides for the text and for the pictures alike. drawn says that it
+// decides for a picture: PDFium draws a widget by the flags of the field that lists it, also where the widget does not name that
+// field as its parent, so the form is asked about every widget then.
+func (a *annotations) judge(page requests.Page, an references.FPDF_ANNOTATION, shown *bool, drawn bool) (f field, secret bool, err error) {
+	f, ok, err := a.own(an)
+	if err != nil {
+		return f, false, err
+	}
+	if !ok || drawn {
+		listed, err := a.ofForm(page, an, shown)
+		if err != nil {
+			return f, false, err
+		}
+		if ok {
+			f.password = f.password || listed.password
+		} else {
+			f = listed
+		}
+	}
+	if f.password || f.kind != enums.FPDF_FORMFIELD_TYPE_UNKNOWN {
+		return f, f.password, nil
+	}
+	secret, err = a.holds(an)
+	return f, secret, err
+}
+
+// conceal takes out of a loaded page, in memory alone, every widget that judge calls secret, so that neither PDFium's drawing of
+// the annotations nor its drawing of the form shows it. ok is false where the widgets of the page cannot all be judged, or one of
+// them cannot be taken out: the page is then not to be drawn. An error is the module's.
+func (a *annotations) conceal(page references.FPDF_PAGE) (ok bool, err error) {
+	ref := requests.Page{ByReference: &page}
+	count, err := a.inst.FPDFPage_GetAnnotCount(&requests.FPDFPage_GetAnnotCount{Page: ref})
+	if err != nil {
+		return false, err
+	}
+	if count.Count > maxAnnots {
+		return false, nil
+	}
+	secret, all, err := a.secrets(ref, count.Count)
+	if err != nil || !all {
+		return false, err
+	}
+	// From the last, so that the numbers of those before stay.
+	for _, i := range slices.Backward(secret) {
+		if _, err := a.inst.FPDFPage_RemoveAnnot(&requests.FPDFPage_RemoveAnnot{Page: ref, Index: i}); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// secrets are the numbers of the annotations of a page that are not to be drawn, rising. all is false where the page holds more
+// widgets than are judged. The form that it opens to judge them is closed again: the drawing opens one of its own.
+func (a *annotations) secrets(page requests.Page, count int) (out []int, all bool, err error) {
+	shown := false
+	defer func() {
+		if a.form == "" {
+			return
+		}
+		if shown {
+			if _, cerr := a.inst.FORM_OnBeforeClosePage(&requests.FORM_OnBeforeClosePage{Page: page, FormHandle: a.form}); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+		if _, cerr := a.inst.FPDFDOC_ExitFormFillEnvironment(&requests.FPDFDOC_ExitFormFillEnvironment{FormHandle: a.form}); cerr != nil && err == nil {
+			err = cerr
+		}
+		a.form = ""
+	}()
+	widgets := 0
+	for i := range count {
+		secret, read := false, false
+		err := a.annot(page, i, func(an references.FPDF_ANNOTATION, subtype enums.FPDF_ANNOTATION_SUBTYPE) error {
+			read = true
+			if subtype != enums.FPDF_ANNOT_SUBTYPE_WIDGET {
+				return nil
+			}
+			if widgets++; widgets > maxFields {
+				return nil
+			}
+			f, hide, err := a.judge(page, an, &shown, true)
+			// A widget of no field that PDFium finds is not drawn either, with a value or without: nothing says what its drawing is.
+			secret = hide || f.kind == enums.FPDF_FORMFIELD_TYPE_UNKNOWN
+			return err
+		})
+		if err != nil {
+			if !benign(err) {
+				return nil, false, err
+			}
+			secret = true // what cannot be judged is not drawn
+		}
+		if widgets > maxFields {
+			return nil, false, nil
+		}
+		// An entry that PDFium gives no annotation for is not judged either.
+		if secret || !read {
+			out = append(out, i)
+		}
+	}
+	return out, true, nil
 }
 
 // field is what is known of a widget's field.
@@ -518,16 +617,15 @@ func (a *annotations) holds(an references.FPDF_ANNOTATION) (bool, error) {
 	return false, nil
 }
 
-// widget reads one widget of the field f. blank says that it is a text field or a drop-down that is seen, has no value and has an
+// widget reads one widget of the field f, which judge has judged. blank says that it is a text field or a drop-down that is seen, has no value and has an
 // appearance, which may show a text all the same.
-func (a *annotations) widget(an references.FPDF_ANNOTATION, f field, found *notes) (blank bool, err error) {
+func (a *annotations) widget(an references.FPDF_ANNOTATION, f field, secret bool, found *notes) (blank bool, err error) {
 	switch f.kind {
 	case enums.FPDF_FORMFIELD_TYPE_UNKNOWN:
 		// No field that PDFium can find, as below a tree that goes round or is deeper than it follows: what it holds cannot be
 		// told from a password.
-		holds, err := a.holds(an)
-		a.unread = a.unread || holds
-		return false, err
+		a.unread = a.unread || secret
+		return false, nil
 	case enums.FPDF_FORMFIELD_TYPE_PUSHBUTTON:
 		return false, nil // a button holds no value
 	case enums.FPDF_FORMFIELD_TYPE_SIGNATURE:
@@ -543,7 +641,7 @@ func (a *annotations) widget(an references.FPDF_ANNOTATION, f field, found *note
 	if err != nil {
 		return false, err
 	}
-	keep := !hidden && !f.password
+	keep := !hidden && !secret
 	if !keep && a.unread {
 		return false, nil // nothing to keep, and nothing more to learn
 	}
