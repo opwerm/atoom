@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -214,6 +215,25 @@ func TestAServerThatIsNotThereAndATokenThatIsGone(t *testing.T) {
 	_, err = ask(t, d)
 	if _, reason := model.Classify(err); reason != "denied" || n.Load() != 1 {
 		t.Fatalf("no token: %v, %d requests", err, n.Load())
+	}
+}
+
+// A source of tokens in code may be a service that is away, and a wall time that passed before the request left is not the
+// input's: both are engine. The client is asked without the gate, which answers an ended call with no reason.
+func TestNothingSentIsEngine(t *testing.T) {
+	for name, source := range map[string]func(context.Context) (string, error){
+		"the token source fails": func(context.Context) (string, error) { return "", errors.New("away") },
+		"the wall time is over":  func(ctx context.Context) (string, error) { <-ctx.Done(); return "t", nil },
+	} {
+		url, n := server(t, func(http.ResponseWriter, *http.Request) {})
+		o := options(url)
+		o.Token = source
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		_, err := newDriver(t, o).client.Ask(ctx, &model.Question{Task: *task(), Parts: []model.Part{{Text: "a text"}}})
+		cancel()
+		if _, reason := model.Classify(err); reason != "engine" || n.Load() != 0 {
+			t.Errorf("%s: %v, %d requests", name, err, n.Load())
+		}
 	}
 }
 

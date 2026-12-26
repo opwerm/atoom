@@ -27,6 +27,9 @@ type echo struct {
 	convertv1alpha1connect.UnimplementedConvertServiceHandler
 	gate *convert.Gate
 	fail error // what Convert returns, when set
+	// Drivers that go wrong: a job that answers nothing and no error, and one that cannot be closed.
+	silent    bool
+	failClose error
 
 	opened, closed, converted atomic.Int32
 }
@@ -41,10 +44,13 @@ func (j *echoJob) Convert(context.Context) (*convertv1alpha1.ConvertResponse, er
 	if j.e.fail != nil {
 		return nil, j.e.fail
 	}
+	if j.e.silent {
+		return nil, nil //nolint:nilnil // the fault under test
+	}
 	return &convertv1alpha1.ConvertResponse{Pieces: []*convertv1alpha1.Piece{{Text: j.String()}}}, nil
 }
 
-func (j *echoJob) Close() error { j.e.closed.Add(1); return nil }
+func (j *echoJob) Close() error { j.e.closed.Add(1); return j.e.failClose }
 
 func (e *echo) Convert(ctx context.Context, s *connect.ClientStream[convertv1alpha1.ConvertRequest]) (*connect.Response[convertv1alpha1.ConvertResponse], error) {
 	res, err := e.gate.Do(ctx, s, func(*convertv1alpha1.Source) (convert.Job, error) {
@@ -172,6 +178,17 @@ func TestSendSortsARefusalByItsReason(t *testing.T) {
 	_, err = convert.Send(t.Context(), c, source(2), strings.NewReader("ok"))
 	if _, reason := convert.Classify(err); reason != convert.ReasonKilled || strings.Contains(err.Error(), "hello") {
 		t.Errorf("a driver's own error: %v", err)
+	}
+	for name, set := range map[string]func(){
+		"no answer and no error":  func() { e.fail, e.silent = nil, true },
+		"a job that cannot close": func() { e.fail, e.silent, e.failClose = nil, false, errors.New("close") },
+	} {
+		e.silent, e.failClose = false, nil
+		set()
+		_, err = convert.Send(t.Context(), c, source(2), strings.NewReader("ok"))
+		if _, reason := convert.Classify(err); reason != convert.ReasonKilled {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
