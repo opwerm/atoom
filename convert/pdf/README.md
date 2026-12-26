@@ -48,14 +48,24 @@ Left unread, and `text_unread` is set when there is something to leave:
 - the value of a password field: the flags of the field or of the widget say that it is one;
 - a field or free text that is hidden, not to be viewed, or of no size;
 - comments: sticky notes, highlights and other annotations with contents;
-- what only a drawing holds: a stamp or a signature with an appearance;
+- what only a drawing holds: a stamp or a signature with an appearance, and a text field or drop-down with no value whose appearance shows text ([below](#a-text-that-only-a-fields-drawing-holds));
 - a form of XFA alone, whose pages only say that another reader is needed;
 - a field that PDFium cannot find, as below a tree of fields that goes round, or whose type is two or more levels above it;
 - the annotations of a page that would take a file past 50,000 annotations, the fields of a page that would take it past 10,000 widgets, and options of a choice list past 4,096.
 
 Also not read, with no mark: the captions of push buttons, the targets of links, attached files, and the drawings of other annotations. Only the pages that are read are looked at.
 
-**A field whose value and drawing differ** is not noticed either, because the driver looks at the value alone: a field with a drawn text and no value, or with a value that is no text (a number, a list), gives nothing and no mark, and of two fields with one name the value of one may be given for both.
+#### A text that only a field's drawing holds
+
+A field's appearance is the drawing that a person sees. The driver does not read it. It does look whether there is text in it, for a text field or a drop-down that is seen and has no value: none, an empty one or spaces, rich text alone, or a number or a list. Where there is, `text_unread` is set. A border, a background and an empty appearance set nothing, so a form that is not filled in is not marked. A password field is not looked at this way: a file is not meant to keep its value, and what its appearance shows stands for letters.
+
+The appearances are looked at last, when the page text and every value are sent, so they cost none of them. At most 100,000 drawn objects are looked at, and drawings in one another to a depth of 8. Past that, when the time for annotations is used up, or when values were left out at a limit, the mark is set: the file may hold such a text.
+
+Still not noticed, with no mark:
+
+- a field whose drawing shows another text than its value, such as a formatted number: the value is taken;
+- of two fields with one name, the value of one may be given for both;
+- a value that is a number or a list, on a field with no appearance: it gives nothing.
 
 ### What the form cannot cost
 

@@ -11,8 +11,8 @@ const (
 	goPDFiumVersion = "1.22.0"
 	wazeroVersion   = "1.12.0"
 	// rulesVersion is the version of the driver's own rules on the text: raise it when a file can give another text or another
-	// refusal than before with the same engine.
-	rulesVersion = "2"
+	// refusal than before with the same engine, or another mark.
+	rulesVersion = "3"
 )
 
 // build is the build of every answer.

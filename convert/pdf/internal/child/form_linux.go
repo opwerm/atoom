@@ -50,6 +50,10 @@ type annotations struct {
 	form references.FPDF_FORMHANDLE // made at the first page with a widget
 
 	looked, fields int
+	// reading is the index of the page whose annotations are being read, and blank the widgets with no value whose appearance is
+	// looked at when every value is sent (lookAtDrawings).
+	reading int
+	blank   []widgetAt
 	// unread says that the file holds, or may hold, text that was left unread on purpose.
 	unread bool
 	// stop says that the time of this reading is used up (share); stopped that it has said so.
@@ -133,6 +137,7 @@ func (a *annotations) shown(i int, room uint64) (text string, more bool, err err
 		return "", false, err
 	}
 	defer func() { _, _ = a.inst.FPDF_ClosePage(&requests.FPDF_ClosePage{Page: loaded.Page}) }()
+	a.reading = i
 	return a.page(loaded.Page, room)
 }
 
@@ -352,7 +357,11 @@ func (a *annotations) widgets(page requests.Page, widgets []int, found *notes) e
 					return err
 				}
 			}
-			return a.widget(an, f, found)
+			blank, err := a.widget(an, f, found)
+			if blank {
+				a.blank = append(a.blank, widgetAt{a.reading, i})
+			}
+			return err
 		}); err != nil {
 			return err
 		}
@@ -509,46 +518,57 @@ func (a *annotations) holds(an references.FPDF_ANNOTATION) (bool, error) {
 	return false, nil
 }
 
-// widget reads one widget of the field f.
-func (a *annotations) widget(an references.FPDF_ANNOTATION, f field, found *notes) error {
+// widget reads one widget of the field f. blank says that it is a text field or a drop-down that is seen, has no value and has an
+// appearance, which may show a text all the same.
+func (a *annotations) widget(an references.FPDF_ANNOTATION, f field, found *notes) (blank bool, err error) {
 	switch f.kind {
 	case enums.FPDF_FORMFIELD_TYPE_UNKNOWN:
 		// No field that PDFium can find, as below a tree that goes round or is deeper than it follows: what it holds cannot be
 		// told from a password.
 		holds, err := a.holds(an)
 		a.unread = a.unread || holds
-		return err
+		return false, err
 	case enums.FPDF_FORMFIELD_TYPE_PUSHBUTTON:
-		return nil // a button holds no value
+		return false, nil // a button holds no value
 	case enums.FPDF_FORMFIELD_TYPE_SIGNATURE:
 		// What a signature shows is only in its drawing.
 		drawn, err := a.inst.FPDFAnnot_HasKey(&requests.FPDFAnnot_HasKey{Annotation: an, Key: "AP"})
 		if err != nil {
-			return err
+			return false, err
 		}
 		a.unread = a.unread || drawn.HasKey
-		return nil
+		return false, nil
 	}
 	hidden, at, err := a.hidden(an)
 	if err != nil {
-		return err
+		return false, err
 	}
 	keep := !hidden && !f.password
 	if !keep && a.unread {
-		return nil // nothing to keep, and nothing more to learn
+		return false, nil // nothing to keep, and nothing more to learn
 	}
 	values, err := a.values(an, f)
 	if err != nil {
-		return err
+		return false, err
 	}
+	blank = true
 	for _, v := range values {
+		blank = blank && strings.TrimSpace(v) == ""
 		if !keep {
 			a.unread = a.unread || v != ""
 			continue
 		}
 		found.add(at, v)
 	}
-	return nil
+	typed := f.kind == enums.FPDF_FORMFIELD_TYPE_TEXTFIELD || f.kind == enums.FPDF_FORMFIELD_TYPE_COMBOBOX
+	if !keep || !blank || !typed || a.unread {
+		return false, nil
+	}
+	drawn, err := a.inst.FPDFAnnot_HasKey(&requests.FPDFAnnot_HasKey{Annotation: an, Key: "AP"})
+	if err != nil {
+		return false, err
+	}
+	return drawn.HasKey, nil
 }
 
 // saysSomething reports whether the name of a button's state is a word of its own, as "male", and not only a sign that the button is
