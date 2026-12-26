@@ -45,6 +45,7 @@ use (
 	./search/postgres
 	./search/sqlite
 	./search/words
+	./sentence
 	./socket
 	./source
 	./source/appconfig
@@ -142,6 +143,8 @@ replace atoom.id/search/postgres v0.31.0 => ./search/postgres
 replace atoom.id/search/sqlite v0.31.0 => ./search/sqlite
 
 replace atoom.id/search/words v0.31.0 => ./search/words
+
+replace atoom.id/sentence v0.31.0 => ./sentence
 
 replace atoom.id/socket v0.31.0 => ./socket
 
