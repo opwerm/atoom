@@ -84,6 +84,9 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0073](0073-notices-and-questions-are-two-ports-and-telegram-is-a-module-with-drivers.md) | Notices and questions are two ports, `notify` (send only, named templates) and `ask` (one answer, never a proof), and Telegram is a module with a bot and a read-only account collector (proposed; the two ports, the mail driver and the bot drivers built) | 2026-12-25 |
 | [0074](0074-voice-is-a-port-of-its-own.md) | Voice is a port of its own, `transcribe`: `convert` answers by page, `transcribe` by time and language (partly supersedes 0068 and 0071) | 2026-12-25 |
 | [0078](0078-embed-and-rerank-are-two-ports.md) | Embed and rerank are two ports for a search by meaning; the host keeps the vectors; a `space` says which may be compared; "the server is away" and "it failed on this input" are two reasons in every AI port (proposed) | 2026-12-26 |
+| [0079](0079-the-key-and-seal-contracts-do-not-break.md) | The key and seal contracts do not break: wire, behaviour, refusal words, keyed hashes and stored forms; a break is a new package beside the old one (proposed; partly supersedes 0015) | 2026-12-26 |
+| [0080](0080-the-pin-release-is-a-contract-of-its-own.md) | The PIN release is a contract of its own, `atoom.key.pinrelease.v1alpha1`, and the key contract names no product (proposed) | 2026-12-26 |
+| [0081](0081-sealed-files.md) | Sealed files: the form is age, with a recipient for a P-384 recovery key and one for the seal block, and newer headers beside the file (proposed) | 2026-12-26 |
 
 0039 is not used.
 
