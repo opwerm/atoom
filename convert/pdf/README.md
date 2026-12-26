@@ -198,7 +198,7 @@ PDFium needs about 250 bytes for each character of a page. Under the default lim
 
 ### Memory of the container
 
-At least *files at once* × (`memory_bytes` + `input_bytes`) + 128 MiB, and at least 512 MiB. With the defaults that is 1 GiB. With less, the kernel may kill a child, and a good file ends as `killed`. The driver cannot check this.
+At least *files at once* × (`memory_bytes` + `input_bytes` + 3 × `draw-bytes`) + 128 MiB, and at least 512 MiB. With the defaults that is 1,170 MiB: give it 1,280 MiB. A driver holds the pictures of a `Draw` and the encoded answer beside the child; 3 × is a margin over the about 2 × that was measured. With less, the kernel may kill a child, and a good file ends as `killed`. The driver cannot check this.
 
 Compiling PDFium took about 340 MiB. It happens at start, and again when a driver brings its engine back. Then it runs in the place of one file, so the formula holds while `memory_bytes` + `input_bytes` is at least 340 MiB; below that, add the difference.
 
@@ -232,13 +232,27 @@ Forms, measured on 25 December 2026 on a shared 32-core x86-64 machine under loa
 | one page, 10,000 text fields | 0.1 s, 58 MiB | 0.4 s, 69 MiB |
 | one page, 20,000 links | 0.1 s, 59 MiB | 0.3 s, 68 MiB |
 
+Drawing, measured on 26 December 2026 on a shared 32-core x86-64 machine under load, with files that a test makes. The most memory of the whole container (cgroup: the driver, its children, the file in the scratch directory), one call at a time; idle it is 25 MiB.
+
+| File and call | Most |
+| --- | --- |
+| 6 grey A4 scans of 300 dpi (28 MiB), one page at side 2048 / 4096 | 194 / 262 MiB |
+| the same, 6 pages asked at side 2048 / 4096 (at 4096 the answer ends after 2 pages, at `draw-bytes`) | 230 / 316 MiB |
+| the same with each scan inside two forms, 6 pages asked at side 4096 | 302 MiB |
+| 3 incompressible pictures of 4096 × 4096 (48 MiB), side 4096, `draw-bytes` 32 / 128 MiB | 406 / 416 MiB |
+| 10 such pictures (160 MiB), `--memory-bytes` 1 GiB, `draw-bytes` 32 / 128 MiB | 631 / 840 MiB |
+| 400 pages, 400 MiB, `--input-bytes` 420 MiB, `--memory-bytes` 1 GiB: `Convert` of all pages | 1,291 MiB |
+| the same: `Draw` of 24 pages asked at side 2048 / 4096 (the answer ends at `draw-bytes`) | 945 / 964 MiB |
+
+The file lives in the memory of the WebAssembly module, which is `memory_bytes` less 144 MiB: a host that raises `--input-bytes` raises `--memory-bytes` too. The 160 MiB file under the default memory is `bound`.
+
 ## Container
 
 The image is made as the images of the other static drivers are (`deploy/release/Dockerfile.static.tmpl`). Run it with a read-only root, no network, no capabilities, no new privileges, a memory and process limit, a user that is not root, and a `/tmp` in memory:
 
 ```
 docker run --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
-  --user 65532:65532 --tmpfs /tmp:size=64m,mode=1777 --memory 1g --memory-swap 1g --pids-limit 256 \
+  --user 65532:65532 --tmpfs /tmp:size=64m,mode=1777 --memory 1280m --memory-swap 1280m --pids-limit 256 \
   --volume /run/atoom:/run/atoom ghcr.io/opwerm/atoom-convert-pdf serve --socket /run/atoom/convert.sock
 ```
 
