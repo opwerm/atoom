@@ -139,7 +139,24 @@ It removes the second key and closes the gap in the running store. The envelope 
 3. The same test vectors for the pair as in 0081.
 4. For a new installation, before its first real data: it then never has a wrap of the old form.
 
-**The old form stays readable in any case:** released products use the seal block, and what they wrote must open. So the pair is a second form, not a replacement, and a host turns it on. Two instances of neighbouring releases on one store need the rule of 0079: a release reads the new form before any release writes it.
+**Released products use the seal block, so the pair is a second form beside the old one, never a replacement.** Four conditions hold for it:
+
+1. What is sealed today opens for ever.
+2. The old form stays writable too. A host whose wrapping key is in a cloud key service may never want the pair.
+3. Each host turns the pair on. The default is off, and a new release alone changes nothing.
+4. Two neighbouring releases work on one store, also after a step back: first a release that reads the new form everywhere, then writing it.
+
+**How they are met.** The pair is a recipient of its own, with a label of its own, beside the P-384 recipient of the same instance:
+
+- **The same store path and the same message.** The label has the shape of today's, so the wrap lies where a block of today looks. The new fields are unknown to it, and the message still decodes. That matters: a block of today skips an item that it cannot read, would see no key at all, and would make a second data key for the same generation.
+- **Both wraps are written while both releases may run.** A block of today opens its own P-384 wrap, and sees the other as a wrap for somebody else.
+- **A data key with a pair wrap only** is refused by a block of today, which says that it has no wrap for this instance. It does not make another key. But it stops sealing, so the P-384 wrap goes only when nobody will step back.
+- **The identity of a wrap** is the ephemeral P-384 key today. For the pair it is the whole sealed key of the pair, which is as fresh for every wrap.
+- **`Rewrap` that removes unlisted recipients** is not run by an old release while the pair is on: it does not know the pair and would remove its wraps.
+
+**The gain comes late, and the page must say so.** As long as a P-384 wrap of a data key exists, or a copy of the store from that time, that key has P-384 only. A host gets the protection for keys made after it stopped writing the old form. A host that does not allow `Rewrap` keeps the old wraps of its old keys.
+
+**How it is proven:** the last release and the new one run on one store, in both orders, with the pair off, on, and off again. The traps above were found by reading the code; nothing is built.
 
 **While the draft of the pair is not final,** a wrap may use it with less care than a file: a change of the form costs one `Rewrap`, as long as the installation runs. A wrap inside an old export stays in the old form.
 
