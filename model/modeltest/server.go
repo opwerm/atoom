@@ -87,7 +87,8 @@ type Seen struct {
 	Authorization string
 	Model         string
 	System        []string // the system messages
-	Parts         []Part   // the material, in order
+	Parts         []Part   // the material, in order; the inputs of an embedding, the candidates of a re-ranking
+	Question      string   // of a re-ranking
 	Schema        string   // the schema asked for, or ""
 	MaxTokens     uint64
 	Tools         bool // the request offers tools
@@ -104,6 +105,8 @@ type reply struct {
 	behaviour Behaviour
 	content   string
 	echo      string // text of the request, which a hostile or careless server puts into its error messages
+	question  string
+	parts     []Part
 }
 
 // shape is the way one kind of service speaks. A second kind (Bedrock) is another one.
@@ -114,6 +117,10 @@ type shape interface {
 
 // Server is the stand-in.
 type Server struct {
+	// BatchBytes is the most bytes of an input of an embedding, or of a question with a candidate; more is refused as the llama.cpp
+	// server refuses it. 0 is no limit. Set it before the first request.
+	BatchBytes int
+
 	shapes map[string]shape // by path
 
 	mu         sync.Mutex
@@ -125,10 +132,13 @@ type Server struct {
 
 // New makes a stand-in.
 func New() *Server {
-	return &Server{
-		shapes: map[string]shape{"/v1/chat/completions": openAI{}},
-		done:   make(chan struct{}),
+	s := &Server{done: make(chan struct{})}
+	s.shapes = map[string]shape{
+		"/v1/chat/completions": openAI{},
+		"/v1/embeddings":       texts{s: s},
+		"/v1/rerank":           texts{s: s, rerank: true},
 	}
+	return s
 }
 
 // Listen serves the stand-in on addr, which must be a loopback address ("127.0.0.1:0" picks a port), and returns the base address
@@ -219,9 +229,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	seen.Authorization, seen.Body, seen.closed = r.Header.Get("Authorization"), body, make(chan struct{})
 
 	rep := reply{behaviour: OK, content: "a stand-in answer"}
-	var texts []string
+	var material []string
 	for _, p := range seen.Parts {
-		texts = append(texts, p.Text)
+		material = append(material, p.Text)
 		if m := markPattern.FindStringSubmatch(p.Text); m != nil {
 			rep.behaviour = Behaviour(m[1])
 			if c, err := base64.StdEncoding.DecodeString(m[2]); err == nil && len(c) > 0 {
@@ -229,7 +239,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	rep.echo = strings.Join(append(texts, seen.System...), " ") + " " + seen.Schema
+	rep.echo = strings.Join(append(material, seen.System...), " ") + " " + seen.Schema + seen.Question
+	rep.question, rep.parts = seen.Question, seen.Parts
 
 	s.mu.Lock()
 	s.seen = append(s.seen, seen)
