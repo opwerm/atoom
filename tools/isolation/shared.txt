@@ -41,3 +41,7 @@ search/engine
 # What the drivers of AI tasks share when they ask a model (record 0071): the gate, the pictures, the checks and the client. The ports describe
 # and transcribe and their drivers require it. It requires common and the runtimes alone.
 model
+
+# What the notify and ask ports share (record 0073): the configured sentence with typed fields, its checks, the limits and the key memory. Both
+# ports and their kits require it, and neither port may require the other. It is not a port.
+sentence
