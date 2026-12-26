@@ -1,6 +1,8 @@
 # 0073. Notices and questions are two ports, and Telegram is a module with drivers
 
-Status: proposed, 2026-12-25. A design: no code and no contract yet. The owner decided the shape of the two ports, of the module and of the sign-in library, and that `notify` and `ask` are built now; the other details are proposals.
+Status: proposed, 2026-12-25. Built so far, and released from v0.32.0: the contracts of `notify` and `ask`, their libraries and conformance kits, the shared library [`sentence`](../../sentence/README.md) the mail driver of `notify`, and of the module `telegram` the core, the Bot API client and the bot drivers of both ports, tested against a fake Bot API and once, by hand, with a test bot on the real one. Not built: `account`, and the library `login`. The owner decided the shape of the two ports, of the module and of the sign-in library, and that `notify` and `ask` are built now; the other details are proposals.
+
+Read as built where the text below is open or says otherwise: the port pages ([notify](../../notify/docs/notify-port.md), [ask](../../ask/docs/ask-port.md)) state the rules.
 ## Context
 
 - Services need to tell a person that something happened. A sign-in service and a key-ceremony tool are such consumers. The tool's status check needs two urgencies, a daily repeat of what still stands, and a way to notice that the check itself did not run.
@@ -164,7 +166,7 @@ Cancel(question_id)
 - The code comes as a new commit without its old history, after a check for private data.
 - It is one step with no change of behaviour, which means: the same source name, item ids and file keys (proof: the old mapper's test files give the same result); the session file is carried over, with no new sign-in; and the old program is stopped before the new one starts, since Telegram may end a session that two programs use.
 
-`bot` implements two ports from one module, so it does not sit under the port's directory as [0002](0002-ports-and-drivers-over-connectrpc.md) names drivers. This record makes that exception.
+As built, `telegram` (the core) and `telegram/bot` (the Bot API client) are shared libraries, and each bot driver is a small module under its port's directory, `notify/telegram` and `ask/telegram`, as [0002](0002-ports-and-drivers-over-connectrpc.md) names drivers: no exception is needed. The same holds for [the packaging](#packaging-and-build-order): the two programs are `atoom-notify-telegram` and `atoom-ask-telegram`.
 
 ## 5. The library `login`
 
@@ -190,8 +192,10 @@ It is built when sign-in with GitHub or Telegram is really wanted. By 0053's sec
 | Stolen bot token | it cannot press a button as a person. A second reader of updates or a new webhook shows as an error. Two bots | the thief sends messages as the bot, edits its messages (also an open question, so that a person approves something else), and takes or delays answers |
 | False urgent notice | templates; a link is a warning; a notice asks for nothing | a thief of the token or the mail account writes anything |
 | Silenced sender (blocked bot, revoked token, dead program, muted chat) | refusals; the expected template; the heartbeat | a muted chat is not seen |
-| Forged, replayed or late answer | data checked against the pending request; a random id used once; the expiry; state lost on restart | none known |
-| Flooding a person through a class | the templates of the class; a limit for each recipient, class and caller | a broken caller can use up a person's limit |
+| Forged, replayed or late answer | data checked against the pending request; a random id used once; the message's text and buttons as they were sent; the expiry, by the clock of the process and the wall clock; state lost on restart | none known |
+| Members of a chat press fast, so that a listed person's press is lost | a limit of waiting presses for each question and listed person; the others share a small queue of their own; reading the updates never waits; limited log lines | dropped presses are not answered |
+| A poll or an answer to a press that hangs, or a long 429 | a deadline on each; the pause after a 429 is at most 3 minutes | presses wait that long |
+| Flooding a person through a class | the templates of the class; a limit for each recipient, class and caller; the driver says which spellings are one recipient | a broken caller can use up a person's limit; an alias that the driver does not know has its own limit |
 | Probing who exists or has started the bot | a limit on a caller's recipients and refusals; recipients not logged | `denied` still tells a caller about the recipients it may try |
 | A person taps on a sign-in that they did not cause | off by default; two consents; the text of the question; limits; the session is weak | a person who taps lets a stranger in, with the rights of a weak session |
 | Wrong person in a group | the list of user ids | others read the question; a listed person taps by mistake |
@@ -226,7 +230,7 @@ A driver without a row yet in the release table is used in process ([0009](0009-
 - Which forms of text a client makes clickable, and so how good the `content` check is.
 - What each sign-in provider states about a verified e-mail: to be read at the source when `login` is built.
 - That the account library makes no call outside the list on its own.
-- Nothing here is built or measured.
+- Of what is built, the mail and bot drivers are tested against servers written for the tests only, not against real ones. Nothing else is measured.
 
 ## A tap in a chat as a weak sign-in
 
@@ -234,10 +238,13 @@ The owner decided on 2026-12-25: a tap in a chat may approve a sign-in, as an op
 
 - **Two consents.** The installation allows it (off by default, and its settings call it weak). Then each person turns it on for the own account, after a warning in plain words: whoever holds your phone or your chat account can sign in as you, and a tap on a question that you did not cause lets a stranger in. The person can turn it off at any time.
 
+- **The session is weak and closed by default for each service** (the owner's decision): no service takes such a session unless it says so.
+- **`ask` has named destinations only,** so a sign-in service with many people needs an addition to it later. With a few people, one named destination for each is enough. The three numbers and "No, that was not me" fit today's contract: answers have fixed names, and labels may be made from fields.
+
 What follows is proposed:
 
 - **Turning it on needs a strong sign-in,** a passkey or the company's login, just before.
-- **The session is marked as weak.** A service that takes it can still ask for a passkey for a single step. No service takes such a session unless it says so: closed by default. It never reaches the administration of the sign-in service, keys and signatures, a store of secrets, the sign-in of a command line on another device, the linking of accounts, passkeys, recovery, or this option itself.
+- **The session is marked as weak.** A service that takes it can still ask for a passkey for a single step. It never reaches the administration of the sign-in service, keys and signatures, a store of secrets, the sign-in of a command line on another device, the linking of accounts, passkeys, recovery, or this option itself.
 - **The question is one that the person can judge:** the service, the device, the place as far as it is known, and the time. "No, that was not me" stands beside it, closes the sign-in and is told to the person's other addresses.
 - **A number ties the tap to the page.** The sign-in page shows a number and the question offers three. Somebody else can start a sign-in in a person's name; only the person at the page knows which number is right. A wrong one closes the sign-in.
 - **One question for one attempt:** valid for about two minutes and used once. The sign-in service compares the provider's user id of the one who tapped with the linked account.

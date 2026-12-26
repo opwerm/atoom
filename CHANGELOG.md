@@ -5,6 +5,27 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+Libraries that changed since v0.31.0:
+- `ask` (new)
+- `ask/conformance` (new)
+- `ask/telegram` (new)
+- `notify` (new)
+- `notify/conformance` (new)
+- `notify/mail` (new)
+- `notify/telegram` (new)
+- `sentence` (new)
+- `telegram` (new)
+- `telegram/bot` (new)
+
+### Added
+
+- **The ports `notify` and `ask`** ([record 0073](docs/decisions/0073-notices-and-questions-are-two-ports-and-telegram-is-a-module-with-drivers.md)): `atoom.notify.v1alpha1.NotifyService` sends a short notice of a configured sentence to a configured destination; `atoom.ask.v1alpha1.AskService` asks a question with 2 to 4 fixed answers and takes one. Each with its library, a conformance kit and a driver for tests only.
+- **`notify/mail`, the program `atoom-notify-mail`**: notices by SMTP, TLS required, plain text.
+- **`sentence`**: what the two ports share.
+- **`telegram`, `telegram/bot`, `notify/telegram`, `ask/telegram`**, the programs `atoom-notify-telegram` and `atoom-ask-telegram`: the bot drivers of both ports, by long polling. Tried once with a test bot on the real Telegram, one person in a private chat: a notice, both answers, an expired question and an old button after a restart. Groups were not tried.
+
 ## v0.31.0 - 2026-12-26
 
 One version for the whole repository: every library is tagged 0.31.0, changed or not.

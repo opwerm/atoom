@@ -25,6 +25,9 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 | `convert/scan-openai` | `atoom-convert-scan-openai` | `atoom-driver-convert-scan-openai` | `atoom-convert-scan-openai` | linux, darwin | no: not tried |
 | `describe/openai` | `atoom-describe-openai` | `atoom-driver-describe-openai` | `atoom-describe-openai` | linux, darwin | no: not tried |
 | `transcribe/openai` | `atoom-transcribe-openai` | `atoom-driver-transcribe-openai` | `atoom-transcribe-openai` | linux, darwin | no: not tried |
+| `notify/mail` | `atoom-notify-mail` | `atoom-driver-notify-mail` | `atoom-notify-mail` | linux, darwin | extension zip, untested; the heartbeat and the expected templates do not work there |
+| `notify/telegram` | `atoom-notify-telegram` | `atoom-driver-notify-telegram` | `atoom-notify-telegram` | linux, darwin | extension zip, untested; as `notify/mail` |
+| `ask/telegram` | `atoom-ask-telegram` | `atoom-driver-ask-telegram` | `atoom-ask-telegram` | linux, darwin | no: it polls and holds state |
 | `blocks/token` (a block) | `atoom-block-token` | `atoom-block-token` | `atoom-block-token` | linux, darwin | no: a Go function links the block instead |
 | `blocks/state` (a block) | `atoom-block-state` | `atoom-block-state` | `atoom-block-state` | linux | no: a Rust host links the crate, and a Lambda function reaches its state through a host of its own |
 | [`programs/aws`](../programs/aws/README.md) (a program: `key/awskms`, `store/dynamodb`, `source/appconfig`, `source/ssm`, `blob/s3`, `transport/sqs`) | `atoom-aws` | `atoom-aws` | `atoom-aws` | linux, darwin | extension zip, for a function in another language; a Go function links the libraries instead ([record 0023](decisions/0023-session-to-done-first.md)) |
