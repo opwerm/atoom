@@ -37,6 +37,7 @@ const (
 	NoKey        Behaviour = "401"           // the credential is refused
 	Forbidden    Behaviour = "403"           // the account may not
 	NoModel      Behaviour = "404"           // no such model for this account
+	NotSupported Behaviour = "501"           // the server does not do this, as llama.cpp says without the flag for it
 	TooLong      Behaviour = "400-context"   // the input does not fit the context, as llama.cpp says it
 	TooLongNamed Behaviour = "400-param"     // the same, as vLLM says it: only the parameter names the input
 	TooLarge     Behaviour = "413"           // the request is too large
@@ -332,6 +333,7 @@ var statuses = map[Behaviour]struct {
 	BadGateway:   {http.StatusBadGateway, "server_error"},
 	NoAnswer:     {http.StatusGatewayTimeout, "server_error"},
 	Rejected:     {http.StatusBadRequest, "invalid_request_error"},
+	NotSupported: {http.StatusNotImplemented, "not_supported_error"},
 }
 
 func writeStatus(w http.ResponseWriter, r reply) bool {

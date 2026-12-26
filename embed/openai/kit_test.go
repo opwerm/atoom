@@ -12,6 +12,7 @@ import (
 
 	"atoom.id/embed"
 	"atoom.id/embed/conformance"
+	"atoom.id/model/modeltest"
 )
 
 func check(t *testing.T, results []conformance.Result, maySkip ...string) {
@@ -63,6 +64,9 @@ func TestKitFailedCheck(t *testing.T) {
 		if r.Err != nil {
 			t.Errorf("%s: %v", r.Name, r.Err)
 		}
+		if r.Name == "a_failed_space_check_denies_every_call" && r.Skipped != "" {
+			t.Errorf("%s: skipped: %s", r.Name, r.Skipped)
+		}
 	}
 }
 
@@ -86,7 +90,7 @@ func TestKit(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	s := &stand{stand: newStand(t, 0).stand}
+	s := &stand{stand: modeltest.New()}
 	l, err := net.Listen("unix", server)
 	if err != nil {
 		t.Fatal(err)

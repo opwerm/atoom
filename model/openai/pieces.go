@@ -313,7 +313,9 @@ func (k *pieces[T]) post(ctx context.Context, body []byte, at []int, got *[]T) o
 var tooLargeForBatch = regexp.MustCompile(`^input \([0-9]+ tokens\) is too large to process\. ` +
 	`increase the physical batch size \(current batch size: [0-9]+\)$`)
 
-// textStatus is [Client.status] and the one more form of "too long" that the endpoints of texts have.
+// textStatus is [Client.status] and what the endpoints of texts have besides: one more form of "too long", and a status 501,
+// with which a server says that it does not do this (llama.cpp without --embeddings, or asked to re-rank without --reranking): a
+// wrong setting, denied.
 func (d *Client) textStatus(o *outcome, res *http.Response) {
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBytes))
 	var e struct {
@@ -325,6 +327,10 @@ func (d *Client) textStatus(o *outcome, res *http.Response) {
 	if res.StatusCode == http.StatusBadRequest && json.Unmarshal(raw, &e) == nil &&
 		e.Error.Type == "invalid_request_error" && tooLargeForBatch.MatchString(e.Error.Message) {
 		o.reason, o.usage = model.ReasonBound, &model.Usage{InputTokens: new(uint64), OutputTokens: new(uint64)}
+		return
+	}
+	if res.StatusCode == http.StatusNotImplemented {
+		o.reason, o.usage = model.ReasonDenied, &model.Usage{InputTokens: new(uint64), OutputTokens: new(uint64)}
 		return
 	}
 	res.Body = io.NopCloser(bytes.NewReader(raw))
