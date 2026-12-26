@@ -84,7 +84,13 @@ What it can do: conditions compare versions and never values, so `Transact` work
 
 A restore needs two steps with the recovery key: open the file, then open the values. The second works only when the recovery key is also a **recipient of the seal block,** so that a wrap for it lies among the items ([0059](0059-a-data-key-under-a-root-may-also-be-wrapped-for-a-recovery-recipient.md) has this for a root). A host that forgets this has a copy that nobody can read once its key service is lost, so the rehearsal opens one value and not only the file.
 
-The recipients of the seal block are P-384 keys. A recovery key of the post-quantum kind can open the file and not the wraps inside. A host that wants it for its exports needs both kinds: one for the file, one inside.
+**The kind of the recovery key.** The recipients of the seal block are P-384 keys, so one P-384 recovery key opens the file and the wraps. A key of the post-quantum kind opens the file only. A host that wants post-quantum files and also has wraps does this:
+
+- **It keeps two recovery keys:** the post-quantum one for the file, and a P-384 one as a recipient of the seal block. A restore needs both. Losing the first loses the whole export; losing the second loses the sealed values in it.
+- **It keeps and rehearses them together,** each with its own copies. They are no safer than the one with fewer copies.
+- **It knows what is covered.** The export is safe against a later quantum computer, because the wraps lie inside the file. The wraps in the running store are not: whoever copied that store has P-384 only. The same holds for a file that also has the `service` recipient, if its wraps were copied.
+
+The other way is an export with the values opened, in a post-quantum file: one key is enough, but the program that makes the copy then reads every secret. It is not proposed. A post-quantum recipient of the seal block would remove the second key; it is a new stored form under 0079, and nobody has asked for it.
 
 ## 6. Moving from one provider to another
 
