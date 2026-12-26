@@ -35,14 +35,18 @@ Tried on 2026-12-26, twice and apart from each other, with its Go library `filip
 | Overhead | about 300 octets for an empty file with one P-384 recipient, about 200 more for a second (longer names add to it), 16 for each 64 KiB |
 | Speed on a PC, one core | about 1,300 MiB/s; a new header for two recipients in 1.3 ms. Not measured on a small board |
 
-### 2. Two recipients of our own
+### 2. The recipients
 
-age allows other kinds of recipients. **Both bind the sealed key to the id of the file,** so a header cannot be moved to another file, and both name their version.
+age allows other kinds of recipients. **Two are ours. Both bind the sealed key to the id of the file,** and both name their version.
 
 - **`recovery`:** ECDH on P-384 with a one-time key, HKDF-SHA384, AES-256-GCM. The recipient is named by the RFC 7638 thumbprint of its public key, the way the seal block names its recipients. The private key may be on a card.
 - **`service`:** the file key as an envelope of the seal block (`Seal` and `Open`), with the purpose and scope the host names, and an address of two parts: the name of this form and the id of the file.
 
-**A file with no `recovery` recipient is refused,** by the writer and by the check of a stored file.
+age's own post-quantum recipient can take the place of `recovery`. It does not bind to the id: there only the id in the header protects, through age's check of the header.
+
+**The two kinds of recovery key do not mix in one file.** age refuses it (tried), because the weaker one would decide. So a file has P-384 recovery keys or post-quantum ones. The `service` recipient goes with both: what the store sees of it is symmetric. That holds as long as the wraps of its data key are not in the same hands as the files, and the page says so. A newer header is made by our library, not by age, so the library refuses the mix there too.
+
+**A file with no recovery key is refused,** by the writer and by the check of a stored file.
 
 What a change of keys asks of the files:
 
@@ -62,7 +66,16 @@ What a change of keys asks of the files:
 - The id stands in the header in a stanza of its own. age's own check of the header covers it, and every age program skips a stanza it does not know, so the file stays readable for them.
 - The reader is told which id it expects, and compares before it opens a key. So another whole file under this name is refused.
 
-**Encrypted, in a short block in front of the content:** the version of this form, the size and the SHA-256 of the content, and a few fields of the host (a name, a type, a time). A restore needs no database for them. A host that broke off between the upload and its own database row can check the object by this block and take it, although a second try would make other octets.
+**Encrypted with the content are two short blocks,** so a restore needs no database for them:
+
+| Where | What | Why there |
+| --- | --- | --- |
+| in front | the version of this form, and a few fields of the host (a name, a type, a time), with their length in the first octets | known before the content |
+| at the end, of a fixed length | the size and the SHA-256 of the content | known only when the content has passed: a dump comes as a stream, and a second pass would need a readable copy on a disk |
+
+The library hides both: a host counts only in octets of the content. A reader by offset reads the end first in any case. A plain age program gives the two blocks out with the content.
+
+A host that broke off between the upload and its own database row can check the object by these blocks and take it, although a second try would make other octets.
 
 ### 4. Where the sealed keys are
 
@@ -76,7 +89,9 @@ What a change of keys asks of the files:
 
 An entry of a list is the id and a whole header. A list is a new object with a higher number and never overwrites an older one. How files are grouped into lists is the host's choice; the library reads and writes the entries.
 
-**A list adds a key. It does not take one away:** the header in the file still opens with the old one. After a recovery key was lost to somebody else, the files must be sealed again, content and all, and the old objects deleted. Where a store locks objects, an erasure is finished only when the lock has ended.
+**A list adds a key. It does not take one away:** the header in the file still opens with the old one. After a recovery key was lost to somebody else, the files must be sealed again, content and all, and the old objects deleted. 
+
+**An erasure is finished when the file, all its copies and all lists with its entry are gone, and every lock on them has ended.** Until then, whoever has an old copy of the file and a recovery key can open it. So a host that erases writes the lists again without the entry, and deletes the old ones.
 
 A reader takes the newest entry it can open, and then the header in the file. The key from the header of another file is refused before any content: the header in the file is authenticated with the file's own key.
 
@@ -84,6 +99,7 @@ A reader takes the newest entry it can open, and then the header in the file. Th
 
 - **The end is checked before the content is trusted.** Reading by offset checks the last piece first. A stream hands out pieces before its end is known, so the call says so, and gives the result "complete" only after the last piece. A restore writes to a temporary place and renames after that.
 - **Writing needs public keys** (and the seal block, when the service is a recipient). It never needs a private one.
+- **Every written and every opened file is a call to the key service,** when the service is a recipient. `Open` takes up to 64 keys in one call, `Seal` takes one. The speed on a small board is measured before a host converts an archive; if it is too slow, a `Seal` for many values is an addition to the seal contract.
 - **The writer says how long the header is.** Its length differs with the recipients, and a host that computes the size of an object or the place of a piece needs it. The library gives it at writing and reads it from the first octets.
 - **A copy is a copy of the sealed octets,** never a second sealing. Two stores can then be compared without a key.
 - **The size of a file is not hidden.** Somebody who sees the store sees sizes, times and ids.
@@ -94,7 +110,7 @@ A reader takes the newest entry it can open, and then the header in the file. Th
 
 - A Go library, with the writer, the reader by offset and as a stream, the two recipients, and the making of a new header.
 - A small program for the rehearsal: open one file or a folder with the recovery key alone, and say which files do not open.
-- The form on one page, and test vectors that are never edited ([0079](0079-the-key-and-seal-contracts-do-not-break.md)): a file with both recipients, a list with a newer header, and files that must be refused.
+- The form on one page, and test vectors that are never edited ([0079](0079-the-key-and-seal-contracts-do-not-break.md)): a file with both recipients, one with a post-quantum recovery key, a list with a newer header, and files that must be refused.
 
 It does not keep a catalogue, choose names, talk to a store or delete. Those stay with the host. Encryption inside the `blob` port is not part of this.
 
@@ -116,5 +132,5 @@ It does not keep a catalogue, choose names, talk to a store or delete. Those sta
 ## Open
 
 - **The key of an age file has 128 bits.** That is the form's choice, and enough against today's attacks. The rest of atoom uses 256. To be accepted or not.
-- **Computers of the future:** P-384 does not hold against a large quantum computer, and stored files wait for one. The `service` recipient does not show this to the store: its envelope is symmetric, and the wrap of its data key is in the service's own store. The `recovery` recipient does. age has a recipient that holds (`mlkem768x25519`): about 1.5 KB more for each key in each file, which counts when files are small, and the cards in use here cannot hold its key. Ways: P-384 only; the age recipient only; the host chooses for each recovery key. **Proposed: the host chooses,** because both are recipients of the same form.
+- **Computers of the future:** P-384 does not hold against a large quantum computer, and stored files wait for one. age has a recipient that holds (`mlkem768x25519`): about 1.5 KB more for each key in each file, which counts when files are small, and the cards in use here cannot hold its key. The two kinds do not mix in one file (section 2), so the choice is one kind for all recovery keys of a host. **Proposed: the library takes either, and each host chooses.** A host whose recovery keys are not on a card, and whose store is with somebody else, has a reason for the second kind from the start: files sealed before a change can be copied today and opened later.
 - Not tried yet: a program in Rust, files of several GB, a real store in the cloud, a recovery key on a card, and the speed on a small board.

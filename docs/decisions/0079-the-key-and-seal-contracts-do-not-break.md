@@ -41,7 +41,7 @@ The core stays small on purpose. Each break of a core contract costs a second pa
 ### 4. When a break is needed
 
 - **A break is a new package,** beside the old one. Both are served, over the same keys and the same store, and the kit runs on both.
-- **The old package is served for at least six months** after the first release that has the new one, and until the consumers that the README lists have moved. A number of releases says nothing here: atoom has made several in one week. The changelog names the first possible day.
+- **The old package is served for at least six months** after the first release that has the new one, and until the consumers that the README lists have moved. A number of releases says nothing here: atoom has made several in one week. The changelog names the release that the time counts from and the first possible day.
 - **A fault of security is closed at once,** also when that refuses what was served before. The changelog and the page of the contract say what changed. A stored form is not dropped even then: a weak one is read, no longer written, and a page says how to seal again.
 
 ### 5. How it is held
