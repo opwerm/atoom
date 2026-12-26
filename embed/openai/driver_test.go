@@ -303,7 +303,12 @@ func TestBadCards(t *testing.T) {
 	short := reference("t")
 	short["vector"] = "AAAAAA=="
 	long, extra, upper := reference("t"), reference("t"), reference("t")
-	long["vector"] = base64.StdEncoding.EncodeToString(make([]byte, 4*modeltest.Dimensions+4))
+	// A good vector with one value more: what is beyond the dimensions must not be dropped in silence.
+	b, err := base64.StdEncoding.DecodeString(long["vector"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	long["vector"] = base64.StdEncoding.EncodeToString(append(b, 0, 0, 128, 63))
 	extra["tokens"] = 1
 	upper["Text"] = "another"
 	for name, path := range map[string]string{
@@ -322,8 +327,9 @@ func TestBadCards(t *testing.T) {
 		"similarity 1":                          set("similarity", 1),
 		"too large":                             write(t, append(good, bytes.Repeat([]byte(" "), 4<<20)...)), "no file": "/nonexistent",
 	} {
-		if _, err := openai.New(options("http://127.0.0.1:1", path)); err == nil {
-			t.Errorf("%s: taken", name)
+		// The card is refused as a card, and not by what would read it later.
+		if _, err := openai.New(options("http://127.0.0.1:1", path)); err == nil || !strings.HasPrefix(err.Error(), "openai: the card") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	o := options("http://127.0.0.1:1", cardOf(t, nil))
