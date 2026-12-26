@@ -349,19 +349,28 @@ func (d *Client) request(q *model.Question) *chatRequest {
 	return r
 }
 
-// post sends the request once and sorts what came back.
-func (d *Client) post(ctx context.Context, body []byte, token string, q *model.Question) outcome {
-	var wrote atomic.Bool
+// jsonPost is one request of JSON, to be sent once. wrote says, after it was sent or failed, that it left for the server.
+func (d *Client) jsonPost(ctx context.Context, body []byte, token string) (*http.Request, *atomic.Bool, error) {
+	wrote := new(atomic.Bool)
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { wrote.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint.url, bytes.NewReader(body))
 	if err != nil {
-		return outcome{reason: model.ReasonKilled, cause: "request"}
+		return nil, nil, err
 	}
 	req.GetBody = nil // never sent again
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return req, wrote, nil
+}
+
+// post sends the request once and sorts what came back.
+func (d *Client) post(ctx context.Context, body []byte, token string, q *model.Question) outcome {
+	req, wrote, err := d.jsonPost(ctx, body, token)
+	if err != nil {
+		return outcome{reason: model.ReasonKilled, cause: "request"}
 	}
 	res, err := d.client.Do(req)
 	if err != nil {
