@@ -38,8 +38,8 @@ search/words
 # The engine of the search drivers (record 0067): the one place that writes their SQL. Each driver gives it a database.
 search/engine
 
-# What the drivers of AI tasks share when they ask a model (record 0071): the gate, the pictures, the checks and the client. The ports describe
-# and transcribe and their drivers require it. It requires common and the runtimes alone.
+# What the drivers of AI tasks share when they ask a model (record 0071): the gate, the pictures, the checks and the client. The ports describe,
+# embed and transcribe and their drivers require it. It requires common and the runtimes alone.
 model
 
 # What the notify and ask ports share (record 0073): the configured sentence with typed fields, its checks, the limits and the key memory. Both
