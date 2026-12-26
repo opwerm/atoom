@@ -40,9 +40,9 @@ An unsealed software root may serve something real for a time when **all** of th
 6. **The rules of 0049 for the process hold:** the driver is a process of its own, hardened, and the minter and the server have one each, `encrypt` only and `decrypt` only.
 7. **A start stops when a key is missing or is not the expected one.** The root is never made by itself, but the software driver does make a missing **signing or wrapping** key. So the host checks the files, and the public keys against its settings, before the driver starts.
 8. **It has an end:** a latest date, and the sealed root that is to replace it.
-   - **Before the exception begins,** two things are tried on a test host: changing the root as in section 4, with a second software root in place of the first, and the way back to what the program had before.
+   - **Before the exception begins,** two things are tried on a test host: changing the root as in section 4, with a second software root in place of the first, and the way back to what was there before the program: the software keys deleted, and the program's client removed at the issuer. So the exception can end on its date with nothing new.
    - **Before the latest date,** the change to the sealed root is tried there.
-   - **On that date,** without a sealed root in service, the program goes back to what it had before. The date is moved only by a new yes of the owner.
+   - **On that date,** without a sealed root in service, the way back is taken. The date is moved only by a new yes of the owner.
 
 When one of these stops being true, for instance the first application that reads the identity, the exception ends first.
 
