@@ -34,6 +34,7 @@ Each port page says what the port abstracts, its contract and what its kit prove
 - [destination](../destination/docs/destination-port.md): where a published document goes.
 - [convert](../convert/docs/convert-port.md): a file in, its text out.
 - [describe](../describe/docs/describe-port.md): a picture in, a description of it for search out.
+- [embed](../embed/docs/embed-port.md): texts in, a vector for each out.
 - [notify](../notify/docs/notify-port.md): a short notice of a configured sentence.
 - [ask](../ask/docs/ask-port.md): a question with fixed answers and one answer.
 

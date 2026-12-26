@@ -451,6 +451,12 @@ New code written for atoom (records [0068](decisions/0068-convert-is-a-port.md),
 
 New code written for atoom (record [0071](decisions/0071-ai-is-a-port-for-each-task.md)). The stream and the helpers of a host follow [`convert`](#convert); the gate, the pictures and the client are [`model`](#model). The two built-in instruction texts come from the record.
 
+## embed
+
+<a id="embed"></a>
+
+New code written for atoom (record [0078](decisions/0078-embed-and-rerank-are-two-ports.md)). The contract's shared messages and the kit's shape follow [`describe`](#describe); the gate is [`model`](#model)'s.
+
 ## model
 
 <a id="model"></a>
