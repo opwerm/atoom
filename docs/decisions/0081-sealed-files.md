@@ -8,7 +8,7 @@ Some files must be unreadable for whoever holds the store: the originals of an a
 
 What they need:
 
-- **A key for each file,** so that deleting a file and its key is the end of it, and one leaked key opens one file.
+- **A key for each file,** so that one leaked key opens one file, and a deletion can be the end of it (what that takes is in section 4).
 - **The key is sealed for a list of recovery public keys** (required) and for a running key service (optional). A key service that is lost cannot open its own backup, so its own copy is sealed for recovery keys only.
 - **A writer needs public keys only.** A program that makes a dump at night cannot read the older ones.
 - **Reading from the middle,** for large files over a network.
@@ -61,8 +61,9 @@ What a change of keys asks of the files:
 
 ### 3. The id, and what lies inside
 
-**The host gives each file an id: an opaque text, at most 255 octets.** It can be random, or a keyed hash of the content that is also the name of the object. It must not be a plain hash of the content or a path, because it can be read by whoever holds the store.
+**The host gives each file an id: an opaque text, at most 255 octets.** **Random is recommended, made once for each sealing,** also as the name of the object; the host finds the file by a hash in its own list. It must not be a plain hash of the content or a path, because it can be read by whoever holds the store.
 
+- **The trap of a name made from the content,** also with a keyed hash: the same content sealed again gives other octets under the same name. An upload whose answer was lost then looks like a damaged object, and a file that comes back does not match what the host wrote down.
 - The id stands in the header in a stanza of its own. age's own check of the header covers it, and every age program skips a stanza it does not know, so the file stays readable for them.
 - The reader is told which id it expects, and compares before it opens a key. So another whole file under this name is refused.
 
@@ -75,7 +76,10 @@ What a change of keys asks of the files:
 
 The library hides both: a host counts only in octets of the content. A reader by offset reads the end first in any case. A plain age program gives the two blocks out with the content.
 
-A host that broke off between the upload and its own database row can check the object by these blocks and take it, although a second try would make other octets.
+**A host that breaks off between the upload and its own database row** has two ways to know the object again:
+
+- It writes down the name, the size and the SHA-256 of the sealed octets **before** the upload, and compares afterwards. This needs no key, so a writer that has public keys only can do it.
+- It opens the object and checks the two blocks. This needs a key that opens.
 
 ### 4. Where the sealed keys are
 
@@ -100,25 +104,37 @@ A reader takes the newest entry it can open, and then the header in the file. Th
 - **The end is checked before the content is trusted.** Reading by offset checks the last piece first. A stream hands out pieces before its end is known, so the call says so, and gives the result "complete" only after the last piece. A restore writes to a temporary place and renames after that.
 - **Writing needs public keys** (and the seal block, when the service is a recipient). It never needs a private one.
 - **Every written and every opened file is a call to the key service,** when the service is a recipient. `Open` takes up to 64 keys in one call, `Seal` takes one. The speed on a small board is measured before a host converts an archive; if it is too slow, a `Seal` for many values is an addition to the seal contract.
-- **The writer says how long the header is.** Its length differs with the recipients, and a host that computes the size of an object or the place of a piece needs it. The library gives it at writing and reads it from the first octets.
-- **A copy is a copy of the sealed octets,** never a second sealing. Two stores can then be compared without a key.
+- **The writer says how long the header is,** and the size of the sealed file before it is written, from the size of the content and the recipients. The length of the header differs with the recipients, and a host that computes the size of an object or the place of a piece needs it.
+- **A range is one request to the store.** age reads each piece of 64 KiB by itself, which would be 1,600 requests for 100 MiB. The library says which sealed octets a range of the content needs, and opens them as they arrive from one stream.
+- **A host may give the header and the sealed size from its own list,** and keep a file open for several reads. Then opening a file costs one small read, of the last piece, and one call to the key service when it is used; each range after that is one request.
+- **A copy is a copy of the sealed octets,** never a second sealing. Two stores can then be compared without a key. An export in another shape, such as a bundle (below), is not a copy in this sense: it is sealed anew, and the host compares by its own list of hashes.
 - **The size of a file is not hidden.** Somebody who sees the store sees sizes, times and ids.
 - **Who wrote a file is NOT proven.** Public keys are enough to write one, so whoever may write to the store can put a new false file there, or a whole false backup, and it opens. The id does not help against that. A host compares with what it keeps elsewhere: the hash in its database, or a signed list. A restore without the database needs such a list, and so does a dump of the database itself. The list is the host's; this form does not have one.
 - **Hardening:** a program that opens file keys of others holds opened keys ([0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)).
 
-### 6. What is delivered
+### 6. Bundles of small files
+
+Some stores bill a least size and a least time for each object, so many small files are cheaper as one. **For this form a bundle is one file:** one id, one key, one content. Nothing in the form changes. What a host accepts with it:
+
+- **One key opens the whole bundle.** The rule of a key for each file holds for the bundle, not for what is in it.
+- **Erasing one file means a new bundle** without it, made from the host's own store, and then the end of the old one as in section 4: the object, its copies and its list entries. A store that bills a least time bills the old one to the end of it.
+- **One file can be read alone:** the table comes first, and the reader by offset takes the place from there.
+
+**The table is the host's.** It is best an ordinary form, for example a tar file whose first entry is the table, so that a restore with the recovery key, a plain age program and tar works without the host's own program. The library gets such a table when a second host needs one.
+
+### 7. What is delivered
 
 - A Go library, with the writer, the reader by offset and as a stream, the two recipients, and the making of a new header.
 - A small program for the rehearsal: open one file or a folder with the recovery key alone, and say which files do not open.
-- The form on one page, and test vectors that are never edited ([0079](0079-the-key-and-seal-contracts-do-not-break.md)): a file with both recipients, one with a post-quantum recovery key, a list with a newer header, and files that must be refused.
+- The form on one page, and test vectors that are never edited ([0079](0079-the-key-and-seal-contracts-do-not-break.md)): a file with both recipients, one with a post-quantum recovery key, a list with a newer header, one whose end block lies across two pieces, and files that must be refused.
 
-It does not keep a catalogue, choose names, talk to a store or delete. Those stay with the host. Encryption inside the `blob` port is not part of this.
+It does not keep a catalogue, choose names, talk to a store or delete. Those stay with the host. A layer that seals files behind the `blob` port is [0082](0082-encryption-that-a-host-does-not-notice.md).
 
 ## Consequences
 
 - Three users share one form and one way to restore. A file with a recovery key can also be read by any age program that gets a plugin for the recipient.
 - atoom gets a new dependency, `filippo.io/age`, in this library only.
-- The same content sealed twice gives different octets. A host that wants to store it once compares a keyed hash of the content (`Mac` of the seal block) before it writes.
+- The same content sealed twice gives different octets. A host that wants to store it once looks for its hash in its own list before it writes.
 
 ## Roads not taken
 
@@ -133,4 +149,5 @@ It does not keep a catalogue, choose names, talk to a store or delete. Those sta
 
 - **The key of an age file has 128 bits.** That is the form's choice, and enough against today's attacks. The rest of atoom uses 256. To be accepted or not.
 - **Computers of the future:** P-384 does not hold against a large quantum computer, and stored files wait for one. age has a recipient that holds (`mlkem768x25519`): about 1.5 KB more for each key in each file, which counts when files are small, and the cards in use here cannot hold its key. The two kinds do not mix in one file (section 2), so the choice is one kind for all recovery keys of a host. **Proposed: the library takes either, and each host chooses.** A host whose recovery keys are not on a card, and whose store is with somebody else, has a reason for the second kind from the start: files sealed before a change can be copied today and opened later.
-- Not tried yet: a program in Rust, files of several GB, a real store in the cloud, a recovery key on a card, and the speed on a small board.
+- **A range without reading the last piece first.** It would save one request for a file that is read once. The age library always reads it, so this needs our own code that opens pieces. The host would then rely on the size it wrote down. Proposed: not at first; measured with a real store.
+- Not tried yet: a range from one stream, a program in Rust, files of several GB, a real store in the cloud, a recovery key on a card, and the speed on a small board.
