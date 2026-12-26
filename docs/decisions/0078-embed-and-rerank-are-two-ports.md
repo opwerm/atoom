@@ -65,12 +65,11 @@ message Item {
 | too long | `bound` for that text. **The driver never cuts and never splits: the host does.** A part of its own text has a place that only the host knows |
 | empty | `broken` for that text |
 | role | one for the whole call. The driver adds the prefix the model wants for it, from its table of models; a file replaces the table, as with instructions (0071). BGE-M3 wants none |
-| numbers | `float`, 4 bytes each on the binary wire. 1,024 numbers are 4 KiB. A host that stores half precision converts when it stores |
+| numbers | `float`, 4 bytes each on the binary wire. 1,024 numbers are 4 KiB. No half or byte form: what may be lost is the host's choice, made when it stores |
 | normalised | always to length 1, by the driver, so that the inner product is the cosine. A zero or not finite vector is `unfit` |
 | dimensions | the model's own, in `Capabilities` and in every answer. No field asks for a shorter one; a model that can be cut is a setting of the driver, and another space |
-| limits | texts in a call, bytes and tokens of one text, bytes of a call, wall time. Over the limit of a whole call is `bound` and nothing is done |
-
-**Half and byte vectors** (not taken): smaller, but what may be lost is the host's choice, and it can lose it when it stores.
+| limits | `Capabilities` gives texts in a call, `text_bytes` and `text_tokens` of one text (0 tokens: the driver cannot count), bytes of a call, wall time. Over the limit of a whole call is `bound` and nothing is done |
+| another input later | such as a picture: a new field for typed inputs, one of it and `texts` set, or a new call that streams the bytes; items keep the order. An earlier driver sees no text and refuses `schema`. Not designed here |
 
 **Dense only.** BGE-M3 also gives a weight for each word ([model card](https://huggingface.co/BAAI/bge-m3), through its own Python library). llama.cpp has not merged that ([issue 25109](https://github.com/ggml-org/llama.cpp/issues/25109), open), and no other server read here documents it for BGE-M3. A host has its word search already. A field for word weights can be added later without a break.
 
@@ -86,17 +85,11 @@ Some servers cut: in Text Embeddings Inference `--auto-truncate` is on by defaul
 
 The llama.cpp server handles waiting tasks first come, first served, with no priority, and posts the texts of one request as tasks in one go ([server-queue.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/server-queue.cpp)). A question behind a large request waits for all of it.
 
-| Way | Pro | Contra |
-| --- | --- | --- |
-| **the driver sends documents to the server in small pieces, one piece at a time, and keeps places of its own for questions** | no new field: `role` says it; a question waits for one piece at most | a little less throughput; holds within one server queue |
-| a priority field | says it outright | the server has no priority, so the driver does the same work |
-| two driver instances | no code | two instances do not know of each other: the bulk one still fills the queue |
-
-**Pick: the first.** The piece size is a setting (`server_batch`, small by default). Documents have `concurrency` places, questions `question_concurrency`; over either is `busy`. `Rerank` is always a question. A rerank server of its own shares only the hardware with the bulk work, and one piece is the most that runs beside it.
+So **the driver sends documents in small pieces, one piece at a time, and keeps places of its own for questions.** `role` says which is which, and a question waits for one piece at most, at the cost of a little throughput. A priority field would not help, since the server has no priority; two driver instances would not know of each other. The piece size is a setting (`server_batch`, small by default). Documents have `concurrency` places, questions `question_concurrency`; over either is `busy`. `Rerank` is always a question. A rerank server of its own shares only the hardware with the bulk work, and one piece is the most that runs beside it.
 
 ### Failures inside a call
 
-A piece that the server refuses or fails on is sent once more, one text at a time, to find the bad one: at most one more request for each text, each counted in the usage. If the server is gone by then, the whole call is refused `killed`, and a host sends those texts one by one. If the server is away from the start, the whole call is `engine`.
+A piece that the server refuses or fails on is sent once more, one text at a time, to find the bad one: at most one more request for each text, each counted in the usage. If the server is gone by then, the whole call is refused `killed`, and a host sends those texts one by one ([after a sample](#7-reasons-of-refusal-in-every-ai-port)). If the server is away from the start, the whole call is `engine`.
 
 ## 4. Spaces: which vectors may be compared
 
@@ -114,19 +107,25 @@ So every answer has a **`space`**, a short name such as `emb1-9c41…`, apart fr
 
 `build` changes with all that changes the space and also with the server, its version, the quantisation and the driver's own rules, as in the other ports.
 
+### The name never changes by an upgrade
+
+A first pass over a large archive takes many hours, so **no release of atoom may rename the space of the same model and settings.** The name is `emb1-` and the first 16 hex digits of the SHA-256 of seven fields, each written as its length in bytes, `:`, and its UTF-8 bytes, in this order: model, revision, pooling, dimensions (decimal), normalising (`l2`), prefix of a question, prefix of a document.
+
+For a model in the driver's table the values are those of its entry, which is never edited (a new revision is a new entry); for another model, the installer's settings; prefixes from a file are the file's. **Not among them: atoom's version, the driver's rules, `build`, the server and its version, the quantisation, the machine, limits, address, reference vectors and threshold.**
+
+A test pins the name of every listed model, first BGE-M3; a change of it breaks the build. A real need to change the form gets a new prefix, `emb2-`, for models listed from then on. A model already named keeps its `emb1-` name, and a model from settings stays on `emb1-` unless a setting says otherwise.
+
 **The rules of a host:**
 
 1. It keeps `space` with its vectors (a column, or a table for each space, since an index has one dimension), and `build` and the hash of the input with each.
 2. It compares a question with vectors of the same `space` only. Another `space` in the answer to a question means: do not search by meaning, and say so.
 3. At a change of model it fills a **second space beside the first**: a second driver instance embeds the documents, and the questions of the old space still go to the old one. A person switches; then the old vectors are dropped. Both take room for that time.
 
-**The space is a claim, and the driver checks it.** A driver cannot see how a server pools. llama.cpp takes `--pooling none|mean|cls|last|rank`, and BGE-M3 wants `cls` ([pooling config](https://huggingface.co/BAAI/bge-m3/raw/main/1_Pooling/config.json)); with a wrong one the answers look fine. So for each model in its table the driver carries a few fixed texts and their vectors from the model's reference library. When the server first answers, and after it was away, the driver embeds them and compares (cosine at least 0.99, a figure to be measured). If they differ, every call is `engine` and the log says why. The same check is what lets two machines, or two quantisations, be one space. For a model that is not in the table the installer gives such a file, or `Capabilities.space_checked` is false.
+**The space is a claim, and the driver checks it.** A driver cannot see how a server pools. llama.cpp takes `--pooling none|mean|cls|last|rank`, and BGE-M3 wants `cls` ([pooling config](https://huggingface.co/BAAI/bge-m3/raw/main/1_Pooling/config.json)); with a wrong one the answers look fine. So for each model in its table the driver carries a few fixed texts and their vectors from the model's reference library. When the server first answers, and after it was away, the driver embeds them and compares (cosine at least 0.99, a figure to be measured). The same check is what lets two machines, or two quantisations, be one space. For a model that is not in the table the installer gives such a file.
 
-| Way to name the space | Pro | Contra |
-| --- | --- | --- |
-| a digest of what the driver is told and knows, plus the check | the same on two machines | the check must be built, with reference vectors for each listed model |
-| the installer writes the name | no code | a forgotten change mixes two spaces |
-| a digest of the model file the server loaded | exact | the driver cannot see it, and each quantisation would be a space |
+`Capabilities.space_check` says **checked**, **unchecked** (no reference file, or the server has not answered yet) or **failed**. After a failed check every call is refused `denied`, not `engine`: waiting repairs nothing, and `denied` says "stop and tell a person, count nothing against the input". The word was made for a refused account, so the log and `Capabilities` say which it is. While failed, the driver checks again at each call, so a repaired server needs no restart of the driver.
+
+Not taken: a name written by the installer (a forgotten change mixes two spaces); a digest of the model file (the driver cannot see it, and each quantisation would be a space).
 
 ## 5. The contract of rerank
 
@@ -155,7 +154,7 @@ message Score {
 | --- | --- |
 | what a score means | **its order within one answer, and nothing else.** No range is promised: a host sets no threshold and compares no two answers |
 | sorting and ties | the host sorts. Equal scores keep the host's own order |
-| how many | up to the limit `candidates` (default 50); more is `bound` |
+| limits | `Capabilities` gives `candidates` (default 50; more is `bound`) and `pair_bytes` and `pair_tokens` of a question with one candidate (0 tokens: the driver cannot count) |
 | too long | a candidate is refused `bound` and the others are scored; a question that is too long refuses the call. Nothing is cut |
 | partial answers | only for a candidate that is itself at fault. If the server stops half way, the whole call fails: half a ranking is none |
 | cancel and time | the host's deadline is the limit. The driver closes its connection and sends no further piece |
@@ -177,7 +176,7 @@ Read on 2026-12-26; "not stated" means the pages read do not say.
 
 - All four share `/v1/embeddings`. llama.cpp and vLLM also share `/v1/rerank` with `query` and `documents`, and an answer of `index` and `relevance_score`. **The drivers speak these two shapes.** TEI's rerank shape is a later setting. OpenAI itself has no rerank call; `openai` in the name says the family of servers.
 - **llama.cpp is the first one to build for and to test.** One process is said to serve embeddings only (`--embedding`) or re-ranking (`--reranking`), so two models mean two servers, or its router mode: to be tried.
-- llama.cpp traps with BGE-M3: set `--pooling cls` and do not trust a default; `--embd-normalize` is L2 by default; a re-ranked pair must fit `--ubatch-size` (512 by default), which long parts can pass.
+- llama.cpp traps with BGE-M3: set `--pooling cls` and do not trust a default; `--embd-normalize` is L2 by default; a re-ranked pair must fit `--ubatch-size`, 512 by default. **The page of `rerank/openai` tells the installer to raise it:** a part of a few hundred tokens with a question passes 512 easily in some languages.
 - While loading, `/health` answers 503. What the other endpoints answer then is not stated.
 - Its README calls the rerank score a probability from 0 to 1; a reading of the code suggests the raw number. The contract does not depend on it.
 
@@ -187,18 +186,14 @@ Today `engine` means two things: the server is away or loading, and something in
 
 | Reason | Code | Means | What a host does |
 | --- | --- | --- | --- |
-| `engine` | `unavailable` | the model server cannot work now: not reached, loading (503), 502, 504, a failed self-check | **pauses the task**, never counts it against an input, tells a person when it lasts |
-| `killed` | `aborted` | the request got there, or the driver was at work on it, and failed with nothing to say why: 500, a connection that broke after sending, an unreadable answer, a status or ending that is not known | counts it against the input and tries a limited number of times |
+| `engine` | `unavailable` | the model server cannot work now: not reached, loading (503), 502, 504, a driver's own engine that fails its self-test | **pauses the task**, never counts it against an input, tells a person when it lasts |
+| `killed` | `aborted` | the request got there, or the driver was at work on it, and failed with nothing to say why: 500, a connection that broke after sending, an unreadable answer, a status or ending that is not known | checks the server with a sample, then counts it against the input and tries a limited number of times |
+
+**The trap:** a power cut or a stopped server in the middle of a call gives `killed` to an innocent input. So **before a host counts a `killed`, it sends a small sample that it knows is good.** If the sample fails too, it was the server: nothing is counted, and the host pauses. The next call after a server died answers `engine`.
 
 It holds for `describe`, `convert`, `transcribe`, `embed` and `rerank`. `convert` and `transcribe` have `killed` already, with this meaning; `describe`, `model` and the two new ports take it.
 
-| Way | Pro | Contra |
-| --- | --- | --- |
-| reuse `killed` for the second | hosts of `convert` and `transcribe` of earlier releases already act rightly | the word sounds like a stopped process |
-| a new word for the second, such as `failed` | says it better | earlier hosts of all ports do not know it |
-| a new word for the first, such as `away` | what a consumer asked for in name | an earlier host would not know it, and could count an outage against its inputs |
-
-**Pick: reuse `killed`.** `engine` then means only "away or loading".
+**`killed` is reused,** so that hosts of `convert` and `transcribe` of earlier releases already act rightly, though the word sounds like a stopped process. `engine` then means only "away or loading". A new word for the outage was not taken: an earlier host would not know it, and could count an outage against its inputs.
 
 **An earlier host and a word it does not know:** `model.Classify`, `describe.Classify`, `convert.Classify` and `transcribe.Classify` all sort it as `Unexplained`, which blames nobody, and a host limits how often one input may end so. So nothing breaks: an earlier `describe` host reads `killed` so. An earlier driver keeps sending `engine` for both, so until a host's drivers are new it keeps counting `engine` for each input, with a high limit.
 
@@ -206,7 +201,7 @@ It holds for `describe`, `convert`, `transcribe`, `embed` and `rerank`. `convert
 
 ## 8. Tests
 
-Each port has a kit with a stand-in server: order, per-text refusals, pieces sent one at a time, a question that passes bulk work, each status to its reason, loading, limits, reach, no text in a refusal.
+Each port has a kit with a stand-in server: order, per-text refusals, pieces sent one at a time, a question that passes bulk work, each status to its reason, loading, a failed space check (`denied`, `failed`), limits, reach, no text in a refusal.
 
 With a real driver and model the kit checks the wiring, not the quality:
 
