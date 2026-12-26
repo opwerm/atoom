@@ -17,6 +17,7 @@ modules:
   - path: store/proto
   - path: key/proto
   - path: transcribe/proto
+  - path: notify/proto
   - path: transport/proto
 lint:
   use:

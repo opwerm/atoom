@@ -37,6 +37,9 @@ use (
 	./key/yubikey
 	./key/yubikeypiv
 	./model
+	./notify
+	./notify/conformance
+	./notify/mail
 	./policy
 	./programs/aws
 	./search
@@ -127,6 +130,12 @@ replace atoom.id/key/yubikey v0.31.0 => ./key/yubikey
 replace atoom.id/key/yubikeypiv v0.31.0 => ./key/yubikeypiv
 
 replace atoom.id/model v0.31.0 => ./model
+
+replace atoom.id/notify v0.31.0 => ./notify
+
+replace atoom.id/notify/conformance v0.31.0 => ./notify/conformance
+
+replace atoom.id/notify/mail v0.31.0 => ./notify/mail
 
 replace atoom.id/policy v0.31.0 => ./policy
 
