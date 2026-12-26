@@ -29,10 +29,10 @@ sed -e "s|@NAME@|$name|g" -e 's|@DESCRIPTION@|container test|' -e 's|@VERSION@|0
     "$root/deploy/release/Dockerfile.static.tmpl" >"$tmp/Dockerfile"
 docker build --quiet --platform "linux/$arch" --tag "$tag" --file "$tmp/Dockerfile" "$tmp/context" >/dev/null
 
-# The command of README.md: the driver with no setting, and 1 GiB for 2 files x (400 MiB + 25 MiB) and the driver.
+# The command of README.md: the driver with no setting, and 1,280 MiB for 2 files x (400 MiB + 25 MiB + 3 x 32 MiB) and the driver.
 docker run --detach --name "$tag" \
     --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
-    --user "$(id -u):$(id -g)" --tmpfs /tmp:size=64m,mode=1777 --memory 1g --memory-swap 1g --pids-limit 256 \
+    --user "$(id -u):$(id -g)" --tmpfs /tmp:size=64m,mode=1777 --memory 1280m --memory-swap 1280m --pids-limit 256 \
     --volume "$tmp/socket:/run/atoom" \
     "$tag" serve --socket /run/atoom/s >/dev/null
 for _ in $(seq 300); do

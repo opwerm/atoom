@@ -143,7 +143,7 @@ A file of 400 MiB with 1,000 grey noisy scans, at 2048 a PNG of 1.3 MiB each:
 | 128 pages, 128 MiB, and a longer wall | 98 | 11 | 4 GiB |
 
 - **Message size.** gRPC clients take 4 MiB by default, as does the Rust client of `connectrpc`: a host raises its read limit to `bytes` and a margin.
-- **Memory.** The driver holds the pictures and the encoded answer: the container needs *files at once* × (`memory_bytes` + `input_bytes` + 3 × `draw-bytes`), an estimate, and 128 MiB.
+- **Memory.** The driver holds the pictures and the encoded answer: the container needs *files at once* × (`memory_bytes` + `input_bytes` + 3 × `draw-bytes`) and 128 MiB; measured with the built driver, pictures cost it about 2 × `draw-bytes` (`convert/pdf/README.md`, Measured).
 - **PNG, not JPEG.** At 2048 a noisy grey page is 1,331 KiB as PNG and 270 to 378 KiB as JPEG (quality 85 to 90); a black-and-white page is 112 against 183 to 209. With the defaults JPEG would save 10 of the 42 sendings; the two limits save more, lose nothing before the model, and need no second format. JPEG can be added later as a field of `DrawSource`.
 
 ### What the conformance kit checks
@@ -171,7 +171,7 @@ Made-up A4 pages, drawn with the PDFium of the driver (`chromium/8111` in wazero
 
 **Read back** by `convert/scan-openai` with a 0.8 B model on the processor, 135 words in Dutch and Russian, drawn at 60 to 300 dpi: 133 to 135 right, 18 to 41 s a page. A clean printed page is too easy to choose a resolution by.
 
-**Not tried:** JBIG2 with arithmetic coding or symbols, pictures inside forms, form fields in a drawing, many strips on a page, real scans, arm64, many pages in one call, a file of 400 MiB.
+**Not tried:** JBIG2 with arithmetic coding or symbols, form fields in a drawing, many strips on a page, real scans, arm64. Pictures inside forms, many pages in one call and a file of 400 MiB were tried with the built driver (`convert/pdf/README.md`, Measured).
 
 ## Roads not taken
 
