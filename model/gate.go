@@ -99,7 +99,7 @@ func NewGate(c GateConfig) (*Gate, error) {
 // answer is there.
 //
 // ask is given a ctx that ends when the caller goes away or when the wall time of the driver is over. It returns the answer, or a
-// refusal made with [Refuse], returned as it is. Any other error is told as engine, and nothing of it.
+// refusal made with [Refuse], returned as it is. Any other error is told as killed, and nothing of it.
 //
 // A call that the caller gave up, or whose deadline passed, is answered canceled or deadline_exceeded with no reason.
 func Do[T any](ctx context.Context, g *Gate, task *Task, chunks Chunks, ask func(context.Context, *Question) (*T, error)) (*T, error) {
@@ -134,9 +134,9 @@ func Do[T any](ctx context.Context, g *Gate, task *Task, chunks Chunks, ask func
 		if _, ok := refusalOfJob(err); ok {
 			return nil, err
 		}
-		return nil, refuse(ReasonEngine, "")
+		return nil, refuse(ReasonKilled, "")
 	case res == nil:
-		return nil, refuse(ReasonEngine, "")
+		return nil, refuse(ReasonKilled, "")
 	}
 	return res, nil
 }
@@ -275,7 +275,7 @@ func (g *Gate) receive(ctx context.Context, chunks Chunks, q *Question, wall tim
 			case errors.Is(err, context.DeadlineExceeded):
 				return refuse(ReasonSlow, "")
 			case err != nil:
-				return refuse(ReasonEngine, "")
+				return refuse(ReasonKilled, "")
 			}
 			q.Parts[i].Picture = &p
 			if p.Shrunk() {

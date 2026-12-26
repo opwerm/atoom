@@ -25,6 +25,7 @@ const (
 	ReasonBusy     = model.ReasonBusy
 	ReasonDenied   = model.ReasonDenied
 	ReasonEngine   = model.ReasonEngine
+	ReasonKilled   = model.ReasonKilled
 	ReasonSchema   = model.ReasonSchema
 )
 
@@ -36,11 +37,11 @@ const (
 	Unexplained = model.Unexplained // no reason of this port: it blames nobody
 	Never       = model.Never       // bound, kind, broken, declined: not again with this build
 	MoreTokens  = model.MoreTokens  // cut
-	Retry       = model.Retry       // unfit, slow: a limited number of times
+	Retry       = model.Retry       // unfit, slow, killed: a limited number of times; killed after a good sample
 	Pace        = model.Pace        // quota: wait
 	Later       = model.Later       // busy
 	Denied      = model.Denied      // denied: tell a person
-	Sick        = model.Sick        // engine: wait
+	Sick        = model.Sick        // engine: pause and wait, never counted
 	Bug         = model.Bug         // schema, reach
 )
 
@@ -83,7 +84,7 @@ var fields = map[string]string{
 func Refusal(err error) error {
 	var cerr *connect.Error
 	if !errors.As(err, &cerr) {
-		return refuse(connect.CodeUnavailable, ReasonEngine, "")
+		return refuse(connect.CodeAborted, ReasonKilled, "")
 	}
 	reason, ok := refusal.Reason(cerr)
 	if !ok {

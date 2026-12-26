@@ -113,7 +113,7 @@ func TestAPictureInSeveralChunks(t *testing.T) {
 	}
 }
 
-// An error of the call that is no refusal is engine, and nothing of it; no task is schema.
+// An error of the call that is no refusal is killed, and nothing of it; no task is schema.
 func TestWhatTheGatePassesOn(t *testing.T) {
 	gate := testGate(t)
 	task := &model.Task{Version: "v", MaxOutputTokens: 1, AllowedReach: model.ReachMachine, Inputs: []model.Input{{Text: "x"}}}
@@ -127,7 +127,7 @@ func TestWhatTheGatePassesOn(t *testing.T) {
 		},
 	} {
 		_, err := model.Do(t.Context(), gate, task, &chunks{}, ask)
-		if _, reason := model.Classify(err); reason != "engine" || strings.Contains(err.Error(), "secret") {
+		if _, reason := model.Classify(err); reason != "killed" || strings.Contains(err.Error(), "secret") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

@@ -127,7 +127,7 @@ func TestSetCost(t *testing.T) {
 func TestClassify(t *testing.T) {
 	for reason, want := range map[string]model.Class{
 		"bound": model.Never, "cut": model.MoreTokens, "declined": model.Never, "unfit": model.Retry, "slow": model.Retry,
-		"quota": model.Pace, "denied": model.Denied, "engine": model.Sick,
+		"quota": model.Pace, "denied": model.Denied, "engine": model.Sick, "killed": model.Retry,
 	} {
 		err := model.Refuse(reason, &model.Attempt{Build: "b"})
 		if got, r := model.Classify(err); got != want || r != reason {
@@ -138,7 +138,7 @@ func TestClassify(t *testing.T) {
 		}
 	}
 	// A driver's call cannot make the gate's own refusals.
-	if _, r := model.Classify(model.Refuse("reach", nil)); r != "engine" {
+	if _, r := model.Classify(model.Refuse("reach", nil)); r != "killed" {
 		t.Errorf("reach became %s", r)
 	}
 	if _, ok := model.AttemptOf(model.Refuse("engine", nil)); ok {
