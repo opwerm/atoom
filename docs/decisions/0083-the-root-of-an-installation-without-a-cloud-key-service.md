@@ -1,6 +1,6 @@
 # 0083. The root of an installation without a cloud key service
 
-Status: proposed, 2026-12-26. Design only; nothing is built. If accepted, it adds to the section "Where each root runs" of [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md), and changes one rule of [the architecture](../architecture.md) (section 3).
+Status: accepted, 2026-12-27 (the owner's decision). Design only; nothing is built. It adds to the section "Where each root runs" of [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md), and changes one rule of [the architecture](../architecture.md) (section 3).
 
 ## Context
 
@@ -73,7 +73,7 @@ When one of these stops being true, for instance the first application that read
 
 | Way | Pro | Contra |
 | --- | --- | --- |
-| **a named exception: this driver may require the generated client of the seal contract, never the block's code** (proposed) | one line in the check, no code moves | the first exception |
+| **a named exception: this driver may require the generated client of the seal contract, never the block's code** (chosen) | one line in the check, no code moves | the first exception |
 | move the seal contract into a module of its own | clean | every user of the contract changes an import, and [0079](0079-the-key-and-seal-contracts-do-not-break.md) promises they do not have to |
 | the driver outside atoom | no rule is touched | each host of a seal block writes its own, and none is held to the kit |
 
@@ -94,6 +94,6 @@ This is only for signing pairs. A host that also has **data keys** under a root 
 
 ## Open
 
-- Which way first. Proposed: A, because an installation with a key service is the first that asks. The addition for B is small and is wanted by 0082 as well.
+- The order is settled: the addition for B comes first, because it is small and 0082 wants it as well. The driver of way A comes after it.
 - Whether the driver says in `Capabilities` that its root is sealed, so that a host can require it (0049 asks for this and leaves the form open).
 - How long a pair may stay in memory when the service is away, against how fast a revoked one must go.

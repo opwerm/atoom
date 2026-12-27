@@ -1,6 +1,6 @@
 # 0080. The PIN release is a contract of its own
 
-Status: proposed, 2026-12-26. Nothing of it is built. It changes the key port ([key-port.md](../../key/docs/key-port.md)) and takes back, for three calls, a road not taken in [0002](0002-ports-and-drivers-over-connectrpc.md).
+Status: accepted, 2026-12-27 (the owner's decision). Nothing of it is built. It changes the key port ([key-port.md](../../key/docs/key-port.md)) and takes back, for three calls, a road not taken in [0002](0002-ports-and-drivers-over-connectrpc.md).
 
 ## Context
 

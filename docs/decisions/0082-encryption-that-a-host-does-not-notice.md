@@ -1,6 +1,6 @@
 # 0082. Encryption that a host does not notice
 
-Status: proposed, 2026-12-26. Design only; nothing is built or measured. It uses the form of [0081](0081-sealed-files.md) and changes no contract that [0079](0079-the-key-and-seal-contracts-do-not-break.md) promises.
+Status: accepted, 2026-12-27 (the owner's decision). Design only; nothing is built or measured. It uses the form of [0081](0081-sealed-files.md) and changes no contract that [0079](0079-the-key-and-seal-contracts-do-not-break.md) promises.
 
 ## Context
 
@@ -85,7 +85,7 @@ host -> blob port -> [sealing layer] -> blob port -> copies -> drivers (fs, s3)
 
 - **First:** the library of 0081 alone. A file archive uses it directly. Nothing here has to wait for a port.
 - **Later:** when atoom gets a contract for large files, it has those calls, and the sealing layer is made for that contract from the start. The table above holds for it too, with two additions: a size in the contract is the size of the content, and a deletion follows 0081 (all copies, all lists).
-- **Not proposed:** the layer over today's `blob` before a host asks for it. Its one user is an audit log, which is written so that others can check it.
+- **Not built:** the layer over today's `blob` before a host asks for it. Its one user is an audit log, which is written so that others can check it.
 
 ## 4. Items: a sealing layer over `store`
 
@@ -104,7 +104,7 @@ What it can do: conditions compare versions and never values, so `Transact` work
 - **Limits** shrink a little: 34 octets for each value.
 - **Every read** is an `Open`. With the block in the process that is cheap; over a network it is not.
 
-**Proposed: do not build it now.** The products that keep secrets in a store seal the fields themselves, through the seal block or the `sealed` kinds of the [state block](../../blocks/state/docs/state-block.md), and they know which fields must stay readable. A layer that seals everything would seal those twice, or suggest that keys and indexes are hidden too. It is worth building for a program that seals nothing today and cannot be changed. None is known.
+**It is not built now.** The products that keep secrets in a store seal the fields themselves, through the seal block or the `sealed` kinds of the [state block](../../blocks/state/docs/state-block.md), and they know which fields must stay readable. A layer that seals everything would seal those twice, or suggest that keys and indexes are hidden too. It is worth building for a program that seals nothing today and cannot be changed. None is known.
 
 ## 5. The export of a store
 
@@ -116,9 +116,9 @@ A restore needs two steps with the recovery key: open the file, then open the va
 
 The export itself is safe against a later quantum computer, because the wraps lie inside the file. The wraps in the running store are not: whoever copied that store has P-384 only.
 
-The other way is an export with the values opened: one key is enough, but the program that makes the copy then reads every secret. It is not proposed.
+The other way is an export with the values opened: one key is enough, but the program that makes the copy then reads every secret. It is not chosen.
 
-### Proposed: a second form of the wrap in the seal block, for a pair
+### A second form of the wrap in the seal block, for a pair
 
 It removes the second key and closes the gap in the running store. The envelope of a sealed value does not change, and no value is sealed again: only the wraps of the data keys are.
 

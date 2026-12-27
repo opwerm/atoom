@@ -1,6 +1,6 @@
 # 0081. Sealed files
 
-Status: proposed, 2026-12-26. Nothing of it is built. It is about a form of a file and a library that reads and writes it. It adds nothing to a contract.
+Status: accepted, 2026-12-27 (the owner's decision). Nothing of it is built. It is about a form of a file and a library that reads and writes it. It adds nothing to a contract.
 
 ## Context
 
@@ -71,7 +71,7 @@ age lets recipients share a file only when their labels are equal, so that a wea
 | `pair` and X25519, or P-384 alone | refused by age |
 | `service` and any of the first two | yes, the library gives it the same label |
 
-**The last row is a promise that the host must keep.** What the store of the files sees of `service` is symmetric. The wraps of its data key are for P-384 alone today, so whoever has the files and a copy of those wraps has P-384 only ([0082](0082-encryption-that-a-host-does-not-notice.md), section 5, proposes to change that). A newer header is made by our library, not by age, so the library refuses a wrong mix there too.
+**The last row is a promise that the host must keep.** What the store of the files sees of `service` is symmetric. The wraps of its data key are for P-384 alone today, so whoever has the files and a copy of those wraps has P-384 only ([0082](0082-encryption-that-a-host-does-not-notice.md), section 5, changes that). A newer header is made by our library, not by age, so the library refuses a wrong mix there too.
 
 #### A key service: `service` or `pair`
 
@@ -216,7 +216,7 @@ It does not keep a catalogue, choose names, talk to a store or delete. Those sta
 
 ## Open
 
-- **The key of an age file has 128 bits.** That is the form's choice. The rest of atoom uses 256. ML-KEM-1024 and P-384 do not raise it: the reason for this pair is that cards hold P-384, not more bits. To be accepted or not.
+- **The key of an age file has 128 bits.** That is the form's choice. The rest of atoom uses 256. ML-KEM-1024 and P-384 do not raise it: the reason for this pair is that cards hold P-384, not more bits. It is accepted with the form.
 - **What the key service offers for `pair`:** the call is not designed. Its limits, its rights and its log are the service's.
-- **A range without reading the last piece first.** It would save one request for a file that is read once. The age library always reads it, so this needs our own code that opens pieces. The host would then rely on the size it wrote down. Proposed: not at first; measured with a real store.
+- **A range without reading the last piece first.** It would save one request for a file that is read once. The age library always reads it, so this needs our own code that opens pieces. The host would then rely on the size it wrote down. Not at first; it is measured with a real store.
 - Not tried yet: a range from one stream, a program in Rust, files of several GB, a real store in the cloud, a half on a real card, and the speed on a small board.

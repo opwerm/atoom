@@ -1,6 +1,6 @@
 # 0015. Versioning and consumption
 
-Status: accepted, 2026-11-21
+Status: accepted, 2026-11-21; partly superseded by [0061](0061-modules-are-named-under-atoom-id.md), the names of the modules and of the crates, and by [0079](0079-the-key-and-seal-contracts-do-not-break.md): the key and seal contracts do not break.
 
 ## Context
 
