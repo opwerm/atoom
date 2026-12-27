@@ -5,7 +5,7 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/key/pair v0.33.0
+	atoom.id/key/pair v0.34.0
 	filippo.io/age v1.4.0
 	golang.org/x/crypto v0.55.0
 )
