@@ -77,9 +77,10 @@ These were measured on a YubiKey 5 (firmware 5.8) through the card driver. They 
 | One P-384 signature, raw card with piv-go | median 147.9 ms (slot 9c), 6.8 a second | 2026-10-30 |
 | One P-256 signature, raw card with piv-go | median 80.9 ms, 12.4 a second | 2026-10-30 |
 | One ECDH P-384, raw card with piv-go | median 144.5 ms, 6.9 a second | 2026-10-30 |
-| One P-384 signature through the driver | 161 to 166 ms, median of 50 on each of three boards, about 6 a second | 2026-11-04 |
+| One P-384 signature through `key/yubikeypiv` | 161 to 166 ms, median of 50 on each of three boards, about 6 a second | 2026-11-04 |
+| One P-384 signature through `key/yubikey`, over direct USB | median 151.4 ms of 200 ([the run](../yubikey/docs/research/yubikey-speed-and-pin-release-2026-12-27.md)) | 2026-12-27 |
 
-The driver adds piv-go's command handling, one connect call and a check of each signature with the public key. [The speed and sharing research](../yubikeypiv/docs/research/yubikey-piv-speed-and-sharing-2026-11-13.md) has the method of the other runs.
+`key/yubikeypiv` adds piv-go's command handling, one connect call and a check of each signature with the public key. [The speed and sharing research](../yubikeypiv/docs/research/yubikey-piv-speed-and-sharing-2026-11-13.md) has the method of the other runs.
 
 An RSA signature holds the card for about 0.17 s, and the driver holds one conversation with the card at a time. So:
 

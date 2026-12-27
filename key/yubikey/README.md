@@ -8,7 +8,7 @@ The key-port driver over the PIV application of one YubiKey, reached over direct
 | Packages | `yubikey` (this page), `yubikey/internal/piv` (the PIV commands over a reader) and `yubikey/yubikeytest` (test support, below) |
 | API | `New(Options)`, `Service.Handler`, `Service.UnlockHandler`, `Service.ReleaseHandler`, `Service.Present`, `Service.Close`; `Problems`, `ErrSerial`, `ErrNoCard`, `ErrFirmwareFloor`, `FirmwareFloor`, `StoreName`. The card service: `Service.CardHandler`, `CardOptions`, `CardCall`, `ErrCardOff`, `ErrCardRule`. The same calls in Go: `Service.CardSetup`, `CardSetup`, `CardError` and `ErrCardWrongSecret` and its siblings (with `ErrCardAbsent`). The unlock service in Go: `Service.Unlocker`, `Unlocker`, `PINHold`, `PINStatus` |
 | Platforms | Linux (amd64 and arm64): the card is found in sysfs and opened through usbfs, and the PIN is held in locked memory. On any other system it builds, and `New` fails: the USB layer answers `ErrNotSupported` |
-| Status | B17 ([plan](../../docs/plan.md)): a library with no thin main yet. The card service ([record 0066](../../docs/decisions/0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md)) passed its hand test on a real card (firmware 5.8.0). The PIN release is built over the simulated card and has not run on a real one. Not yet: RSA, closing a card |
+| Status | B17 ([plan](../../docs/plan.md)): a library with no thin main yet. The card service ([record 0066](../../docs/decisions/0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md)) passed its hand test on a real card (firmware 5.8.0). The PIN release passed on a real card with the same firmware, with simulated boards on the other side ([the run of 2026-12-27](docs/research/yubikey-speed-and-pin-release-2026-12-27.md)). Not yet: RSA, closing a card |
 | Where it came from | [provenance](../../docs/provenance.md#key-yubikey) |
 
 ## Testing a program that uses it
@@ -37,7 +37,7 @@ The tests against a real card are in `realcard_test.go`, behind the build tag `a
 
 - `TestRealCard` runs the kit, and checks an attestation against the vendor's pinned certificates.
 - `TestRealCardRelease` carries the PIN from a simulated board to the real card and from the real card to another simulated board.
-- `TestRealCardSpeed` prints how long an operation takes: 200 signatures each with ES256 and ES384, 200 agreements with ECDH-P384, and four callers at once. Nothing else may use the card in that time; it takes about two minutes. The steps of both are in `realcard_body_test.go` and also run over a simulated card in the ordinary tests, whose times say nothing about a card.
+- `TestRealCardSpeed` prints how long an operation takes: 200 signatures each with ES256 and ES384, 200 agreements with ECDH-P384, and four callers at once. Nothing else may use the card in that time; it takes about two minutes. The steps of both are in `realcard_body_test.go` and also run over a simulated card in the ordinary tests, whose times say nothing about a card. [The results of 2026-12-27](docs/research/yubikey-speed-and-pin-release-2026-12-27.md): about 151 ms for an ES384 signature, 78 ms for ES256, 139 ms for an agreement.
 
 `TestRealCardService` does change them and sets the factory values again; it runs only with `ATOOM_YUBIKEY_SETUP=1`, needs a person at the card, and [says what it leaves](docs/card-service.md#the-hand-test).
 
