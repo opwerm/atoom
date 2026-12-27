@@ -91,7 +91,7 @@ Anybody in the chat can press, listed or not. So:
 
 The lines are those of the locale of the question. A locale with no entry has those of the port's `defaultLocale`; a line left out of an entry is the English one. A press of a question the program does not know has no locale, and takes the default one. A line is one printable line with no link and no token, at most 90 UTF-16 units for the first three and 200 for the others; the program does not start otherwise.
 
-Block the chat of this bot in whatever archives the person's own account ([record 0073](../../docs/decisions/0073-notices-and-questions-are-two-ports-and-telegram-is-a-module-with-drivers.md)).
+If a program keeps a copy of your chats, leave the chat with this bot out of it ([record 0073](../../docs/decisions/0073-notices-and-questions-are-two-ports-and-telegram-is-a-module-with-drivers.md)).
 
 ## Tests
 

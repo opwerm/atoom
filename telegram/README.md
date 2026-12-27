@@ -14,8 +14,6 @@ The core of atoom's Telegram module ([record 0073](../docs/decisions/0073-notice
 | [`notify/telegram`](../notify/telegram/README.md) | the bot driver of `notify`, the program `atoom-notify-telegram` |
 | [`ask/telegram`](../ask/telegram/README.md) | the bot driver of `ask`, the program `atoom-ask-telegram` |
 
-The account collector is not built.
-
 ## Test with a real bot
 
 The tests run against a fake. Three things only the real Telegram can show. A person checked them with a **test bot** on 2026-12-26, in a private chat, and all three held; check them again when Telegram changes the Bot API:
