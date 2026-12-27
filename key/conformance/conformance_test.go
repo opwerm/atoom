@@ -11,7 +11,10 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/refusal"
 	"atoom.id/key/conformance"
+	pinreleasev1alpha1 "atoom.id/key/gen/atoom/key/pinrelease/v1alpha1"
+	"atoom.id/key/gen/atoom/key/pinrelease/v1alpha1/pinreleasev1alpha1connect"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/purpose"
@@ -129,6 +132,58 @@ func TestTheCapabilitiesCase(t *testing.T) {
 func TestTheSuiteHasItsCases(t *testing.T) {
 	if n := len(conformance.Suite()); n != 22 {
 		t.Fatalf("%d cases", n)
+	}
+	if n, none := len(conformance.ReleaseSuite()), len(conformance.NoReleaseSuite()); n != 3 || none != 1 {
+		t.Fatalf("%d cases of the PIN release and %d of a driver without it", n, none)
+	}
+}
+
+// bareRelease is a driver that mounts the release and answers "unimplemented": with a Refusal detail when detail is set, or with
+// none. The case of a driver without a PIN takes the second only.
+type bareRelease struct{ detail bool }
+
+func (b bareRelease) err() error {
+	if b.detail {
+		return refusal.New(connect.CodeUnimplemented, "no_pin", "")
+	}
+	return connect.NewError(connect.CodeUnimplemented, errors.New("not served"))
+}
+
+func (b bareRelease) Begin(context.Context, *connect.Request[pinreleasev1alpha1.BeginRequest]) (*connect.Response[pinreleasev1alpha1.BeginResponse], error) {
+	return nil, b.err()
+}
+
+func (b bareRelease) Seal(context.Context, *connect.Request[pinreleasev1alpha1.SealRequest]) (*connect.Response[pinreleasev1alpha1.SealResponse], error) {
+	return nil, b.err()
+}
+
+func (b bareRelease) Finish(context.Context, *connect.Request[pinreleasev1alpha1.FinishRequest]) (*connect.Response[pinreleasev1alpha1.FinishResponse], error) {
+	return nil, b.err()
+}
+
+func TestADriverWithoutAPINAnswersUnimplementedWithNoDetail(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle(keyv1alpha1connect.NewKeyStoreServiceHandler(&capsOnly{}))
+	bare := httptest.NewServer(mux) // the release is not mounted at all
+	t.Cleanup(bare.Close)
+	detailMux := http.NewServeMux()
+	detailMux.Handle(pinreleasev1alpha1connect.NewPinReleaseServiceHandler(bareRelease{detail: true}))
+	detail := httptest.NewServer(detailMux)
+	t.Cleanup(detail.Close)
+	for name, tc := range map[string]struct {
+		srv  *httptest.Server
+		want string
+	}{"not mounted": {bare, ""}, "with a detail": {detail, "want no Refusal detail"}} {
+		var out bytes.Buffer
+		release := pinreleasev1alpha1connect.NewPinReleaseServiceClient(tc.srv.Client(), tc.srv.URL)
+		err := conformance.RunRelease(context.Background(), nil, release, conformance.NoReleaseSuite(), &out)
+		if (err == nil) != (tc.want == "") || !strings.Contains(out.String(), tc.want) {
+			t.Errorf("%s: err=%v out=%s", name, err, out.String())
+		}
+	}
+	var out bytes.Buffer
+	if err := conformance.RunRelease(context.Background(), nil, nil, nil, &out); err == nil {
+		t.Error("a run with no case passed")
 	}
 }
 
