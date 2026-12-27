@@ -211,3 +211,15 @@ func TestLambdaMainRefusesAnotherName(t *testing.T) {
 		t.Fatalf("code %d", code)
 	}
 }
+
+// A main that is started as the function itself, and not beside one, is no extension: it runs with the arguments that it has.
+func TestAFunctionIsNoExtension(t *testing.T) {
+	t.Setenv(socket.LambdaRuntimeAPIEnv, "127.0.0.1:1")
+	t.Setenv("_HANDLER", "x")
+	t.Setenv("ATOOM_STORE_MEMORY_ARGS", `["--allow-any-uid"]`)
+	var got []string
+	run := func(args []string) int { got = args; return 7 }
+	if code := socket.LambdaMain([]string{"/opt/extensions/atoom-store-memory"}, []string{"serve"}, io.Discard, run); code != 7 || len(got) != 0 {
+		t.Fatalf("%d with %q", code, got)
+	}
+}

@@ -4,8 +4,8 @@
 //
 // # The steps
 //
-// Process applies four steps, in this order, and each one is required. The first that fails ends Process with a *StepError that
-// names it, and the host must not start.
+// Process applies four steps, in this order, and each one is required, with one exception on AWS Lambda (below). The first that fails
+// ends Process with a *StepError that names it, and the host must not start.
 //
 //  1. dumpable: prctl(PR_SET_DUMPABLE, 0), read back with PR_GET_DUMPABLE. The process writes no core file, and a process of the
 //     same user cannot ptrace it or read its memory through /proc.
@@ -91,11 +91,17 @@
 //
 // # AWS Lambda
 //
-// Process does not succeed on AWS Lambda, so a process that must harden does not start there. Measured on 2026-12-25 (arm64,
+// Process does not succeed on AWS Lambda. Measured on 2026-12-25 (arm64,
 // provided.al2023): prctl answers EPERM to PR_SET_DUMPABLE and to PR_GET_DUMPABLE, so step 1 fails. An extension and its
 // function run as one user, and the function's process can open and read the extension's /proc/<pid>/mem. RLIMIT_CORE can be set
-// to 0, mlockall answers ENOMEM (RLIMIT_MEMLOCK is 65536), and there is no swap. Record 0085 decides how such a process will be
-// allowed there; it is not built.
+// to 0, mlockall answers ENOMEM (RLIMIT_MEMLOCK is 65536), and there is no swap.
+//
+// ProcessWith accepts that refusal, and nothing else, when all of this holds (record 0085): the error of PR_SET_DUMPABLE is EPERM, the
+// main found that it runs on Lambda (Options.Place, from place.Here), and the person who installs it said so with
+// --allow-memory-read-by-same-user (Options.Register adds the flag to a command). Report.Missing then names the step, and the start line
+// begins with it. Every step is still tried first, so a wrong place on a server weakens nothing. A function that opens keys this way
+// carries only the extensions that the page of the program names: each of them can read the keys. The flag is for keys that live for a
+// short time and are made again; a program whose keys last long, such as the driver key/software, does not offer it.
 //
 // # Reporting the path
 //
@@ -104,12 +110,12 @@
 // in "memory path: " and the path) in its start log, and the path in a metric, so that a fleet that runs on the second or the third
 // path can be seen as such. This package logs nothing.
 //
-// # Why there is no opt-out
+// # Why no step can be skipped
 //
-// Record 0049 says that a process that cannot do one of these steps does not start. Process takes no argument and has no switch
-// that skips a step, and the package has no such flag to add later: a host that holds opened keys either is hardened or does not
-// run. The reservation of an Options argument was dropped for that reason; a later step is added to Process itself, for every host
-// at once, and Report names the steps that were applied so that a host can log them in one line.
+// Record 0049 says that a process that cannot do one of these steps does not start. No option skips a step, and only the one refusal
+// that the section on AWS Lambda describes can be accepted: a host that holds opened keys either is hardened or does not run. A later
+// step is added to Process itself, for every host at once, and Report names the steps that were applied so that a host can log them in
+// one line.
 //
 // Process logs nothing. The Report is plain data, and the host puts it in its start line.
 //

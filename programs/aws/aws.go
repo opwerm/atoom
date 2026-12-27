@@ -2,7 +2,7 @@
 // listener, as one configuration file says (record 0072). The drivers are libraries of their own; this package reads the file, makes
 // each one and serves it, and nothing more. No library requires it.
 //
-//	atoom-aws serve        --config FILE
+//	atoom-aws serve        --config FILE [--allow-memory-read-by-same-user]
 //	atoom-aws check        --config FILE
 //	atoom-aws ready        --config FILE
 //	atoom-aws probe        --config FILE --instance NAME [--name DOCUMENT]
@@ -34,6 +34,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
 	"atoom.id/common/harden"
+	"atoom.id/common/place"
 	"atoom.id/socket"
 )
 
@@ -41,7 +42,7 @@ import (
 var (
 	// hardenProcess and onSwapLoss are the process hardening of records 0049 and 0055: the test binary must not be closed to dumps or
 	// locked in memory.
-	hardenProcess = harden.Process
+	hardenProcess = harden.ProcessWith
 	onSwapLoss    = harden.OnSwapLoss
 	// loadAWS is the SDK's default configuration.
 	loadAWS = config.LoadDefaultConfig
@@ -80,6 +81,10 @@ func command(name string, args []string, stdout, stderr io.Writer, ready func())
 	if name == "probe" || name == "create-table" {
 		fs.StringVar(&target, "instance", "", "the name of the instance (required)")
 	}
+	accepts := harden.Options{Place: place.Here()}
+	if name == "serve" {
+		accepts.Register(fs)
+	}
 	if name == "probe" {
 		fs.StringVar(&document, "name", "", "the document to read, for a source")
 	}
@@ -113,7 +118,7 @@ func command(name string, args []string, stdout, stderr io.Writer, ready func())
 	case "serve":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return serve(ctx, stop, c, stderr, ready)
+		return serve(ctx, stop, c, accepts, stderr, ready)
 	default:
 		return onInstance(name, c, target, document, stdout, stderr)
 	}
@@ -121,7 +126,7 @@ func command(name string, args []string, stdout, stderr io.Writer, ready func())
 
 // harden hardens the process when one of the instances brings key material into it (records 0049 and 0055). It runs before any AWS
 // configuration is read. stop ends the serving when swap appears; the process then exits with harden.ExitCodeSwapLoss.
-func hardenFor(instances []instance, stop func(), stderr io.Writer) bool {
+func hardenFor(instances []instance, accepts harden.Options, stop func(), stderr io.Writer) bool {
 	material := false
 	for _, in := range instances {
 		material = material || in.load.material
@@ -134,7 +139,7 @@ func hardenFor(instances []instance, stop func(), stderr io.Writer) bool {
 		_, _ = fmt.Fprintln(stderr, "atoom-aws: swap found while running without a memory lock, stopping:", reason)
 		stop()
 	})
-	r, err := hardenProcess()
+	r, err := hardenProcess(accepts)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "atoom-aws:", err)
 		return false
@@ -198,8 +203,8 @@ type server struct {
 }
 
 // serve makes every driver, binds every listener and only then serves; a failure of any ends them all.
-func serve(ctx context.Context, stop context.CancelFunc, c *file, stderr io.Writer, ready func()) int {
-	if !hardenFor(c.Drivers, stop, stderr) {
+func serve(ctx context.Context, stop context.CancelFunc, c *file, accepts harden.Options, stderr io.Writer, ready func()) int {
+	if !hardenFor(c.Drivers, accepts, stop, stderr) {
 		return 1
 	}
 	ctx, cancel := context.WithCancel(ctx)

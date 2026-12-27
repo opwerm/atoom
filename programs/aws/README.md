@@ -15,7 +15,7 @@ configuration is an **instance**: one driver, on its own UNIX socket or network 
 ## Commands
 
 ```sh
-atoom-aws serve --config FILE
+atoom-aws serve --config FILE [--allow-memory-read-by-same-user]
 atoom-aws check --config FILE          # reads the file, calls nothing
 atoom-aws ready --config FILE          # connects to every listener: 0 or 1
 atoom-aws probe --config FILE --instance NAME [--name DOCUMENT]   # asks AWS: a table, a parameter, a configuration
@@ -148,7 +148,16 @@ ATOOM_AWS_ARGS=["--config","/var/task/atoom-aws.json"]
 
 The sockets are below `/tmp`, and the extension registers once all of them are bound. One layer serves every function: each has its own settings and **its own role**. The extension runs as the function does, so `assumeRole` inside one function is no boundary against the function's code; several functions with several roles are. The function's process can also open and read the extension's memory.
 
-**A key that decrypts does not start on Lambda.** A declaration that decrypts, encrypts under a root or agrees makes the program harden itself, and Lambda answers `EPERM` to `prctl(PR_SET_DUMPABLE, 0)`: the extension exits with status 1 and the function fails its init. A declaration that only signs runs, because KMS keeps the key. Whether and how to allow the rest is an open decision of the owner ([record 0055](../../docs/decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md#consequences)).
+**A key that decrypts needs a setting on Lambda** ([record 0085](../../docs/decisions/0085-one-program-for-every-installation-shape.md)). A declaration that decrypts, encrypts under a root or agrees makes the program harden itself, and Lambda refuses one of the four steps: it does not let a process close its memory to the others of its user. So the extension ends with status 1 and the function fails its init, unless its flags hold `--allow-memory-read-by-same-user`:
+
+```text
+ATOOM_AWS_ARGS=["--config","/var/task/atoom-aws.json","--allow-memory-read-by-same-user"]
+```
+
+- **Then every other process of this function can read the opened keys,** each extension included, whoever wrote it. Such a function carries `atoom-aws` and no other extension.
+- Whoever may change the settings of the function can switch it on. The start line begins with `MISSING dumpable`.
+- In every other place the flag changes nothing. A declaration that only signs needs no flag, because KMS keeps the key.
+- **Not tried on real Lambda yet.**
 
 ## Tried on real AWS
 

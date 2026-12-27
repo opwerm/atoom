@@ -5,8 +5,8 @@
 //! with: the flags of the environment variable `ATOOM_<ID>_ARGS`, a JSON array of strings (the id in capitals, its dashes turned into
 //! underscores), and `--socket /tmp/atoom/<id>.sock` unless the array names a socket. Beside the main, a thread waits until the socket
 //! answers, registers for the `SHUTDOWN` event, waits for the next event, and on `SHUTDOWN` sends the process SIGTERM, on which a thin
-//! main stops. A program started with arguments, or without the Extensions API, runs as it always did: the switch is the API itself,
-//! and nothing here knows a function, an account or a region (record 0021).
+//! main stops. A program started with arguments, or in any other place, a Lambda function included, runs as it always did
+//! (`atoom_common::place`), and nothing here knows a function, an account or a region (record 0021).
 
 use std::ffi::OsString;
 use std::io::{Read as _, Write as _};
@@ -16,8 +16,8 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The environment variable in which Lambda gives an extension the address (host:port) of its APIs.
-pub const RUNTIME_API_ENV: &str = "AWS_LAMBDA_RUNTIME_API";
+use atoom_common::place;
+pub use atoom_common::place::RUNTIME_API_ENV;
 
 /// The directory of the default socket of an extension: `/tmp` is the one writable directory of a Lambda function, shared by the
 /// function and its extensions.
@@ -34,11 +34,7 @@ pub fn args_env(id: &str) -> String {
 /// The flags of the extension `atoom-<id>` from the value of `ATOOM_<ID>_ARGS` (none or empty is no flag), with
 /// `--socket /tmp/atoom/<id>.sock` added when they name no socket, and the socket they serve on.
 pub fn extension_args(id: &str, value: Option<&str>) -> Result<(Vec<String>, PathBuf), String> {
-    let mut args: Vec<String> = match value.map(str::trim) {
-        None | Some("") => Vec::new(),
-        Some(raw) => serde_json::from_str(raw)
-            .map_err(|_| format!("{} is not a JSON array of strings", args_env(id)))?,
-    };
+    let mut args = place::parse_args(&args_env(id), value.unwrap_or_default())?;
     if let Some(path) = socket_flag(&args) {
         if path.is_empty() {
             return Err(format!("{} names --socket without a path", args_env(id)));
@@ -70,10 +66,10 @@ fn socket_flag(args: &[String]) -> Option<String> {
 /// Extensions API that refuses or cannot be reached ends it with 1.
 pub fn args_os(command: &[&str]) -> Vec<OsString> {
     let argv: Vec<OsString> = std::env::args_os().collect();
-    let api = std::env::var(RUNTIME_API_ENV).unwrap_or_default();
-    if argv.len() != 1 || api.is_empty() {
+    if argv.len() != 1 || place::here() != place::Place::LambdaExtension {
         return argv;
     }
+    let api = std::env::var(RUNTIME_API_ENV).unwrap_or_default();
     let name = Path::new(&argv[0])
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

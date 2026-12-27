@@ -5,6 +5,17 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Added
+
+- **`common/place`: a main learns where it was started** ([record 0085](docs/decisions/0085-one-program-for-every-installation-shape.md)): as a Lambda function, as a Lambda extension, or anywhere else. `Args` gives a program its arguments from a variable on Lambda, which gives none. In Go, and in Rust as `atoom_common::place`, over one table of cases.
+- **`common/harden`: a program that opens keys can run on AWS Lambda, when its installation allows it.** Lambda refuses one of the four steps, the one that closes the memory of the process to others of its user. `ProcessWith` accepts that refusal only on Lambda and only with `--allow-memory-read-by-same-user`, and the start line says what is missing. `atoom-aws serve` and `token serve` have the flag, off by default. `Process` is as strict as before. Not tried on real Lambda.
+
+### Changed
+
+- `socket.LambdaMain` and its Rust twin take a program for an extension only when it is one. Started as the function itself it runs with the arguments that it has.
+
 ## v0.34.0 - 2026-12-27
 
 One version for the whole repository: every library is tagged 0.34.0, changed or not.

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"atoom.id/common/place"
 )
 
 // The constants of linux/prctl.h, linux/mman.h and linux/mman-common.h that package syscall does not name.
@@ -25,6 +27,7 @@ const (
 // The seams of the tests. A test replaces them and restores them; the program never does.
 var (
 	mlockall           = syscall.Mlockall
+	setDumpable        = prctlNotDumpable
 	swapsPath          = "/proc/swaps"
 	meminfoPath        = "/proc/meminfo"
 	selfCgroupPath     = "/proc/self/cgroup"
@@ -36,12 +39,15 @@ var (
 	startSwapWatcherFn = startSwapWatcher
 )
 
-// Process hardens the process, in the order the package comment gives: non-dumpable, no core file, no heap profile and no debug
+// Process is ProcessWith with no options: every step is required.
+func Process() (Report, error) { return ProcessWith(Options{}) }
+
+// ProcessWith hardens the process, in the order the package comment gives: non-dumpable, no core file, no heap profile and no debug
 // endpoint on the default mux, and the memory out of swap (mlockall; or a host with no swap at all, or a cgroup that cannot swap, either
-// of them watched). It is called once, first thing in main, before any key is opened, and a host that gets an error does not start. The
-// Report names the steps that were applied and the memory path; when Process fails, it names those that were applied before the step that
-// failed.
-func Process() (Report, error) {
+// of them watched). It is called once, first thing in main, before any key is opened, and a host that gets an error does not start. Every
+// step is always tried. The Report names the steps that were applied, those that are missing by the leave of o, and the memory path; when
+// ProcessWith fails, it names those that were applied before the step that failed.
+func ProcessWith(o Options) (Report, error) {
 	var r Report
 	steps := []struct {
 		name string
@@ -53,6 +59,13 @@ func Process() (Report, error) {
 	}
 	for _, s := range steps {
 		what, err := s.do()
+		if refused := (*dumpableRefused)(nil); errors.As(err, &refused) {
+			if o.Place.Lambda() && o.AllowMemoryReadBySameUser {
+				r.Missing = append(r.Missing, s.name)
+				continue
+			}
+			err = refused.explain(o.Place)
+		}
 		if err != nil {
 			return r, &StepError{Step: s.name, Err: err}
 		}
@@ -72,10 +85,34 @@ func Process() (Report, error) {
 	return r, nil
 }
 
+// dumpableRefused is the answer EPERM to PR_SET_DUMPABLE, the only error of a step that Options can accept.
+type dumpableRefused struct{ err error }
+
+func (e *dumpableRefused) Error() string { return e.err.Error() }
+func (e *dumpableRefused) Unwrap() error { return e.err }
+
+func (e *dumpableRefused) explain(p place.Place) error {
+	if p.Lambda() {
+		return fmt.Errorf("%w: AWS Lambda does not allow it, and without it every extension of this function can read the opened keys; --%s accepts that", e.err, AllowFlag)
+	}
+	return fmt.Errorf("%w: a system call filter (seccomp) of the container or the unit is the likely cause", e.err)
+}
+
+func prctlNotDumpable() error {
+	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetDumpable, 0, 0, 0, 0, 0); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
 // setNonDumpable makes the process non-dumpable and reads the flag back.
 func setNonDumpable() (string, error) {
-	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetDumpable, 0, 0, 0, 0, 0); errno != 0 {
-		return "", fmt.Errorf("prctl(PR_SET_DUMPABLE, 0): %w", errno)
+	if err := setDumpable(); err != nil {
+		err = fmt.Errorf("prctl(PR_SET_DUMPABLE, 0): %w", err)
+		if errors.Is(err, syscall.EPERM) {
+			return "", &dumpableRefused{err}
+		}
+		return "", err
 	}
 	got, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prGetDumpable, 0, 0, 0, 0, 0)
 	if errno != 0 {

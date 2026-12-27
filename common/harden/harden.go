@@ -2,12 +2,33 @@ package harden
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"atoom.id/common/place"
 )
+
+// AllowFlag is the name of the one setting of ProcessWith on a command line.
+const AllowFlag = "allow-memory-read-by-same-user"
+
+// Options say where the process runs and what the person who installed it accepts there. The zero value accepts nothing.
+type Options struct {
+	// Place is what the main found (place.Here). It matters only together with the next member.
+	Place place.Place
+	// AllowMemoryReadBySameUser accepts that AWS Lambda refuses the dumpable step. Then every other process of the same function, every
+	// extension included, can read the opened keys. It changes nothing in any other place, and nothing where the step works.
+	AllowMemoryReadBySameUser bool
+}
+
+// Register adds the setting to the flags of a command that opens keys.
+func (o *Options) Register(fs *flag.FlagSet) {
+	fs.BoolVar(&o.AllowMemoryReadBySameUser, AllowFlag, false,
+		"on AWS Lambda only: start although Lambda refuses to close the memory of this process, so that every extension of the function can read the opened keys")
+}
 
 // ErrUnsupported is wrapped by the error of Process and of NewLocked on a platform where the hardening steps do not exist: they are
 // Linux system calls, and a production host is Linux. A development host on another platform decides for itself whether it runs
@@ -54,14 +75,20 @@ const swapLossWait = 5 * time.Second
 type Report struct {
 	// Steps holds one entry for each applied step: the step's name and, after a colon, what was set and read back.
 	Steps []string
+	// Missing holds the steps that were refused and accepted all the same, by name: only StepDumpable, and only as Options allows. A host
+	// logs it, and may count it or show it in its check.
+	Missing []string
 	// MemoryPath is MemoryMlocked, MemoryNoSwap or MemoryCgroupNoSwap once the memory-lock step has been applied, and empty before. Process
 	// never returns a nil error with an empty MemoryPath.
 	MemoryPath string
 }
 
-// String is the report on one line: the steps, then the memory path.
+// String is the report on one line: the missing steps, if any, the applied steps, then the memory path.
 func (r Report) String() string {
 	s := strings.Join(r.Steps, ", ")
+	if len(r.Missing) > 0 {
+		s = "MISSING " + strings.Join(r.Missing, " and ") + " (every process of this user can read the opened keys), " + s
+	}
 	if r.MemoryPath != "" {
 		if s != "" {
 			s += ", "

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"atoom.id/common/place"
 )
 
 // The Lambda extension mode of a thin main (record 0038). A Lambda function's layer puts the executable at /opt/extensions/atoom-<id>, and
@@ -26,11 +28,11 @@ import (
 //     driver is ready;
 //   - waits for the next event, and on SHUTDOWN stops as on SIGTERM.
 //
-// The switch is the Extensions API itself: a program started with arguments, or without AWS_LAMBDA_RUNTIME_API, runs as it always did.
+// A program started with arguments, or in any other place, a Lambda function included, runs as it always did (atoom.id/common/place).
 // Nothing here knows a function, an account or a region (record 0021).
 
 // LambdaRuntimeAPIEnv is the environment variable in which Lambda gives an extension the address (host:port) of its APIs.
-const LambdaRuntimeAPIEnv = "AWS_LAMBDA_RUNTIME_API"
+const LambdaRuntimeAPIEnv = place.RuntimeAPIEnv
 
 // LambdaSocketDir is the directory of the default socket of an extension: /tmp is the one writable directory of a Lambda function,
 // shared by the function and its extensions.
@@ -47,7 +49,7 @@ func LambdaArgsEnv(id string) string {
 // LambdaExtensionArgs reads the flags of the extension atoom-<id> from ATOOM_<ID>_ARGS (unset or empty is no flag) and adds
 // --socket /tmp/atoom/<id>.sock when they name no socket. It returns the flags and the socket they serve on.
 func LambdaExtensionArgs(id string, getenv func(string) string) ([]string, string, error) {
-	args, err := lambdaArgs(id, getenv)
+	args, err := place.ParseArgs(LambdaArgsEnv(id), getenv(LambdaArgsEnv(id)))
 	if err != nil {
 		return nil, "", err
 	}
@@ -59,17 +61,6 @@ func LambdaExtensionArgs(id string, getenv func(string) string) ([]string, strin
 	}
 	path := filepath.Join(LambdaSocketDir, id+".sock")
 	return append(args, "--socket", path), path, nil
-}
-
-// lambdaArgs is the JSON array of ATOOM_<ID>_ARGS, as it is.
-func lambdaArgs(id string, getenv func(string) string) ([]string, error) {
-	var args []string
-	if raw := strings.TrimSpace(getenv(LambdaArgsEnv(id))); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &args); err != nil {
-			return nil, fmt.Errorf("%s is not a JSON array of strings", LambdaArgsEnv(id))
-		}
-	}
-	return args, nil
 }
 
 // socketFlag finds --socket (or -socket, as Go's flag package also reads it) in args, with its value.
@@ -92,11 +83,11 @@ func socketFlag(args []string) (string, bool) {
 
 // LambdaMain runs a thin main. argv is the whole command line (os.Args); command is put before the flags of an extension (the
 // subcommand that serves, "serve" in every Go thin main); run is the thin main given its arguments, returning its exit status. Started
-// with arguments, or with no Extensions API, it is run(argv[1:]). Started by Lambda as an extension, it is run(command + the flags of
+// with arguments, or not as an extension, it is run(argv[1:]). Started by Lambda as an extension, it is run(command + the flags of
 // ATOOM_<ID>_ARGS), while the extension registers once the socket answers and stops the program on SHUTDOWN.
 func LambdaMain(argv, command []string, stderr io.Writer, run func(args []string) int) int {
 	api := os.Getenv(LambdaRuntimeAPIEnv)
-	if len(argv) != 1 || api == "" {
+	if len(argv) != 1 || place.Here() != place.LambdaExtension {
 		return run(argv[1:])
 	}
 	name, id, ok := extensionName(argv[0], stderr)
@@ -118,19 +109,19 @@ func LambdaMain(argv, command []string, stderr io.Writer, run func(args []string
 
 // LambdaProgramMain is LambdaMain for a program that makes its own listeners, as its configuration says: no --socket is added to the
 // flags of ATOOM_<ID>_ARGS, and the program says itself when it is ready. run is the program given its arguments and ready, which it
-// calls once every listener is bound (a second call does nothing); it returns its exit status. Started with arguments, or with no
-// Extensions API, it is run(argv[1:], ready) with a ready that does nothing. Started by Lambda as an extension, the extension registers
+// calls once every listener is bound (a second call does nothing); it returns its exit status. Started with arguments, or not as
+// an extension, it is run(argv[1:], ready) with a ready that does nothing. Started by Lambda as an extension, the extension registers
 // when ready is called, and stops the program on SHUTDOWN; /tmp/atoom is made for its sockets before it runs.
 func LambdaProgramMain(argv, command []string, stderr io.Writer, run func(args []string, ready func()) int) int {
 	api := os.Getenv(LambdaRuntimeAPIEnv)
-	if len(argv) != 1 || api == "" {
+	if len(argv) != 1 || place.Here() != place.LambdaExtension {
 		return run(argv[1:], func() {})
 	}
 	name, id, ok := extensionName(argv[0], stderr)
 	if !ok {
 		return 2
 	}
-	args, err := lambdaArgs(id, os.Getenv)
+	args, err := place.ParseArgs(LambdaArgsEnv(id), os.Getenv(LambdaArgsEnv(id)))
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return 2
