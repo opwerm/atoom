@@ -137,7 +137,7 @@ A card that starts locked needs a PIN from an administrator, once. A board whose
 2. `Seal`: an unlocked peer checks the request and seals its PIN to the key;
 3. `Finish`: the locked driver opens the answer and gives the PIN to its card once.
 
-The locked driver makes the id of its request, with its own clock ([record 0084](../../docs/decisions/0084-the-driver-makes-the-request-id.md), proposed); the host's rule gets the id, its time and the SHA-384 of the request text, so that it can allow the same text again and refuse another one under the same id. Both card drivers serve the release with one package, [`key/releaser`](../releaser/releaser.go): the checks, their order and the refusal words are the same.
+The locked driver makes the id of its request, with its own clock ([record 0084](../../docs/decisions/0084-the-driver-makes-the-request-id.md)); the host's rule gets the id, its time and the SHA-384 of the request text, so that it can allow the same text again and refuse another one under the same id. Both card drivers serve the release with one package, [`key/releaser`](../releaser/releaser.go): the checks, their order and the refusal words are the same.
 
 The texts and the sealing are [pinrelease](../pinrelease/README.md). The driver checks the signatures with the pin-release key of the other node, which it asks its host for through the `PeerKeys` interface, and it asks its host to allow each release before it seals ([the card driver](../yubikeypiv/docs/slots-pin-touch.md)); atoom does not define the document that carries those keys. A host that has none releases nothing. A driver without a PIN (software, KMS) does not mount the service: a call is answered `unimplemented` with no `Refusal` detail.
 
