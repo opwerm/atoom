@@ -137,10 +137,24 @@ func (s *Service) unlockPIN(ctx context.Context, pin []byte, hold keyv1alpha1.Pi
 		cerr.cause = s.searchErr
 		return cerr
 	}
+	if cerr := s.unlockSession(ctx, "Unlock", sess, pin, hold); cerr != nil {
+		return cerr
+	}
+	// A person unlocked the board: a released PIN that the card refused before no longer stops the release.
+	s.release.Unlocked()
+	return nil
+}
+
+// unlockSession is the part of unlockPIN that reaches the card, which the PIN release uses too (TryPIN). The caller holds the card
+// token, and pin and hold are checked.
+func (s *Service) unlockSession(ctx context.Context, method string, sess *session, pin []byte, hold keyv1alpha1.PinHold) *CardError {
+	deny := func(code connect.Code, reason, field string) *CardError {
+		return bare(s.refuse(ctx, method, code, reason, field), notSent())
+	}
 	retries, verified, err := s.pinCounter(sess)
 	switch {
 	case err != nil:
-		return bare(s.cardFailed(ctx, "Unlock", err), notSent())
+		return bare(s.cardFailed(ctx, method, err), notSent())
 	case verified:
 		// The card says "verified" right after it was told to forget it: the counter cannot be read, so no PIN is sent.
 		return deny(connect.CodeFailedPrecondition, reasonRetries, "pin")
@@ -166,14 +180,14 @@ func (s *Service) unlockPIN(ctx context.Context, pin []byte, hold keyv1alpha1.Pi
 		var pe *piv.PINError
 		if errors.As(err, &pe) {
 			out := answered(partPINTries)
-			out.TriesLeft = cardCalls{s: s}.triesAfter("Unlock", sess, piv.RefPIN, pe.Retries)
+			out.TriesLeft = cardCalls{s: s}.triesAfter(method, sess, piv.RefPIN, pe.Retries)
 			if pe.Retries == 0 {
-				e := bare(s.refuse(ctx, "Unlock", connect.CodeFailedPrecondition, reasonBlocked, "pin"), out)
+				e := bare(s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonBlocked, "pin"), out)
 				e.uncompared = pe.NotCompared
 				return e
 			}
 			s.log().Warn("unlock refused: the card did not accept the PIN", "retries", pe.Retries)
-			return bare(s.refuse(ctx, "Unlock", connect.CodePermissionDenied, reasonPIN, "pin"), out)
+			return bare(s.refuse(ctx, method, connect.CodePermissionDenied, reasonPIN, "pin"), out)
 		}
 		// With no status word, or with one that does not say, nobody knows whether the card counted a try.
 		out := answered()
@@ -181,7 +195,7 @@ func (s *Service) unlockPIN(ctx context.Context, pin []byte, hold keyv1alpha1.Pi
 		if errors.As(err, &ue) || piv.SW(err) == 0 {
 			out = unknown(partPINTries)
 		}
-		return bare(s.cardFailed(ctx, "Unlock", err), out)
+		return bare(s.cardFailed(ctx, method, err), out)
 	}
 	accepted, sess.verified = true, true
 	s.hold, s.used = hold, s.d.now()

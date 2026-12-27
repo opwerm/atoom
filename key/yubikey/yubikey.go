@@ -16,6 +16,9 @@
 // objects (record 0066,docs/card-service.md). It is off unless the host turns it on with a rule that decides each call
 // (Options.Card, CardHandler). It uses the same card, session and queue as the key port.
 //
+// The PIN release between boards (ReleaseHandler, key/releaser) gives the PIN that is held for the session to the driver of another
+// board, and takes one from it. It is off unless the host names the keys of the other boards (Options.PeerKeys).
+//
 // It is a library: a host mounts Handler and UnlockHandler in its process (record 0009) or on servers of its own. It knows no
 // deployment shape (record 0021): the host declares the purposes and their policies, delivers the PIN and decides who may call.
 package yubikey
@@ -40,8 +43,10 @@ import (
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/keyid"
+	"atoom.id/key/pinrelease"
 	"atoom.id/key/pivattest"
 	"atoom.id/key/purpose"
+	"atoom.id/key/releaser"
 	"atoom.id/key/slotplan"
 	"atoom.id/key/usbccid/ccid"
 	"atoom.id/key/yubikey/internal/piv"
@@ -89,6 +94,22 @@ type Options struct {
 	// Card turns on the card service (CardHandler), the calls that set up the card itself, and gives the rule that decides them. nil,
 	// the default: the service is off.
 	Card *CardOptions
+
+	// The PIN release between boards (ReleaseHandler, key/releaser). PeerKeys turns it on; New then also requires Allow, StateDir,
+	// Node, Group and the purpose pin-release, and refuses a declared key with the PIN policy always and the touch policy never.
+
+	// Group and Node name this board in the texts of the release.
+	Group, Node string
+	// PinReleaseDomains are the first fields of the texts (key/pinrelease): every node that releases a PIN to another uses the same
+	// pair. The zero value is atoom's neutral pair.
+	PinReleaseDomains pinrelease.Domains
+	// PeerKeys names the pin-release keys of the other boards.
+	PeerKeys releaser.PeerKeys
+	// Allow is the host's last word on a release (releaser.Config.Allow).
+	Allow func(ctx context.Context, r releaser.ReleaseRequest) error
+	// StateDir keeps the stop that a refused released PIN leaves, so that a restart does not try another.
+	StateDir string
+
 	// Caller names the caller of a call for the journal line of a refusal; none when nil.
 	Caller func(context.Context) string
 	// Logger receives every line the driver writes. nil means slog.Default(), read at each line.
@@ -161,6 +182,9 @@ type Service struct {
 	hold   keyv1alpha1.PinHold // how the held PIN serves a key with the PIN policy always
 	used   time.Time           // the last use of a PIN held for the session
 	closed bool
+
+	release *releaser.Releaser // the PIN release; its open request is read and written by the holder of the card token
+
 	// searchErr is why the last search for the card failed: a card call gives it as the cause of its refusal.
 	searchErr error
 
@@ -187,6 +211,9 @@ func newService(opts Options, d deps) (*Service, error) {
 	}
 	plan, err := buildPlan(set)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkRelease(opts, plan); err != nil {
 		return nil, err
 	}
 	s := &Service{plan: plan, infos: planInfos(plan), serial: opts.Serial, port: opts.PortPath, factory: opts.AllowFactoryDefaults,
@@ -219,6 +246,12 @@ func newService(opts Options, d deps) (*Service, error) {
 		admin := *opts.Card
 		s.admin, strict = &admin, !admin.StartWithRefusedKeys
 	}
+	release, err := releaser.New(releaser.Config{Card: releaseCard{s}, Group: opts.Group, Node: opts.Node, Domains: opts.PinReleaseDomains,
+		Peers: opts.PeerKeys, Allow: opts.Allow, StateDir: opts.StateDir, Now: s.d.now, Log: s.log, Refuse: s.refuseAt, Fail: s.fail})
+	if err != nil {
+		return nil, err
+	}
+	s.release = release
 	if err := s.connect(strict); err != nil {
 		return nil, err
 	}
@@ -435,10 +468,17 @@ func curveOf(alg byte) elliptic.Curve {
 func (s *Service) Close() error {
 	s.card <- struct{}{}
 	defer func() { <-s.card }()
+	s.closeHeld()
+	return nil
+}
+
+// closeHeld is Close for the holder of the card token.
+func (s *Service) closeHeld() {
 	if s.closed {
-		return nil
+		return
 	}
 	s.closed = true
+	s.release.Drop()
 	s.stopIdle()
 	s.pin.release()
 	if s.sess != nil {
@@ -448,7 +488,13 @@ func (s *Service) Close() error {
 		s.sess.close()
 		s.sess = nil
 	}
-	return nil
+}
+
+// fail ends the driver for good: the PIN release could not save its stop, and going on would let a restart forget it unseen. The
+// caller holds the card token.
+func (s *Service) fail(why error) {
+	s.log().Error("the driver is closed and refuses every call", "error", why.Error())
+	s.closeHeld()
 }
 
 // Handler returns the Connect handler of the key-store service.
@@ -491,11 +537,16 @@ const (
 
 // refuse logs a refusal, with the method and the reason and no value, and returns it.
 func (s *Service) refuse(ctx context.Context, method string, code connect.Code, reason, field string) *connect.Error {
+	return s.refuseAt(ctx, slog.LevelWarn, method, code, reason, field)
+}
+
+// refuseAt is refuse at a level of the caller's.
+func (s *Service) refuseAt(ctx context.Context, level slog.Level, method string, code connect.Code, reason, field string) *connect.Error {
 	caller := ""
 	if s.caller != nil {
 		caller = s.caller(ctx)
 	}
-	s.log().Warn("refused", "method", method, "code", code.String(), "reason", reason, "field", field, "caller", caller)
+	s.log().Log(ctx, level, "refused", "method", method, "code", code.String(), "reason", reason, "field", field, "caller", caller)
 	return refusal.New(code, reason, field)
 }
 
@@ -563,6 +614,7 @@ func (s *Service) drop(method string, err error) {
 	s.log().Error("the session with the card is lost: the PIN is wiped and the driver is locked", "method", method, "error", err.Error())
 	s.stopIdle()
 	s.pin.wipe()
+	s.release.Drop() // the one-time key of an open request goes with the card
 	s.sess.close()
 	s.sess = nil
 }
@@ -972,7 +1024,14 @@ func (s *Service) armIdle() {
 func (s *Service) expireIdle() {
 	s.card <- struct{}{}
 	defer func() { <-s.card }()
-	if !s.closed && s.hold == keyv1alpha1.PinHold_PIN_HOLD_SESSION && s.d.now().Sub(s.used) >= s.idle {
+	if !s.closed {
+		s.expirePIN()
+	}
+}
+
+// expirePIN is expireIdle for the holder of the card token.
+func (s *Service) expirePIN() {
+	if s.hold == keyv1alpha1.PinHold_PIN_HOLD_SESSION && s.d.now().Sub(s.used) >= s.idle {
 		s.lockLocked("the PIN held for the session reached its idle time")
 	}
 }
