@@ -45,7 +45,7 @@ A word is never written into a query as it came. It becomes a **key**: the lette
 - **The words beside a place** ([the rule](../../docs/search-port.md#where-the-words-of-a-query-must-hold)) are keys with a mark of their own before them, so that no question about own words meets them and the lists of the own words are as they were without them. In SQLite they are a third column, in PostgreSQL lexemes without a position. Only words that the place does not have are kept.
 - **The cut** is made before the database. PostgreSQL keeps at most 255 positions of a word and none above 16,383, and drops the rest in silence; and it refuses a tsvector of 1 MiB. So there is a third edge, by bytes: with 23 languages and no lists, 4,000 words can have more than 1 MiB of keys. The engine cuts with `words.Cut`, the same as `Words.Prepare`, from the words of a text whose forms it has taken away where the part is exact.
 - **Marks** are `words.MarkTokens`, the same as `Words.Mark`: one look at each word of the text. A test holds it to the simple way, every word against every word and key of the query, which takes eight seconds for the largest request.
-- **The largest query** has 64 words. With 23 languages declared and none named it has about 2,500 keys. Both databases take it, also with 100 scopes, 100 tenants and 16 filters of 100 values beside it (`conformance.RunEveryLanguage`).
+- **The largest query** has 64 words. With 23 languages declared and none named it has about 2,500 keys. Both databases take it, also with 100 scopes, 100 tenants and 25,600 values in 16 filters beside it (`conformance.RunEveryLanguage`).
 
 ## A query
 
@@ -53,11 +53,31 @@ A query of one thing (a word, a phrase, a beginning, or an `OR` of them) asks th
 
 The words give a list of documents, each with its first place and the number of its places. Each document of the list is read by its number and held to the grant, the filters and the page. What a minus hides is a second list. **The grant is in every statement**, in the same condition for hits and counts; the conditions come from one function (`grant`), and a query without words asks for each pair of a scope and a tenant on its own, in the order of an index.
 
-That way is for at most 32 pairs, and only while the statement, which holds the filters once for each pair, has no more parameters than the database takes (32,766 for SQLite, 65,535 for PostgreSQL). Otherwise the scopes and the tenants are two lists and the filters stand once: the largest query of the contract (16 filters, each with 16 conditions of 100 values) then has some 26,000 parameters.
+That way is for at most 32 pairs, and only while the statement, which holds the filters once for each pair, has no more parameters than the database takes (32,766 for SQLite, 65,535 for PostgreSQL). Otherwise the scopes and the tenants are two lists and the filters stand once: the largest query of the contract (25,600 values, for example 16 filters, each with 16 conditions of 100) then has some 26,000 parameters.
 
 Facets, the number of documents included, are one statement, so they are of one state of the data.
 
 **The time grows with the matches**, of every tenant: the list is made before the grant is applied, because neither word index can hold a tenant with a word. The port's page says what that tells a reader who measures.
+
+### A long list of values
+
+A filter with up to 2,000 values is what a host gives for everything that a reader may see. Two things keep it fast:
+
+- **A document's own values are looked up in the list**, not each value of the list for the document. A planner left alone does the second: for a list of which the document has nothing, PostgreSQL then took minutes.
+- **A page without words is read in the order of an index and stops when it is full**, unless a short list (up to 100 values) finds the documents first. PostgreSQL has no statistics of these tables ([why](../../postgres/docs/erase.md)), thinks that a tenant has few documents and would sort them all. So the driver switches its sorting off for that one statement.
+
+Measured on 2026-12-27 on a shared computer under a load of 60 to 70: 850,000 documents of one tenant with 1 or 2 of 780 folders each, a page of 50, the best of five.
+
+| The page | SQLite | PostgreSQL 18 |
+| --- | --- | --- |
+| no filter | 0.2 ms | 0.8 ms |
+| 770 folders | 1.7 ms | 2.8 ms |
+| 2,000 values, of which 770 exist | 4.1 ms | 6.3 ms |
+| the same, and 2,000 others that must not be there | 8.5 ms | 11 ms |
+| 2,000 values that no document has: every document is asked | not measured | 1.7 s |
+| 10 rare folders, and the 2,000 beside them | not measured | 1.3 s |
+| a word of very many documents, no filter | 0.29 s | 0.66 s |
+| the same word, 2,000 values, of which 770 exist | 0.46 s | 0.97 s |
 
 A page token is a digest of the build, the query and the position, and then the position in clear. It is no secret and no right: a token that was made up by hand moves a reader only within the grant of the query it is sent with.
 

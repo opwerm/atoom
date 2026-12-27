@@ -31,7 +31,8 @@ const (
 	MaxPlaces     = 1 << 16  // places of a document
 	MaxGrant      = 100      // scopes of a query, and tenants of a query
 	MaxFilters    = 16       // filters of a query, and conditions on one element
-	MaxSet        = 100      // values of a filter
+	MaxSet        = 2000     // values of a filter
+	MaxSets       = 25_600   // values of all filters of a query together: a database takes only so many in one statement
 	MaxQueryText  = 1024     // bytes of the words of a query
 	MaxQueryWords = 64       // words of a query
 	MaxFacets     = 32       // fields of a Facets

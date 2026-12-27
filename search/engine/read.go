@@ -73,8 +73,27 @@ func (q *sql) span(column string, set *searchv1alpha1.ValueSet, r *searchv1alpha
 	return q
 }
 
+const (
+	// fewValues is how many values of a set are each looked up for a document. With more, the values of the document are looked up in the
+	// set: a document has few, and the time does not grow with the set.
+	fewValues = 4
+	// longSet is the length of a set from which the documents are asked one by one, and not listed by the values of the set first.
+	longSet = 100
+)
+
+// longest is the length of the longest set of a filter.
+func longest(f *searchv1alpha1.Filter) int {
+	n := len(f.GetAnyOf().GetValues())
+	for _, m := range f.GetElement().GetMembers() {
+		n = max(n, len(m.GetAnyOf().GetValues()))
+	}
+	return n
+}
+
 // where is what a query asks of the document d itself, but its scope and its tenant: the filters and the time. Every part begins with and.
-func (s *Service) where(q *sql, of *searchv1alpha1.Query, words bool) {
+// It reports whether the documents can be read in their order and asked one by one: no list of documents is read first.
+func (s *Service) where(q *sql, of *searchv1alpha1.Query, words bool) (walk bool) {
+	walk = true
 	if of.GetTimeMs() != nil {
 		q.add(` and `).span(`d.t`, nil, of.GetTimeMs())
 	}
@@ -88,7 +107,8 @@ func (s *Service) where(q *sql, of *searchv1alpha1.Query, words bool) {
 			}
 			continue
 		}
-		// With words the documents are few and each is asked; without them the documents that have the value are found first.
+		// With words the documents are few and each is asked; without them the documents that have the value are found first. A long list
+		// is what a reader may see, so most documents have one of its values: they are asked one by one too, and a page ends early.
 		q.add(` and `)
 		if f.GetNone() {
 			q.add(`not `)
@@ -97,23 +117,34 @@ func (s *Service) where(q *sql, of *searchv1alpha1.Query, words bool) {
 		if several {
 			table = many(s.schema, d)
 		}
-		each := words || f.GetNone()
-		if each {
+		each, long := words || f.GetNone() || longest(f) > longSet, longest(f) > fewValues
+		walk = walk && each
+		switch {
+		case each && long && s.x.own != "":
+			q.add(`exists (select 1 from ` + strings.ReplaceAll(s.x.own, `{t}`, table) + ` v where `)
+		case each:
 			q.add(`exists (select 1 from ` + table + ` v where v.doc = d.n and `)
-		} else {
+		default:
 			q.add(`d.n in (select v.doc from ` + table + ` v where `)
 		}
+		column := func(name string, set *searchv1alpha1.ValueSet) string {
+			if each && len(set.GetValues()) > fewValues {
+				return s.x.byDocument + name
+			}
+			return name
+		}
 		if several {
-			q.span(`v.v`, f.GetAnyOf(), f.GetRange())
+			q.span(column(`v.v`, f.GetAnyOf()), f.GetAnyOf(), f.GetRange())
 		}
 		for i, m := range f.GetElement().GetMembers() {
 			if i > 0 {
 				q.add(` and `)
 			}
-			q.span(`v.`+member(m.GetMember()), m.GetAnyOf(), m.GetRange())
+			q.span(column(`v.`+member(m.GetMember()), m.GetAnyOf()), m.GetAnyOf(), m.GetRange())
 		}
 		q.add(`)`)
 	}
+	return walk
 }
 
 // grant is the condition that no query is without: the scopes, and the tenants or every one.
@@ -290,6 +321,7 @@ func (s *Service) search(of *searchv1alpha1.Query, ask words.Expr, last *positio
 	if len(scopes)*len(tenants) <= arms {
 		// Each pair of a scope and a tenant is read in the order of an index, and only as far as the page needs.
 		q.add(`select * from (`)
+		walk := true
 		for i, scope := range scopes {
 			for j, tenant := range tenants {
 				if i+j > 0 {
@@ -299,14 +331,16 @@ func (s *Service) search(of *searchv1alpha1.Query, ask words.Expr, last *positio
 				if tenant != search.AnyTenant {
 					q.add(` and d.tenant = ?`, tenant)
 				}
-				s.where(q, of, false)
+				walk = s.where(q, of, false)
 				after()
 				q.add(` order by d.t desc, d.id desc limit ?) a`, limit)
 			}
 		}
 		q.add(`) u`+newest, limit)
 		if len(q.args) <= s.x.params {
-			return q.statement()
+			out := q.statement()
+			out.Ordered = walk
+			return out
 		}
 		q = &sql{}
 	}

@@ -13,6 +13,9 @@ type Statement struct {
 	Args []any
 	// Must stops the transaction when the statement changed no row.
 	Must bool
+	// Ordered says that an index gives the rows in their order, so that a read may stop when the page is full: a planner that thinks the
+	// rows are few would read and sort all of them.
+	Ordered bool
 }
 
 // Statements gives a list of statements in the form that Write takes.

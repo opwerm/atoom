@@ -1094,21 +1094,27 @@ func sv(s string) *searchv1alpha1.Value { return text(s) }
 func largestFilters(r *run) {
 	r.apply("s0", put(doc("a", 2, fields{"kind": texts("v0"), "membership": elements(members{"folder": text("v0"), "seen": integer(0)})}, "word")),
 		put(doc("b", 1, fields{"kind": texts("other")}, "word")))
-	set := func() (out []*searchv1alpha1.Value) {
-		for i := range search.MaxSet {
+	set := func(n int) (out []*searchv1alpha1.Value) {
+		for i := range n {
 			out = append(out, text(fmt.Sprint("v", i)))
 		}
 		return out
-	}()
+	}
+	// As many values as a query may hold, spread over every filter, and over every condition of every filter on a group.
 	var plain, grouped []*searchv1alpha1.Filter
 	var conditions []*searchv1alpha1.MemberFilter
 	for range search.MaxFilters {
-		conditions = append(conditions, memberIs("folder", set...))
+		conditions = append(conditions, memberIs("folder", set(search.MaxSets/search.MaxFilters/search.MaxFilters)...))
 	}
 	for range search.MaxFilters {
-		plain = append(plain, anyOf("kind", set...))
+		plain = append(plain, anyOf("kind", set(search.MaxSets/search.MaxFilters)...))
 		grouped = append(grouped, element("membership", conditions...))
 	}
+	// One filter as long as it may be: what a reader may see, and beside it what the reader may not.
+	long := set(search.MaxSet)
+	hidden := long[1:]
+	one := []*searchv1alpha1.Filter{anyOf("kind", long...), none(anyOf("kind", hidden...)), element("membership", memberIs("folder", long...)),
+		none(element("membership", memberIs("folder", hidden...)))}
 	grant := func(scopes, tenants int, f []*searchv1alpha1.Filter, text string) {
 		var s, t []string
 		for i := range scopes {
@@ -1122,12 +1128,30 @@ func largestFilters(r *run) {
 		q.Filters = f
 		r.findsQuery(q, "a")
 	}
-	for _, f := range [][]*searchv1alpha1.Filter{plain, grouped} {
+	for _, f := range [][]*searchv1alpha1.Filter{plain, grouped, one} {
 		for _, n := range [][2]int{{1, 1}, {4, 5}, {7, 3}, {8, 4}, {32, 1}, {11, 3}, {search.MaxGrant, search.MaxGrant}} {
 			grant(n[0], n[1], f, "")
 		}
 		grant(8, 4, f, "word")
 	}
+	// The last value of the longest list counts, on both sides: no list is cut.
+	last := long[search.MaxSet-1]
+	r.apply("s0", put(doc("z", 0, fields{"kind": texts(last.GetText()), "membership": elements(members{"folder": last})}, "word")))
+	for _, wanted := range []string{"", "word"} {
+		q := r.query(wanted, []string{"t"}, "s0")
+		for _, c := range []struct {
+			want string
+			f    *searchv1alpha1.Filter
+		}{{"a z", one[0]}, {"a b", one[1]}, {"a z", one[2]}, {"a b", one[3]}} {
+			q.Filters = []*searchv1alpha1.Filter{c.f}
+			r.findsQuery(q, c.want)
+		}
+	}
+	// One value more in all filters together.
+	q := r.query("", []string{"t"}, "s0")
+	q.Filters = append(slices.Clone(plain[1:]), anyOf("kind", set(search.MaxSets/search.MaxFilters+1)...))
+	_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: q}))
+	r.refused("Search with too many values in all", err, connect.CodeInvalidArgument, search.ReasonArgument, "query.filters")
 }
 
 func filtersOnGroups(r *run) {

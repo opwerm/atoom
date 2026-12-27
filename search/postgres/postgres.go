@@ -228,11 +228,30 @@ func (d *database) Write(ctx context.Context, statements iter.Seq2[engine.Statem
 
 // Read implements engine.Database.
 func (d *database) Read(ctx context.Context, q engine.Statement) ([][]any, error) {
-	r, err := d.reader.Query(ctx, numbered(q.SQL), q.Args...)
-	if err != nil {
+	values := func(row pgx.CollectableRow) ([]any, error) { return row.Values() }
+	if !q.Ordered {
+		r, err := d.reader.Query(ctx, numbered(q.SQL), q.Args...)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(r, values)
+	}
+	// Both go in one message and are one transaction, and the setting ends with it.
+	b := &pgx.Batch{}
+	b.Queue(`select set_config('enable_sort', 'off', true)`)
+	b.Queue(numbered(q.SQL), q.Args...)
+	res := d.reader.SendBatch(ctx, b)
+	if _, err := res.Exec(); err != nil {
+		_ = res.Close()
 		return nil, err
 	}
-	return pgx.CollectRows(r, func(row pgx.CollectableRow) ([]any, error) { return row.Values() })
+	r, err := res.Query()
+	if err != nil {
+		_ = res.Close()
+		return nil, err
+	}
+	out, err := pgx.CollectRows(r, values)
+	return out, errors.Join(err, res.Close())
 }
 
 // Code implements engine.Database.

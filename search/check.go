@@ -166,10 +166,18 @@ func (s *Schema) checkQuery(q *searchv1alpha1.Query) error {
 	if len(q.GetFilters()) > MaxFilters {
 		return Refuse("query.filters")
 	}
+	values := 0
 	for _, f := range q.GetFilters() {
 		if err := s.checkFilter(f); err != nil {
 			return err
 		}
+		values += len(f.GetAnyOf().GetValues())
+		for _, m := range f.GetElement().GetMembers() {
+			values += len(m.GetAnyOf().GetValues())
+		}
+	}
+	if values > MaxSets {
+		return Refuse("query.filters")
 	}
 	if q.GetTimeMs() != nil && !rangeOK(q.GetTimeMs()) {
 		return Refuse("query.time_ms")

@@ -18,6 +18,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - **`policy`: [names for the callers](policy/docs/names.md)**, a proposal for how policies name a person, an agent that works for a person, and a program.
 - **`store/rules`**: the checks of a request that every Go driver of the item port applies in the same way.
 - **`embed/openai`: the card of EmbeddingGemma 2**, beside the one of BGE-M3 ([its page](embed/openai/README.md#the-card-of-a-model)): `--card embeddinggemma-2`, vectors of 768 numbers. BGE-M3 stays the default.
+- **`search`: a filter takes up to 2,000 values**, up from 100, and all filters of a query together at most 25,600 ([the port](search/docs/search-port.md)). A longer list is refused, never cut. So a host can give the list of everything that a reader may see. With 850,000 documents and a list of 2,000 of which 770 exist, a page without words took 4 ms in SQLite and 6 ms in PostgreSQL ([measured](search/engine/docs/engine.md#a-long-list-of-values)).
 
 ### Changed
 
@@ -27,6 +28,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Fixed
 
 - A Rust driver that runs as a Lambda extension sends its registration in one write. It sent the head and the body apart, and a server that answered before it had read the body could reset the connection: the extension then ended. Seen with the stand-in above in about 1 of 22 starts under load, never on Lambda.
+- `search/postgres`: a page without words sorted every document of the tenant. It is now read in the order of an index: 0.8 ms in place of 387 ms with 850,000 documents.
 
 ## v0.34.0 - 2026-12-27
 
