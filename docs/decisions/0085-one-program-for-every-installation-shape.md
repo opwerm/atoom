@@ -1,6 +1,6 @@
 # 0085. One program for every installation shape, and what it does on AWS Lambda
 
-Status: accepted, 2026-12-27 (the owner's decision). Amends [0038](0038-how-a-driver-runs-as-a-lambda-extension.md) (how a program knows that it is an extension), [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) (a hardening step that fails always ends the start) and [0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md) (a program that opens keys does not start on Lambda). Built: the Lambda zip of `key/software` is no longer released. The rest is not built.
+Status: accepted, 2026-12-27 (the owner's decision). Amends [0038](0038-how-a-driver-runs-as-a-lambda-extension.md) (how a program knows that it is an extension), [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) (a hardening step that fails always ends the start) and [0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md) (a program that opens keys does not start on Lambda). The rule that every part is offered in every shape was added the same day (the owner's decision). Built: the Lambda zip of `key/software` is no longer released. The rest is not built.
 
 ## Context
 
@@ -26,6 +26,8 @@ So one step of four keeps every program that opens keys away from Lambda.
 There is one executable for each system and processor type, and every artifact holds that file, byte for byte. A program that links a C library of the system, as the card drivers do, is built for each version of that library that it supports. The artifacts differ in what is around it: the unit, the image's command, the place in the zip. The logic does not know where it runs, and [0021](0021-drivers-know-no-deployment-shapes.md) stands.
 
 A second main is right only where the **input** is another one, such as a function that reads events from a queue where the server reads requests. Its logic is a package that both mains call. Where the program has subcommands, a subcommand can be that other input, and no second main is needed. A second **program** is also right where one part must run with fewer rights, such as a reader of files from strangers that must not sit beside a password.
+
+**Every part is offered in every shape.** Whoever installs atoom on one machine, on their own servers, in Kubernetes or on Lambda gets the same parts with the same behaviour. So each program is released as a tarball, a package and an image, and as a Lambda zip. Where a part cannot run in a shape, the [table of packages](../packages.md) names the technical or security reason. "Not tried" is no reason but open work: today that is so for `convert/pdf`, `convert/scan-openai`, `describe/openai`, `embed/openai` and `transcribe/openai` on Lambda. A new part comes with all its shapes, or with its reasons.
 
 ### 2. The place is recognised once, in the main
 
