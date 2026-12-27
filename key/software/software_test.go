@@ -29,6 +29,7 @@ import (
 
 	"atoom.id/common/refusal"
 	"atoom.id/key/conformance"
+	"atoom.id/key/gen/atoom/key/pinrelease/v1alpha1/pinreleasev1alpha1connect"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/purpose"
@@ -594,20 +595,31 @@ func TestTheCallerIsNamedInTheJournal(t *testing.T) {
 	}
 }
 
-// A software store takes no part in the PIN release: it is never locked and attests nothing, and says so by reason.
-func TestThePINReleaseCallsAreRefusedByReason(t *testing.T) {
+// A software store attests nothing and says so by reason.
+func TestTheAttestationCallsAreRefusedByReason(t *testing.T) {
 	r := start(t)
 	ctx := context.Background()
 	_, err := r.client.Attest(ctx, connect.NewRequest(&keyv1alpha1.AttestRequest{Purpose: "pin-release"}))
 	wantRefused(t, err, connect.CodeFailedPrecondition, "no_attestation")
 	_, err = r.client.VerifyAttestation(ctx, connect.NewRequest(&keyv1alpha1.VerifyAttestationRequest{}))
 	wantRefused(t, err, connect.CodeFailedPrecondition, "no_attestation")
-	_, err = r.client.BeginPinRelease(ctx, connect.NewRequest(&keyv1alpha1.BeginPinReleaseRequest{}))
-	wantRefused(t, err, connect.CodeFailedPrecondition, "unlocked")
-	_, err = r.client.SealPin(ctx, connect.NewRequest(&keyv1alpha1.SealPinRequest{}))
-	wantRefused(t, err, connect.CodeFailedPrecondition, "no_pin")
-	_, err = r.client.FinishPinRelease(ctx, connect.NewRequest(&keyv1alpha1.FinishPinReleaseRequest{}))
-	wantRefused(t, err, connect.CodeFailedPrecondition, "unlocked")
+}
+
+// A software store has no PIN and does not mount the PIN release: a call is "unimplemented" with no Refusal detail.
+func TestThePINReleaseIsNotServed(t *testing.T) {
+	svc, err := software.New(software.Options{StateDir: filepath.Join(shortDir(t), "state"), Purposes: purpose.Reference()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle(svc.Handler())
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	var out bytes.Buffer
+	release := pinreleasev1alpha1connect.NewPinReleaseServiceClient(srv.Client(), srv.URL)
+	if err := conformance.RunRelease(context.Background(), nil, release, conformance.NoReleaseSuite(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
 }
 
 // A software store holds no root key: the four calls of the root layer are unimplemented, and a host that declares a ROOT purpose is told

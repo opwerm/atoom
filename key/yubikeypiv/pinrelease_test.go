@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"atoom.id/common/refusal"
+	pinreleasev1alpha1 "atoom.id/key/gen/atoom/key/pinrelease/v1alpha1"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/pinrelease"
 	"atoom.id/key/yubikeypiv"
@@ -33,10 +34,10 @@ import (
 // The card tests of the PIN release run on the fake cards of cardtest, in factory state (PIN 123456): two cards of one
 // TEST ONLY PKI, as two YubiKeys both chain to Yubico's root. No real card and no real PIN is used.
 //
-// The key plan is the host's: sluis verifies its signed KeyPlan behind PeerKeys, and tests that. Here PeerKeys is a small checker of a
-// document of the tests' own, signed by a publisher key made at test time (planDoc), with the rules the driver relies on: a document
+// The list of the peers' keys is the host's. Here PeerKeys is a small checker of a document of the tests' own, which the test puts
+// into it before a call, signed by a publisher key made at test time (planDoc), with the rules the driver relies on: a document
 // that is not signed by the publisher, of another kind or older than one already taken is refused, and a node it does not list is
-// unlisted. The plan lists the pin-release key of each card, as the harness that signs a plan takes it from each node.
+// unlisted. The plan lists the pin-release key of each card.
 
 const (
 	testBoundary = "test"
@@ -50,7 +51,17 @@ type planChecker struct {
 	mu     sync.Mutex
 	seq    uint64
 	digest [sha512.Size384]byte
-	calls  int
+	doc    []byte // the host's list as it is now, which the test sets
+}
+
+// set puts a document in as the host's list. A driver with no checker (nil) has none.
+func (p *planChecker) set(doc []byte) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.doc = doc
 }
 
 // planDoc is the document of the tests: the payload, base64url, a dot and the ES384 signature over SHA-384 of the payload bytes.
@@ -63,11 +74,10 @@ type planPayload struct {
 // neutralDomains is the zero pinrelease.Domains, which the drivers of these tests use: atoom's neutral pair.
 var neutralDomains pinrelease.Domains
 
-func (p *planChecker) PeerKey(_ context.Context, doc []byte, node string) (*ecdsa.PublicKey, error) {
+func (p *planChecker) PeerKey(_ context.Context, node string) (*ecdsa.PublicKey, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.calls++
-	body, sigPart, ok := strings.Cut(string(doc), ".")
+	body, sigPart, ok := strings.Cut(string(p.doc), ".")
 	if !ok {
 		return nil, errors.New("not a document")
 	}
@@ -191,11 +201,17 @@ func signPlanWith(t *testing.T, key *ecdsa.PrivateKey, seq uint64, kind string, 
 // begin makes the locked driver's one-time key and its signed request, as key@ asks for them.
 func begin(t *testing.T, r running) (text, sig []byte) {
 	t.Helper()
-	res, err := r.key.BeginPinRelease(context.Background(), connect.NewRequest(&keyv1alpha1.BeginPinReleaseRequest{RequestId: newID(t)}))
+	res, err := r.rel.Begin(context.Background(), connect.NewRequest(&pinreleasev1alpha1.BeginRequest{RequestId: newID(t)}))
 	if err != nil {
-		t.Fatalf("BeginPinRelease: %v", err)
+		t.Fatalf("Begin: %v", err)
 	}
 	return res.Msg.GetRequestText(), res.Msg.GetRequestSignatureDer()
+}
+
+// beginID asks for a request with an id and returns the refusal, if any.
+func beginID(r running, id string) error {
+	_, err := r.rel.Begin(context.Background(), connect.NewRequest(&pinreleasev1alpha1.BeginRequest{RequestId: id}))
+	return err
 }
 
 // signSoft signs a text with a key that is no card's: key@'s own, as a compromised key@ could make one.
@@ -212,8 +228,9 @@ func signSoft(t *testing.T, text []byte) []byte {
 	return sig
 }
 
-func sealPin(r running, text, sig, plan []byte) (*keyv1alpha1.SealPinResponse, error) {
-	res, err := r.key.SealPin(context.Background(), connect.NewRequest(&keyv1alpha1.SealPinRequest{RequestText: text, RequestSignatureDer: sig, KeyPlan: plan}))
+func sealPin(r running, text, sig, plan []byte) (*pinreleasev1alpha1.SealResponse, error) {
+	r.peers.set(plan)
+	res, err := r.rel.Seal(context.Background(), connect.NewRequest(&pinreleasev1alpha1.SealRequest{RequestText: text, RequestSignatureDer: sig}))
 	if err != nil {
 		return nil, err
 	}
@@ -221,19 +238,18 @@ func sealPin(r running, text, sig, plan []byte) (*keyv1alpha1.SealPinResponse, e
 }
 
 // seal is the releaser's signed answer to a signed request.
-func seal(t *testing.T, b *boundary, text, sig []byte) *keyv1alpha1.SealPinResponse {
+func seal(t *testing.T, b *boundary, text, sig []byte) *pinreleasev1alpha1.SealResponse {
 	t.Helper()
 	res, err := sealPin(b.releaser, text, sig, b.plan)
 	if err != nil {
-		t.Fatalf("SealPin: %v", err)
+		t.Fatalf("Seal: %v", err)
 	}
 	return res
 }
 
 func finish(r running, at, sig, plan []byte) error {
-	_, err := r.key.FinishPinRelease(context.Background(), connect.NewRequest(&keyv1alpha1.FinishPinReleaseRequest{
-		AnswerText: at, AnswerSignatureDer: sig, KeyPlan: plan,
-	}))
+	r.peers.set(plan)
+	_, err := r.rel.Finish(context.Background(), connect.NewRequest(&pinreleasev1alpha1.FinishRequest{AnswerText: at, AnswerSignatureDer: sig}))
 	return err
 }
 
@@ -259,7 +275,7 @@ func TestALockedDriverIsUnlockedByAPeersRelease(t *testing.T) {
 		t.Fatalf("answer %+v, %v", ans, err)
 	}
 	if err := finish(b.locked, a.GetAnswerText(), a.GetAnswerSignatureDer(), b.plan); err != nil {
-		t.Fatalf("FinishPinRelease: %v", err)
+		t.Fatalf("Finish: %v", err)
 	}
 	if b.locked.card.LoginAttempts != 1 {
 		t.Fatalf("%d PIN attempts, want 1", b.locked.card.LoginAttempts)
@@ -269,8 +285,7 @@ func TestALockedDriverIsUnlockedByAPeersRelease(t *testing.T) {
 		t.Fatalf("the unlocked driver does not sign: %v", err)
 	}
 	// Unlocked now: a second request has nothing to release to.
-	_, err = b.locked.key.BeginPinRelease(context.Background(), connect.NewRequest(&keyv1alpha1.BeginPinReleaseRequest{RequestId: newID(t)}))
-	wantRefused(t, err, connect.CodeFailedPrecondition, "unlocked")
+	wantRefused(t, beginID(b.locked, newID(t)), connect.CodeFailedPrecondition, "unlocked")
 }
 
 // key@ asks an unlocked driver for a request every 30 s, as the only way to learn that the driver was locked again. The answer
@@ -281,23 +296,21 @@ func TestAnUnlockedDriverRefusesTheKeyPollWithoutAWarning(t *testing.T) {
 	text, sig := begin(t, b.locked)
 	a := seal(t, b, text, sig)
 	if err := finish(b.locked, a.GetAnswerText(), a.GetAnswerSignatureDer(), b.plan); err != nil {
-		t.Fatalf("FinishPinRelease: %v", err)
+		t.Fatalf("Finish: %v", err)
 	}
 	j := captureJournal(t)
 	for range 3 {
-		_, err := b.locked.key.BeginPinRelease(context.Background(), connect.NewRequest(&keyv1alpha1.BeginPinReleaseRequest{RequestId: newID(t)}))
-		wantRefused(t, err, connect.CodeFailedPrecondition, "unlocked")
+		wantRefused(t, beginID(b.locked, newID(t)), connect.CodeFailedPrecondition, "unlocked")
 	}
-	if n := j.count("DEBUG refused method=BeginPinRelease code=failed_precondition reason=unlocked"); n != 3 {
+	if n := j.count("DEBUG refused method=PinRelease.Begin code=failed_precondition reason=unlocked"); n != 3 {
 		t.Errorf("%d debug lines for the refusals of an unlocked driver, want 3: %q", n, j.logs)
 	}
 	if n := j.count("WARN"); n != 0 {
 		t.Errorf("%d warnings for the poll of an unlocked driver: %q", n, j.logs)
 	}
 	// Another refusal of the same call is not the expected one and stays a warning.
-	_, err := b.locked.key.BeginPinRelease(context.Background(), connect.NewRequest(&keyv1alpha1.BeginPinReleaseRequest{RequestId: "not-a-uuid"}))
-	wantRefused(t, err, connect.CodeInvalidArgument, "request_text")
-	if n := j.count("WARN refused method=BeginPinRelease"); n != 1 {
+	wantRefused(t, beginID(b.locked, "not-a-uuid"), connect.CodeInvalidArgument, "request_text")
+	if n := j.count("WARN refused method=PinRelease.Begin"); n != 1 {
 		t.Errorf("%d warnings for a bad request id, want 1: %q", n, j.logs)
 	}
 }
@@ -324,8 +337,7 @@ func TestThePinReleaseKeySignsOnlyTheDriversOwnTexts(t *testing.T) {
 	if !ecdsa.VerifyASN1(pub.(*ecdsa.PublicKey), pinrelease.Digest(text), sig) {
 		t.Fatal("the request is not signed by the driver's pin-release key")
 	}
-	_, err = b.locked.key.BeginPinRelease(context.Background(), connect.NewRequest(&keyv1alpha1.BeginPinReleaseRequest{RequestId: "not-a-uuid"}))
-	wantRefused(t, err, connect.CodeInvalidArgument, "request_text")
+	wantRefused(t, beginID(b.locked, "not-a-uuid"), connect.CodeInvalidArgument, "request_text")
 }
 
 // verifies: REQ-KEYS-115
@@ -395,10 +407,10 @@ func TestARequestOfAnotherBoundaryIsRefused(t *testing.T) {
 }
 
 // verifies: REQ-KEYS-115
-// The driver asks the host's PeerKeys about the key plan of every call and takes its refusal as "key_plan": a document that is
-// refused by the host, whatever the reason, and a host that has no way to check one, release nothing. A host that says the node is
-// not listed gets "unlisted". The driver also refuses its own node and an empty one whatever the host answers.
-func TestTheDriverTakesTheHostsRefusalOfAKeyPlan(t *testing.T) {
+// The driver asks the host's PeerKeys for the other side's key and takes its refusal as "peer_keys": a list that is refused by the
+// host, whatever the reason, and a host that has no list, release nothing. A host that says the node is not listed gets "peer". The
+// driver also refuses its own node and an empty one whatever the host answers.
+func TestTheDriverTakesTheHostsRefusalOfItsList(t *testing.T) {
 	b := newBoundary(t)
 	both := []entry{b.entry(t, releaserNode, b.releaser), b.entry(t, lockedNode, b.locked)}
 	text, sig := begin(t, b.locked)
@@ -414,22 +426,22 @@ func TestTheDriverTakesTheHostsRefusalOfAKeyPlan(t *testing.T) {
 		"not a JWS":    []byte("{}"),
 	} {
 		_, err := sealPin(b.releaser, text, sig, doc)
-		wantRefusedReason(t, name, err, "key_plan")
+		wantRefusedReason(t, name, err, "peer_keys")
 	}
 
 	if _, err := sealPin(b.releaser, text, sig, b.signPlan(t, 2, both...)); err != nil {
 		t.Fatalf("seq 2: %v", err)
 	}
 	_, err = sealPin(b.releaser, text, sig, b.plan) // seq 1: the host's checker refuses an older one
-	wantRefused(t, err, connect.CodeFailedPrecondition, "key_plan")
+	wantRefused(t, err, connect.CodeFailedPrecondition, "peer_keys")
 	_, err = sealPin(b.releaser, text, sig, b.signPlan(t, 2, both[1])) // seq 2, another payload
-	wantRefused(t, err, connect.CodeFailedPrecondition, "key_plan")
+	wantRefused(t, err, connect.CodeFailedPrecondition, "peer_keys")
 
-	// A driver without a PeerKeys can check no plan and releases nothing.
+	// A driver without a PeerKeys has no list and releases nothing.
 	none := startOpts(t, cardtest.New(), factoryDefaults, self(), yubikeypiv.Options{Purposes: refPurposes(), Node: releaserNode})
 	none.unlock(t, "123456")
 	_, err = sealPin(none, text, sig, b.plan)
-	wantRefused(t, err, connect.CodeFailedPrecondition, "key_plan")
+	wantRefused(t, err, connect.CodeFailedPrecondition, "peer_keys")
 }
 
 // A host that lists the driver's own node, or a node with an empty name, or a key of another curve, is not believed.
@@ -497,7 +509,7 @@ func TestAnAnswerNoListedPeerCardSignedIsNoPINAttempt(t *testing.T) {
 		{"in the requester's own name", inOwnName, signSoft(t, inOwnName), b.plan, "peer"},
 		{"for the old request", oldAnswer.GetAnswerText(), oldAnswer.GetAnswerSignatureDer(), b.plan, "answer_text"},
 		{"from a releaser the KeyPlan does not list", at, asig, b.signPlan(t, 2, b.entry(t, lockedNode, b.locked)), "peer"},
-		{"under an older KeyPlan", at, asig, b.plan, "key_plan"},
+		{"under an older KeyPlan", at, asig, b.plan, "peer_keys"},
 	}
 	for _, c := range cases {
 		err := finish(b.locked, c.at, c.sig, c.plan)
@@ -508,7 +520,7 @@ func TestAnAnswerNoListedPeerCardSignedIsNoPINAttempt(t *testing.T) {
 	}
 	plan3 := b.signPlan(t, 3, b.entry(t, releaserNode, b.releaser), b.entry(t, lockedNode, b.locked))
 	if err := finish(b.locked, at, asig, plan3); err != nil {
-		t.Fatalf("FinishPinRelease: %v", err)
+		t.Fatalf("Finish: %v", err)
 	}
 	if b.locked.card.LoginAttempts != 1 {
 		t.Fatalf("%d PIN attempts, want 1", b.locked.card.LoginAttempts)
@@ -533,7 +545,7 @@ func TestARefusedReleasedPINStopsTheReleaseAcrossARestart(t *testing.T) {
 	text, sig := begin(t, locked)
 	a, err := sealPin(b.releaser, text, sig, plan)
 	if err != nil {
-		t.Fatalf("SealPin: %v", err)
+		t.Fatalf("Seal: %v", err)
 	}
 	wantRefused(t, finish(locked, a.GetAnswerText(), a.GetAnswerSignatureDer(), plan), connect.CodePermissionDenied, "pin")
 	if c.LoginAttempts != 1 {
@@ -541,8 +553,7 @@ func TestARefusedReleasedPINStopsTheReleaseAcrossARestart(t *testing.T) {
 	}
 	wantStopped := func(r running) {
 		t.Helper()
-		_, err := r.key.BeginPinRelease(context.Background(), connect.NewRequest(&keyv1alpha1.BeginPinReleaseRequest{RequestId: newID(t)}))
-		wantRefused(t, err, connect.CodeFailedPrecondition, "pin_refused")
+		wantRefused(t, beginID(r, newID(t)), connect.CodeFailedPrecondition, "pin_refused")
 		wantRefused(t, finish(r, a.GetAnswerText(), a.GetAnswerSignatureDer(), plan), connect.CodeFailedPrecondition, "pin_refused")
 	}
 	wantStopped(locked)
@@ -581,9 +592,9 @@ func TestAStopThatCannotBeSavedEndsTheDriver(t *testing.T) {
 	text, sig := begin(t, locked)
 	a, err := sealPin(b.releaser, text, sig, plan)
 	if err != nil {
-		t.Fatalf("SealPin: %v", err)
+		t.Fatalf("Seal: %v", err)
 	}
-	// The driver takes the KeyPlan first (an unsigned answer is refused after the KeyPlan is verified and marked), so
+	// The host takes its list first (an unsigned answer is refused after the list is read and marked), so
 	// that the only write left is the stop.
 	wantRefused(t, finish(locked, a.GetAnswerText(), nil, plan), connect.CodeFailedPrecondition, "signature")
 	// The state directory goes away under the driver: a file stands at its path, which no user can write into.
@@ -702,12 +713,16 @@ func newID(t *testing.T) string {
 }
 
 // verifies: REQ-KEYS-115
-// No answer of the key-store port carries a PIN: the port that key@ reaches has no field that could return one, so the
-// PIN stays in the driver. The admin socket's Unlock takes one in, and is not part of this port.
+// No answer of the key-store port or of the PIN release carries a PIN: neither has a field that could return one, so the
+// PIN stays in the driver. The admin socket's Unlock takes one in, and is part of neither.
 func TestNoAnswerOfTheKeyStorePortCarriesAPIN(t *testing.T) {
 	svc := keyv1alpha1.File_atoom_key_v1alpha1_keystore_proto.Services().ByName("KeyStoreService")
 	if svc == nil || svc.Methods().Len() < 10 {
-		t.Fatal("the KeyStoreService and its PIN release calls are not in the descriptor")
+		t.Fatal("the KeyStoreService is not in the descriptor")
+	}
+	rel := pinreleasev1alpha1.File_atoom_key_pinrelease_v1alpha1_pinrelease_proto.Services().ByName("PinReleaseService")
+	if rel == nil || rel.Methods().Len() != 3 {
+		t.Fatal("the PinReleaseService and its three calls are not in the descriptor")
 	}
 	seen := map[protoreflect.FullName]bool{}
 	var walk func(m protoreflect.MessageDescriptor)
@@ -726,7 +741,9 @@ func TestNoAnswerOfTheKeyStorePortCarriesAPIN(t *testing.T) {
 			}
 		}
 	}
-	for i := 0; i < svc.Methods().Len(); i++ {
-		walk(svc.Methods().Get(i).Output())
+	for _, sd := range []protoreflect.ServiceDescriptor{svc, rel} {
+		for i := 0; i < sd.Methods().Len(); i++ {
+			walk(sd.Methods().Get(i).Output())
+		}
 	}
 }

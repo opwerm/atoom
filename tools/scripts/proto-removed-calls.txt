@@ -1,0 +1,4 @@
+# Calls of a service that were removed on purpose, read by tools/scripts/proto-breaking.sh. Their <Call>Request and <Call>Response
+# messages go with them. Only a v1alpha1 contract may lose a call, and record 0080 names the one below as the last one of the key package.
+# <package.Service> <Call>[,<Call>...] <last release that held them> <record number>
+atoom.key.v1alpha1.KeyStoreService BeginPinRelease,SealPin,FinishPinRelease v0.32.0 0080

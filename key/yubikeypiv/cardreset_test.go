@@ -208,7 +208,7 @@ func TestAPeersReleaseUnlocksADriverWhoseCardWasLeftVerified(t *testing.T) {
 	a := seal(t, b, text, sig)
 	b.locked.card.Verify() // left logged in by the driver before the restart
 	if err := finish(b.locked, a.GetAnswerText(), a.GetAnswerSignatureDer(), b.plan); err != nil {
-		t.Fatalf("FinishPinRelease on a verified card: %v", err)
+		t.Fatalf("Finish on a verified card: %v", err)
 	}
 	if b.locked.card.Attempts() != 1 {
 		t.Fatalf("%d PIN attempts, want 1", b.locked.card.Attempts())

@@ -11,8 +11,9 @@
 // GenerateDataKeyPairWithoutPlaintext, Attest) goes to the client of that purpose; a purpose with no client is
 // invalid_argument, the error a driver gives for a purpose it does not serve. Capabilities asks every distinct client once and answers
 // with the purposes each serves of those routed to it, so a block that checks its declaration against Capabilities (seal.New) sees exactly
-// what it may call. The calls that name no purpose (VerifyAttestation and the PIN release) belong to one card driver and are not routed:
-// they are unimplemented here, and a host that needs them calls that driver's own client.
+// what it may call. The call that names no purpose (VerifyAttestation) belongs to one card driver and is not routed: it is
+// unimplemented here, and a host that needs it calls that driver's own client. The PIN release is a service of its own, which a route
+// is no client of.
 package route
 
 import (
@@ -191,20 +192,5 @@ var errNotRouted = connect.NewError(connect.CodeUnimplemented, errors.New("route
 
 // VerifyAttestation names no purpose and is not routed.
 func (c *Client) VerifyAttestation(context.Context, *connect.Request[keyv1alpha1.VerifyAttestationRequest]) (*connect.Response[keyv1alpha1.VerifyAttestationResponse], error) {
-	return nil, errNotRouted
-}
-
-// BeginPinRelease names no purpose and is not routed.
-func (c *Client) BeginPinRelease(context.Context, *connect.Request[keyv1alpha1.BeginPinReleaseRequest]) (*connect.Response[keyv1alpha1.BeginPinReleaseResponse], error) {
-	return nil, errNotRouted
-}
-
-// SealPin names no purpose and is not routed.
-func (c *Client) SealPin(context.Context, *connect.Request[keyv1alpha1.SealPinRequest]) (*connect.Response[keyv1alpha1.SealPinResponse], error) {
-	return nil, errNotRouted
-}
-
-// FinishPinRelease names no purpose and is not routed.
-func (c *Client) FinishPinRelease(context.Context, *connect.Request[keyv1alpha1.FinishPinReleaseRequest]) (*connect.Response[keyv1alpha1.FinishPinReleaseResponse], error) {
 	return nil, errNotRouted
 }
