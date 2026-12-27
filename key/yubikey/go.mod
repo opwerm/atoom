@@ -8,6 +8,7 @@ require (
 	atoom.id/common v0.32.0
 	atoom.id/key v0.32.0
 	atoom.id/key/conformance v0.32.0
+	atoom.id/key/pinrelease v0.32.0
 	atoom.id/key/pivattest v0.32.0
 	atoom.id/key/slotplan v0.32.0
 	atoom.id/key/usbccid v0.32.0
