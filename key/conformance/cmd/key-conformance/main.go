@@ -1,7 +1,11 @@
 // Command key-conformance runs the conformance kit of the key port against a driver that listens on a UNIX socket.
 //
-//	key-conformance --socket PATH [--http1]
+//	key-conformance --socket PATH [--release-socket PATH] [--http1]
 //	key-conformance --print-declaration [--root]
+//
+// The PIN release is a part of the kit of its own. With --release-socket, the socket on which the driver serves it, its cases run
+// after those of the key port. Without it, a driver that does not attest is taken to have no PIN, and the kit checks that its key
+// socket does not serve the release; for a driver that attests the part is skipped and says so.
 //
 // The kit declares its own purposes (conformance.Declaration) and the driver under test must serve them: the host starts the driver with
 // the declaration that --print-declaration writes to its standard output, as the JSON file that the thin mains take as --purposes.
@@ -21,7 +25,10 @@ import (
 	"os"
 	"os/signal"
 
+	"connectrpc.com/connect"
+
 	"atoom.id/key/conformance"
+	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/purpose"
 )
 
@@ -32,6 +39,7 @@ func main() {
 func run(args []string) int {
 	fs := flag.NewFlagSet("key-conformance", flag.ContinueOnError)
 	socket := fs.String("socket", "", "the UNIX socket of the driver (required)")
+	releaseSocket := fs.String("release-socket", "", "the UNIX socket on which the driver serves the PIN release, for a driver that has it")
 	http1 := fs.Bool("http1", false, "speak HTTP/1.1 to a driver that does not serve h2c")
 	printDecl := fs.Bool("print-declaration", false, "write the kit's declaration of purposes as JSON and exit")
 	withRoot := fs.Bool("root", false, "with --print-declaration, add the kit's root purposes, for a driver that serves the root layer")
@@ -74,9 +82,36 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "key-conformance: a_malformed_request_is_not_echoed:", err)
 		return 1
 	}
+	// Both parts run, so that the report is complete.
+	status := 0
 	if err := conformance.Run(ctx, c, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "key-conformance:", err)
-		return 1
+		status = 1
 	}
-	return 0
+	if err := runRelease(ctx, c, *socket, *releaseSocket, *http1); err != nil {
+		fmt.Fprintln(os.Stderr, "key-conformance:", err)
+		status = 1
+	}
+	return status
+}
+
+// runRelease runs the part of the PIN release that fits the driver.
+func runRelease(ctx context.Context, keys conformance.Client, socket, releaseSocket string, http1 bool) error {
+	cases := conformance.ReleaseSuite()
+	if releaseSocket == "" {
+		caps, err := keys.Capabilities(ctx, connect.NewRequest(&keyv1alpha1.CapabilitiesRequest{}))
+		if err != nil {
+			return fmt.Errorf("the Capabilities call: %w", err)
+		}
+		if caps.Msg.GetAttests() {
+			fmt.Println("skip the PIN release: the driver attests, and no --release-socket is given")
+			return nil
+		}
+		releaseSocket, cases = socket, conformance.NoReleaseSuite()
+	}
+	release := conformance.DialRelease(releaseSocket)
+	if http1 {
+		release = conformance.DialReleaseHTTP1(releaseSocket)
+	}
+	return conformance.RunRelease(ctx, keys, release, cases, os.Stdout)
 }

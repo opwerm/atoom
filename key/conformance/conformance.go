@@ -110,7 +110,7 @@ type Case struct {
 	// declared, and a store that does not fails the case (the host started the driver with another declaration), whereas a store
 	// that does not list the algorithm is skipped.
 	Purposes []string
-	// Attests says that the case needs a store that attests where its keys live and takes part in the PIN release.
+	// Attests says that the case needs a store that attests where its keys live.
 	Attests bool
 	// Root says that the case needs a store that serves the root layer: the case is skipped when Capabilities lists no purpose of the
 	// algorithm ROOT. A store that serves a ROOT purpose and not the kit's (RootDeclaration) fails the case, as for any purpose.
@@ -437,8 +437,8 @@ func caseSignRS256(ctx context.Context, c Client) error {
 	return wantRefusal(err, connect.CodeInvalidArgument, reasonAlgorithm)
 }
 
-// casePinRelease: the PIN release key signs only the texts the driver writes itself (BeginPinRelease, SealPin), never a digest of
-// the caller's, because it signs without the PIN.
+// casePinRelease: the PIN release key signs only the texts the driver writes itself (Begin and Seal of the PIN release), never a
+// digest of the caller's, because it signs without the PIN.
 func casePinRelease(ctx context.Context, c Client) error {
 	if _, err := ensure(ctx, c, PurposeRelease, ES384); err != nil {
 		return err

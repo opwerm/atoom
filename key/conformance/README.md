@@ -1,12 +1,12 @@
 # key/conformance
 
-The conformance kit of the [key port](../README.md): the cases that every key driver must pass, run through the driver's ConnectRPC endpoint. The kit speaks the contract `atoom.key.v1alpha1` and nothing else, so it tests a driver in any language.
+The conformance kit of the [key port](../README.md): the cases that every key driver must pass, run through the driver's ConnectRPC endpoint. The kit speaks the contracts `atoom.key.v1alpha1` and `atoom.key.pinrelease.v1alpha1` and nothing else, so it tests a driver in any language.
 
 | | |
 | --- | --- |
 | Go module | `atoom.id/key/conformance` |
-| Library | `conformance.Run(ctx, client, out)`, `conformance.RunCases`, `conformance.Suite()`, `conformance.Declaration()`, `conformance.RootDeclaration()`, `conformance.Dial(socket)` |
-| Command | `key-conformance --socket PATH [--http1]`; `key-conformance --print-declaration [--root]` writes the kit's declaration of purposes, with its root purposes for `--root` |
+| Library | `conformance.Run(ctx, client, out)`, `conformance.RunCases`, `conformance.Suite()`, `conformance.Declaration()`, `conformance.RootDeclaration()`, `conformance.Dial(socket)`; for the PIN release `conformance.RunRelease`, `conformance.ReleaseSuite()`, `conformance.NoReleaseSuite()`, `conformance.DialRelease(socket)` |
+| Command | `key-conformance --socket PATH [--release-socket PATH] [--http1]`; `key-conformance --print-declaration [--root]` writes the kit's declaration of purposes, with its root purposes for `--root` |
 | Exit status | 0 when no case failed and at least one ran; 1 when a case failed or none ran; 2 on a usage error |
 
 ## What it checks
@@ -20,6 +20,8 @@ Twenty-two cases (fifteen of the keys, and seven of the root layer, below): the 
 **The root purposes of the kit** are in `conformance.RootDeclaration()` and not in `Declaration()`, because a card, and the software driver without its lab root, refuse a `ROOT` purpose: `conformance-root` and `conformance-root-other` (`encrypt` and `decrypt`; two roots, so that a blob of another root can be refused), `conformance-root-minter` (`encrypt` only) and `conformance-root-server` (`decrypt` only). A driver that serves the root layer is started with both (`key-conformance --print-declaration --root`). No driver makes a root, so the roots of the four purposes exist before the run: the deployment makes the KMS keys for the KMS driver, and `software root-version` makes the root key set files for the software driver's lab root (`--lab-root`, development and lab hosts only).
 
 A case that needs an algorithm or the attestation takes it from `Capabilities`: a store that does not declare it is not tested for it, and the report says `skip` with the reason (a card whose firmware or slot plan could not hold an algorithm is skipped for it, not failed). A run in which no case ran fails.
+
+**The PIN release is a part of its own** ([record 0080](../../docs/decisions/0080-the-pin-release-is-a-contract-of-its-own.md)), with its own count. A driver that has the service is run with `--release-socket PATH`, the socket on which it serves it, and gets three cases, which hold whether the driver is locked or not: a request id that is not a UUIDv7 is refused (`request_text`); a text that is no request and no answer is refused (`request_text`, `answer_text`); and `Begin` answers a request signed with the PIN release key, or refuses with `unlocked` or `pin_refused`. A driver without a PIN gets one case on the socket of its key port: the three calls answer `unimplemented` with no `Refusal` detail. Without `--release-socket`, a driver that does not attest is taken to have no PIN, and for a driver that attests the part is skipped and the run says so. The kit reaches one driver and no second board, so what a release does between two cards is for the driver's own tests.
 
 ## Running it
 
