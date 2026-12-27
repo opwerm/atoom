@@ -118,9 +118,11 @@ func TestAPressOnAQuestionStillBeingSentDelaysNoOther(t *testing.T) {
 	if res := <-done; res.Outcome != ask.Opened {
 		t.Fatal(res)
 	}
-	if text, ok := r.answered(early, 5*time.Second); !ok || text != "Answer taken." {
+	// The press is handled as soon as the driver has the message. When the service does not know of it yet, it keeps the press and says so.
+	if text, ok := r.answered(early, 5*time.Second); !ok || text != "Answer taken." && text != "Received." {
 		t.Error(text, ok)
 	}
+	want(t, r.state(id), "yes by 100")
 }
 
 func TestPressesAtOnceAreLimited(t *testing.T) {
