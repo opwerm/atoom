@@ -1,6 +1,6 @@
 # 0085. One program for every installation shape, and what it does on AWS Lambda
 
-Status: accepted, 2026-12-27 (the owner's decision). Amends [0038](0038-how-a-driver-runs-as-a-lambda-extension.md) (how a program knows that it is an extension), [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) (a hardening step that fails always ends the start) and [0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md) (a program that opens keys does not start on Lambda). The rule that every part is offered in every shape was added the same day (the owner's decision). Built: the Lambda zip of `key/software` is no longer released; the helper (section 2) and the setting (section 3) are in Go and the helper in Rust, for `atoom-aws` and the main of the token block. Built after it: the five parts that were "not tried" on Lambda (section 1) have their zip, and the setting, which they need because they hold files and texts of people; every released extension but one is started in CI beside a stand-in of Lambda, and one program does the same work in [every shape](../installation-shapes.md). The run on real Lambda ([below](#what-is-not-proven)) comes before the release.
+Status: accepted, 2026-12-27 (the owner's decision). Amends [0038](0038-how-a-driver-runs-as-a-lambda-extension.md) (how a program knows that it is an extension), [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) (a hardening step that fails always ends the start) and [0055](0055-a-key-driver-that-opens-working-keys-hardens-its-process.md) (a program that opens keys does not start on Lambda). The rule that every part is offered in every shape was added the same day (the owner's decision). Built: the Lambda zip of `key/software` is no longer released; the helper (section 2) and the setting (section 3) are in Go and the helper in Rust, for `atoom-aws` and the main of the token block. Built after it: the five parts that were "not tried" on Lambda (section 1) have their zip, and the setting, which they need because they hold files and texts of people; every released extension but one is started in CI beside a stand-in of Lambda, and one program does the same work in [every shape](../installation-shapes.md). The run on real Lambda was done the same day ([below](#seen-on-real-lambda)).
 
 ## Context
 
@@ -92,9 +92,16 @@ The setting is meant for keys that live in memory for a short time and are made 
 
 When swap appears while a program runs without the memory lock, it calls the hook of the host and ends a few seconds later with status 70 (`harden.OnSwapLoss`). That is enough for a program that writes down what it is about to do before it uses the key, and can go on from there after a stop. A program that cannot do so needs a safe point to stop, and that is a question of its own.
 
-## What is not proven
+## Seen on real Lambda
 
-That an extension does not get `_HANDLER` and `LAMBDA_TASK_ROOT` is read in the documentation of AWS, not seen. Before this is released, one run on real Lambda prints the names of the variables in a function and in an extension, and starts a program that opens a key with the setting off and on. It does this for a function from a zip, a function from a container image, an extension, and a program behind an adapter that is an extension.
+On 2026-12-27, arm64, Linux 5.10, `provided.al2023` and container images made from scratch:
+
+- **The place was recognised** in a function from a zip, a function from a container image, a program behind an adapter that is an extension, and an extension from a layer. Each function had `_HANDLER` and `LAMBDA_TASK_ROOT`. The extension had neither.
+- **A program that opens a key** (`key/awskms` and `store/dynamodb` in its process) stopped with the setting off, and the error named the step. With the setting on it sealed and opened, from a zip and from an image, and each opened what the other sealed. Its start line said `MISSING dumpable`.
+- **Lambda refuses more than the one step.** Every `prctl` answers `EPERM`, the harmless ones too, and so does `seccomp`; the kernel has no Landlock. Limits, process groups and the start of another program work. The stand-in in CI refuses the same since then.
+- **`convert/pdf` did not start at first,** because it asked the kernel to end its child when the driver ends, which is a `prctl`. Repaired: where the kernel refuses that, the child starts without it. The driver then read a file. It compiles PDFium in about 4.2 seconds, with 512 MB as with 2048 MB, and used 380 MB; Lambda allows 10 seconds. It has no sandbox there but WebAssembly and its limits, so it needs `--allow-unconfined` too.
+
+**Not seen:** an extension in an image made from AWS's base image (only in AWS's emulator), `atoom-aws` as an extension with a key that decrypts, and the picture, embedding and speech drivers, which run only beside the stand-in.
 
 ## Roads not taken
 

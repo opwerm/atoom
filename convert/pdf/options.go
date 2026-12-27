@@ -75,7 +75,8 @@ type Options struct {
 	// AllowUnconfined lets the driver start on a host that gives neither Landlock nor seccomp to a process. A child is then bounded
 	// by its limits and by WebAssembly alone. Without it, New fails there.
 	AllowUnconfined bool
-	// AllowReadableChild lets a child go on where the kernel does not let it close its memory to the other processes of its user. A host
+	// AllowReadableChild lets a child go on where the kernel does not let it close its memory to the other processes of its user, and lets
+	// it start where the kernel does not let it ask to die with the driver. A host
 	// sets it only when the kernel refused the host the same, and the person who installed it accepts that (AWS Lambda, record 0085).
 	AllowReadableChild bool
 	// Child is the command that starts a child: the program and its first arguments. Nil is this program again, with the argument

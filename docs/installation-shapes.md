@@ -22,9 +22,11 @@ The instances of one installation have the same software keys: a copy of the key
 
 `just conformance-lambda` does the other half of Lambda: it starts every released extension but `transport/nats` as Lambda starts it.
 
+**An image of your own** needs root certificates when the program calls AWS or any other address over TLS. An image made `FROM scratch` has none, and the program then stops with `certificate signed by unknown authority`. The images that atoom releases have them.
+
 ## What is not tested
 
 - **The boards** are three sets of processes on one machine. No network between them is cut or slow.
 - **Kubernetes** itself is not there: the containers have the rules of a restricted pod, and no more.
-- **AWS** is not there: DynamoDB Local, a fake of KMS, and a stand-in of Lambda's APIs under a filter that refuses the step of the hardening that Lambda refuses. Its kernel, its limits and its clock are not there. A run on real Lambda comes before the release of these parts, as record 0085 asks.
+- **AWS** is not there: DynamoDB Local, a fake of KMS, and a stand-in of Lambda's APIs under a filter that refuses what real Lambda refused on 2026-12-27. Its kernel, its limits and its clock are not there. What was tried on real Lambda is in [record 0085](decisions/0085-one-program-for-every-installation-shape.md#seen-on-real-lambda).
 - **Cards** have their own runs, on real hardware.

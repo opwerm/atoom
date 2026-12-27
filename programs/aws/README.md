@@ -157,7 +157,7 @@ ATOOM_AWS_ARGS=["--config","/var/task/atoom-aws.json","--allow-memory-read-by-sa
 - **Then every other process of this function can read the opened keys,** each extension included, whoever wrote it. Such a function carries `atoom-aws` and no other extension.
 - Whoever may change the settings of the function can switch it on. The start line begins with `MISSING dumpable`.
 - In every other place the flag changes nothing. A declaration that only signs needs no flag, because KMS keeps the key.
-- **Not tried on real Lambda yet.**
+- **This program was not tried with it on real Lambda yet.** Another program was, with the same key driver and the same steps ([record 0085](../../docs/decisions/0085-one-program-for-every-installation-shape.md#seen-on-real-lambda)).
 
 ## Tried on real AWS
 
