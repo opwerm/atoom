@@ -12,11 +12,14 @@ A sealed file is an [age](https://age-encryption.org/v1) v1 file. This page says
 | `atoom.id/pair-v1` | the label of the pair, 52 characters | the encapsulated key (1,665 octets), then the sealed file key (32) |
 | `atoom.id/service-v1` | the purpose and the scope of the seal block; an empty scope is `-` | the envelope of the seal block |
 
-- **One stanza of the id,** always the first. **The id** is 1 to 255 octets, chosen by the host, and readable by everybody who has the file. Random is best.
+- **One stanza of the id,** always the first. **The id** is 1 to 255 octets, chosen by the host, and readable by everybody who has the file. **Best is a random one, made new for each sealing.** A name made from the content is a trap: the same content sealed again has the same name and another key.
 - **A pair** is sealed as [`atoom-key-pair-v1`](../../key/pair/docs/README.md). Its binding is `atoom.id/pair-v1`, one zero octet, and the id.
 - **A service** seals the 16 octets of the file key with an address of two parts: `atoom.id/file-v1` and the id.
 - age's own post-quantum kind, `mlkem768x25519`, may stand beside them. Every stanza of ours has age's label `postquantum`, so age refuses X25519 in the same file.
-- **At least one recipient is a recovery key:** a pair, or age's own post-quantum kind. A file for a service alone is not written, and the check of a stored file reports it.
+- **At least one recipient is a recovery key:** a pair, or age's own post-quantum kind. One is enough, also when it is age's own kind and the only recipient. A file for a service alone is not written, and the check of a stored file reports it.
+- **A reader skips a stanza that it does not know,** as age does. So another kind of recipient can come later without a new form.
+
+**Security keys (FIDO)** are no recipient of ours. The plugins for them that age knows are made by others, and a file takes one only when the plugin gives the label `postquantum`. The simpler way needs nothing from this form: the file is sealed for a recovery key, and **the private part of that recovery key** is a small file that the security keys open. Then a writer needs public keys only, and no security key at each backup.
 
 ## What is encrypted
 
@@ -33,10 +36,15 @@ end 00000000000001234567 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c1
 **So a restore needs no program of ours to get at the content:**
 
 ```sh
-age -d -i recovery.txt file.age | tail -n +2 | head -c -91 > content
+age -d -i recovery.txt -o plain file.age &&      # first the whole file, and stop when age refuses it
+  tail -n +2 plain | head -c -91 > content &&    # without the first and the last line
+  sha256sum content && tail -n 1 plain           # the two sums must be the same
 ```
 
-The last line then says what `sha256sum content` must print. With a pair, `age` needs the plugin; with age's own kind it needs nothing.
+- **Do not put `age` in a pipe.** A pipe forgets that `age` refused a damaged file, and what came before the damage looks like a good restore.
+- **`plain` is not a restore until `age` has ended without an error.** It holds the pieces before the damage.
+- **`head -c -91` needs GNU.** Elsewhere the last line gives the size: `n=$(tail -n 1 plain | cut -d ' ' -f 2 | sed 's/^0*//')`, then `tail -n +2 plain | head -c "$n" > content`.
+- With a pair, `age` needs the plugin; with age's own kind it needs nothing.
 
 ## Newer headers
 
@@ -51,18 +59,19 @@ end <the number of entries>
 ```
 
 - A list is never changed. A newer one gets a higher number in its name, and the name is the host's.
-- A reader takes the newest entry for the id that it can open, and then the header in the file. A header made for another file does not open this one: the header in the file is checked with the same key.
+- **A reader tries the entries for the id from the newest to the oldest, and then the header in the file. It goes on when an entry does not open, and also when it opens and its key does not fit this file.** Such an entry belongs to an older sealing under the same id. The key fits when the header in the file is authentic under it. Only when nothing fits is the file refused.
+- A list has no greatest number of entries. The library says where each entry begins and how long it is, so a host that writes this down reads one entry and not the list.
 - **A list adds a key and takes none away.** The header in the file still opens with the old one.
 
 ## Reading
 
 1. Compare the id in the header with the one that is expected, before any key is asked. Two stanzas of the id, or none, are refused.
 2. Open the file key with the first recipient that can. A card that does not answer is an error of its own, not "the wrong key".
-3. By offset: read the last piece first, so a file that was cut is refused at once. As a stream: the content is complete only after the last line was read and compared.
+3. By offset: read the last piece first, so a file that was cut is refused at once. A host that knows the size of the sealed file from its own list may leave this out: each piece is bound to its place, so a wrong size gives an error and never wrong octets. As a stream: the content is complete only after the last line was read and compared.
 4. Refuse an unknown name of the form.
 
 **Who wrote a file is not proven.** Public keys are enough to write one. Compare with something that is kept elsewhere: a hash in the host's database, or a signed list.
 
 ## Sizes
 
-The content, 91 octets for the last line, the first line, 16 octets for each piece of 64 KiB, and the header. A header has about 2.5 KB for each pair. The library says the exact size before it writes.
+The content, 91 octets for the last line, the first line, 16 octets for each piece of 64 KiB, and the header. A header has about 2.5 KB for each pair. A host that knows the size of the content gets the exact size of the sealed file before it writes. **Nobody has to know it:** a stream of unknown length is sealed as it comes, and the library gives the size and the SHA-256 of the content and of the sealed file at the end. With the last two a host checks its copies without a key.
