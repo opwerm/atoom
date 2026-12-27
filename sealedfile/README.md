@@ -51,4 +51,6 @@ What stays with the host: the names, the catalogue, the store, the deletion, and
 
 **Tried on a PC on 2026-12-27:** one file of 6 GB. `atoom-unseal` opened it to a file with 10 MB of memory, and a range of 100 MiB from behind its first 5 GB took 0.2 s from a disk.
 
-**Not tried yet:** a store in the cloud, a half on a real card, and the speed on a small board.
+**On a small arm64 board with a real card** a small file opens in 147 ms with a half in the card, and in 5 ms without one ([the numbers](../programs/unseal/README.md#on-a-small-board-with-a-real-card)).
+
+**Not tried yet:** a store in the cloud.

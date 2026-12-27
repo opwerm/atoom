@@ -33,7 +33,7 @@ Tried on 2026-12-26, twice and apart from each other, with its Go library `filip
 | Another **whole** file under this name | not noticed by age alone; noticed with the id in the header (section 3) |
 | A file cut short, also exactly between two pieces | refused by offset at once; as a stream only **at the end**, after the plain bytes before it were handed out |
 | Overhead | with a recipient for P-384 alone: about 300 octets for an empty file, about 200 more for a second; 16 for each 64 KiB of any file. With the pair of section 2 it is much more, see there |
-| Speed on a PC, one core | about 1,300 MiB/s; a new header for two recipients in 1.3 ms. Not measured on a small board |
+| Speed on a PC, one core | about 1,300 MiB/s; a new header for two recipients in 1.3 ms. For a small board see "Open" |
 
 ### 2. The recipients
 
@@ -104,7 +104,7 @@ Go 1.27.5 has the pair in its standard library (`crypto/hpke`), and it takes a P
 | An empty file | one pair 2.4 KB, two pairs 4.7 KB, a pair and age's own kind 4.0 KB, age's own kind alone 1.7 KB |
 | Speed on a PC, one core | sealing the key for one pair 0.75 ms, opening it 0.64 ms (both halves in software) |
 
-**Not tried:** a real card, a small board, a program in Rust.
+**Not tried in this prototype:** a real card, a small board, a program in Rust. The pair has since been built in Rust, and tried with a real card on a small board (see "Open").
 
 #### Rules for keys
 
@@ -219,4 +219,5 @@ It does not keep a catalogue, choose names, talk to a store or delete. Those sta
 - **The key of an age file has 128 bits.** That is the form's choice. The rest of atoom uses 256. ML-KEM-1024 and P-384 do not raise it: the reason for this pair is that cards hold P-384, not more bits. It is accepted with the form.
 - **What the key service offers for `pair`:** the call is not designed. Its limits, its rights and its log are the service's.
 - **A range without reading the last piece first.** It would save one request for a file that is read once. The age library always reads it, so this needs our own code that opens pieces. The host would then rely on the size it wrote down. Not at first; it is measured with a real store.
-- Not tried yet: a program in Rust, a real store in the cloud, a half on a real card, and the speed on a small board.
+- Not tried yet: a Rust program that reads a whole sealed file, a real store in the cloud, and a recovery key whose card asks for a touch.
+- Tried on 2026-12-27: files with a half on a real card, on a small arm64 board. One takes 147 ms, nearly all of it in the card; 128 MiB, sealed and opened at the same time, take 1.6 s ([the numbers](../../programs/unseal/README.md#on-a-small-board-with-a-real-card)).
