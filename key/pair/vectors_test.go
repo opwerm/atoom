@@ -49,7 +49,7 @@ type vectors struct {
 // The test vectors of the form (record 0079, section 2). THEY ARE NEVER EDITED: a change that fails them is a change of the form, which
 // gets a new name and a new directory beside this one. This also holds a new Go to the draft: crypto/hpke follows the draft, and
 // what it wrote before must still open.
-func readVectors(t *testing.T) (vectors, *ecdh.PrivateKey) {
+func readVectors(t testing.TB) (vectors, *ecdh.PrivateKey) {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/v1/vectors.json")
 	if err != nil {
