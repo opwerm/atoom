@@ -4,12 +4,14 @@ package yubikey
 
 // The tests against a REAL YubiKey, by hand. They build only with the tag atoom_card and skip unless ATOOM_YUBIKEY_SERIAL names the
 // card; they refuse to run when CI is set, except in the hand-started hardware workflow (realcard_gate_test.go). The card must be in factory state (PIN 123456, PUK 12345678, the factory management key) and
-// at firmware 5.7 or later. They write keys to slots 87, 90, 91, 93 and 94 (and 95 for the touch test); only TestRealCardService changes
+// at firmware 5.7 or later. They write keys to slots 87, 90, 91, 93 and 94 (and 95 for the touch test and the card service); only TestRealCardService changes
 // the PIN, the PUK and the management key, and puts the factory values back; none resets the card. Run them as a user who may open the card's usbfs node, with no smart-card service
 // holding its CCID interface (pcscd, scdaemon): the driver claims the interface for itself and refuses a busy one as interface_busy.
 //
 //	cd key/yubikey
 //	ATOOM_YUBIKEY_SERIAL=<serial> go test -tags atoom_card -count=1 -v -run 'TestRealCard$' .
+//	ATOOM_YUBIKEY_SERIAL=<serial> go test -tags atoom_card -count=1 -v -run 'TestRealCardRelease$' .
+//	ATOOM_YUBIKEY_SERIAL=<serial> go test -tags atoom_card -count=1 -v -run 'TestRealCardSpeed$' .
 //	ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_TOUCH=1 go test -tags atoom_card -count=1 -v -run 'TestRealCardTouch$' .
 //	ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_SETUP=1 go test -tags atoom_card -count=1 -v -timeout 15m -run 'TestRealCardService$' .
 //
@@ -18,7 +20,9 @@ package yubikey
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,6 +109,34 @@ func TestRealCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantRefusal(t, "after Lock", r.sign(conformance.PurposeES384, ES384), connect.CodeFailedPrecondition, reasonLocked)
+}
+
+// The PIN release with a real card on one side: a board of a simulated card opens it, and it opens another one (bothWays). One real card
+// is enough: the simulated boards run the same driver, and the driver of each side cannot see what card the other has.
+func TestRealCardRelease(t *testing.T) {
+	o := realCard(t)
+	peers := &peerList{keys: map[string]*ecdsa.PublicKey{}}
+	b := &board{}
+	b.opts = b.options("node-real", peers, t.TempDir())
+	b.opts.Serial, b.opts.PortPath, b.opts.Purposes = o.Serial, o.PortPath, kitDeclaration()
+	s, err := New(b.opts)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	b.take(t, s)
+	b.list(t, "node-real", peers)
+	b.ensure(t, conformance.PurposeES384, ES384)
+	bothWays(t, b, conformance.PurposeES384, peers)
+}
+
+// How long one operation of the real card takes, measured in the driver, with no network in between. Nothing else may use the card.
+func TestRealCardSpeed(t *testing.T) {
+	o := realCard(t)
+	o.Purposes, o.AllowFactoryDefaults = kitDeclaration(), true
+	o.Card = &CardOptions{Allow: allowAll} // Describe states the firmware, and only reads
+	r := serveReal(t, o)
+	t.Logf("firmware %s, %s/%s, %d processors, %s", r.describe(t).GetFirmware(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), runtime.Version())
+	measure(t, r, 200, 10)
 }
 
 // A key with PIN always and touch always in slot 95, unlocked in the session form: each signature waits for a touch. Touch the card

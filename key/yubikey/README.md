@@ -33,11 +33,19 @@ The key-port driver over the PIV application of one YubiKey, reached over direct
 
 The tests run over a simulated card: `pivattest/pivtest` behind a simulated CCID reader (`usbccid/usbccidtest`) on a simulated bus, with a test PKI of `pivattest/attesttest` in place of the vendor's pinned certificates. The kit of the port passes (the two RS256 cases skipped). A model is not a card ([pivattest](../pivattest/README.md#pivtest)).
 
-The tests against a real card are in `realcard_test.go`, behind the build tag `atoom_card`, and skip unless `ATOOM_YUBIKEY_SERIAL` names the card; they refuse to run when `CI` is set, except in a run started by hand (`workflow_dispatch`) that also sets `ATOOM_YUBIKEY_HARDWARE_RUN=1`. `.github/workflows/hardware.yaml` is that run: it builds the test binary on a hosted arm64 runner and runs `TestRealCard` (not the touch test) on an external test board ([how to start it](../../README.md#development)). They need a card in factory state (PIN `123456`, PUK `12345678`, the factory management key) at firmware 5.7 or later, a user who may open its usbfs node, and no smart-card service (pcscd, scdaemon) holding its CCID interface. `TestRealCard` and `TestRealCardTouch` write keys to slots 87, 90, 91, 93 and 94 (and 95 for the touch test), and never change a PIN, a PUK or a management key. `TestRealCardService` does change them and sets the factory values again; it runs only with `ATOOM_YUBIKEY_SETUP=1`, needs a person at the card, and [says what it leaves](docs/card-service.md#the-hand-test).
+The tests against a real card are in `realcard_test.go`, behind the build tag `atoom_card`, and skip unless `ATOOM_YUBIKEY_SERIAL` names the card; they refuse to run when `CI` is set, except in a run started by hand (`workflow_dispatch`) that also sets `ATOOM_YUBIKEY_HARDWARE_RUN=1`. `.github/workflows/hardware.yaml` is that run: it builds the test binary on a hosted arm64 runner and runs `TestRealCard`, `TestRealCardRelease` and `TestRealCardSpeed`, which need no person, on an external test board ([how to start it](../../README.md#development)). They need a card in factory state (PIN `123456`, PUK `12345678`, the factory management key) at firmware 5.7 or later, a user who may open its usbfs node, and no smart-card service (pcscd, scdaemon) holding its CCID interface. All but `TestRealCardService` write keys to slots 87, 90, 91, 93 and 94 (and 95 for the touch test), and never change a PIN, a PUK or a management key.
+
+- `TestRealCard` runs the kit, and checks an attestation against the vendor's pinned certificates.
+- `TestRealCardRelease` carries the PIN from a simulated board to the real card and from the real card to another simulated board.
+- `TestRealCardSpeed` prints how long an operation takes: 200 signatures each with ES256 and ES384, 200 agreements with ECDH-P384, and four callers at once. Nothing else may use the card in that time; it takes about two minutes. The steps of both are in `realcard_body_test.go` and also run over a simulated card in the ordinary tests, whose times say nothing about a card.
+
+`TestRealCardService` does change them and sets the factory values again; it runs only with `ATOOM_YUBIKEY_SETUP=1`, needs a person at the card, and [says what it leaves](docs/card-service.md#the-hand-test).
 
 ```sh
 cd key/yubikey
 ATOOM_YUBIKEY_SERIAL=<serial> go test -tags atoom_card -count=1 -v -run 'TestRealCard$' .
+ATOOM_YUBIKEY_SERIAL=<serial> go test -tags atoom_card -count=1 -v -run 'TestRealCardRelease$' .
+ATOOM_YUBIKEY_SERIAL=<serial> go test -tags atoom_card -count=1 -v -run 'TestRealCardSpeed$' .
 ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_TOUCH=1 go test -tags atoom_card -count=1 -v -run 'TestRealCardTouch$' .
 ATOOM_YUBIKEY_SERIAL=<serial> ATOOM_YUBIKEY_SETUP=1 go test -tags atoom_card -count=1 -v -run 'TestRealCardService$' .
 ```

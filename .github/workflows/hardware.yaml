@@ -1,11 +1,11 @@
-# The key/yubikey test against a real YubiKey (key/yubikey/README.md, "Tests"), on an external arm64 test board. Started by hand, from
+# The key/yubikey tests against a real YubiKey (key/yubikey/README.md, "Tests"), on an external arm64 test board. Started by hand, from
 # master, and by nothing else: no pull request, push or schedule. The test binary is built on a hosted runner; the board has no tool
-# chain, so it downloads the binary, checks its SHA-256 and runs it. It runs TestRealCard only: TestRealCardTouch needs a person to
-# touch the card and is not run here.
+# chain, so it downloads the binary, checks its SHA-256 and runs it. It runs the tests that need no person: the kit
+# (TestRealCard), the PIN release (TestRealCardRelease) and the speed of the card (TestRealCardSpeed). The others need a touch.
 #
 #   gh workflow run hardware.yaml -f runner=atoom-hw-<8 hex> -f serial=<serial of the test card>
 #
-# The test writes keys to PIV slots 87, 90, 91, 93 and 94 of the card, and needs a card in factory state.
+# The tests write keys to PIV slots 87, 90, 91, 93 and 94 of the card, and need a card in factory state.
 name: Hardware
 
 on:
@@ -77,7 +77,7 @@ jobs:
           path: dist/hardware/yubikey.test
 
   card:
-    name: TestRealCard on the test board
+    name: the tests on the test board
     needs: build
     # The label that the build job checked.
     runs-on: ${{ inputs.runner }}
@@ -94,7 +94,7 @@ jobs:
           set -euo pipefail
           echo "$SHA256  hardware/yubikey.test" | sha256sum -c -
           chmod 0700 hardware/yubikey.test
-      - name: TestRealCard
+      - name: The kit, the PIN release and the speed of the card
         env:
           ATOOM_YUBIKEY_HARDWARE_RUN: "1"
         run: |
@@ -103,6 +103,8 @@ jobs:
           echo "::add-mask::$serial"
           [ -n "$serial" ] || { echo "::error::no serial in the event" >&2; exit 1; }
           ATOOM_YUBIKEY_SERIAL=$serial ./hardware/yubikey.test -test.v -test.count=1 -test.timeout=10m \
-            -test.run '^TestRealCard$' 2>&1 | tee hardware/test.log
+            -test.run '^TestRealCard(Release|Speed)?$' 2>&1 | tee hardware/test.log
           # A skipped test exits 0; here it is a failure.
-          grep -q '^--- PASS: TestRealCard ' hardware/test.log
+          for name in TestRealCard TestRealCardRelease TestRealCardSpeed; do
+            grep -q "^--- PASS: $name " hardware/test.log || { echo "::error::$name did not run to its end"; exit 1; }
+          done
