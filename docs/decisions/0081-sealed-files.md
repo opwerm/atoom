@@ -1,6 +1,6 @@
 # 0081. Sealed files
 
-Status: accepted, 2026-12-27 (the owner's decision). Nothing of it is built. It is about a form of a file and a library that reads and writes it. It adds nothing to a contract.
+Status: accepted, 2026-12-27 (the owner's decision). Built so far: the pair ([key/pair](../../key/pair/README.md), Go and Rust) and the library that writes and reads the files ([sealedfile](../../sealedfile/README.md), Go), both not released. It is about a form of a file and a library that reads and writes it. It adds nothing to a contract.
 
 ## Context
 

@@ -71,4 +71,4 @@ On 2026-12-27, on x86-64:
 
 The second vector was made by a Rust program that was written before the crate, with another library for the seed.
 
-**Not tried:** a pair with a half on a real card, and a small board. The P-384 agreement itself was [measured on a real card](https://github.com/opwerm/atoom/pull/66).
+**Not tried:** a pair with a half on a real card, and a small board. The P-384 agreement itself was [measured on a real card](../../yubikey/docs/research/yubikey-speed-and-pin-release-2026-12-27.md).
