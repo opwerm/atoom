@@ -4,12 +4,16 @@
 //	pdf [serve] --socket PATH [--input-bytes N] [--pages N] [--text-bytes N] [--output-bytes N] [--wall D] [--cpu D]
 //	            [--memory-bytes N] [--concurrency N] [--scratch DIR] [--service NAME]
 //	            [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	            [--allow-memory-read-by-same-user]
 //	pdf licenses
 //	pdf version  (also --version)
 //
 // The limits and their defaults are in the driver's README, as is the memory a host must give. The socket is guarded
 // (atoom.id/socket, docs/socket-guard.md): mode 0600 and the uid of the process by default. The exit status is 0 on success, 1 on a
 // failure and 2 on a usage error.
+//
+// Started by Lambda as the extension atoom-convert-pdf, it serves with the flags of ATOOM_CONVERT_PDF_ARGS, registers with the Extensions
+// API once its socket answers, and stops on SHUTDOWN (socket.LambdaMain, records 0038 and 0085).
 package main
 
 import (
@@ -20,13 +24,14 @@ import (
 	"strings"
 
 	"atoom.id/convert/pdf"
+	atoomsocket "atoom.id/socket"
 )
 
 // version is stamped at build time (-ldflags "-X main.version=..."); a build without it reports the module version.
 var version = ""
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(atoomsocket.LambdaMain(os.Args, []string{"serve"}, os.Stderr, func(args []string) int { return run(args, os.Stdout, os.Stderr) }))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {

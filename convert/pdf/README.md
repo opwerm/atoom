@@ -139,6 +139,7 @@ The driver reads a small PDF of its own at start and after a child was killed fo
 | `--scratch` | the temporary directory | where the compiled PDFium is kept |
 | `--service` | `local` | the `service` of every answer |
 | `--allow-unconfined` | off | start on a host that has neither Landlock nor seccomp |
+| `--allow-memory-read-by-same-user` | off | on AWS Lambda only: start although Lambda does not let a process close its memory ([packages](../../docs/packages.md#a-program-whose-memory-lambda-leaves-open)) |
 
 **A host that raises `--input-bytes` for large files raises `--memory-bytes` too**: the whole file is in the memory of the child ([below](#what-bounds-the-memory-of-a-child)). Measured with made-up files of one large stream: under 400 MiB a file of 200 MiB was read and one of 300 MiB was `bound`; under 2 GiB files of up to 500 MiB were read. What a file needs beyond its own size depends on what is in it.
 
@@ -150,7 +151,7 @@ The driver reads only the first bytes of a file. It holds the file in memory, in
 
 For each file it starts itself again: a **child**, with an empty environment and a process group of its own. Before the child looks at the file, it
 
-1. sets its limits: data memory, CPU time, no file may grow (size 0), 64 open files, no core dump, not dumpable;
+1. sets its limits: data memory, CPU time, no file may grow (size 0), 64 open files, no core dump, not dumpable (but on AWS Lambda, which refuses that, [with a setting](../../docs/packages.md#a-program-whose-memory-lambda-leaves-open));
 2. with **Landlock**, gives up the file system (it may only read the compiled PDFium), TCP, and signals and abstract sockets outside itself;
 3. with **seccomp**, gives up, on every thread, the system calls that reading a file does not need.
 

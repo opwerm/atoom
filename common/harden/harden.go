@@ -2,33 +2,21 @@ package harden
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
-	"atoom.id/common/place"
+	"atoom.id/common/nodump"
 )
 
 // AllowFlag is the name of the one setting of ProcessWith on a command line.
-const AllowFlag = "allow-memory-read-by-same-user"
+const AllowFlag = nodump.AllowFlag
 
-// Options say where the process runs and what the person who installed it accepts there. The zero value accepts nothing.
-type Options struct {
-	// Place is what the main found (place.Here). It matters only together with the next member.
-	Place place.Place
-	// AllowMemoryReadBySameUser accepts that AWS Lambda refuses the dumpable step. Then every other process of the same function, every
-	// extension included, can read the opened keys. It changes nothing in any other place, and nothing where the step works.
-	AllowMemoryReadBySameUser bool
-}
-
-// Register adds the setting to the flags of a command that opens keys.
-func (o *Options) Register(fs *flag.FlagSet) {
-	fs.BoolVar(&o.AllowMemoryReadBySameUser, AllowFlag, false,
-		"on AWS Lambda only: start although Lambda refuses to close the memory of this process, so that every extension of the function can read the opened keys")
-}
+// Options say where the process runs and what the person who installed it accepts there. They are those of package nodump: one setting,
+// with one name, for every program.
+type Options = nodump.Options
 
 // ErrUnsupported is wrapped by the error of Process and of NewLocked on a platform where the hardening steps do not exist: they are
 // Linux system calls, and a production host is Linux. A development host on another platform decides for itself whether it runs

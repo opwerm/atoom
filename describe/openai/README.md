@@ -64,6 +64,7 @@ A server that is not reached, is loading, or answers 502, 503 or 504 is `engine`
 | `--wall` | 5 min | the longest one call may take |
 | `--concurrency` | 1 | pictures at once |
 | `--price-currency`, `--price-input-micros`, `--price-output-micros` | none | the price, per million tokens |
+| `--allow-memory-read-by-same-user` | off | on AWS Lambda only: start although Lambda does not let a process close its memory, so that every extension of the function can read it ([packages](../../docs/packages.md#a-program-whose-memory-lambda-leaves-open)) |
 
 The socket flags (`--allow-uid`, `--socket-gid`, `--socket-mode`) are those of [the socket guard](../../docs/socket-guard.md).
 

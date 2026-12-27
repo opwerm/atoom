@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"atoom.id/common/nodump"
+	"atoom.id/common/place"
 	"atoom.id/convert/pdf"
 	atoomsocket "atoom.id/socket"
 )
@@ -25,6 +25,8 @@ func serve(args []string, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var guard atoomsocket.Flags
 	guard.Register(fs)
+	accepts := nodump.Options{Place: place.Here()}
+	accepts.Register(fs)
 	socket := fs.String("socket", "", "the UNIX socket to serve on (required)")
 	limits := pdf.DefaultLimits()
 	var opts pdf.Options
@@ -68,10 +70,15 @@ func serve(args []string, stderr io.Writer) int {
 		return usage(err)
 	}
 	// No core dump holds a file, and no other process of this user reads this one's memory or open files.
-	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+	missing, err := nodump.ProcessWith(accepts)
+	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "pdf:", err)
 		return 1
 	}
+	if missing {
+		_, _ = fmt.Fprintln(stderr, "pdf:", nodump.Warning)
+	}
+	opts.AllowReadableChild = missing
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	d, err := pdf.New(ctx, opts)

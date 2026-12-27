@@ -109,7 +109,7 @@ func (d *Driver) command(ctx context.Context, verb, cache string, with ...func(*
 	cfg := child.Config{
 		Cache:     cache,
 		ModuleMax: l.GetMemoryBytes() - goMemory,
-		Bounds:    child.Bounds{Data: l.GetMemoryBytes(), CPU: uint64(d.opts.CPUTime / time.Second)}, //nolint:gosec // positive
+		Bounds:    child.Bounds{Data: l.GetMemoryBytes(), CPU: uint64(d.opts.CPUTime / time.Second), Readable: d.opts.AllowReadableChild}, //nolint:gosec // positive
 		Pages:     uint64(l.GetPages()),
 		TextBytes: l.GetTextBytes(),
 		// Below what the driver reads, so that a child that keeps to it is never cut off.

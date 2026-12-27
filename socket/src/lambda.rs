@@ -182,9 +182,10 @@ fn http(
         req.push_str(&format!("{k}: {v}\r\n"));
     }
     req.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
-    c.write_all(req.as_bytes())
-        .and_then(|()| c.write_all(body))
-        .map_err(|e| e.to_string())?;
+    // In one write: a server that answers before it has read the body would close the connection on it, and the answer would be lost.
+    let mut req = req.into_bytes();
+    req.extend_from_slice(body);
+    c.write_all(&req).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     c.read_to_end(&mut raw).map_err(|e| e.to_string())?;
     let end = raw

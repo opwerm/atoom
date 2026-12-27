@@ -5,6 +5,7 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
+	atoom.id/common v0.34.0
 	atoom.id/convert v0.34.0
 	atoom.id/convert/conformance v0.34.0
 	atoom.id/socket v0.34.0
@@ -16,7 +17,6 @@ require (
 )
 
 require (
-	atoom.id/common v0.34.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jolestar/go-commons-pool/v2 v2.1.2 // indirect
 	golang.org/x/text v0.44.0 // indirect

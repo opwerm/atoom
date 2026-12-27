@@ -11,12 +11,18 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 - **`common/place`: a main learns where it was started** ([record 0085](docs/decisions/0085-one-program-for-every-installation-shape.md)): as a Lambda function, as a Lambda extension, or anywhere else. `Args` gives a program its arguments from a variable on Lambda, which gives none. In Go, and in Rust as `atoom_common::place`, over one table of cases.
 - **`common/harden`: a program that opens keys can run on AWS Lambda, when its installation allows it.** Lambda refuses one of the four steps, the one that closes the memory of the process to others of its user. `ProcessWith` accepts that refusal only on Lambda and only with `--allow-memory-read-by-same-user`, and the start line says what is missing. `atoom-aws serve` and `token serve` have the flag, off by default. `Process` is as strict as before. Not tried on real Lambda.
+- **The PDF, picture, embedding and speech drivers as Lambda extensions**: `convert/pdf`, `convert/scan-openai`, `describe/openai`, `embed/openai` and `transcribe/openai` have a Lambda zip. They hold people's files in memory, and Lambda does not let them close it, so they start there only with `--allow-memory-read-by-same-user` ([packages](docs/packages.md#a-program-whose-memory-lambda-leaves-open)). `common/nodump` has the same rule and the same flag as `common/harden`. Not tried on real Lambda.
+- **A stand-in of Lambda in CI** (`just conformance-lambda`): every released extension but `transport/nats` is started by its file name with no argument, beside the Extensions API, under a filter that refuses what Lambda refuses.
 - **`store/memory` in Go**, beside the Rust one, with the same behaviour and through the same conformance kit: a Go host has a store with no backend and no second process, in its tests and on every installation shape, and binds it by name (`store-memory`). It keeps nothing across a restart. The released program stays the Rust one.
 - **`store/rules`**: the checks of a request that every Go driver of the item port applies in the same way.
 
 ### Changed
 
 - `socket.LambdaMain` and its Rust twin take a program for an extension only when it is one. Started as the function itself it runs with the arguments that it has.
+
+### Fixed
+
+- A Rust driver that runs as a Lambda extension sends its registration in one write. It sent the head and the body apart, and a server that answered before it had read the body could reset the connection: the extension then ended. Seen with the stand-in above in about 1 of 22 starts under load, never on Lambda.
 
 ## v0.34.0 - 2026-12-27
 
