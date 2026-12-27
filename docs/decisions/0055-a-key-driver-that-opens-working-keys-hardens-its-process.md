@@ -1,6 +1,6 @@
 # 0055. A key driver that opens working keys hardens its process
 
-Status: accepted, 2026-12-18 (owner decision). Amends [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md): its rule for "a process that holds opened working keys" names a key-port driver through which key material passes in the clear (a root that decrypts or encrypts, a key that agrees) as such a process, beside the host that uses the keys.
+Status: accepted, 2026-12-18 (owner decision). Amends [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md): its rule for "a process that holds opened working keys" names a key-port driver through which key material passes in the clear (a root that decrypts or encrypts, a key that agrees) as such a process, beside the host that uses the keys. Amended by [0085](0085-one-program-for-every-installation-shape.md) (which answers its open decision on AWS Lambda).
 
 ## Context
 

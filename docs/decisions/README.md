@@ -90,6 +90,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0082](0082-encryption-that-a-host-does-not-notice.md) | Encryption that a host does not notice: a sealing layer over the file port, none over the item port for now, exports as sealed files, a wrap of the seal block for the pair, and what a change of key provider costs | 2026-12-27 |
 | [0083](0083-the-root-of-an-installation-without-a-cloud-key-service.md) | The root of an installation without a cloud key service: a sealed root is the normal one, a software root is a named exception with an end, and a root driver over `Seal` and `Open` | 2026-12-27 |
 | [0084](0084-the-driver-makes-the-request-id.md) | The driver makes the id of a PIN release request, and the host's rule gets the digest of its text (partly supersedes 0080) | 2026-12-27 |
+| [0085](0085-one-program-for-every-installation-shape.md) | One program for every installation shape: Lambda is recognised once, in the main; the one hardening step that Lambda refuses may be missing there when the settings allow it; no Lambda zip of `key/software` (amends 0038, 0049, 0055) | 2026-12-27 |
 
 0039 is not used.
 

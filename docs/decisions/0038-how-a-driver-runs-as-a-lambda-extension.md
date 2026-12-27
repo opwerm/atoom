@@ -1,6 +1,6 @@
 # 0038. How a driver runs as a Lambda extension: an extension mode in the thin main, one file in the zip, arm64 only
 
-Status: accepted, 2026-12-03 (owner decision; step B9 of the [plan](../plan.md)). Partly supersedes [0010](0010-distribution-per-driver-and-lambda.md): its "a Lambda extension zip, for amd64 and arm64", now arm64 only, and its consequence "tested on real Lambda", now a later step of its own.
+Status: accepted, 2026-12-03 (owner decision; step B9 of the [plan](../plan.md)). Partly supersedes [0010](0010-distribution-per-driver-and-lambda.md): its "a Lambda extension zip, for amd64 and arm64", now arm64 only, and its consequence "tested on real Lambda", now a later step of its own. Amended by [0085](0085-one-program-for-every-installation-shape.md) (how a program knows that it is an extension; no zip of `key/software`).
 
 ## Context
 
