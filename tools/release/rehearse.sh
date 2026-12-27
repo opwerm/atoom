@@ -118,6 +118,7 @@ git_ commit -q -m "release ${rv}"
 expect_ok "tag dry run on the prepared tree" run_in_repo tools/release/tag.sh --dry-run --allow-off-master ${rv}
 for t in v${rv} common/v${rv} fixture/v${rv} fixture/software/v${rv} fixture/awskms/v${rv}; do contains "the set has $t" "$out" "  $t"; done
 lacks "the tooling is not tagged" "$out" "tools/v${rv}"
+lacks "a module below tools is not tagged" "$out" "tools/interop/v${rv}"
 # The break-glass path still takes the heading of a release before 0.16.2 (no `v`).
 sed -i "s/^## v${rv} - /## ${rv} - /" "$repo/CHANGELOG.md"
 git_ commit -q -a -m "the old heading"
@@ -147,7 +148,7 @@ expect_ok "tag on master" tag_for_real ${rv}
 contains "it names the library pushes first" "$out" "refs/tags/common/v${rv} "
 contains "it names the root push last" "$out" "git push origin refs/tags/v${rv}"
 # The root tag and one per Go library of the tree (the fixtures and the libraries that have really moved; the tooling is not one).
-want=$(( 1 + $(cd "$repo" && go work edit -json | jq '[.Use[].DiskPath | select(. != "./tools")] | length') ))
+want=$(( 1 + $(cd "$repo" && go work edit -json | jq '[.Use[].DiskPath | select(. != "./tools" and (startswith("./tools/") | not))] | length') ))
 if [ "$(git_ tag --list "v${rv}" "*/v${rv}" | wc -l)" -eq "$want" ]; then ok "$want tags were made"; else no "the set is not $want tags"; fi
 expect_ok "verify-tags on the set" run_in_repo tools/release/verify-tags.sh v${rv}
 git_ tag -d fixture/awskms/v${rv} >/dev/null
