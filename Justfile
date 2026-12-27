@@ -200,7 +200,7 @@ gen-check: gen
 # `conformance-index` and `conformance-destination` for the audit ports, `conformance-seal` for the seal block, `conformance-token` for the token block, `conformance-state` for the state block. The Go kits (key, search) run through the loop below: a driver directory
 # that has a conformance.sh gets the path of the kit binary, serves its own thin main and runs the kit against it. A driver that needs hardware
 # (key/yubikeypiv, a real card) runs the same kit in-process over a fake card in its own tests instead.
-conformance: conformance-key conformance-store conformance-source conformance-blob conformance-transport conformance-index conformance-destination conformance-seal conformance-token conformance-state conformance-lambda
+conformance: conformance-key conformance-store conformance-source conformance-blob conformance-transport conformance-index conformance-destination conformance-seal conformance-token conformance-state conformance-lambda conformance-shapes
     #!/usr/bin/env bash
     set -euo pipefail
     kits=$(git ls-files -- '*/conformance/go.mod' | sed 's#/go.mod$##')
@@ -276,6 +276,15 @@ conformance-state: rust-toolchain
 [private]
 conformance-lambda: rust-toolchain
     tools/scripts/conformance-lambda.sh
+
+# One small program of atoom's parts in every installation shape: alone, on one machine, on three boards, in two containers and as a Lambda
+# function; parts of each are killed, and the memory is printed (tools/scripts/conformance-shapes.sh). Linux only.
+[private]
+conformance-shapes: rust-toolchain rqlite-fetch
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ "$(uname -s)" = Linux ]; then export ATOOM_REQUIRE_SHAPES=1; fi
+    tools/scripts/conformance-shapes.sh
 
 # Build the descriptor set of the state kit's typed config kinds (blocks/state/testdata/kit/kit.binpb, record 0032) from its proto, which
 # imports protovalidate from the Buf Schema Registry (pinned in its buf.lock). Needs the network; run it after changing kit.proto and

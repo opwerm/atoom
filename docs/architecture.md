@@ -155,6 +155,7 @@ A Go host binds drivers by name through the [registry](../driver/README.md): eac
 | the deadline and the correlation id | [call context](call-context.md) |
 | the socket guard | [socket guard](socket-guard.md) |
 | names, forms, Lambda, images | [packages](packages.md) |
+| what is tested in each installation shape | [installation shapes](installation-shapes.md) |
 | how a release is made | [releasing](release.md) |
 | where code was copied from | [provenance](provenance.md) |
 | what is built and what comes next | [plan](plan.md) |
