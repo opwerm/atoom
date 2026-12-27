@@ -15,6 +15,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - **A stand-in of Lambda in CI** (`just conformance-lambda`): every released extension but `transport/nats` is started by its file name with no argument, beside the Extensions API, under a filter that refuses what Lambda refuses.
 - **`store/memory` in Go**, beside the Rust one, with the same behaviour and through the same conformance kit: a Go host has a store with no backend and no second process, in its tests and on every installation shape, and binds it by name (`store-memory`). It keeps nothing across a restart. The released program stays the Rust one.
 - **`store/rules`**: the checks of a request that every Go driver of the item port applies in the same way.
+- **`embed/openai`: the card of EmbeddingGemma 2**, beside the one of BGE-M3 ([its page](embed/openai/README.md#the-card-of-a-model)): `--card embeddinggemma-2`, vectors of 768 numbers. BGE-M3 stays the default.
 
 ### Changed
 
