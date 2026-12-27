@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"connectrpc.com/connect"
 	"golang.org/x/sys/unix"
@@ -34,6 +35,8 @@ type Driver struct {
 
 	// confined is how the self-test's child confined itself at start (wire.Ready).
 	confined uint32
+	// orphans says that the kernel lets no process ask for a signal at the death of its parent: see deathSignal.
+	orphans bool
 
 	mu  sync.Mutex // guards what is below; it is held for no work
 	dir *engineDir // the compiled PDFium in use
@@ -58,7 +61,7 @@ func New(ctx context.Context, opts Options) (*Driver, error) {
 	if opts.Scratch, err = filepath.Abs(opts.Scratch); err != nil {
 		return nil, fmt.Errorf("pdf: the scratch: %w", err)
 	}
-	d := &Driver{opts: opts, gate: gate}
+	d := &Driver{opts: opts, gate: gate, orphans: opts.AllowReadableChild && !deathSignal()}
 	sweep(opts.Scratch)
 	if d.dir, err = d.build(ctx); err != nil {
 		return nil, err
@@ -83,6 +86,13 @@ func New(ctx context.Context, opts Options) (*Driver, error) {
 		opts.Logger.Warn("convert: no seccomp: a child that leaves WebAssembly could start processes and use sockets")
 	}
 	return d, nil
+}
+
+// deathSignal says whether a process may ask for a signal at the death of its parent. AWS Lambda refuses every prctl, and a child that is
+// started with the signal then does not start at all.
+func deathSignal() bool {
+	var now int32
+	return !errors.Is(unix.Prctl(unix.PR_GET_PDEATHSIG, uintptr(unsafe.Pointer(&now)), 0, 0, 0), unix.EPERM) //nolint:gosec // the call's argument
 }
 
 // Confinement reports how the children confine themselves, beyond their limits and WebAssembly: it depends on the host.

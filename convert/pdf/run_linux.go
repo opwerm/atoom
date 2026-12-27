@@ -99,7 +99,7 @@ type pageText struct {
 }
 
 // command is the child's command with its arguments. A child has an empty environment, a process group of its own, and dies with
-// the driver. with changes what a child that reads the text of a file is told.
+// the driver, but where the kernel does not allow that (Driver.orphans). with changes what a child that reads the text of a file is told.
 func (d *Driver) command(ctx context.Context, verb, cache string, with ...func(*child.Config)) *exec.Cmd {
 	argv := d.opts.Child
 	if len(argv) == 0 {
@@ -126,6 +126,10 @@ func (d *Driver) command(ctx context.Context, verb, cache string, with ...func(*
 	cmd.Env = []string{}
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	if d.orphans {
+		// The child still ends at its own bounds of time, and Lambda ends the environment when the driver ends.
+		cmd.SysProcAttr.Pdeathsig = 0
+	}
 	cmd.Cancel = func() error { return killGroup(cmd) }
 	cmd.WaitDelay = waitDelay
 	return cmd

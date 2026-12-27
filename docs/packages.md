@@ -62,8 +62,9 @@ Lambda does not let a process close its memory to the other processes of its use
 
 - With the flag, every other process of the same function can read what the program holds: the opened keys, or the files, and a token for the model server. That is the function itself and every extension, whoever wrote it. The start line says `MISSING dumpable`.
 - In every other place the flag changes nothing.
-- `convert/pdf` starts a process for each file, and that process reads a file from a stranger. On Lambda it cannot close itself to the driver, nor the driver to it. What still holds it is WebAssembly, and Landlock and seccomp where the kernel gives them; whether Lambda does is not known yet. Without both it does not start unless `--allow-unconfined` is there too ([its page](../convert/pdf/README.md#a-host-that-lacks-a-part)).
-- It compiles PDFium at each start. That took 3.5 seconds on a workstation, and Lambda gives an extension 10 seconds. **Not tried on real Lambda.**
+- `convert/pdf` starts a process for each file, and that process reads a file from a stranger. On Lambda it cannot close itself to the driver, nor the driver to it, and Lambda gives neither Landlock nor seccomp (seen on real Lambda, 2026-12-27). What still holds it is its limits and WebAssembly. So it needs `--allow-unconfined` there too ([its page](../convert/pdf/README.md#a-host-that-lacks-a-part)).
+- It compiles PDFium at each start. On real Lambda (arm64, 2026-12-27) that took about 4.2 seconds, with 512 MB of memory as with 2048 MB, and Lambda gives an extension 10 seconds. It used 380 MB.
+- The picture, embedding and speech drivers were **not tried on real Lambda**; CI starts them beside a stand-in that refuses the same.
 
 Started with arguments, or in any other place, the same executable runs as it always did. A function that needs a driver in another language sets the variable, for example `ATOOM_SOURCE_FILE_ARGS=["--dir","/opt/<project>/config"]`, and dials the socket. Merging the zips a function needs into **one layer** is the consumer's: each zip holds one file under `extensions/`, so unpacking them into one tree and zipping it makes the layer. atoom ships no layer tool.
 

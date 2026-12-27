@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,7 +45,7 @@ func TestMain(m *testing.M) {
 // starter puts the filter on this thread and becomes the program. The filter stays on the program and on every process that it starts.
 func starter(program string) {
 	runtime.LockOSThread()
-	if err := refuseDumpable(); err != nil {
+	if err := refuse(); err != nil {
 		fmt.Fprintln(os.Stderr, "the filter:", err)
 		os.Exit(99)
 	}
@@ -58,23 +59,29 @@ func starter(program string) {
 	os.Exit(99)
 }
 
-// refuseDumpable makes prctl(PR_SET_DUMPABLE) answer EPERM, as Lambda was seen to do on 2026-12-25 (record 0055), and allows all else.
-func refuseDumpable() error {
+// refuse makes the kernel answer as AWS Lambda's did on 2026-12-27 (Linux 5.10): EPERM to every prctl and to seccomp, and ENOSYS to
+// Landlock. All else is allowed.
+func refuse() error {
 	const (
-		prSetDumpable, prSetSeccomp, prSetNoNewPrivs = 4, 22, 38
-		modeFilter                                   = 2
-		load, jumpEqual, answer                      = 0x20, 0x15, 0x06 // BPF_LD|W|ABS, BPF_JMP|JEQ|K, BPF_RET|K
-		allowed, refused                             = 0x7fff0000, 0x00050000 | uint32(syscall.EPERM)
+		prSetSeccomp, prSetNoNewPrivs, modeFilter = 22, 38, 2
+		landlock                                  = 444              // landlock_create_ruleset, on every architecture
+		load, jumpEqual, answer                   = 0x20, 0x15, 0x06 // BPF_LD|W|ABS, BPF_JMP|JEQ|K, BPF_RET|K
+		allowed, errno                            = 0x7fff0000, 0x00050000
 	)
+	seccomp, known := map[string]uint32{"amd64": 317, "arm64": 277}[runtime.GOARCH]
+	if !known {
+		return errors.New("the number of seccomp is not known for " + runtime.GOARCH)
+	}
 	filter := []syscall.SockFilter{
 		{Code: load, K: 0}, // the number of the call
-		{Code: jumpEqual, K: syscall.SYS_PRCTL, Jf: 3},
-		{Code: load, K: 16}, // its first argument, the low half
-		{Code: jumpEqual, K: prSetDumpable, Jf: 1},
-		{Code: answer, K: refused},
+		{Code: jumpEqual, K: syscall.SYS_PRCTL, Jt: 3},
+		{Code: jumpEqual, K: seccomp, Jt: 2},
+		{Code: jumpEqual, K: landlock, Jt: 2},
 		{Code: answer, K: allowed},
+		{Code: answer, K: errno | uint32(syscall.EPERM)},
+		{Code: answer, K: errno | uint32(syscall.ENOSYS)},
 	}
-	program := syscall.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]} //nolint:gosec // six
+	program := syscall.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]} //nolint:gosec // seven
 	if _, _, errno := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); errno != 0 {
 		return errno
 	}
@@ -264,7 +271,8 @@ func TestEveryReleasedExtensionStartsAsLambdaStartsIt(t *testing.T) {
 	}
 	cases = append(cases,
 		extension{name: "convert-pdf", id: "convert-pdf", args: []string{"--socket", socket("pr")}, refused: allow},
-		extension{name: "convert-pdf with the setting", id: "convert-pdf", args: []string{"--socket", socket("pa"), allow}, open: true})
+		extension{name: "convert-pdf with one setting", id: "convert-pdf", args: []string{"--socket", socket("po"), allow}, refused: "--allow-unconfined"},
+		extension{name: "convert-pdf with both settings", id: "convert-pdf", args: []string{"--socket", socket("pa"), allow, "--allow-unconfined"}, open: true})
 
 	released, err := os.ReadFile("../release/drivers.tsv")
 	if err != nil {

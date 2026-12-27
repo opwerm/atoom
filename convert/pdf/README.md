@@ -186,6 +186,8 @@ Some kernels and container runtimes give no Landlock or no seccomp to a process,
 | seccomp | starts, and warns in its log (`convert: no seccomp: ...`) | start processes that outlive the call, connect to UNIX sockets (the driver's own too), send UDP, change the mode of files |
 | both | **does not start**, unless `--allow-unconfined` | all of that |
 
+**AWS Lambda lacks both** (seen on real Lambda, 2026-12-27: Linux 5.10 without Landlock, and every `prctl` and `seccomp` answers `EPERM`). There the driver needs `--allow-memory-read-by-same-user` and `--allow-unconfined`. A child cannot ask to die with the driver either; it ends at its own bounds of time, and Lambda ends the environment when the driver ends.
+
 `Confinement()` of the library says what the host has. That is found at start. A later child that cannot put up one of the walls that were there then does not read the file: the answer is `engine`.
 
 The log has one line for each call: the outcome, the size, the pages and the time. When the engine cannot work, one more line says why (how the child failed before it read anything). Never a text, a name or a digest.
