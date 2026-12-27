@@ -11,7 +11,7 @@ The AWS KMS key driver of atoom: the [key port](../README.md) over asymmetric ke
 | Documentation | [docs/layout.md](docs/layout.md) (how the contract maps to KMS), [docs/research](docs/research) |
 | Where it came from | [provenance](../../docs/provenance.md#key-awskms) |
 
-It supports `ES384`, `ES256`, `RS256`, `ECDH-P384` and `ROOT` for any purpose the host declares (`Options.Purposes`, or the JSON file that the setting `purposes` of `atoom-aws` names; [the declaration](../docs/key-port.md#the-declaration-of-purposes)). It does **not** attest (KMS cannot say where a key was born): `Capabilities` says `attests: false`, and `Attest`, `VerifyAttestation` and the three calls of the PIN release answer `unimplemented`.
+It supports `ES384`, `ES256`, `RS256`, `ECDH-P384` and `ROOT` for any purpose the host declares (`Options.Purposes`, or the JSON file that the setting `purposes` of `atoom-aws` names; [the declaration](../docs/key-port.md#the-declaration-of-purposes)). It does **not** attest (KMS cannot say where a key was born): `Capabilities` says `attests: false`, and `Attest` and `VerifyAttestation` answer `unimplemented`, and so do the calls of the PIN release service, which it does not serve.
 
 ## The root layer
 

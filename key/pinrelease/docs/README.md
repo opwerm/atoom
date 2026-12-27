@@ -1,8 +1,8 @@
 # The PIN release, on the wire
 
-The format of the texts and the sealing that the three PIN release calls of the key port carry.
+The format of the texts and the sealing that the three calls of the PIN release carry.
 
-A board whose card is locked needs its PIN from an administrator, once. If a peer board is unlocked, the PIN can travel between the two cards without a person, never in the clear and never outside the two drivers. The contract is the three calls `BeginPinRelease`, `SealPin` and `FinishPinRelease` of the [key port](../../docs/key-port.md); this page is the format of what they carry.
+A board whose card is locked needs its PIN from an administrator, once. If a peer board is unlocked, the PIN can travel between the two cards without a person, never in the clear and never outside the two drivers. The contract is the three calls `Begin`, `Seal` and `Finish` of [`PinReleaseService`](../../proto/atoom/key/pinrelease/v1alpha1/pinrelease.proto) (`atoom.key.pinrelease.v1alpha1`); this page is the format of what they carry. The test vectors of the texts and of the seal are in `vectors_test.go` and are never edited.
 
 ## The two texts
 
@@ -25,4 +25,4 @@ The PIN is sealed with ECDH P-384 between a fresh key of the releaser and the re
 
 ## What it does not do
 
-It does not decide who may release to whom: the host does, by what it answers when the card driver asks it for a peer's key. It does not keep any key or PIN, and it does not talk to a card. The driver that uses it is [key/yubikeypiv](../../yubikeypiv/README.md).
+It does not decide who may release to whom: the host does, by what it answers when the card driver asks it for a peer's key and for its leave to seal (`Allow`). It does not keep any key or PIN, and it does not talk to a card. The driver that uses it is [key/yubikeypiv](../../yubikeypiv/README.md).

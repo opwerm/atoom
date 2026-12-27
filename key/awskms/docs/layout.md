@@ -16,7 +16,8 @@ The driver ([README](../README.md)) is a thin mapping of the [key contract](../.
 | `GenerateDataKey` | `GenerateDataKey` with `AES_256` and the context | plaintext and blob |
 | `GenerateDataKeyPairWithoutPlaintext` | `GenerateDataKeyPairWithoutPlaintext` with `ECC_NIST_P256` or `ECC_NIST_P384` and the context | the public key (SubjectPublicKeyInfo) and the private key as a blob that `Decrypt` opens to PKCS#8 DER |
 | `Capabilities` | none | `store: aws-kms`, the four algorithms and `ROOT`, the declared purposes, `attests: false` |
-| `Attest`, `VerifyAttestation`, `BeginPinRelease`, `SealPin`, `FinishPinRelease` | none | `unimplemented`; not declared in `Capabilities` |
+| `Attest`, `VerifyAttestation` | none | `unimplemented`; not declared in `Capabilities` |
+| `Begin`, `Seal`, `Finish` of `PinReleaseService` | none | not served: `unimplemented` |
 
 | Algorithm | KMS key spec | Key usage | Signing algorithm | Purposes |
 | --- | --- | --- | --- | --- |

@@ -15,6 +15,10 @@ Libraries that changed since v0.32.0:
 - `embed` (new)
 - `embed/conformance` (new)
 - `embed/openai` (new)
+- `key`
+- `key/conformance`
+- `key/software`
+- `key/yubikeypiv`
 - `model`
 - `transcribe`
 - `transcribe/openai`
@@ -22,11 +26,17 @@ Libraries that changed since v0.32.0:
 ### Added
 
 - **The port `embed`** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), [the port page](embed/docs/embed-port.md)): `atoom.embed.v1alpha1.EmbedService` gives a vector for each text, with the `space` that says which vectors may be compared. With the Go library a driver sits on, a conformance kit and a driver for tests only.
+- **A contract of its own for the PIN release** ([record 0080](docs/decisions/0080-the-pin-release-is-a-contract-of-its-own.md)): `atoom.key.pinrelease.v1alpha1.PinReleaseService` with `Begin`, `Seal` and `Finish`. `Begin` with no request id makes one. `key/yubikeypiv` serves it on a listener of its own (`Host.ServeRelease`, or `ReleaseHandler`) and asks its host before it seals (`Options.Allow`; the refusal is `refused`). The conformance kit has a part for it (`--release-socket`), and the texts and the seal of `key/pinrelease`, which did not change, have fixed test vectors.
 - **`model/openai`: embeddings and re-ranking** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), step 2): `Embedder` (`/v1/embeddings`) and `Reranker` (`/v1/rerank`), for the drivers of the ports `embed` and `rerank` (the latter is not built yet). Texts go in small pieces, one at a time; a piece that failed is sent once more, one text at a time, so that one bad text does not cost the others. Vectors are made of length 1 and nothing is cut. `Embedder.Tokens` asks llama.cpp's `/tokenize`. A status 501 of these endpoints is `denied`. `modeltest` stands in for the three endpoints. The embeddings and the tokens were tried against a real llama.cpp server, re-ranking was not.
 - **`embed/openai`: the first driver of the port `embed`** ([its page](embed/openai/README.md)), for a server with the OpenAI shape such as llama.cpp: a new executable, package and image, `atoom-embed-openai`. It carries the card of BGE-M3 with its reference vectors and checks the server against them; a card file replaces it. Counting of tokens is on only with a limit of them. Measured on an x86-64 CPU only.
 
 ### Changed
 
+- **Breaking: the PIN release left the key port.** `BeginPinRelease`, `SealPin`, `FinishPinRelease` and their messages are gone from `KeyStoreService` (`key`, `key/route`, `key/software`, `key/yubikeypiv`). What a carrier changes:
+  - A driver without a PIN answered `unlocked` or `no_pin` and now answers `unimplemented`, which a carrier reads as "nothing to do".
+  - `key_plan` is `peer_keys`.
+
+  The request field `key_plan` is gone too, and a host's `PeerKeys` is `PeerKey(ctx, node)`. A host of `key/yubikeypiv` that sets `PeerKeys` must set `Options.Allow` and `Host.ServeRelease`, or the driver does not start. `key/yubikey` does not serve the release yet.
 - **The AI ports tell "the server is away" from "it failed on this input"** ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md), section 7; `describe`, `convert`, `transcribe` and their model drivers). `engine` now means only that the engine or the model server cannot work now: not reached, loading, 502, 503, 504, a failed self-check. What failed with nothing to say why is `killed`: a 500 or another unknown status, a broken connection, an unreadable or oversized answer (`bound` before), an unexplained error inside a driver. A token file that cannot be read is `denied` (`engine` before). **What a host does:** pause the task on `engine` and count nothing; before it counts a `killed`, send a small sample it knows is good, and if that fails too, count nothing. A host of `describe` built with an earlier release reads `killed` as an error that blames nobody; raise the version to have it sorted as a limited retry. While a driver is older than the host, keep counting `engine` for each input. The codes of the existing words are unchanged.
 
 ## v0.32.0 - 2026-12-26
