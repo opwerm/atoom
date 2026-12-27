@@ -1,6 +1,6 @@
 # 0049. Keys that never leave a store, and the rules for processes that hold opened keys
 
-Status: accepted, 2026-12-16 (owner decision). Adds to [0048](0048-a-root-layer-encrypt-and-decrypt-with-an-encryption-context.md), which lets a process hold working keys in memory. This record says which keys may never be held that way, and what a process that holds any key must do.
+Status: accepted, 2026-12-16 (owner decision). Adds to [0048](0048-a-root-layer-encrypt-and-decrypt-with-an-encryption-context.md), which lets a process hold working keys in memory. This record says which keys may never be held that way, and what a process that holds any key must do. Amended by [0085](0085-one-program-for-every-installation-shape.md) (a refused step on AWS Lambda).
 
 ## Context
 
