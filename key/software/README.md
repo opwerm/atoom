@@ -5,13 +5,38 @@ The software key driver of atoom: the [key port](../README.md) over keys held in
 | | |
 | --- | --- |
 | Go module | `atoom.id/key/software` (requires the port, the common types, and the kit for its tests; no other driver) |
-| Library | package `software`: `New(Options)` (with `Options.Purposes`, the host's declaration, and `Options.LabRoot`, the lab root) returns a `Service`; `Service.Handler()` is the Connect handler to mount in-process or on a server; `Run(ctx, opts, host)` serves it on a server the host provides; `Check(dir, purposes)`, `CheckOptions(opts)`; `AddRootVersion(dir, purposes, name)` makes or rotates a lab root |
+| Library | package `software`: `New(Options)` (with `Options.Purposes`, the host's declaration, and `Options.LabRoot`, the lab root) returns a `Service`; `Service.Handler()` is the Connect handler to mount in-process or on a server; `Run(ctx, opts, host)` serves it on a server the host provides; `Check(dir, purposes)`, `CheckOptions(opts)`; `AddRootVersion(dir, purposes, name)` makes or rotates a lab root; `Options.Keys` with `NewKey` and `NextRootVersion`: keys that the host keeps sealed |
 | Thin main | `cmd/software`: `software serve --socket PATH --state-dir DIR --purposes FILE [--lab-root]` (a socket of mode 0600 that admits this process's uid), `software check --state-dir DIR --purposes FILE [--lab-root]`, `software root-version --state-dir DIR --purposes FILE --purpose NAME`, `software version` |
 | Guard flags | `--allow-uid UID` (repeatable; without it only this process's uid may call), `--allow-any-uid`, `--socket-gid GID`, `--socket-mode MODE`: the [socket guard](../../docs/socket-guard.md) |
 | Documentation | [docs/](docs/): [the software store](docs/software-store.md), [a key in a file](docs/a-key-in-a-file.md), [research](docs/research) |
 | Where it came from | [provenance](../../docs/provenance.md#key-software) |
 
 A software key can be read by anyone who can read its volume. That is the accepted risk of a local installation, a CI run or a smoke installation: the volume is the boundary, so the driver adds no passphrase, no import and no export. It supports `ES384`, `ES256`, `RS256` and `ECDH-P384` for any purpose the host declares, and does not attest. With its lab root on it also serves `ROOT` (below).
+
+## Keys that the host keeps sealed
+
+With `Options.Keys` the driver takes the keys themselves and no directory, so no key lies readable on a disk. The host keeps each key sealed, by a key service, a card or a TPM, and opens it once at its start ([record 0082](../../docs/decisions/0082-encryption-that-a-host-does-not-notice.md), section 1; [record 0083](../../docs/decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md), way B).
+
+```go
+// Once, in a step of its own:
+k, err := software.NewKey(purpose.ECDHP384)
+// seal k.Octets and store the result; put k.KeyID in the settings; clear(k.Octets)
+
+// At each start: open the sealed octets, then
+svc, err := software.New(software.Options{Purposes: declaration, Keys: map[string]software.Key{
+	"wrap": {Octets: opened, KeyID: settings.WrapKeyID},
+}})
+clear(opened)
+```
+
+- **The driver makes no key here.** Every declared purpose needs its key, or the start is refused. So a store of sealed keys that was lost is not replaced by new keys that open nothing.
+- **It takes only the key that the host expects.** `KeyID` is the `key_id` that the port returns, and for a root `RootVersion` is its newest version. An older key put back in the place of the new one is refused. Keep both apart from the sealed octets: whoever can change the two together is not noticed.
+- **A root works too,** and needs no `LabRoot`. `NextRootVersion` gives the set with one version more, to seal in the place of the old one. The rules of record 0049 for a process that holds a root stay the host's.
+- **The key service is away at a start:** the host waits, is not ready, and asks again. A refusal of the service is not "away": the host stops and says so. The driver sees neither.
+- **The keys are in the memory of the process** as long as it runs, and Go does not wipe them. The host hardens itself first ([`common/harden`](../../common/harden/doc.go)).
+- **A key that ever lay in a readable file is better replaced than sealed:** a copy of the file may exist.
+
+The octets are those of the files in a state directory. The thin main and the registry entry have no such option: they take their settings from a file, which is no place for an open key.
 
 ## The lab root: development and lab hosts only
 

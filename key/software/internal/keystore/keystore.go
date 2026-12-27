@@ -100,9 +100,9 @@ func withoutPath(err error) error {
 // keyFile is the subject of a problem of the key file of a purpose.
 func keyFile(name string) string { return fmt.Sprintf("key file of purpose %q", name) }
 
-// Store is the set of keys of one state directory. It is safe for concurrent use by one process.
+// Store is the set of keys of one state directory, or of keys that the host gave (FromKeys). It is safe for concurrent use by one process.
 type Store struct {
-	dir      string
+	dir      string // empty when the keys came from the host
 	purposes *purpose.Set
 	log      *slog.Logger // nil means slog.Default(), read at each line
 	mu       sync.Mutex
@@ -261,6 +261,9 @@ func (s *Store) Ensure(name, algorithm string) (spki []byte, created bool, err e
 		spki, err = marshalPublic(k)
 		return spki, false, err
 	}
+	if s.dir == "" {
+		return nil, false, ErrAbsent // the keys came from the host (FromKeys), and only the host makes one
+	}
 	k, err := generate(decl.Algorithm)
 	if err != nil {
 		return nil, false, fmt.Errorf("keystore: generate: %w", err)
@@ -290,12 +293,16 @@ func (s *Store) Ensure(name, algorithm string) (spki []byte, created bool, err e
 	return spki, true, err
 }
 
-// CreatedAt is when the key of the purpose was made: the time of its file, which is written once and never replaced.
+// CreatedAt is when the key of the purpose was made: the time of its file, which is written once and never replaced. Nobody knows it of
+// a key that the host gave (ErrNoTime).
 func (s *Store) CreatedAt(name string) (time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.keys[name]; !ok {
 		return time.Time{}, ErrAbsent
+	}
+	if s.dir == "" {
+		return time.Time{}, ErrNoTime
 	}
 	fi, err := os.Stat(filepath.Join(s.dir, name+fileExt))
 	if err != nil {
@@ -498,6 +505,11 @@ func readKey(path, algorithm string) (crypto.Signer, string, bool) {
 		return nil, p, false
 	}
 	defer clear(der)
+	return parseKey(der, algorithm)
+}
+
+// parseKey reads the key of the bytes of a key file, and returns what readKey does. The caller clears the bytes.
+func parseKey(der []byte, algorithm string) (crypto.Signer, string, bool) {
 	parsed, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
 		return nil, "not a PKCS#8 private key", false

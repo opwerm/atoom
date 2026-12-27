@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 
@@ -228,9 +229,7 @@ func parseRoot(data []byte) (*rootSet, string) {
 		}
 		r.versions = append(r.versions, bytes.Clone(body[i+4:i+rootRecordLen]))
 	}
-	mac := hmac.New(sha256.New, r.versions[0])
-	mac.Write([]byte(rootKeyIDLabel))
-	r.keyID = hex.EncodeToString(mac.Sum(nil))
+	r.keyID = rootKeyID(r.versions[0])
 	return r, ""
 }
 
@@ -299,12 +298,11 @@ func AddRootVersion(dir string, purposes *purpose.Set, name string, log *slog.Lo
 	if len(versions) >= MaxRootVersions {
 		return 0, fmt.Errorf("keystore: %s holds %d versions, the most it may", rootFile(name), MaxRootVersions)
 	}
-	key := make([]byte, rootKeyLen)
-	if _, err := rand.Read(key); err != nil {
-		return 0, fmt.Errorf("keystore: root key: %w", err)
+	next, err := newRootVersion(versions)
+	if err != nil {
+		return 0, err
 	}
-	versions = append(versions, key)
-	data := encodeRoot(versions)
+	data := next.Octets
 	defer clear(data)
 	tmp, err := writeTemp(dir, data)
 	if err != nil {
@@ -320,5 +318,26 @@ func AddRootVersion(dir string, purposes *purpose.Set, name string, log *slog.Lo
 		logTo(log).Error("state directory cannot be synced", "path", dir, "error", err.Error())
 		return 0, errors.New("keystore: the state directory cannot be synced")
 	}
-	return uint32(len(versions)), nil //nolint:gosec // at most MaxRootVersions
+	return next.Version, nil
+}
+
+// newRootVersion is the root key set of the versions and a new random one after them.
+func newRootVersion(versions [][]byte) (Given, error) {
+	if len(versions) >= MaxRootVersions {
+		return Given{}, fmt.Errorf("keystore: the root key set holds %d versions, the most it may", MaxRootVersions)
+	}
+	key := make([]byte, rootKeyLen)
+	defer clear(key)
+	if _, err := rand.Read(key); err != nil {
+		return Given{}, fmt.Errorf("keystore: root key: %w", err)
+	}
+	all := append(slices.Clip(versions), key)
+	return Given{Octets: encodeRoot(all), KeyID: rootKeyID(all[0]), Version: uint32(len(all))}, nil //nolint:gosec // at most MaxRootVersions
+}
+
+// rootKeyID is the key_id of the root whose first version is the key.
+func rootKeyID(first []byte) string {
+	mac := hmac.New(sha256.New, first)
+	mac.Write([]byte(rootKeyIDLabel))
+	return hex.EncodeToString(mac.Sum(nil))
 }
