@@ -49,10 +49,9 @@ Built since 0.2.0, by release:
 - **0.30.0:** the port [`convert`](../convert/README.md), with its driver for PDF files ([record 0068](decisions/0068-convert-is-a-port.md)).
 - **0.31.0 (breaking):** the six AWS programs are one, `atoom-aws` ([record 0072](decisions/0072-the-aws-drivers-are-one-program.md)); the ports [`describe`](../describe/README.md) ([record 0071](decisions/0071-ai-is-a-port-for-each-task.md)) and [`transcribe`](../transcribe/README.md) ([record 0074](decisions/0074-voice-is-a-port-of-its-own.md)).
 - **0.32.0:** the ports [`notify`](../notify/README.md) and [`ask`](../ask/README.md) ([record 0073](decisions/0073-notices-and-questions-are-two-ports-and-telegram-is-a-module-with-drivers.md)).
+- **0.33.0 (breaking):** the port [`embed`](../embed/docs/embed-port.md) with its first driver ([record 0078](decisions/0078-embed-and-rerank-are-two-ports.md)); the PIN release leaves the key port for a contract of its own ([record 0080](decisions/0080-the-pin-release-is-a-contract-of-its-own.md)); no Lambda extension zip of `key/software` ([record 0085](decisions/0085-one-program-for-every-installation-shape.md)).
 
 Decided, not built: a promise that the key and seal contracts do not break ([record 0079](decisions/0079-the-key-and-seal-contracts-do-not-break.md)), sealed files, for a pair of a post-quantum key and a P-384 key ([record 0081](decisions/0081-sealed-files.md)), sealing that a host does not notice ([record 0082](decisions/0082-encryption-that-a-host-does-not-notice.md)) and the root of an installation without a cloud key service ([record 0083](decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md)).
-
-Built, not released: the PIN release as a contract of its own, `atoom.key.pinrelease.v1alpha1` ([record 0080](decisions/0080-the-pin-release-is-a-contract-of-its-own.md)), in `key/yubikeypiv`, `key/yubikey` and the kit, with the driver making the request id ([record 0084](decisions/0084-the-driver-makes-the-request-id.md)).
 
 Not built: the block `export`, the rest of the block `state`, the rest of `key/yubikey`, and the drivers marked planned. `ConfigBinding::trusted_source` and `config::check_dir_with_trust` of the state block remain as deprecated names of the plain path.
 
