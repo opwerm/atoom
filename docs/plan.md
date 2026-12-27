@@ -53,7 +53,7 @@ Built since 0.2.0, by release:
 
 Decided, not built: a promise that the key and seal contracts do not break ([record 0079](decisions/0079-the-key-and-seal-contracts-do-not-break.md)), sealing that a host does not notice ([record 0082](decisions/0082-encryption-that-a-host-does-not-notice.md)) and the root of an installation without a cloud key service ([record 0083](decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md)).
 
-Built, not released: the pair of a post-quantum key and a P-384 key, [`key/pair`](../key/pair/README.md), and sealed files, [`sealedfile`](../sealedfile/README.md), without the programs that open a file ([record 0081](decisions/0081-sealed-files.md)); `key/software` takes keys that its host keeps sealed ([record 0082](decisions/0082-encryption-that-a-host-does-not-notice.md)).
+Built, not released: the pair of a post-quantum key and a P-384 key, [`key/pair`](../key/pair/README.md), and sealed files, [`sealedfile`](../sealedfile/README.md), with the program [`atoom-unseal`](../programs/unseal/README.md) that opens them ([record 0081](decisions/0081-sealed-files.md)); `key/software` takes keys that its host keeps sealed ([record 0082](decisions/0082-encryption-that-a-host-does-not-notice.md)).
 
 Not built: the block `export`, the rest of the block `state`, the rest of `key/yubikey`, and the drivers marked planned. `ConfigBinding::trusted_source` and `config::check_dir_with_trust` of the state block remain as deprecated names of the plain path.
 

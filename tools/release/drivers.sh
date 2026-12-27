@@ -20,6 +20,10 @@ release_table() { echo "${ATOOM_RELEASE_TABLE:-$(atoom_root)/tools/release/drive
 # kind_of ID: block for the thin main of a block (the id block-<name>), driver for the id <port>-<driver>, program for an id with no dash.
 kind_of() { case "$1" in block-*) echo block ;; *-*) echo driver ;; *) echo program ;; esac; }
 
+# has_unit ID: whether the row is a program with a template unit, settings and maintainer scripts (programs/<name>/systemd, record 0072).
+# A program without them is a command that a person starts (atoom-unseal, record 0081): its package is made and held like that of a driver.
+has_unit() { [ "$(kind_of "$1")" = program ] && [ -d "$(atoom_root)/programs/$1/systemd" ]; }
+
 # id_for DIR: the id a row of the directory DIR must have: block-<name> for a block (blocks/<name>), <name> for a program
 # (programs/<name>, a name with no dash), and for a driver the directory with its slashes turned into dashes (store/rqlite is store-rqlite).
 id_for() {

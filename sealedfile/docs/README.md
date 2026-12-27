@@ -44,7 +44,7 @@ age -d -i recovery.txt -o plain file.age &&      # first the whole file, and sto
 - **Do not put `age` in a pipe.** A pipe forgets that `age` refused a damaged file, and what came before the damage looks like a good restore.
 - **`plain` is not a restore until `age` has ended without an error.** It holds the pieces before the damage.
 - **`head -c -91` needs GNU.** Elsewhere the last line gives the size: `n=$(tail -n 1 plain | cut -d ' ' -f 2 | sed 's/^0*//')`, then `tail -n +2 plain | head -c "$n" > content`.
-- With a pair, `age` needs the plugin; with age's own kind it needs nothing.
+- With a pair, `age` needs [the plugin](../../programs/unseal/README.md#with-a-plain-age-program); with age's own kind it needs nothing.
 
 ## Newer headers
 

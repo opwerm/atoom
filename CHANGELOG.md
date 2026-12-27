@@ -10,13 +10,15 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 Libraries that changed since v0.33.0:
 - `key/pair` (new)
 - `key/software`
+- `programs/unseal` (new)
 - `sealedfile` (new)
 
 ### Added
 
 - **`key/pair`: a pair of a post-quantum key and a P-384 key** ([record 0081](docs/decisions/0081-sealed-files.md), section 2; [the form](key/pair/docs/README.md)): it seals a small key for ML-KEM-1024 together with ECDH on P-384, and opens it again. Both halves must be broken to open it. The P-384 half can stay in a card: `Open` asks a function of the host for one key agreement. A Go module and a Rust crate (`atoom-key-pair`) with the same test vectors. Not tried: a half on a real card, and a small board.
 - **`key/software`: keys that the host keeps sealed** ([record 0082](docs/decisions/0082-encryption-that-a-host-does-not-notice.md)): with `Options.Keys` a host that mounts the driver hands it the opened keys, each with its key id and root version, and no key lies readable on a disk. `NewKey` makes one. The program and its directory of keys work as before.
-- **`sealedfile`: sealed files, a draft** ([record 0081](docs/decisions/0081-sealed-files.md), [the form](sealedfile/docs/README.md)): it writes and reads files in the format of `age`, for a pair, a key service or a recovery key of age's own post-quantum kind. A reader learns at the end whether the file is complete, a range of the content is one request to the store, and the key of a file can be sealed again without touching the file. **The form can still change.** Not built: the plugin for `age`, and the program that opens a file at a rehearsal. Not tried: files of several GB, and a store in the cloud.
+- **`sealedfile`: sealed files, a draft** ([record 0081](docs/decisions/0081-sealed-files.md), [the form](sealedfile/docs/README.md)): it writes and reads files in the format of `age`, for a pair, a key service or a recovery key of age's own post-quantum kind. A reader learns at the end whether the file is complete, a range of the content is one request to the store, and the key of a file can be sealed again without touching the file. **The form can still change.** Tried with a file of 6 GB. Not tried: a store in the cloud.
+- **`atoom-unseal`: opens sealed files with a recovery key alone** ([its page](programs/unseal/README.md)), a new executable, package and image for Linux. It opens a directory of files at a rehearsal and says which do not open, or writes their content. The key is one of age's own post-quantum kind, a pair in a file under a passphrase, or a pair with one half on a YubiKey and the other on paper. Under the name `age-plugin-atoom` it is the plugin with which a plain `age` opens a pair. Not tried: a real card, and a small board.
 
 ## v0.33.0 - 2026-12-27
 
