@@ -12,6 +12,8 @@
 // installation it runs in (record 0021): where keys in files are acceptable is the host's choice, and a host that must not use them
 // somewhere does not mount the driver there.
 //
+// A host that keeps its keys sealed gives them opened, in Options.Keys, and the driver then touches no file (keys.go).
+//
 // The lab root (Options.LabRoot, root.go) adds the root layer of the port over a root key set in a file of the state directory, so that a
 // development or lab host can run a consumer of the root layer without a key service. It is for development and lab hosts only (record
 // 0049): it is off by default, and a host that issues production tokens never turns it on. A process that holds it follows record 0049's
@@ -44,8 +46,12 @@ type Problems = keystore.ProblemsError
 
 // Options are what the driver needs.
 type Options struct {
-	// StateDir is the directory of the key files, mode 0700 and owned by the driver's user.
+	// StateDir is the directory of the key files, mode 0700 and owned by the driver's user. Either StateDir or Keys.
 	StateDir string
+	// Keys are the keys themselves, by purpose, for a host that keeps them sealed and opens them at its start (keys.go). There is no
+	// directory then: the driver reads and writes no file and makes no key. Every purpose of Purposes needs its key, and a key of any other purpose
+	// refuses the start. New copies the keys, so the host clears the octets afterwards.
+	Keys map[string]Key
 	// Purposes are the purposes the host declares: the only names the driver holds a key for, each with its algorithm and its
 	// operations (key/purpose). Required. A key file in the state directory of a purpose that is not declared, or of another algorithm
 	// than the declared one, refuses the start. The field Slot of a declaration is read by the card driver only.
@@ -54,7 +60,8 @@ type Options struct {
 	// GenerateDataKeyPairWithoutPlaintext) over a ROOT purpose whose root key set is a file of the state directory (AddRootVersion makes
 	// it). FOR DEVELOPMENT AND LAB HOSTS ONLY (record 0049): the root key set is as copyable as any key file, nothing seals it to hardware,
 	// and a host that issues production tokens never turns it on. Off by default: a ROOT purpose in Purposes is then refused at the start
-	// and the four calls answer unimplemented, as before the lab root.
+	// and the four calls answer unimplemented, as before the lab root. It is about files: a root in Keys needs no LabRoot, and the two
+	// together are refused.
 	LabRoot bool
 	// Caller names the caller of a call for the journal line of a refusal; none when nil. The host knows its callers.
 	Caller func(context.Context) string
@@ -78,6 +85,16 @@ func New(opts Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := opts.oneSource(); err != nil {
+		return nil, err
+	}
+	if opts.Keys != nil {
+		st, err := keystore.FromKeys(given(opts.Keys), set, opts.Logger)
+		if err != nil {
+			return nil, err
+		}
+		return &Service{store: st, purposes: set, root: hasRoot(set), caller: opts.Caller, logger: opts.Logger}, nil
+	}
 	if !opts.LabRoot {
 		if err := refuseRoot(set); err != nil {
 			return nil, err
@@ -87,7 +104,7 @@ func New(opts Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	svc := &Service{store: st, purposes: set, labRoot: opts.LabRoot, caller: opts.Caller, logger: opts.Logger}
+	svc := &Service{store: st, purposes: set, root: opts.LabRoot, caller: opts.Caller, logger: opts.Logger}
 	if opts.LabRoot {
 		svc.log().Warn("the lab root is on: root key sets are files of the state directory; for development and lab hosts only (record 0049)")
 	}
@@ -123,10 +140,17 @@ func Check(dir string, purposes []purpose.Declaration) error {
 }
 
 // CheckOptions is Check with the options of New: with LabRoot, a ROOT purpose is taken and its root key set file is checked as the start
-// checks it. Only StateDir, Purposes and LabRoot are read.
+// checks it, and with Keys those are checked. Only StateDir, Keys, Purposes and LabRoot are read.
 func CheckOptions(opts Options) error {
 	set, err := purpose.New(opts.Purposes)
 	if err != nil {
+		return err
+	}
+	if err := opts.oneSource(); err != nil {
+		return err
+	}
+	if opts.Keys != nil {
+		_, err := keystore.FromKeys(given(opts.Keys), set, nil)
 		return err
 	}
 	if !opts.LabRoot {
@@ -162,7 +186,7 @@ type Service struct {
 	keyv1alpha1connect.UnimplementedKeyStoreServiceHandler
 	store    *keystore.Store
 	purposes *purpose.Set
-	labRoot  bool // Options.LabRoot: the root layer is served
+	root     bool // the root layer is served: Options.LabRoot, or a root in Options.Keys
 	caller   func(context.Context) string
 	logger   *slog.Logger
 }
@@ -200,7 +224,7 @@ func (s *Service) refuse(ctx context.Context, method string, code connect.Code, 
 // Capabilities says what the store can do.
 func (s *Service) Capabilities(context.Context, *connect.Request[keyv1alpha1.CapabilitiesRequest]) (*connect.Response[keyv1alpha1.CapabilitiesResponse], error) {
 	algorithms := []string{keystore.ES384, keystore.ES256, keystore.RS256, keystore.ECDHP384}
-	if s.labRoot {
+	if s.root {
 		algorithms = append(algorithms, keystore.ROOT)
 	}
 	return connect.NewResponse(&keyv1alpha1.CapabilitiesResponse{
@@ -208,13 +232,13 @@ func (s *Service) Capabilities(context.Context, *connect.Request[keyv1alpha1.Cap
 	}), nil
 }
 
-// knownAlgorithm says whether the store serves the algorithm: the four of its key files, and ROOT when the lab root is on.
+// knownAlgorithm says whether the store serves the algorithm: the four of its key files, and ROOT when the root layer is served.
 func (s *Service) knownAlgorithm(a string) bool {
 	switch a {
 	case keystore.ES384, keystore.ES256, keystore.RS256, keystore.ECDHP384:
 		return true
 	case keystore.ROOT:
-		return s.labRoot
+		return s.root
 	}
 	return false
 }
