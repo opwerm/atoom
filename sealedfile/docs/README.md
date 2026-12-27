@@ -52,7 +52,7 @@ A new recovery key needs a new header, not a new file. Newer headers stand in li
 
 ```text
 atoom-sealed-headers-v1
-<the id, base64> <the length of the header in octets>
+file <the id, base64> <the length of the header in octets>
 <a whole age header>
 ...
 end <the number of entries>

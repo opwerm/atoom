@@ -1,0 +1,49 @@
+{
+  "age": "AGE-SECRET-KEY-PQ-12RYRA7FHGECLGNWD5KF8LTV3TRCUUA7N3QRKQT2CXN9SPUKZ0C2S2ZJKG8",
+  "age_later": "AGE-SECRET-KEY-PQ-1HLLMJUGHQK7RGUK69FHL5MXK65PGTZRADC4MUVQMZCH28K626MYQZG7CU5",
+  "form": "atoom-sealed-file-v1",
+  "newer_headers": "newer.list",
+  "note": "TEST ONLY. These keys are public. These files are never edited: a change of the form gets a new directory.",
+  "opens": [
+    {
+      "fields": {
+        "name": "small.txt",
+        "note": "two\nlines, é"
+      },
+      "file": "small.age",
+      "id": "small",
+      "sealed_sha256": "31ffe60064cff7d3d4db14f375fd3906c1b8f3204621dccc02482229e92b907f",
+      "sealed_size": 4229,
+      "sha256": "66de14eee4e09c8dd9037e076ce82ca7f589d2b8dfa3fef5bd974fec83d233df",
+      "size": 12
+    },
+    {
+      "fields": {},
+      "file": "border.age",
+      "id": "border",
+      "sealed_sha256": "a21c3673505e9dc01bcc7779216c8edfdb9add5fb7d84cc3b661f6d1042382c0",
+      "sealed_size": 69664,
+      "sha256": "46f037c6eb1f16d512ec70340d9d022aa9adbc7615c138648116b629bd7c4d6d",
+      "size": 65472
+    }
+  ],
+  "pair_mlkem1024_seed": "c57aaa74608653de9202deb53188e429611ae24b83c90e21c123482ce061f1ae6b2614dba8a36bf9f444c8fd1c870c7a557aee1a094e015ce7e0d69a578e1371",
+  "pair_p384_private": "3083306a9c68d06838ee4c7b81eee2bbb5895945935d103f6d47c371a292956f91771fe4b69d8e49bf60244072c352ee",
+  "refused": [
+    {
+      "file": "small.age",
+      "id": "large",
+      "why": "another id"
+    },
+    {
+      "file": "border-cut.age",
+      "id": "border",
+      "why": "cut exactly between two pieces"
+    },
+    {
+      "file": "sum.age",
+      "id": "sum",
+      "why": "the last line has another sum"
+    }
+  ]
+}
