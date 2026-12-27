@@ -5,9 +5,13 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.33.0 - 2026-12-27
+
+One version for the whole repository: every library is tagged 0.33.0, changed or not.
 
 Libraries that changed since v0.32.0:
+- `ask/telegram`
+- `common`
 - `convert`
 - `convert/scan-openai`
 - `describe`
@@ -16,11 +20,14 @@ Libraries that changed since v0.32.0:
 - `embed/conformance` (new)
 - `embed/openai` (new)
 - `key`
+- `key/awskms`
 - `key/conformance`
+- `key/pinrelease`
 - `key/software`
 - `key/yubikey`
 - `key/yubikeypiv`
 - `model`
+- `telegram`
 - `transcribe`
 - `transcribe/openai`
 
