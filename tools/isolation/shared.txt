@@ -10,6 +10,10 @@ socket
 key/slotplan
 key/pinrelease
 
+# The key pair of record 0081: ML-KEM-1024 with P-384, over the standard library. Sealed files, the seal block and a consumer that wraps keys of its own use the
+# same form. It requires no atoom module.
+key/pair
+
 # The USB layer of the card drivers: discovery by sysfs, one usbfs node, one claimed interface, bulk transfers (record 0026). The card driver that
 # speaks CCID over direct USB links it, and so may a consumer's second card application; it requires no atoom module.
 key/usbccid
