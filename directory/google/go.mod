@@ -5,6 +5,6 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/directory v0.33.0
-	atoom.id/directory/conformance v0.33.0
+	atoom.id/directory v0.34.0
+	atoom.id/directory/conformance v0.34.0
 )
