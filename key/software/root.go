@@ -46,7 +46,7 @@ func AddRootVersion(dir string, purposes []purpose.Declaration, name string) (ui
 
 // Encrypt encrypts key material under the lab root of a purpose and the context.
 func (s *Service) Encrypt(ctx context.Context, req *connect.Request[keyv1alpha1.EncryptRequest]) (*connect.Response[keyv1alpha1.EncryptResponse], error) {
-	if !s.labRoot {
+	if !s.root {
 		return s.UnimplementedKeyStoreServiceHandler.Encrypt(ctx, req)
 	}
 	ec, err := s.rootCall(ctx, "Encrypt", req.Msg.GetPurpose(), purpose.Encrypt, req.Msg.GetContext())
@@ -65,7 +65,7 @@ func (s *Service) Encrypt(ctx context.Context, req *connect.Request[keyv1alpha1.
 
 // Decrypt opens a blob under the lab root of a purpose and the context it was made with.
 func (s *Service) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha1.DecryptRequest]) (*connect.Response[keyv1alpha1.DecryptResponse], error) {
-	if !s.labRoot {
+	if !s.root {
 		return s.UnimplementedKeyStoreServiceHandler.Decrypt(ctx, req)
 	}
 	ec, err := s.rootCall(ctx, "Decrypt", req.Msg.GetPurpose(), purpose.Decrypt, req.Msg.GetContext())
@@ -85,7 +85,7 @@ func (s *Service) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha1.
 // GenerateDataKey makes an AES-256 data key in this process and answers it with its blob under the lab root: the default of record 0048
 // for a store that has no native call, generate then Encrypt.
 func (s *Service) GenerateDataKey(ctx context.Context, req *connect.Request[keyv1alpha1.GenerateDataKeyRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyResponse], error) {
-	if !s.labRoot {
+	if !s.root {
 		return s.UnimplementedKeyStoreServiceHandler.GenerateDataKey(ctx, req)
 	}
 	ec, err := s.rootCall(ctx, "GenerateDataKey", req.Msg.GetPurpose(), purpose.Encrypt, req.Msg.GetContext())
@@ -110,7 +110,7 @@ func (s *Service) GenerateDataKey(ctx context.Context, req *connect.Request[keyv
 // GenerateDataKeyPairWithoutPlaintext makes an ECDSA key pair in this process and answers its public key and its private key, as PKCS#8
 // DER, in a blob under the lab root; the private key is never answered in the clear, and its DER is cleared once it is sealed.
 func (s *Service) GenerateDataKeyPairWithoutPlaintext(ctx context.Context, req *connect.Request[keyv1alpha1.GenerateDataKeyPairWithoutPlaintextRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyPairWithoutPlaintextResponse], error) {
-	if !s.labRoot {
+	if !s.root {
 		return s.UnimplementedKeyStoreServiceHandler.GenerateDataKeyPairWithoutPlaintext(ctx, req)
 	}
 	const method = "GenerateDataKeyPairWithoutPlaintext"
