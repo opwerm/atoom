@@ -26,7 +26,7 @@ type stop struct {
 // restore reads the mark at start. Any file under the name is a stop: the mark fails closed, and a person who knows why removes it by
 // unlocking the board. A state directory that cannot be written stops the start: a stop that could not be saved would be forgotten
 // by the next restart.
-func (m *stop) restore(log *slog.Logger, warning string) error {
+func (m *stop) restore(log *slog.Logger) error {
 	if m.dir == "" {
 		return nil
 	}
@@ -34,7 +34,7 @@ func (m *stop) restore(log *slog.Logger, warning string) error {
 	switch {
 	case err == nil:
 		m.set = true
-		log.Warn(warning)
+		log.Warn("a released PIN was refused by the card before: no PIN release until a person unlocks the board")
 	case !errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("the PIN release stop cannot be read: %w", err)
 	}

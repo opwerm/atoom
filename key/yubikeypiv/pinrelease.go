@@ -52,12 +52,13 @@ func (c lockedCard) Sign(ctx context.Context, method string, text []byte) ([]byt
 }
 
 func (c lockedCard) TryPIN(ctx context.Context, method string, pin []byte) (bool, *connect.Error) {
-	cerr := c.s.unlockHeld(ctx, method, pin)
+	sent, cerr := c.s.unlockHeld(ctx, method, pin)
 	if cerr == nil {
 		return false, nil
 	}
 	reason, _ := refusal.Reason(cerr)
-	return (reason == reasonPIN && cerr.Code() == connect.CodePermissionDenied) || reason == reasonBlocked, cerr
+	// A PIN that went to the card and was not taken stops the release, also when the card did not answer: it may have counted a try.
+	return sent || reason == reasonBlocked, cerr
 }
 
 func (c lockedCard) Release() { c.s.mu.Unlock() }

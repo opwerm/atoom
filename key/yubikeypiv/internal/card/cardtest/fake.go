@@ -69,6 +69,8 @@ type Card struct {
 	NoAttestationCert bool
 	// LoginAttempts counts the PINs the card was sent, right or wrong.
 	LoginAttempts int
+	// LoginErr makes a sent PIN fail with it, as a card that was sent the PIN and gave no answer does.
+	LoginErr error
 	// Signs counts the signatures made.
 	Signs int
 	// RSASigns counts the RSA signatures that were started, and RSADone those that ended.
@@ -512,6 +514,9 @@ func (c *Card) login(pin string) error {
 		return err
 	}
 	c.LoginAttempts++
+	if c.LoginErr != nil {
+		return c.LoginErr
+	}
 	if c.Retries == 0 {
 		return &card.PINError{Retries: 0}
 	}

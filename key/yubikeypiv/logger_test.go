@@ -100,7 +100,7 @@ func wantLine(t *testing.T, l logLine, level slog.Level, keys ...string) {
 // The lines of the start of the driver, which provoker writes when it is called, and the lines of the calls that its function makes.
 var (
 	startedWith = []string{
-		"a released PIN was refused by the card before: no PIN release until the board is unlocked with sluis node unlock",
+		"a released PIN was refused by the card before: no PIN release until a person unlocks the board",
 		"card session reset: the card was found PIN-verified and the driver held no PIN",
 		"card session reset",
 		"yubikey-piv key driver starting, locked",

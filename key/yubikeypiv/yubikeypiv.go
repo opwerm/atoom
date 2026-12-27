@@ -218,7 +218,7 @@ func New(opts Options) (*Service, error) {
 		rsaTickets: make(chan struct{}, queue),
 		caller:     opts.Caller, logger: opts.Logger}
 	s.release, err = releaser.New(releaser.Config{Card: releaseCard{s}, Group: opts.Boundary, Node: opts.Node, Domains: opts.PinReleaseDomains,
-		Peers: opts.PeerKeys, Allow: opts.Allow, StateDir: opts.StateDir, StoppedWarning: stoppedWarning, Log: s.log, Refuse: s.refuseAt, Fail: s.exit})
+		Peers: opts.PeerKeys, Allow: opts.Allow, StateDir: opts.StateDir, Log: s.log, Refuse: s.refuseAt, Fail: s.exit})
 	if err != nil {
 		_ = c.Close()
 		return nil, err

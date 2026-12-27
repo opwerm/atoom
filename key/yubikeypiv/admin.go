@@ -100,7 +100,7 @@ func (a admin) Unlock(ctx context.Context, req *connect.Request[keyv1alpha1.Unlo
 	if a.s.pin.held() {
 		return connect.NewResponse(&keyv1alpha1.UnlockResponse{}), nil // already unlocked: the card is not asked again
 	}
-	if err := a.s.unlockHeld(ctx, "Unlock", pin); err != nil {
+	if _, err := a.s.unlockHeld(ctx, "Unlock", pin); err != nil {
 		return nil, err
 	}
 	// A person unlocked the board: a released PIN that the card refused before no longer stops the PIN release.
@@ -112,9 +112,10 @@ func (a admin) Unlock(ctx context.Context, req *connect.Request[keyv1alpha1.Unlo
 // unlockHeld puts the PIN in locked memory and gives it to the card once: the admin socket's Unlock and a PIN release
 // (Finish) take this one path. The caller holds mu, has checked that no PIN is held, and wipes pin. A PIN the
 // card refuses is dropped and never tried again, and a card with one attempt left, or none, is not sent a PIN.
-func (s *Service) unlockHeld(ctx context.Context, method string, pin []byte) *connect.Error {
+// sent says that the PIN went to the card: with a refusal, the card counted a try or may have counted one.
+func (s *Service) unlockHeld(ctx context.Context, method string, pin []byte) (sent bool, cerr *connect.Error) {
 	if len(pin) < pinMin || len(pin) > pinMax {
-		return s.refuse(ctx, method, connect.CodeInvalidArgument, reasonPIN, "pin")
+		return false, s.refuse(ctx, method, connect.CodeInvalidArgument, reasonPIN, "pin")
 	}
 	// Ask the card how many attempts it has left (a VERIFY without a PIN reads the counter and does not change it). With
 	// one left, a wrong PIN would block the card; with none it is blocked already. A counter that cannot be read is a
@@ -129,46 +130,46 @@ func (s *Service) unlockHeld(ctx context.Context, method string, pin []byte) *co
 	switch {
 	case errors.Is(rerr, card.ErrCardGone):
 		s.cardGone(method)
-		return s.refuse(ctx, method, connect.CodeUnavailable, reasonCard, "")
+		return false, s.refuse(ctx, method, connect.CodeUnavailable, reasonCard, "")
 	case errors.Is(rerr, card.ErrSharing):
 		s.log().Error("unlock refused: another process holds the card, so it cannot be reset and its counter cannot be read; stop that process", "error", rerr.Error())
-		return s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonCard, "")
+		return false, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonCard, "")
 	case errors.Is(rerr, card.ErrVerified):
 		s.log().Error("unlock refused: the card is still PIN-verified after a reset of its session, so its PIN counter cannot be read")
-		return s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonCard, "")
+		return false, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonCard, "")
 	case rerr != nil:
 		s.log().Error("unlock refused: the PIN counter cannot be read", "error", rerr.Error())
-		return s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonCard, "")
+		return false, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonCard, "")
 	case retries == 0:
 		s.log().Error("unlock refused: the card is blocked and needs the PUK")
-		return s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonBlocked, "pin")
+		return false, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonBlocked, "pin")
 	case retries == 1:
 		s.log().Error("unlock refused: the card has one PIN attempt left; the PUK procedure is the owners'")
-		return s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonRetries, "pin")
+		return false, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonRetries, "pin")
 	}
 	if err := s.pin.set(pin); err != nil {
 		s.log().Error("unlock refused: the PIN cannot be held in locked memory", "error", err.Error())
-		return s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonMemory, "")
+		return false, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonMemory, "")
 	}
 	if err := s.card.Login(pin); err != nil {
 		s.pin.wipe()
 		if errors.Is(err, card.ErrCardGone) {
 			s.cardGone(method)
-			return s.refuse(ctx, method, connect.CodeUnavailable, reasonCard, "")
+			return true, s.refuse(ctx, method, connect.CodeUnavailable, reasonCard, "")
 		}
 		var pe *card.PINError
 		if errors.As(err, &pe) {
 			if pe.Retries == 0 {
 				s.log().Error("unlock refused: the card is blocked and needs the PUK")
-				return s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonBlocked, "pin")
+				return true, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonBlocked, "pin")
 			}
 			s.log().Warn("unlock refused: the card did not accept the PIN", "retries", pe.Retries)
-			return s.refuse(ctx, method, connect.CodePermissionDenied, reasonPIN, "pin")
+			return true, s.refuse(ctx, method, connect.CodePermissionDenied, reasonPIN, "pin")
 		}
 		s.log().Error("unlock failed", "error", err.Error())
-		return refusal.New(connect.CodeInternal, reasonStore, "")
+		return true, refusal.New(connect.CodeInternal, reasonStore, "")
 	}
-	return nil
+	return true, nil
 }
 
 // logOut ends a PIN verification that the driver does not know of: the card is logged in and the driver holds no PIN. It

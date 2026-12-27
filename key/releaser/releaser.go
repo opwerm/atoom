@@ -96,8 +96,6 @@ type Config struct {
 	Allow func(ctx context.Context, r ReleaseRequest) error
 	// StateDir keeps the stop that a refused released PIN leaves, so that a restart does not try another. Empty: in memory only.
 	StateDir string
-	// StoppedWarning is the journal line when a stop is found at the start; empty for a plain one.
-	StoppedWarning string
 	// Now is the driver's clock, for the id of a request; nil means time.Now.
 	Now func() time.Time
 	// Log is the driver's logger, read at each line.
@@ -163,11 +161,8 @@ func New(cfg Config) (*Releaser, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	if cfg.StoppedWarning == "" {
-		cfg.StoppedWarning = "a released PIN was refused by the card before: no PIN release until a person unlocks the board"
-	}
 	r := &Releaser{cfg: cfg, stop: stop{dir: cfg.StateDir}}
-	if err := r.stop.restore(cfg.Log(), cfg.StoppedWarning); err != nil {
+	if err := r.stop.restore(cfg.Log()); err != nil {
 		return nil, err
 	}
 	return r, nil
