@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "atoom-key-pair"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "aws-lc-rs",
  "aws-lc-sys",
