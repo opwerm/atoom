@@ -1,6 +1,6 @@
 # The key pair, on one page
 
-The form `atoom-key-pair-v1`: a small key, sealed for an ML-KEM-1024 key and a P-384 key together. This page and the standards that it names are enough to write a reader again; a test of this module does so, with no HPKE library.
+The form `atoom-key-pair-v1`: a small key, sealed for an ML-KEM-1024 key and a P-384 key together. This page and the standards that it names are enough to write a reader again; a test of the Go module does so, and the Rust crate is written so, with no HPKE library.
 
 ## The keys
 
@@ -66,8 +66,9 @@ On 2026-12-27, on x86-64:
 | --- | --- |
 | Go 1.27.5, `crypto/hpke` | makes and opens |
 | a reader in Go from this page alone | opens both vectors, refuses the five |
-| Rust 1.100.1, `aws-lc-rs` 1.x with `ml-kem` 0.3 for the seed | makes and opens; the second vector is made by it |
+| Rust 1.100.1, the crate of this directory over `aws-lc-rs` 1.20.0 | makes and opens; the same vectors |
+| the same crate for arm64 (emulated) and for musl | the same |
 
-**For Rust:** `aws-lc-rs` 1.20 takes the expanded ML-KEM key (3,168 octets) and not the seed, so the seed has to be expanded by something else, here the crate `ml-kem`. It has no HPKE of this KEM in its interface; the few lines above are enough.
+The second vector was made by a Rust program that was written before the crate, with another library for the seed.
 
-**Not tried:** this package with a half on a real card, and a small board. The P-384 agreement itself was [measured on a real card](https://github.com/opwerm/atoom/pull/66).
+**Not tried:** a pair with a half on a real card, and a small board. The P-384 agreement itself was [measured on a real card](https://github.com/opwerm/atoom/pull/66).
