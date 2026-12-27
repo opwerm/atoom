@@ -66,6 +66,7 @@ use (
 	./source/ssm
 	./store
 	./store/dynamodb
+	./store/memory
 	./store/postgres
 	./strictjson
 	./telegram
@@ -201,6 +202,8 @@ replace atoom.id/source/ssm v0.34.0 => ./source/ssm
 replace atoom.id/store v0.34.0 => ./store
 
 replace atoom.id/store/dynamodb v0.34.0 => ./store/dynamodb
+
+replace atoom.id/store/memory v0.34.0 => ./store/memory
 
 replace atoom.id/store/postgres v0.34.0 => ./store/postgres
 

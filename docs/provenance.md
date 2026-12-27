@@ -217,6 +217,19 @@ From sluis `3f0afea`.
 
 Added after the move, not from sluis: the `Capabilities` call of `item.proto` (an additive change: `store` and `tail_log`), its answers in `memory` and `rqlite`, the skip of the log cases and the case `no_log_is_refused` in the kit, and the Go driver `store/dynamodb`. What stayed in sluis: the wrapper `main`, store@, `kits/go/store`, `kits/rust/sluis-store`, the registry, the kinds and the signed configuration.
 
+### store/memory in Go
+
+<a id="store-memory-go"></a>
+
+New code written for atoom, in the directory of the Rust driver, which is its model.
+
+| Here | From | Changed |
+| --- | --- | --- |
+| `memory.go` | `store/memory/src/lib.rs` | ported to Go: the same answers, refusals, change log and sweeper; an ordered list of keys beside a map where the Rust one has a `BTreeMap` |
+| `../rules/rules.go` | `store/postgres/rules.go`, `store/conformance/src/rules.rs` | the rules that every engine shares, without the limits of one engine |
+| `entry.go` | `store/postgres/entry.go` | |
+| `cmd/memory/` | `source/file/cmd/file/` | for the conformance run only |
+
 ### store/dynamodb
 
 <a id="store-dynamodb"></a>

@@ -11,6 +11,8 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 - **`common/place`: a main learns where it was started** ([record 0085](docs/decisions/0085-one-program-for-every-installation-shape.md)): as a Lambda function, as a Lambda extension, or anywhere else. `Args` gives a program its arguments from a variable on Lambda, which gives none. In Go, and in Rust as `atoom_common::place`, over one table of cases.
 - **`common/harden`: a program that opens keys can run on AWS Lambda, when its installation allows it.** Lambda refuses one of the four steps, the one that closes the memory of the process to others of its user. `ProcessWith` accepts that refusal only on Lambda and only with `--allow-memory-read-by-same-user`, and the start line says what is missing. `atoom-aws serve` and `token serve` have the flag, off by default. `Process` is as strict as before. Not tried on real Lambda.
+- **`store/memory` in Go**, beside the Rust one, with the same behaviour and through the same conformance kit: a Go host has a store with no backend and no second process, in its tests and on every installation shape, and binds it by name (`store-memory`). It keeps nothing across a restart. The released program stays the Rust one.
+- **`store/rules`**: the checks of a request that every Go driver of the item port applies in the same way.
 
 ### Changed
 
