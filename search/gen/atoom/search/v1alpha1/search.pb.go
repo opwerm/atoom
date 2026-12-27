@@ -1306,7 +1306,7 @@ func (*Filter_Element) isFilter_Condition() {}
 
 type ValueSet struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Values        []*Value               `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty"` // at least one, at most 100
+	Values        []*Value               `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty"` // at least one, at most 2000, and at most 25600 in all filters of a query together
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

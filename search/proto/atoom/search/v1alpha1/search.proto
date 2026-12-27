@@ -168,7 +168,7 @@ message Filter {
 }
 
 message ValueSet {
-  repeated Value values = 1;  // at least one, at most 100
+  repeated Value values = 1;  // at least one, at most 2000, and at most 25600 in all filters of a query together
 }
 
 // Range is from at_least up to and without below; either may be left out. Both are int values.
