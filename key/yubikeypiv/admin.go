@@ -104,7 +104,7 @@ func (a admin) Unlock(ctx context.Context, req *connect.Request[keyv1alpha1.Unlo
 		return nil, err
 	}
 	// A person unlocked the board: a released PIN that the card refused before no longer stops the PIN release.
-	a.s.refused.clear(a.s.log())
+	a.s.release.Unlocked()
 	a.s.log().Info("unlocked: the driver holds the PIN in locked memory")
 	return connect.NewResponse(&keyv1alpha1.UnlockResponse{}), nil
 }

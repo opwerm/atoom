@@ -42,6 +42,7 @@ import (
 	"atoom.id/key/pinrelease"
 	"atoom.id/key/pivattest"
 	"atoom.id/key/purpose"
+	"atoom.id/key/releaser"
 	"atoom.id/key/slotplan"
 	"atoom.id/key/yubikeypiv/internal/card"
 )
@@ -65,25 +66,6 @@ type Host struct {
 	HandlerOptions []connect.HandlerOption
 }
 
-// PeerKeys is the host's list of the pin-release keys of the other boards, from the host's own source. The driver asks it for the node
-// that signed a text of the PIN release, and checks the signature with that key itself.
-//
-// The reasons of the driver's refusals: an error that wraps ErrUnlisted is "peer" (the list is good and has no pin-release key for the
-// node, or the host no longer takes that node); any other error is "peer_keys" (the list is missing or refused). The error text is
-// logged, so it names a step and never a value of the list. A host that has no list returns an error for every call, and the driver
-// then releases nothing.
-//
-// PeerKey is called once for each Seal and Finish that gets that far, BEFORE the signature is verified, since it names the key for
-// that check: a host refuses there a board that is no longer active, and nothing else. What judges a request (its age, an id answered
-// before) belongs in Options.Allow. It is called by several calls at once and must be safe for that.
-type PeerKeys interface {
-	PeerKey(ctx context.Context, node string) (*ecdsa.PublicKey, error)
-}
-
-// ErrUnlisted is what a PeerKeys returns for a node it does not list with an EC P-384 pin-release key. The driver also refuses the
-// node of its own card and an empty node, whatever the host answers.
-var ErrUnlisted = errors.New("the node is not listed with a pin-release key")
-
 // Options are what the driver needs besides the host.
 type Options struct {
 	// AllowFactoryDefaults is the host's switch for a card in factory state, on a bench or a developer's machine: Ensure makes an absent
@@ -104,14 +86,12 @@ type Options struct {
 	Node string
 	// Boundary is the boundary of the node, which the PIN release names.
 	Boundary string
-	// PeerKeys names the keys of the other boards (see PeerKeys). With one, the PIN release is on and Allow is required; none refuses
-	// every Seal and Finish.
+	// PeerKeys names the keys of the other boards (see releaser.PeerKeys). With one, the PIN release is on and Allow is required; none
+	// refuses every Seal and Finish.
 	PeerKeys PeerKeys
-	// Allow is the host's last word on a release: it runs in Seal after the signature of the request is verified and before the PIN is
-	// sealed, and an error seals nothing (reason "refused"). Here the host judges the age of the request and whether it was answered
-	// before, and whether it trusts an id that its carrier chose. The error text is logged, so it names a step and never a value. It is
-	// called by several calls at once. Required with PeerKeys (ErrNoAllow).
-	Allow func(ctx context.Context, r ReleaseRequest) error
+	// Allow is the host's last word on a release, with the rules of releaser.Config.Allow. Required with PeerKeys
+	// (releaser.ErrNoAllow).
+	Allow func(ctx context.Context, r releaser.ReleaseRequest) error
 	// PinReleaseDomains are the first fields of the PIN release texts (key/pinrelease): every node that releases a PIN to another
 	// uses the same pair. The zero value is atoom's neutral pair. A host whose cards already release PINs keeps the pair they were
 	// made with: sluis passes "sluis-pin-release-v1" and "sluis-pin-release-answer-v1". A pair that cannot keep the two texts apart
@@ -171,16 +151,10 @@ type Service struct {
 	plan  []entry
 	infos []*keyv1alpha1.PurposeInfo
 
-	// The check of the other side of a PIN release (PeerKeys).
-	boundary string
-	domains  pinrelease.Domains
-	peers    PeerKeys
-	allow    func(context.Context, ReleaseRequest) error
-	caller   func(context.Context) string
-	logger  *slog.Logger
-	// refused is set when the card refused a released PIN: the driver then tries no released PIN until a person
-	// unlocks it on the admin socket (refused.go). The caller holds mu.
-	refused refusedMark
+	caller func(context.Context) string
+	logger *slog.Logger
+	// release is the PIN release: its open request and its stop are read and written with mu held.
+	release *releaser.Releaser
 
 	mu      sync.Mutex // one conversation with the card at a time
 	card    card.Card
@@ -197,8 +171,6 @@ type Service struct {
 	rsaTickets chan struct{}
 
 	pin pinMemory
-	// oneTime is the one-time key of this driver's PIN release request in flight, if any (pinrelease.go).
-	oneTime *oneTime
 
 	dead     chan struct{} // closed when the card is gone, or a stop cannot be saved: the driver must exit
 	deadOnce sync.Once
@@ -219,7 +191,7 @@ func New(opts Options) (*Service, error) {
 		return nil, err
 	}
 	if opts.PeerKeys != nil && opts.Allow == nil {
-		return nil, ErrNoAllow
+		return nil, releaser.ErrNoAllow
 	}
 	set, err := purpose.New(opts.Purposes)
 	if err != nil {
@@ -244,8 +216,10 @@ func New(opts Options) (*Service, error) {
 	s := &Service{factory: opts.AllowFactoryDefaults, node: opts.Node, mgmtKey: opts.ManagementKey, plan: plan, infos: planInfos(plan), card: c,
 		keys: map[string]*slotKey{}, dead: make(chan struct{}),
 		rsaTickets: make(chan struct{}, queue),
-		boundary:   opts.Boundary, domains: opts.PinReleaseDomains, peers: opts.PeerKeys, allow: opts.Allow, caller: opts.Caller, logger: opts.Logger, refused: refusedMark{dir: opts.StateDir}}
-	if err := s.refused.restore(s.log()); err != nil {
+		caller:     opts.Caller, logger: opts.Logger}
+	s.release, err = releaser.New(releaser.Config{Card: releaseCard{s}, Group: opts.Boundary, Node: opts.Node, Domains: opts.PinReleaseDomains,
+		Peers: opts.PeerKeys, Allow: opts.Allow, StateDir: opts.StateDir, StoppedWarning: stoppedWarning, Log: s.log, Refuse: s.refuseAt, Fail: s.exit})
+	if err != nil {
 		_ = c.Close()
 		return nil, err
 	}
@@ -391,7 +365,7 @@ func (s *Service) Close() error {
 	was := s.loginState()
 	held := s.pin.held()
 	s.pin.release()
-	s.oneTime = nil
+	s.release.Drop()
 	err := s.card.Close()
 	if err != nil {
 		s.log().Error("the card session cannot be reset at exit", "where", resetExit, "card", was, "driver_holds_pin", held, "error", err.Error())
