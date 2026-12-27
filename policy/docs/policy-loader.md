@@ -1,6 +1,6 @@
 # The policy loader
 
-How a consumer loads a Cedar policy bundle and decides with it, in Go and in Rust. The decisions are [record 0011](../../docs/decisions/0011-cedar-as-a-library.md) (Cedar as a library), [record 0019](../../docs/decisions/0019-the-policy-bundle-and-its-loader.md) (the format and the rules) and [record 0052](../../docs/decisions/0052-configuration-is-never-signed-and-the-signed-mode-is-removed.md) (no configuration is signed); this page is how to use them.
+How a consumer loads a Cedar policy bundle and decides with it, in Go and in Rust. The decisions are [record 0011](../../docs/decisions/0011-cedar-as-a-library.md) (Cedar as a library), [record 0019](../../docs/decisions/0019-the-policy-bundle-and-its-loader.md) (the format and the rules) and [record 0052](../../docs/decisions/0052-configuration-is-never-signed-and-the-signed-mode-is-removed.md) (no configuration is signed); this page is how to use them. Names for people, agents and programs are proposed in [names.md](names.md).
 
 ## Publishing a bundle
 
@@ -25,8 +25,30 @@ The bundle is not signed ([record 0052](../../docs/decisions/0052-configuration-
 | --- | --- | --- |
 | Source | required | a client of the source port |
 | Name | `policy-bundle` | the name read from the source |
+| Schema (Go) | empty | the program's own schema, see the next section |
 | MinInterval | 1 s | the least time between two reads by Run |
 | PollEvery | 30 s | a POLL source without `poll_after`; a NOTIFY source whose watch cannot be opened |
+
+## A program that brings its own schema
+
+What a decision gets is written in the program. A schema in the file can say something else, and one difference is silent: a `forbid` on a field that the program never sends loads and forbids nothing. So a program can bring the schema itself ([record 0086](../../docs/decisions/0086-a-program-brings-its-own-list-of-fields-to-the-policy-loader.md); in Go):
+
+```go
+//go:embed folders.cedarschema
+var schema string
+
+l, err := policy.New(ctx, policy.Options{Source: src, Schema: schema})
+```
+
+- The file then holds `policies` only. A `schema` in it is not used, so one file can serve a program before and after the change.
+- A policy that reads a field, or tests it with `has`, is refused when no request that its head names can have it: `policy: bundle: validation night: reads or tests context.secret, which the program does not provide`. A tag is refused always.
+- The body does not narrow the types: `principal is Program && principal has email` loads when a `User` has an email, and never holds. Write the type in the head, `forbid (principal is Program, action, resource)`, and it is refused.
+- A deployment that may add actions or fields does it in the settings of the program, which adds them to the text before it calls `New`.
+- Without the loader: `ParseRules` and `CompileWith` in place of `ParseBundle` and `Compile`.
+
+## An alert for old policies
+
+`Loader.Behind` (Go) says since when the set in force is an older one, because the source could not be read or its document was refused, and the last reason. The time is zero while the set is the one that the source serves. The reason names an id or a field, never a value of a request.
 
 ## Deciding
 
@@ -34,7 +56,9 @@ The bundle is not signed ([record 0052](../../docs/decisions/0052-configuration-
 - Go: `Set.Decide(Request{...})` with cedar-go's types (`types.EntityUID`, `types.Record`, `types.EntityMap`). Rust: build the entities with `Set::entities` or `Set::entities_from_json` and the context with `Set::context_from_json`, then `Set::decide`. The entity builders return `CheckedEntities`, the only entities `Set::decide` takes, so entities are checked against the schema in both languages: entities built another way (`Entities::from_json_value(v, None)`, `Entities::empty()`) do not compile as the entities of a decision, and `CheckedEntities` of another set (taken before a reload) are a misfit of their own rule, `the entities of another set`, apart from the schema's `the entities`.
 - A request, a context or an entity that does not fit the schema is a **misfit** (`*Misfit` in Go, `Err(Misfit)` in Rust): deny.
 - A decision carries `Allow`, the policies that determined it (`Reasons`), the policies that errored (`Errors`, which count as neither permit nor forbid), and the `Digest` of its set. Put the digest in the audit record of the decision.
-- A decision does no I/O: take the set once (`Current()`, `current()`) and decide as often as needed.
+- **Three answers** (`Decision.Answer`, Go): `Allowed`; `NothingSaid`, when no policy speaks of it; `Forbidden`, when a `forbid` holds, a policy failed, or the request does not fit. `Forbidden` is the zero value. A failed policy forbids here because Cedar skips it, so a failed `forbid` can stand behind an `Allow`.
+- **What may this caller see?** Ask for each place (a folder, a source), all on one set and at one moment, at every request: a policy may hold only until a date. Show a thing when one of its places is `Allowed` and none is `Forbidden`. 800 decisions over 50 policies take about 7 ms on a desktop processor.
+- A decision does no I/O: take the set once (`Current()`, `current()`) and decide as often as needed, from several goroutines or threads if you like.
 
 ## Refusals
 
@@ -57,4 +81,5 @@ The Go tests (`vectors_test.go`) and the Rust tests (`tests/vectors.rs`) run eve
 | --- | --- |
 | No templates | refuses a bundle with a template or a link as `unsupported` |
 | A policy no request can satisfy (a principal type the action does not apply to) | refuses it as `validation`; `cedar-policy` warns and loads it |
+| `isInRange` with several networks (since `cedar-policy` 4.15) | refuses it as `validation`. The engine alone parses it and fails each time it is asked, so **a Go program never gives policies to the engine without this loader** |
 | The JSON form of a context | the test reads it without the schema, so a string is not taken as an extension value (a test-input difference) |

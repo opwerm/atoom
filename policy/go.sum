@@ -1,7 +1,15 @@
+atoom.id/common v0.34.0 h1:3ioWXY3nB49BmvMnfh3bu5yxtzk0we0DhHs5dp+RLkU=
+atoom.id/common v0.34.0/go.mod h1:g4LK48BK3Q064YRARd/vP0qdzuokLIq7svcb6wWsx20=
+atoom.id/socket v0.34.0 h1:pwpoVOOldaZEYWVYstMMpSqSM1uCF4Wq1t61VLrt3Og=
+atoom.id/socket v0.34.0/go.mod h1:czd1j4odGd1L6WTH4+5dEfhtYLfcWoNOBixpj7uh/YU=
+atoom.id/source v0.34.0 h1:Ng9JJw5vhw/z16AiN6Pg7Um5Ejzi9v9pb87NP4FlBhI=
+atoom.id/source v0.34.0/go.mod h1:F8X9Pcz/vcpDPq9i1YoL2MNYqBo3T2uRxCRj1mhr6Sc=
+atoom.id/strictjson v0.34.0 h1:wO7/VSMHTK0zLGVXR877Gtd6IdAXQ4bbJOz1+3ImKa8=
+atoom.id/strictjson v0.34.0/go.mod h1:sL2M3Yxl3C9YZ8KKhjGIQGNxZ9L8QExeBrUBUCof+is=
 connectrpc.com/connect v1.21.1 h1:h2kacdlzXpZU2OQFSv98xkjYXNUSr/ptxmGVbS/+CRM=
 connectrpc.com/connect v1.21.1/go.mod h1:fhMcVJ5w6r/yTYhnkEbW6+sIF7OZ5Ay7KYgmfebh2ek=
-github.com/cedar-policy/cedar-go v1.9.3 h1:ClVTAiyHkhh6FDZgA9/zBucRFESthIIcEXKEX9v4o8Q=
-github.com/cedar-policy/cedar-go v1.9.3/go.mod h1:xF1pHCQW69SIyMguq5BX1ZP9CwdessfnZELtjUpyW7U=
+github.com/cedar-policy/cedar-go v1.9.5 h1:9Hui9T6ZKkPLH2oZ2wzL7QGpTJUrXtiIikREyndktTU=
+github.com/cedar-policy/cedar-go v1.9.5/go.mod h1:xF1pHCQW69SIyMguq5BX1ZP9CwdessfnZELtjUpyW7U=
 github.com/go-json-experiment/json v1.27.2 h1:rZIyqYh+Qq+nEa+Y5iwohr8h7G/MfLJqu2CD4/ZONqM=
 github.com/go-json-experiment/json v1.27.2/go.mod h1:tphK2c80bpPhMOI4v6bIc2xWywPfbqi1Z06+RcrMkDg=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=

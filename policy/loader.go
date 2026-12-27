@@ -35,6 +35,10 @@ type Options struct {
 	Source sourcev1alpha1connect.SourceServiceClient
 	// Name is the name the bundle is read by; DefaultName when empty.
 	Name string
+	// Schema is the program's own schema, in the Cedar schema syntax: the entity types, actions and fields that it gives a decision. The
+	// document then holds policies only, a schema in it is not used, and a policy that reads or tests a field that is not in this schema
+	// is refused (CompileWith). Empty: the document brings the schema.
+	Schema string
 	// MinInterval is the least time between two reads by Run; DefaultMinInterval when zero.
 	MinInterval time.Duration
 	// PollEvery: see DefaultPollEvery; used when zero.
@@ -89,6 +93,9 @@ type Loader struct {
 	last    time.Time // the time of the last read by Run
 	// pollAfter is the poll_after of the last answer of a POLL source.
 	pollAfter time.Duration
+	// behind and why: see Behind.
+	behind time.Time
+	why    error
 }
 
 // New reads and compiles the bundle once: the cold start. It returns an error, and no loader, when there is no valid set: a host does
@@ -106,6 +113,11 @@ func New(ctx context.Context, opts Options) (*Loader, error) {
 	if opts.PollEvery <= 0 {
 		opts.PollEvery = DefaultPollEvery
 	}
+	if opts.Schema != "" {
+		if _, err := resolveSchema(opts.Schema); err != nil {
+			return nil, fmt.Errorf("policy: Options.Schema: %w", err)
+		}
+	}
 	l := &Loader{opts: opts}
 	out := l.Reload(ctx)
 	if out.Result != Applied {
@@ -116,6 +128,15 @@ func New(ctx context.Context, opts Options) (*Loader, error) {
 
 // Current is the set in force. It is never nil after New.
 func (l *Loader) Current() *Set { return l.current.Load() }
+
+// Behind says since when the set in force is an older one because the source could not be read or its document was refused, and the
+// last reason. The time is zero while the set is the one that the source serves. It is for an alert: OnReload alone does not say when a
+// refused document was put back to the one in force. The reason names an id or a field of the document, never a value of a request.
+func (l *Loader) Behind() (time.Time, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.behind, l.why
+}
 
 // Decide decides r with the set in force (Set.Decide). It does no I/O.
 func (l *Loader) Decide(r Request) (Decision, error) { return l.Current().Decide(r) }
@@ -129,6 +150,15 @@ func (l *Loader) Reload(ctx context.Context) Outcome {
 	out := l.pass(ctx)
 	if cur := l.current.Load(); cur != nil {
 		out.Digest = cur.Digest()
+	}
+	switch out.Result {
+	case Rejected, Unavailable:
+		if l.behind.IsZero() {
+			l.behind = time.Now()
+		}
+		l.why = out.Err
+	default:
+		l.behind, l.why = time.Time{}, nil
 	}
 	if out.Result != Unchanged && l.opts.OnReload != nil {
 		l.opts.OnReload(out)
@@ -163,7 +193,7 @@ func (l *Loader) pass(ctx context.Context) Outcome {
 		l.version = m.GetVersion()
 		return Outcome{Result: Unchanged}
 	}
-	set, err := compileDocument(doc, digest)
+	set, err := compileDocument(doc, digest, l.opts.Schema)
 	if err != nil {
 		return Outcome{Result: Rejected, Err: err}
 	}

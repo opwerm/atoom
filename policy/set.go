@@ -8,7 +8,6 @@ import (
 	"github.com/cedar-policy/cedar-go"
 	"github.com/cedar-policy/cedar-go/types"
 	xast "github.com/cedar-policy/cedar-go/x/exp/ast"
-	"github.com/cedar-policy/cedar-go/x/exp/schema"
 	"github.com/cedar-policy/cedar-go/x/exp/schema/resolved"
 	"github.com/cedar-policy/cedar-go/x/exp/schema/validate"
 )
@@ -34,13 +33,18 @@ func (s *Set) PolicyIDs() []string { return append([]string(nil), s.ids...) }
 // Schema is the resolved schema of the set, for a host that builds its entities with it.
 func (s *Set) Schema() *resolved.Schema { return s.schema }
 
-// compileDocument reads a document and compiles it (ParseBundle, then Compile), with the document's digest.
-func compileDocument(doc []byte, digest [48]byte) (*Set, error) {
-	b, err := ParseBundle(doc)
+// compileDocument reads a document and compiles it, with the document's digest: ParseBundle and Compile, or, for a program that brings
+// its own schema, ParseRules and CompileWith.
+func compileDocument(doc []byte, digest [48]byte, own string) (*Set, error) {
+	parse, build := ParseBundle, Compile
+	if own != "" {
+		parse, build = ParseRules, func(b *Bundle) (*Set, error) { return CompileWith(b, own) }
+	}
+	b, err := parse(doc)
 	if err != nil {
 		return nil, err
 	}
-	s, err := Compile(b)
+	s, err := build(b)
 	if err != nil {
 		return nil, err
 	}
@@ -54,14 +58,27 @@ func compileDocument(doc []byte, digest [48]byte) (*Set, error) {
 // cedar-go has no templates: a bundle with a template or a link is refused with ClassUnsupported, a known gap of this engine that the
 // decision test set lists.
 func Compile(b *Bundle) (*Set, error) {
-	var sc schema.Schema
-	if err := sc.UnmarshalCedar([]byte(b.Schema)); err != nil {
-		return nil, fault(ClassSchema, "", "the schema does not parse")
-	}
-	res, err := sc.Resolve()
+	res, err := resolveSchema(b.Schema)
 	if err != nil {
-		return nil, fault(ClassSchema, "", "the schema does not resolve")
+		return nil, err
 	}
+	return compile(b, res, false)
+}
+
+// CompileWith is Compile with the schema of the program (its own list of entity types, actions and fields) in place of the bundle's,
+// which is not used. The set checks its requests against the same schema.
+//
+// It refuses more than strict validation does: a policy that reads, or tests with `has`, a field that no request of this schema can
+// have, or a tag. The Fault is of ClassValidation and names the field. A schema that the program got wrong is a Fault of ClassSchema.
+func CompileWith(b *Bundle, schema string) (*Set, error) {
+	res, err := resolveSchema(schema)
+	if err != nil {
+		return nil, err
+	}
+	return compile(b, res, true)
+}
+
+func compile(b *Bundle, res *resolved.Schema, own bool) (*Set, error) {
 	ps := cedar.NewPolicySet()
 	ids := sortedKeys(b.Policies)
 	compiled := make([]*cedar.Policy, len(ids))
@@ -81,6 +98,11 @@ func Compile(b *Bundle) (*Set, error) {
 	}
 	v := validate.New(res, validate.WithStrict())
 	for i, id := range ids {
+		if own {
+			if what := unprovided((*xast.Policy)(compiled[i].AST()), res); what != "" {
+				return nil, fault(ClassValidation, id, "reads or tests "+what+", which the program does not provide")
+			}
+		}
 		if err := v.Policy(id, (*xast.Policy)(compiled[i].AST())); err != nil {
 			return nil, fault(ClassValidation, id, "the policy fails strict validation against the schema")
 		}
@@ -122,10 +144,36 @@ type Request struct {
 	Entities  types.EntityMap
 }
 
+// Answer is the decision in three: a denial says whether a policy forbids, or no policy speaks of it. A caller that asks for each place a
+// thing is in, and shows the thing when one place is Allowed and none is Forbidden, needs the difference.
+type Answer int
+
+// The answers. The zero value is Forbidden, so an answer that nobody gave opens nothing.
+const (
+	// Forbidden: a forbid holds, or a policy errored, or the request does not fit the schema. Cedar skips a policy that errors, so a
+	// forbid that errored may stand behind an Allow: that is Forbidden here.
+	Forbidden Answer = iota
+	// NothingSaid: no policy speaks of it. It is a denial.
+	NothingSaid
+	// Allowed: a permit holds, no forbid does, and no policy errored.
+	Allowed
+)
+
+func (a Answer) String() string {
+	switch a {
+	case NothingSaid:
+		return "nothing said"
+	case Allowed:
+		return "allowed"
+	}
+	return "forbidden"
+}
+
 // Decision is what the set decided: allow or deny, the policies that determined it (sorted), the policies that errored (sorted; an
 // erroring policy counts as neither permit nor forbid), and the digest of the set, for the audit record.
 type Decision struct {
 	Allow   bool
+	Answer  Answer
 	Reasons []string
 	Errors  []string
 	Digest  string
@@ -164,6 +212,13 @@ func (s *Set) Decide(r Request) (Decision, error) {
 	}
 	sort.Strings(d.Reasons)
 	sort.Strings(d.Errors)
+	switch {
+	case len(d.Errors) > 0:
+	case d.Allow:
+		d.Answer = Allowed
+	case len(d.Reasons) == 0:
+		d.Answer = NothingSaid
+	}
 	return d, nil
 }
 

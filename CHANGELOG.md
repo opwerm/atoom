@@ -14,10 +14,13 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - **The PDF, picture, embedding and speech drivers as Lambda extensions**: `convert/pdf`, `convert/scan-openai`, `describe/openai`, `embed/openai` and `transcribe/openai` have a Lambda zip. They hold people's files in memory, and Lambda does not let them close it, so they start there only with `--allow-memory-read-by-same-user` ([packages](docs/packages.md#a-program-whose-memory-lambda-leaves-open)). `common/nodump` has the same rule and the same flag as `common/harden`. Not tried on real Lambda.
 - **A stand-in of Lambda in CI** (`just conformance-lambda`): every released extension but `transport/nats` is started by its file name with no argument, beside the Extensions API, under a filter that refuses what Lambda refuses.
 - **`store/memory` in Go**, beside the Rust one, with the same behaviour and through the same conformance kit: a Go host has a store with no backend and no second process, in its tests and on every installation shape, and binds it by name (`store-memory`). It keeps nothing across a restart. The released program stays the Rust one.
+- **`policy`: a program can bring its own schema** (Go, [record 0086](docs/decisions/0086-a-program-brings-its-own-list-of-fields-to-the-policy-loader.md)): with `Options.Schema` the file holds policies only, and a policy that reads or tests a field that the program does not provide is refused when it loads. Before, a `forbid` on such a field loaded and forbade nothing. `ParseRules` and `CompileWith` do the same without the loader. `Decision.Answer` tells *forbidden*, *nothing said* and *allowed* apart, and `Loader.Behind` says since when an older set is in force, for an alert.
+- **`policy`: [names for the callers](policy/docs/names.md)**, a proposal for how policies name a person, an agent that works for a person, and a program.
 - **`store/rules`**: the checks of a request that every Go driver of the item port applies in the same way.
 
 ### Changed
 
+- `policy` is built on `cedar-go` 1.9.5 and `cedar-policy` 4.16.0. A policy with several networks in one `isInRange`, new in `cedar-policy` 4.15, is refused in Go: `cedar-go` cannot decide it.
 - `socket.LambdaMain` and its Rust twin take a program for an extension only when it is one. Started as the function itself it runs with the arguments that it has.
 
 ### Fixed
