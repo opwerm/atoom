@@ -10,7 +10,7 @@ socket
 key/slotplan
 key/pinrelease
 
-# The key pair of record 0081: ML-KEM-1024 with P-384, over the standard library. Sealed files, the seal block and a consumer that wraps keys of its own use the
+# The key pair of record 0081: ML-KEM-1024 with P-384. A Go module over the standard library and a Rust crate over AWS-LC. Sealed files, the seal block and a consumer that wraps keys of its own use the
 # same form. It requires no atoom module.
 key/pair
 
