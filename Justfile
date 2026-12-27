@@ -131,8 +131,8 @@ hardware-test-build dir="dist/hardware":
     set -euo pipefail
     mkdir -p "{{ dir }}"
     out=$(cd "{{ dir }}" && pwd)
-    cd key/yubikey
-    CGO_ENABLED=0 go test -c -trimpath -tags atoom_card -o "$out/yubikey.test" .
+    (cd key/yubikey && CGO_ENABLED=0 go test -c -trimpath -tags atoom_card -o "$out/yubikey.test" .)
+    (cd programs/unseal && CGO_ENABLED=0 go test -c -trimpath -tags atoom_card -o "$out/unseal.test" .)
 
 # The load test of store/dynamodb, about 40 seconds, against DynamoDB Local in a container, by hand (store/dynamodb/docs/research/dynamodb-load-2026-12-22.md). Never against AWS.
 dynamodb-load:

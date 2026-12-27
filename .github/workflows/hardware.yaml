@@ -1,11 +1,12 @@
 # The key/yubikey tests against a real YubiKey (key/yubikey/README.md, "Tests"), on an external arm64 test board. Started by hand, from
 # master, and by nothing else: no pull request, push or schedule. The test binary is built on a hosted runner; the board has no tool
 # chain, so it downloads the binary, checks its SHA-256 and runs it. It runs the tests that need no person: the kit
-# (TestRealCard), the PIN release (TestRealCardRelease) and the speed of the card (TestRealCardSpeed). The others need a touch.
+# (TestRealCard), the PIN release (TestRealCardRelease), the speed of the card (TestRealCardSpeed), and sealed files whose P-384 half is
+# in the card (programs/unseal, TestRealCardOpens). The others need a touch.
 #
 #   gh workflow run hardware.yaml -f runner=atoom-hw-<8 hex> -f serial=<serial of the test card>
 #
-# The tests write keys to PIV slots 87, 90, 91, 93 and 94 of the card, and need a card in factory state.
+# The tests write keys to PIV slots 87, 90, 91, 92, 93 and 94 of the card, and need a card in factory state.
 name: Hardware
 
 on:
@@ -34,7 +35,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     outputs:
-      sha256: ${{ steps.build.outputs.sha256 }}
+      yubikey: ${{ steps.build.outputs.yubikey }}
+      unseal: ${{ steps.build.outputs.unseal }}
     steps:
       # The inputs are read from the event's file and not through expressions, so that the log never shows the serial before it is masked.
       - name: The ref and the inputs
@@ -64,17 +66,19 @@ jobs:
         run: |
           set -euo pipefail
           devbox run -- just hardware-test-build dist/hardware
-          file dist/hardware/yubikey.test
-          file dist/hardware/yubikey.test | grep -q 'ARM aarch64.*statically linked'
-          sha256=$(sha256sum dist/hardware/yubikey.test | cut -d' ' -f1)
-          echo "sha256=$sha256" | tee -a "$GITHUB_OUTPUT"
+          for name in yubikey unseal; do
+            file "dist/hardware/$name.test"
+            file "dist/hardware/$name.test" | grep -q 'ARM aarch64.*statically linked'
+            sha256=$(sha256sum "dist/hardware/$name.test" | cut -d' ' -f1)
+            echo "$name=$sha256" | tee -a "$GITHUB_OUTPUT"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hardware-test
           overwrite: true
           if-no-files-found: error
           retention-days: 1
-          path: dist/hardware/yubikey.test
+          path: dist/hardware/*.test
 
   card:
     name: the tests on the test board
@@ -87,13 +91,14 @@ jobs:
         with:
           name: hardware-test
           path: hardware
-      - name: The binary is the one that was built
+      - name: The binaries are the ones that were built
         env:
-          SHA256: ${{ needs.build.outputs.sha256 }}
+          YUBIKEY: ${{ needs.build.outputs.yubikey }}
+          UNSEAL: ${{ needs.build.outputs.unseal }}
         run: |
           set -euo pipefail
-          echo "$SHA256  hardware/yubikey.test" | sha256sum -c -
-          chmod 0700 hardware/yubikey.test
+          printf '%s  %s\n' "$YUBIKEY" hardware/yubikey.test "$UNSEAL" hardware/unseal.test | sha256sum -c -
+          chmod 0700 hardware/*.test
       - name: The kit, the PIN release and the speed of the card
         env:
           ATOOM_YUBIKEY_HARDWARE_RUN: "1"
@@ -108,3 +113,14 @@ jobs:
           for name in TestRealCard TestRealCardRelease TestRealCardSpeed; do
             grep -q "^--- PASS: $name " hardware/test.log || { echo "::error::$name did not run to its end"; exit 1; }
           done
+      - name: Sealed files whose P-384 half is in the card
+        env:
+          ATOOM_YUBIKEY_HARDWARE_RUN: "1"
+        run: |
+          set -euo pipefail
+          serial=$(sed -nE 's/.*"serial": *"([0-9]+)".*/\1/p' "$GITHUB_EVENT_PATH")
+          echo "::add-mask::$serial"
+          [ -n "$serial" ] || { echo "::error::no serial in the event" >&2; exit 1; }
+          ATOOM_YUBIKEY_SERIAL=$serial ./hardware/unseal.test -test.v -test.count=1 -test.timeout=5m \
+            -test.run '^TestRealCardOpens$' 2>&1 | tee hardware/unseal.log
+          grep -q "^--- PASS: TestRealCardOpens " hardware/unseal.log || { echo "::error::TestRealCardOpens did not run to its end"; exit 1; }
