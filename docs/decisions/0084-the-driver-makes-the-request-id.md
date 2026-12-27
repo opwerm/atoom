@@ -1,6 +1,6 @@
 # 0084. The driver makes the id of a PIN release request
 
-Status: proposed, 2026-12-27. Partly supersedes [0080](0080-the-pin-release-is-a-contract-of-its-own.md), section 3, in one point: the caller cannot give the request id. It also says what the host's rule gets besides what 0080 lists.
+Status: accepted, 2026-12-27 (the owner's decision). Partly supersedes [0080](0080-the-pin-release-is-a-contract-of-its-own.md), section 3, in one point: the caller cannot give the request id. It also says what the host's rule gets besides what 0080 lists.
 
 ## Context
 
