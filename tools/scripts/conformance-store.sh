@@ -18,6 +18,7 @@
 # skipped and the run says so).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+. tools/scripts/images.sh
 
 cargo build --locked -p atoom-store-conformance -p atoom-store-memory -p atoom-store-rqlite
 bin=${CARGO_TARGET_DIR:-$PWD/target}/debug
@@ -52,25 +53,6 @@ free_port() { # a loopback port that nothing listens on now
     done
 }
 
-pull_image() { # image same-image-elsewhere: puts the one that came into $pulled
-    # Pulled before docker run: a public registry refuses an anonymous shared address now and then, for longer than a few minutes, and two
-    # registries seldom do so at once. Both names carry the same digest, so both are the same bytes.
-    local i=0 pause image
-    for pause in 10 20 30 40 60 80 0; do
-        i=$((i + 1))
-        for image in "$1" "$2"; do
-            if docker pull --quiet "$image" >/dev/null; then
-                pulled=$image
-                return 0
-            fi
-            echo "conformance-store: the pull of $image failed (try $i of 7)" >&2
-        done
-        sleep "$pause"
-    done
-    echo "::error::conformance-store: the pull of $1 failed seven times, there and at $2" >&2
-    return 1
-}
-
 # The engines that serve Restore, for the moves at the end: the name and the socket of each.
 movers=()
 
@@ -99,10 +81,9 @@ run_kit "store-memory-go" "$tmp/memory-go.sock" lossy snapshot restore
 # linux/amd64 and linux/arm64 manifests, so each native runner pulls its own); it runs in memory, with no data volume, on a random loopback
 # port, and is removed when the script ends. The credentials are placeholders that DynamoDB Local does not check. It is pulled from Amazon
 # ECR Public or from Docker Hub: AWS publishes the same index under the same digest at both.
-ddb_digest=sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     ddb_name=atoom-dynamodb-local-$$
-    pull_image "public.ecr.aws/aws-dynamodb-local/aws-dynamodb-local@$ddb_digest" "docker.io/amazon/dynamodb-local@$ddb_digest"
+    pull_image "${dynamodb_image[@]}"
     ddb_image=$pulled
     containers+=("$ddb_name")
     docker run --detach --rm --name "$ddb_name" --publish 127.0.0.1::8000 "$ddb_image" -jar DynamoDBLocal.jar -inMemory -port 8000 >/dev/null
@@ -135,10 +116,9 @@ fi
 # has linux/amd64 and linux/arm64 manifests); it runs on a loopback port chosen here, which stays the same when the crash test starts the
 # container again, and is removed with its volume when the script ends. The password is a placeholder for this throwaway server. It is
 # pulled from the Docker official images' mirror on Amazon ECR Public or from Docker Hub: the same index under the same digest.
-pg_version=18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     pg_name=atoom-postgres-$$
-    pull_image "public.ecr.aws/docker/library/postgres:$pg_version" "docker.io/library/postgres:$pg_version"
+    pull_image "${postgres_image[@]}"
     pg_image=$pulled
     pg_port=$(free_port)
     containers+=("$pg_name")

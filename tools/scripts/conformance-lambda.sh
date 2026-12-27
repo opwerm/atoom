@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts every program that is released as a Lambda extension zip (the column `lambda` of tools/release/drivers.tsv) the way Lambda does,
 # without Lambda: by its name, with no argument, beside a stand-in of the Extensions API and under a filter that refuses the one step of the
-# hardening that Lambda refuses (tools/lambda, record 0085). The programs are built for this machine, Go without cgo and Rust as cargo
+# hardening that Lambda refuses (tools/shapes, record 0085). The programs are built for this machine, Go without cgo and Rust as cargo
 # builds it. Linux only: Lambda is.
 #
 #   tools/scripts/conformance-lambda.sh
@@ -34,4 +34,4 @@ done
 
 echo "conformance-lambda: $(find "$tmp" -name 'atoom-*' -type f | wc -l) extensions"
 cd tools
-ATOOM_LAMBDA_PROGRAMS=$tmp go test -count=1 -v ./lambda | grep -vE '^=== '
+ATOOM_LAMBDA_PROGRAMS=$tmp go test -count=1 -v -run "^TestEveryReleasedExtension" ./shapes | grep -vE '^=== '

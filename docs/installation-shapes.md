@@ -1,0 +1,30 @@
+# Installation shapes: what is tested in each
+
+Every part of atoom is offered in every installation shape, with the same behaviour ([record 0085](decisions/0085-one-program-for-every-installation-shape.md)). The [table of packages](packages.md) says which file each program has for each shape, and why one is missing. This page says what is **tested**.
+
+## The test
+
+`just conformance-shapes` takes one small program made of atoom's parts ([`tools/interop/example`](../tools/interop/example)): the `seal` and `token` blocks over a store and a key driver. The **same executable** runs in every shape. Only its configuration file differs, which names the drivers. CI runs it on Linux, amd64 and arm64.
+
+In each shape every instance works at the same time. The first notes are sealed at different instances, which must agree on one data key. A token signed at one instance is checked at another. A counter that lets three calls through lets exactly three through. Then a part of the installation is killed without warning, and everything that was acknowledged has to be there.
+
+| Shape | What runs | What is killed | Memory of the program |
+| --- | --- | --- | --- |
+| One program alone | the program, with `store/memory` and `key/software` in its process | a new start: the keys are there, the notes are not, and the program refuses this store unless its configuration accepts the loss | 34 MiB |
+| One machine | the program, `store/rqlite` behind a socket (15 MiB), rqlite (41 MiB) | all three | 30 MiB |
+| Three boards | the same three on each board, one rqlite cluster | each board in turn; the other two go on, and it comes back | 30 MiB |
+| Containers | two containers with a read-only root, no capabilities, an ordinary user and a limit of 64 MiB, on PostgreSQL with `store/postgres` in the process | each container in turn, then PostgreSQL | 36 MiB |
+| AWS Lambda | the program as a function in two execution environments, with `store/dynamodb` and `key/awskms` in its process | one environment | 35 MiB |
+
+The memory is the resident memory after the work above, on Linux amd64 on 2026-12-27. It says how large a small installation is, not what a busy one needs.
+
+The instances of one installation have the same software keys: a copy of the key directory each. Boards with a key of their own each use `Recipients` of the [`seal` block](../blocks/seal/README.md) instead, which this test does not.
+
+`just conformance-lambda` does the other half of Lambda: it starts every released extension but `transport/nats` as Lambda starts it.
+
+## What is not tested
+
+- **The boards** are three sets of processes on one machine. No network between them is cut or slow.
+- **Kubernetes** itself is not there: the containers have the rules of a restricted pod, and no more.
+- **AWS** is not there: DynamoDB Local, a fake of KMS, and a stand-in of Lambda's APIs under a filter that refuses the step of the hardening that Lambda refuses. Its kernel, its limits and its clock are not there. A run on real Lambda comes before the release of these parts, as record 0085 asks.
+- **Cards** have their own runs, on real hardware.

@@ -5,8 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-# The image of tools/scripts/conformance-store.sh.
-ddb_image=public.ecr.aws/aws-dynamodb-local/aws-dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+. tools/scripts/images.sh
+ddb_image=${dynamodb_image[0]}
 if ! { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }; then
     echo "load-store-dynamodb: there is no container runtime" >&2
     exit 1
