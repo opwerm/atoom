@@ -49,7 +49,11 @@ func starter(program string) {
 		os.Exit(99)
 	}
 	env := slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, startEnv+"=") })
-	err := syscall.Exec(program, []string{program}, env) //nolint:gosec // the program under test
+	name := "/opt/extensions/" + filepath.Base(program) // the name that Lambda starts it by
+	if os.Getenv("_HANDLER") != "" {
+		name = "/var/task/bootstrap"
+	}
+	err := syscall.Exec(program, []string{name}, env) //nolint:gosec // the program under test
 	fmt.Fprintln(os.Stderr, "exec:", err)
 	os.Exit(99)
 }
@@ -138,6 +142,7 @@ func (e extension) run(t *testing.T, programs string) {
 		startEnv + "=" + filepath.Join(programs, e.id, name),
 		"AWS_LAMBDA_RUNTIME_API=" + strings.TrimPrefix(server.URL, "http://"),
 		"AWS_LAMBDA_FUNCTION_NAME=example",
+		"LAMBDA_TASK_ROOT=/var/task", // as in an image made from AWS's base image, which sets it for every process
 		"ATOOM_" + strings.ToUpper(strings.ReplaceAll(e.id, "-", "_")) + "_ARGS=" + string(args),
 		"TMPDIR=" + t.TempDir(),
 	}, e.env...)

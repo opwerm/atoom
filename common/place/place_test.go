@@ -11,9 +11,10 @@ import (
 
 type table struct {
 	Places []struct {
-		Name  string
-		Set   []string
-		Place string
+		Name    string
+		Program string
+		Set     []string
+		Place   string
 	}
 	Args []struct {
 		Value string
@@ -37,7 +38,7 @@ func readTable(t *testing.T) table {
 
 func TestPlaces(t *testing.T) {
 	for _, c := range readTable(t).Places {
-		got := place.From(func(k string) string {
+		got := place.From(c.Program, func(k string) string {
 			if slices.Contains(c.Set, k) {
 				return "x"
 			}

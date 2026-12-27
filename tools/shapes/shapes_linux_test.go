@@ -626,7 +626,7 @@ func TestLambdaFunction(t *testing.T) {
 			object{"allowMemoryReadBySameUser": allowed})
 		f := &function{events: make(chan event)}
 		server := httptest.NewServer(f)
-		p := start(t, append([]string{startEnv + "=" + filepath.Join(parts, "example"), "LAMBDA_TASK_ROOT=/var/task",
+		p := start(t, append([]string{startEnv + "=" + filepath.Join(parts, "example"), "_HANDLER=none",
 			"AWS_LAMBDA_RUNTIME_API=" + strings.TrimPrefix(server.URL, "http://"), `EXAMPLE_ARGS=["serve","--config","` + config + `"]`}, aws...), self)
 		t.Cleanup(func() { p.end(syscall.SIGKILL); server.Close() }) // the server waits for the call that the program holds
 		return p, f

@@ -5,7 +5,11 @@
     {"name": "a function from a zip", "set": ["AWS_LAMBDA_RUNTIME_API", "_HANDLER", "LAMBDA_TASK_ROOT"], "place": "lambda-function"},
     {"name": "a function from an image", "set": ["AWS_LAMBDA_RUNTIME_API", "_HANDLER"], "place": "lambda-function"},
     {"name": "a function without a handler", "set": ["AWS_LAMBDA_RUNTIME_API", "LAMBDA_TASK_ROOT"], "place": "lambda-function"},
-    {"name": "an extension", "set": ["AWS_LAMBDA_RUNTIME_API"], "place": "lambda-extension"}
+    {"name": "an extension", "program": "/opt/extensions/atoom-x", "set": ["AWS_LAMBDA_RUNTIME_API"], "place": "lambda-extension"},
+    {"name": "an extension in an image made from AWS's base image", "program": "/opt/extensions/atoom-x", "set": ["AWS_LAMBDA_RUNTIME_API", "LAMBDA_TASK_ROOT"], "place": "lambda-extension"},
+    {"name": "a program that an extension starts", "program": "/opt/bin/x", "set": ["AWS_LAMBDA_RUNTIME_API"], "place": "lambda-extension"},
+    {"name": "a function from a layer", "program": "/opt/bootstrap", "set": ["AWS_LAMBDA_RUNTIME_API", "_HANDLER", "LAMBDA_TASK_ROOT"], "place": "lambda-function"},
+    {"name": "that directory on a server", "program": "/opt/extensions/atoom-x", "set": ["LAMBDA_TASK_ROOT"], "place": "elsewhere"}
   ],
   "args": [
     {"value": "", "args": []},

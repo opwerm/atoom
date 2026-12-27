@@ -33,13 +33,16 @@ A second main is right only where the **input** is another one, such as a functi
 
 One shared helper answers one of three things, from variables that Lambda reserves, so that nobody can set them in a function's configuration:
 
-| `AWS_LAMBDA_RUNTIME_API` | `_HANDLER` and `LAMBDA_TASK_ROOT` | Answer |
-| --- | --- | --- |
-| not set | not looked at | not Lambda |
-| set | at least one set | Lambda function |
-| set | neither set | Lambda extension |
+| `AWS_LAMBDA_RUNTIME_API` | The program was started from `/opt/extensions/` | `_HANDLER` and `LAMBDA_TASK_ROOT` | Answer |
+| --- | --- | --- | --- |
+| not set | not looked at | not looked at | not Lambda |
+| set | yes | not looked at | Lambda extension |
+| set | no | at least one set | Lambda function |
+| set | no | neither set | Lambda extension |
 
 One of the two is enough for a function, because a function from a container image may lack `LAMBDA_TASK_ROOT`.
+
+*Changed on 2026-12-27, before the first release with this rule:* the column with the directory is new. AWS's base images set `LAMBDA_TASK_ROOT` themselves, for every process of the image. In AWS's own emulator (`aws-lambda-rie`) an extension in such an image had it, was taken for a function and did not start. Lambda starts extensions from that directory and nothing else.
 
 - Only a main calls the helper. A driver, a block or a library never does, and never reads these variables.
 - Kubernetes and a person's own server are not told apart: both are "not Lambda", and their command line says everything.
