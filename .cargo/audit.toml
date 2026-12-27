@@ -3,6 +3,6 @@
 [advisories]
 ignore = [
   # chrono is reported unmaintained, not vulnerable. It comes only through cedar-policy-core (the Rust engine of atoom-policy, record
-  # 0019); no release of cedar-policy drops it (4.15.0 still has it). Looked at again by 2026-12-18.
+  # 0019); no release of cedar-policy drops it (4.16.0 still has it). Looked at 2026-12-27, again by 2027-03-27.
   "RUSTSEC-2026-0543",
 ]

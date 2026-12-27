@@ -902,7 +902,7 @@
      "id": "route-principal"
     }
    },
-   "gap": "a policy that no request can satisfy (a principal type the action does not apply to): cedar-policy 4.14 warns and loads it, cedar-go fails validation"
+   "gap": "a policy that no request can satisfy (a principal type the action does not apply to): cedar-policy warns and loads it, cedar-go fails validation"
   },
   {
    "name": "the first policy that fails validation, by id",
@@ -974,6 +974,27 @@
     }
    },
    "gap": "cedar-go has no templates: a bundle with a template or a link is refused (unsupported)"
+  },
+  {
+   "name": "an address held against several networks at once",
+   "bundle": {
+    "schema": "entity User;\nentity Route;\naction \"GET\" appliesTo { principal: [User], resource: [Route], context: { from: ipaddr } };\n",
+    "policies": {
+     "office": "forbid (principal, action, resource) unless { context.from.isInRange(ip(\"192.0.2.0/24\"), ip(\"198.51.100.0/24\")) };"
+    }
+   },
+   "expect": {
+    "loaded": [
+     "office"
+    ]
+   },
+   "expect_go": {
+    "refused": {
+     "class": "validation",
+     "id": "office"
+    }
+   },
+   "gap": "since 4.15 cedar-policy takes several networks in isInRange; cedar-go 1.9.5 takes one, and its validation refuses more. Its engine alone would parse the policy and fail each time it is asked, so a forbid would forbid nothing: a Go program loads policies with this loader only"
   }
  ]
 }

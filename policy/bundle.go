@@ -86,7 +86,13 @@ func validID(s string) bool {
 
 // ParseBundle reads the payload, the plain document its source serves (record 0019, "The payload"; record 0052), under the strict
 // profile of strictjson. It checks the shape and the ids and parses no Cedar: that is Compile's.
-func ParseBundle(payload []byte) (*Bundle, error) {
+func ParseBundle(payload []byte) (*Bundle, error) { return parse(payload, true) }
+
+// ParseRules is ParseBundle for a program that brings its own schema (CompileWith): the payload may leave `schema` out. One that has it
+// is read, so that a file can serve both, and the text is in Bundle.Schema; CompileWith does not use it.
+func ParseRules(payload []byte) (*Bundle, error) { return parse(payload, false) }
+
+func parse(payload []byte, needSchema bool) (*Bundle, error) {
 	top, ok := strictjson.ParseObject(payload)
 	if !ok {
 		return nil, fault(ClassPayload, "", "not a JSON object")
@@ -96,7 +102,7 @@ func ParseBundle(payload []byte) (*Bundle, error) {
 	}
 	b := &Bundle{Policies: map[string]string{}, Templates: map[string]string{}}
 	schema, ok := top.Str("schema")
-	if !ok {
+	if _, present := top.Get("schema"); !ok && (needSchema || present) {
 		return nil, fault(ClassPayload, "schema", "needs the schema, a string")
 	}
 	b.Schema = schema

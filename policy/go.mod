@@ -9,7 +9,7 @@ require (
 	atoom.id/source v0.34.0
 	atoom.id/strictjson v0.34.0
 	connectrpc.com/connect v1.21.1
-	github.com/cedar-policy/cedar-go v1.9.3
+	github.com/cedar-policy/cedar-go v1.9.5
 	google.golang.org/protobuf v1.36.12
 )
 
