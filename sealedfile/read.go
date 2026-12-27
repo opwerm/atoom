@@ -27,6 +27,7 @@ type File struct {
 
 	plain io.ReaderAt
 	first int64
+	parts *Parts
 }
 
 // Open opens a file of the given sealed size by offset. It compares the id before it asks for a key, and reads the header, the first and the last piece; so a
@@ -64,8 +65,18 @@ func Open(ctx context.Context, src io.ReaderAt, sealedSize int64, id string, ide
 	if f.Size != size-f.first-int64(lastLineSize) {
 		return nil, ErrDamaged
 	}
+	head := make([]byte, len(header)+nonceSize)
+	if n, err := src.ReadAt(head, 0); n != len(head) {
+		return nil, fmt.Errorf("sealedfile: %w", err)
+	}
+	if f.parts, err = newParts(key, head, f.first, f.Size); err != nil {
+		return nil, err
+	}
 	return f, nil
 }
+
+// Parts reads ranges of the content with one request each. It stays usable without the source of the file.
+func (f *File) Parts() *Parts { return f.parts }
 
 // Content is a new reader of the content, by offset and in order. What it gives is what was sealed, or an error.
 func (f *File) Content() *io.SectionReader { return io.NewSectionReader(f.plain, f.first, f.Size) }
