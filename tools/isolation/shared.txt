@@ -14,6 +14,10 @@ key/pinrelease
 # same form. It requires no atoom module.
 key/pair
 
+# Sealed files (record 0081): the form over age, with its writer and its readers. A Go module over key/pair and filippo.io/age. It talks to no store and no
+# service: a host that has a seal block gives it two functions.
+sealedfile
+
 # The USB layer of the card drivers: discovery by sysfs, one usbfs node, one claimed interface, bulk transfers (record 0026). The card driver that
 # speaks CCID over direct USB links it, and so may a consumer's second card application; it requires no atoom module.
 key/usbccid

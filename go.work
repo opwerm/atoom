@@ -50,6 +50,7 @@ use (
 	./notify/telegram
 	./policy
 	./programs/aws
+	./sealedfile
 	./search
 	./search/conformance
 	./search/engine
@@ -167,6 +168,8 @@ replace atoom.id/notify/telegram v0.32.0 => ./notify/telegram
 replace atoom.id/policy v0.32.0 => ./policy
 
 replace atoom.id/programs/aws v0.32.0 => ./programs/aws
+
+replace atoom.id/sealedfile v0.32.0 => ./sealedfile
 
 replace atoom.id/search v0.32.0 => ./search
 
