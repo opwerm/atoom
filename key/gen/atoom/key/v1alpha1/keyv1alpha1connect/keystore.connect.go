@@ -66,14 +66,6 @@ const (
 	// KeyStoreServiceVerifyAttestationProcedure is the fully-qualified name of the KeyStoreService's
 	// VerifyAttestation RPC.
 	KeyStoreServiceVerifyAttestationProcedure = "/atoom.key.v1alpha1.KeyStoreService/VerifyAttestation"
-	// KeyStoreServiceBeginPinReleaseProcedure is the fully-qualified name of the KeyStoreService's
-	// BeginPinRelease RPC.
-	KeyStoreServiceBeginPinReleaseProcedure = "/atoom.key.v1alpha1.KeyStoreService/BeginPinRelease"
-	// KeyStoreServiceSealPinProcedure is the fully-qualified name of the KeyStoreService's SealPin RPC.
-	KeyStoreServiceSealPinProcedure = "/atoom.key.v1alpha1.KeyStoreService/SealPin"
-	// KeyStoreServiceFinishPinReleaseProcedure is the fully-qualified name of the KeyStoreService's
-	// FinishPinRelease RPC.
-	KeyStoreServiceFinishPinReleaseProcedure = "/atoom.key.v1alpha1.KeyStoreService/FinishPinRelease"
 )
 
 // KeyStoreServiceClient is a client for the atoom.key.v1alpha1.KeyStoreService service.
@@ -97,16 +89,10 @@ type KeyStoreServiceClient interface {
 	Decrypt(context.Context, *connect.Request[v1alpha1.DecryptRequest]) (*connect.Response[v1alpha1.DecryptResponse], error)
 	GenerateDataKey(context.Context, *connect.Request[v1alpha1.GenerateDataKeyRequest]) (*connect.Response[v1alpha1.GenerateDataKeyResponse], error)
 	GenerateDataKeyPairWithoutPlaintext(context.Context, *connect.Request[v1alpha1.GenerateDataKeyPairWithoutPlaintextRequest]) (*connect.Response[v1alpha1.GenerateDataKeyPairWithoutPlaintextResponse], error)
-	// The PIN release between boards (sluis ADR 0006, "Touch and PIN"). The PIN never leaves the card driver: the driver seals the
-	// PIN it holds, and opens a released one with a one-time key of its own and gives it to its card. The caller makes the
-	// checks and the store writes; the card driver verifies the signed KeyPlan and the peer's signature itself before it
-	// seals or opens, so the caller's word alone releases nothing. A store that has no PIN (software) refuses them with
-	// "unlocked" or "no_pin".
+	// The attestation of a key: where the store says a key lives. The release of a card's PIN to another board is a service of its own
+	// (atoom.key.pinrelease.v1alpha1).
 	Attest(context.Context, *connect.Request[v1alpha1.AttestRequest]) (*connect.Response[v1alpha1.AttestResponse], error)
 	VerifyAttestation(context.Context, *connect.Request[v1alpha1.VerifyAttestationRequest]) (*connect.Response[v1alpha1.VerifyAttestationResponse], error)
-	BeginPinRelease(context.Context, *connect.Request[v1alpha1.BeginPinReleaseRequest]) (*connect.Response[v1alpha1.BeginPinReleaseResponse], error)
-	SealPin(context.Context, *connect.Request[v1alpha1.SealPinRequest]) (*connect.Response[v1alpha1.SealPinResponse], error)
-	FinishPinRelease(context.Context, *connect.Request[v1alpha1.FinishPinReleaseRequest]) (*connect.Response[v1alpha1.FinishPinReleaseResponse], error)
 }
 
 // NewKeyStoreServiceClient constructs a client for the atoom.key.v1alpha1.KeyStoreService service.
@@ -186,24 +172,6 @@ func NewKeyStoreServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(keyStoreServiceMethods.ByName("VerifyAttestation")),
 			connect.WithClientOptions(opts...),
 		),
-		beginPinRelease: connect.NewClient[v1alpha1.BeginPinReleaseRequest, v1alpha1.BeginPinReleaseResponse](
-			httpClient,
-			baseURL+KeyStoreServiceBeginPinReleaseProcedure,
-			connect.WithSchema(keyStoreServiceMethods.ByName("BeginPinRelease")),
-			connect.WithClientOptions(opts...),
-		),
-		sealPin: connect.NewClient[v1alpha1.SealPinRequest, v1alpha1.SealPinResponse](
-			httpClient,
-			baseURL+KeyStoreServiceSealPinProcedure,
-			connect.WithSchema(keyStoreServiceMethods.ByName("SealPin")),
-			connect.WithClientOptions(opts...),
-		),
-		finishPinRelease: connect.NewClient[v1alpha1.FinishPinReleaseRequest, v1alpha1.FinishPinReleaseResponse](
-			httpClient,
-			baseURL+KeyStoreServiceFinishPinReleaseProcedure,
-			connect.WithSchema(keyStoreServiceMethods.ByName("FinishPinRelease")),
-			connect.WithClientOptions(opts...),
-		),
 	}
 }
 
@@ -220,9 +188,6 @@ type keyStoreServiceClient struct {
 	generateDataKeyPairWithoutPlaintext *connect.Client[v1alpha1.GenerateDataKeyPairWithoutPlaintextRequest, v1alpha1.GenerateDataKeyPairWithoutPlaintextResponse]
 	attest                              *connect.Client[v1alpha1.AttestRequest, v1alpha1.AttestResponse]
 	verifyAttestation                   *connect.Client[v1alpha1.VerifyAttestationRequest, v1alpha1.VerifyAttestationResponse]
-	beginPinRelease                     *connect.Client[v1alpha1.BeginPinReleaseRequest, v1alpha1.BeginPinReleaseResponse]
-	sealPin                             *connect.Client[v1alpha1.SealPinRequest, v1alpha1.SealPinResponse]
-	finishPinRelease                    *connect.Client[v1alpha1.FinishPinReleaseRequest, v1alpha1.FinishPinReleaseResponse]
 }
 
 // Capabilities calls atoom.key.v1alpha1.KeyStoreService.Capabilities.
@@ -281,21 +246,6 @@ func (c *keyStoreServiceClient) VerifyAttestation(ctx context.Context, req *conn
 	return c.verifyAttestation.CallUnary(ctx, req)
 }
 
-// BeginPinRelease calls atoom.key.v1alpha1.KeyStoreService.BeginPinRelease.
-func (c *keyStoreServiceClient) BeginPinRelease(ctx context.Context, req *connect.Request[v1alpha1.BeginPinReleaseRequest]) (*connect.Response[v1alpha1.BeginPinReleaseResponse], error) {
-	return c.beginPinRelease.CallUnary(ctx, req)
-}
-
-// SealPin calls atoom.key.v1alpha1.KeyStoreService.SealPin.
-func (c *keyStoreServiceClient) SealPin(ctx context.Context, req *connect.Request[v1alpha1.SealPinRequest]) (*connect.Response[v1alpha1.SealPinResponse], error) {
-	return c.sealPin.CallUnary(ctx, req)
-}
-
-// FinishPinRelease calls atoom.key.v1alpha1.KeyStoreService.FinishPinRelease.
-func (c *keyStoreServiceClient) FinishPinRelease(ctx context.Context, req *connect.Request[v1alpha1.FinishPinReleaseRequest]) (*connect.Response[v1alpha1.FinishPinReleaseResponse], error) {
-	return c.finishPinRelease.CallUnary(ctx, req)
-}
-
 // KeyStoreServiceHandler is an implementation of the atoom.key.v1alpha1.KeyStoreService service.
 type KeyStoreServiceHandler interface {
 	Capabilities(context.Context, *connect.Request[v1alpha1.CapabilitiesRequest]) (*connect.Response[v1alpha1.CapabilitiesResponse], error)
@@ -317,16 +267,10 @@ type KeyStoreServiceHandler interface {
 	Decrypt(context.Context, *connect.Request[v1alpha1.DecryptRequest]) (*connect.Response[v1alpha1.DecryptResponse], error)
 	GenerateDataKey(context.Context, *connect.Request[v1alpha1.GenerateDataKeyRequest]) (*connect.Response[v1alpha1.GenerateDataKeyResponse], error)
 	GenerateDataKeyPairWithoutPlaintext(context.Context, *connect.Request[v1alpha1.GenerateDataKeyPairWithoutPlaintextRequest]) (*connect.Response[v1alpha1.GenerateDataKeyPairWithoutPlaintextResponse], error)
-	// The PIN release between boards (sluis ADR 0006, "Touch and PIN"). The PIN never leaves the card driver: the driver seals the
-	// PIN it holds, and opens a released one with a one-time key of its own and gives it to its card. The caller makes the
-	// checks and the store writes; the card driver verifies the signed KeyPlan and the peer's signature itself before it
-	// seals or opens, so the caller's word alone releases nothing. A store that has no PIN (software) refuses them with
-	// "unlocked" or "no_pin".
+	// The attestation of a key: where the store says a key lives. The release of a card's PIN to another board is a service of its own
+	// (atoom.key.pinrelease.v1alpha1).
 	Attest(context.Context, *connect.Request[v1alpha1.AttestRequest]) (*connect.Response[v1alpha1.AttestResponse], error)
 	VerifyAttestation(context.Context, *connect.Request[v1alpha1.VerifyAttestationRequest]) (*connect.Response[v1alpha1.VerifyAttestationResponse], error)
-	BeginPinRelease(context.Context, *connect.Request[v1alpha1.BeginPinReleaseRequest]) (*connect.Response[v1alpha1.BeginPinReleaseResponse], error)
-	SealPin(context.Context, *connect.Request[v1alpha1.SealPinRequest]) (*connect.Response[v1alpha1.SealPinResponse], error)
-	FinishPinRelease(context.Context, *connect.Request[v1alpha1.FinishPinReleaseRequest]) (*connect.Response[v1alpha1.FinishPinReleaseResponse], error)
 }
 
 // NewKeyStoreServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -402,24 +346,6 @@ func NewKeyStoreServiceHandler(svc KeyStoreServiceHandler, opts ...connect.Handl
 		connect.WithSchema(keyStoreServiceMethods.ByName("VerifyAttestation")),
 		connect.WithHandlerOptions(opts...),
 	)
-	keyStoreServiceBeginPinReleaseHandler := connect.NewUnaryHandler(
-		KeyStoreServiceBeginPinReleaseProcedure,
-		svc.BeginPinRelease,
-		connect.WithSchema(keyStoreServiceMethods.ByName("BeginPinRelease")),
-		connect.WithHandlerOptions(opts...),
-	)
-	keyStoreServiceSealPinHandler := connect.NewUnaryHandler(
-		KeyStoreServiceSealPinProcedure,
-		svc.SealPin,
-		connect.WithSchema(keyStoreServiceMethods.ByName("SealPin")),
-		connect.WithHandlerOptions(opts...),
-	)
-	keyStoreServiceFinishPinReleaseHandler := connect.NewUnaryHandler(
-		KeyStoreServiceFinishPinReleaseProcedure,
-		svc.FinishPinRelease,
-		connect.WithSchema(keyStoreServiceMethods.ByName("FinishPinRelease")),
-		connect.WithHandlerOptions(opts...),
-	)
 	return "/atoom.key.v1alpha1.KeyStoreService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case KeyStoreServiceCapabilitiesProcedure:
@@ -444,12 +370,6 @@ func NewKeyStoreServiceHandler(svc KeyStoreServiceHandler, opts ...connect.Handl
 			keyStoreServiceAttestHandler.ServeHTTP(w, r)
 		case KeyStoreServiceVerifyAttestationProcedure:
 			keyStoreServiceVerifyAttestationHandler.ServeHTTP(w, r)
-		case KeyStoreServiceBeginPinReleaseProcedure:
-			keyStoreServiceBeginPinReleaseHandler.ServeHTTP(w, r)
-		case KeyStoreServiceSealPinProcedure:
-			keyStoreServiceSealPinHandler.ServeHTTP(w, r)
-		case KeyStoreServiceFinishPinReleaseProcedure:
-			keyStoreServiceFinishPinReleaseHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -501,16 +421,4 @@ func (UnimplementedKeyStoreServiceHandler) Attest(context.Context, *connect.Requ
 
 func (UnimplementedKeyStoreServiceHandler) VerifyAttestation(context.Context, *connect.Request[v1alpha1.VerifyAttestationRequest]) (*connect.Response[v1alpha1.VerifyAttestationResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.key.v1alpha1.KeyStoreService.VerifyAttestation is not implemented"))
-}
-
-func (UnimplementedKeyStoreServiceHandler) BeginPinRelease(context.Context, *connect.Request[v1alpha1.BeginPinReleaseRequest]) (*connect.Response[v1alpha1.BeginPinReleaseResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.key.v1alpha1.KeyStoreService.BeginPinRelease is not implemented"))
-}
-
-func (UnimplementedKeyStoreServiceHandler) SealPin(context.Context, *connect.Request[v1alpha1.SealPinRequest]) (*connect.Response[v1alpha1.SealPinResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.key.v1alpha1.KeyStoreService.SealPin is not implemented"))
-}
-
-func (UnimplementedKeyStoreServiceHandler) FinishPinRelease(context.Context, *connect.Request[v1alpha1.FinishPinReleaseRequest]) (*connect.Response[v1alpha1.FinishPinReleaseResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.key.v1alpha1.KeyStoreService.FinishPinRelease is not implemented"))
 }

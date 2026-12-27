@@ -267,8 +267,8 @@ type EnsureResponse struct {
 	SpkiDer []byte                 `protobuf:"bytes,1,opt,name=spki_der,json=spkiDer,proto3" json:"spki_der,omitempty"` // the public key, SubjectPublicKeyInfo in DER; empty for a ROOT purpose, whose key has none (Ensure only finds it: a driver never makes a root)
 	Created bool                   `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`               // true when this call made the key
 	// When the key was made, whether or not this call made it: the store's own record (the key file's time for the
-	// software driver). Absent when the store cannot say. A revocation names keys by their kid and never by their age
-	// (sluis ADR 0041), so the caller does not decide anything on it.
+	// software driver). Absent when the store cannot say. A revocation names keys by their kid and never by their age,
+	// so the caller does not decide anything on it.
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1379,7 +1379,7 @@ func (x *AttestResponse) GetAttestationSigner() []byte {
 	return nil
 }
 
-// VerifyAttestationRequest carries the attestation of a key of another card, from the slot map.
+// VerifyAttestationRequest carries the attestation of a key of another card.
 type VerifyAttestationRequest struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Attestation       []byte                 `protobuf:"bytes,1,opt,name=attestation,proto3" json:"attestation,omitempty"`                                      // the slot certificate, DER
@@ -1510,334 +1510,6 @@ func (x *VerifyAttestationResponse) GetSerial() uint32 {
 	return 0
 }
 
-// BeginPinReleaseRequest asks a locked driver for a one-time key and the text of the request that carries it.
-type BeginPinReleaseRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"` // the UUIDv7 of the request, which the caller makes (RFC 9562); the driver keeps it
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *BeginPinReleaseRequest) Reset() {
-	*x = BeginPinReleaseRequest{}
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[25]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *BeginPinReleaseRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*BeginPinReleaseRequest) ProtoMessage() {}
-
-func (x *BeginPinReleaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[25]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use BeginPinReleaseRequest.ProtoReflect.Descriptor instead.
-func (*BeginPinReleaseRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_key_v1alpha1_keystore_proto_rawDescGZIP(), []int{25}
-}
-
-func (x *BeginPinReleaseRequest) GetRequestId() string {
-	if x != nil {
-		return x.RequestId
-	}
-	return ""
-}
-
-// BeginPinReleaseResponse carries the public half of the one-time key and the signed request. The driver writes the
-// text (the boundary and node of its own configuration, the id, the key), signs it with the pin-release key, and keeps
-// it with the private half until FinishPinRelease opens a release with it, or the next BeginPinRelease replaces both:
-// an answer is taken for this text only. The pin-release key signs nothing else (Sign refuses its purpose).
-type BeginPinReleaseResponse struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	EphemeralPublic     []byte                 `protobuf:"bytes,1,opt,name=ephemeral_public,json=ephemeralPublic,proto3" json:"ephemeral_public,omitempty"`               // SEC1 uncompressed P-384
-	RequestText         []byte                 `protobuf:"bytes,2,opt,name=request_text,json=requestText,proto3" json:"request_text,omitempty"`                           // the text of the PinReleaseRequest
-	RequestSignatureDer []byte                 `protobuf:"bytes,3,opt,name=request_signature_der,json=requestSignatureDer,proto3" json:"request_signature_der,omitempty"` // ES384 over SHA-384 of request_text by the pin-release key, ASN.1 DER
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
-}
-
-func (x *BeginPinReleaseResponse) Reset() {
-	*x = BeginPinReleaseResponse{}
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[26]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *BeginPinReleaseResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*BeginPinReleaseResponse) ProtoMessage() {}
-
-func (x *BeginPinReleaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[26]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use BeginPinReleaseResponse.ProtoReflect.Descriptor instead.
-func (*BeginPinReleaseResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_key_v1alpha1_keystore_proto_rawDescGZIP(), []int{26}
-}
-
-func (x *BeginPinReleaseResponse) GetEphemeralPublic() []byte {
-	if x != nil {
-		return x.EphemeralPublic
-	}
-	return nil
-}
-
-func (x *BeginPinReleaseResponse) GetRequestText() []byte {
-	if x != nil {
-		return x.RequestText
-	}
-	return nil
-}
-
-func (x *BeginPinReleaseResponse) GetRequestSignatureDer() []byte {
-	if x != nil {
-		return x.RequestSignatureDer
-	}
-	return nil
-}
-
-// SealPinRequest asks an unlocked driver to seal its PIN to a request. The driver verifies the KeyPlan's publisher
-// signature and seq, and the request's signature with the pin-release key that the slot map lists for the requesting
-// node, a peer of this boundary and not this node, before it seals.
-type SealPinRequest struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	RequestText         []byte                 `protobuf:"bytes,1,opt,name=request_text,json=requestText,proto3" json:"request_text,omitempty"`                           // the signed text of the PinReleaseRequest; the driver reads the ephemeral key from it
-	RequestSignatureDer []byte                 `protobuf:"bytes,2,opt,name=request_signature_der,json=requestSignatureDer,proto3" json:"request_signature_der,omitempty"` // ES384 over SHA-384 of request_text, ASN.1 DER
-	KeyPlan             []byte                 `protobuf:"bytes,3,opt,name=key_plan,json=keyPlan,proto3" json:"key_plan,omitempty"`                                       // the signed KeyPlan document (signed-config.md), whose slot map holds the key
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
-}
-
-func (x *SealPinRequest) Reset() {
-	*x = SealPinRequest{}
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[27]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SealPinRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SealPinRequest) ProtoMessage() {}
-
-func (x *SealPinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[27]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SealPinRequest.ProtoReflect.Descriptor instead.
-func (*SealPinRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_key_v1alpha1_keystore_proto_rawDescGZIP(), []int{27}
-}
-
-func (x *SealPinRequest) GetRequestText() []byte {
-	if x != nil {
-		return x.RequestText
-	}
-	return nil
-}
-
-func (x *SealPinRequest) GetRequestSignatureDer() []byte {
-	if x != nil {
-		return x.RequestSignatureDer
-	}
-	return nil
-}
-
-func (x *SealPinRequest) GetKeyPlan() []byte {
-	if x != nil {
-		return x.KeyPlan
-	}
-	return nil
-}
-
-// SealPinResponse carries the signed answer, which the driver writes and signs with the pin-release key: the boundary
-// and node of its own configuration, the request's node and id, the SHA-384 of the request text, its ephemeral key and
-// the sealed PIN (ECDH P-384 with the request's key, HKDF-SHA384 with the request text as info, AES-256-GCM with the
-// request text as additional data).
-type SealPinResponse struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	AnswerText         []byte                 `protobuf:"bytes,3,opt,name=answer_text,json=answerText,proto3" json:"answer_text,omitempty"`                           // the text of the PinRelease
-	AnswerSignatureDer []byte                 `protobuf:"bytes,4,opt,name=answer_signature_der,json=answerSignatureDer,proto3" json:"answer_signature_der,omitempty"` // ES384 over SHA-384 of answer_text by the pin-release key, ASN.1 DER
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
-}
-
-func (x *SealPinResponse) Reset() {
-	*x = SealPinResponse{}
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[28]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SealPinResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SealPinResponse) ProtoMessage() {}
-
-func (x *SealPinResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[28]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SealPinResponse.ProtoReflect.Descriptor instead.
-func (*SealPinResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_key_v1alpha1_keystore_proto_rawDescGZIP(), []int{28}
-}
-
-func (x *SealPinResponse) GetAnswerText() []byte {
-	if x != nil {
-		return x.AnswerText
-	}
-	return nil
-}
-
-func (x *SealPinResponse) GetAnswerSignatureDer() []byte {
-	if x != nil {
-		return x.AnswerSignatureDer
-	}
-	return nil
-}
-
-// FinishPinReleaseRequest gives a locked driver a signed answer. The driver verifies the KeyPlan, the answer's
-// signature with the pin-release key that the slot map lists for the releasing peer, and that the answer is for the
-// request it began, before it opens the sealed PIN; an answer that fails is never a PIN attempt.
-type FinishPinReleaseRequest struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	AnswerText         []byte                 `protobuf:"bytes,4,opt,name=answer_text,json=answerText,proto3" json:"answer_text,omitempty"`                           // the signed text of the PinRelease, which carries the releaser's key and the sealed PIN
-	AnswerSignatureDer []byte                 `protobuf:"bytes,5,opt,name=answer_signature_der,json=answerSignatureDer,proto3" json:"answer_signature_der,omitempty"` // ES384 over SHA-384 of answer_text, ASN.1 DER
-	KeyPlan            []byte                 `protobuf:"bytes,6,opt,name=key_plan,json=keyPlan,proto3" json:"key_plan,omitempty"`                                    // the signed KeyPlan document (signed-config.md), whose slot map holds the key
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
-}
-
-func (x *FinishPinReleaseRequest) Reset() {
-	*x = FinishPinReleaseRequest{}
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[29]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *FinishPinReleaseRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*FinishPinReleaseRequest) ProtoMessage() {}
-
-func (x *FinishPinReleaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[29]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use FinishPinReleaseRequest.ProtoReflect.Descriptor instead.
-func (*FinishPinReleaseRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_key_v1alpha1_keystore_proto_rawDescGZIP(), []int{29}
-}
-
-func (x *FinishPinReleaseRequest) GetAnswerText() []byte {
-	if x != nil {
-		return x.AnswerText
-	}
-	return nil
-}
-
-func (x *FinishPinReleaseRequest) GetAnswerSignatureDer() []byte {
-	if x != nil {
-		return x.AnswerSignatureDer
-	}
-	return nil
-}
-
-func (x *FinishPinReleaseRequest) GetKeyPlan() []byte {
-	if x != nil {
-		return x.KeyPlan
-	}
-	return nil
-}
-
-// FinishPinReleaseResponse says that the card took the PIN.
-type FinishPinReleaseResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *FinishPinReleaseResponse) Reset() {
-	*x = FinishPinReleaseResponse{}
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[30]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *FinishPinReleaseResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*FinishPinReleaseResponse) ProtoMessage() {}
-
-func (x *FinishPinReleaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_key_v1alpha1_keystore_proto_msgTypes[30]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use FinishPinReleaseResponse.ProtoReflect.Descriptor instead.
-func (*FinishPinReleaseResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_key_v1alpha1_keystore_proto_rawDescGZIP(), []int{30}
-}
-
 var File_atoom_key_v1alpha1_keystore_proto protoreflect.FileDescriptor
 
 const file_atoom_key_v1alpha1_keystore_proto_rawDesc = "" +
@@ -1943,29 +1615,7 @@ const file_atoom_key_v1alpha1_keystore_proto_rawDesc = "" +
 	"\n" +
 	"pin_policy\x18\x03 \x01(\tR\tpinPolicy\x12!\n" +
 	"\ftouch_policy\x18\x04 \x01(\tR\vtouchPolicy\x12\x16\n" +
-	"\x06serial\x18\x05 \x01(\rR\x06serial\"7\n" +
-	"\x16BeginPinReleaseRequest\x12\x1d\n" +
-	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\"\x9b\x01\n" +
-	"\x17BeginPinReleaseResponse\x12)\n" +
-	"\x10ephemeral_public\x18\x01 \x01(\fR\x0fephemeralPublic\x12!\n" +
-	"\frequest_text\x18\x02 \x01(\fR\vrequestText\x122\n" +
-	"\x15request_signature_der\x18\x03 \x01(\fR\x13requestSignatureDer\"\x82\x01\n" +
-	"\x0eSealPinRequest\x12!\n" +
-	"\frequest_text\x18\x01 \x01(\fR\vrequestText\x122\n" +
-	"\x15request_signature_der\x18\x02 \x01(\fR\x13requestSignatureDer\x12\x19\n" +
-	"\bkey_plan\x18\x03 \x01(\fR\akeyPlan\"\x89\x01\n" +
-	"\x0fSealPinResponse\x12\x1f\n" +
-	"\vanswer_text\x18\x03 \x01(\fR\n" +
-	"answerText\x120\n" +
-	"\x14answer_signature_der\x18\x04 \x01(\fR\x12answerSignatureDerJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03R\x0freleaser_publicR\x06sealed\"\xb4\x01\n" +
-	"\x17FinishPinReleaseRequest\x12\x1f\n" +
-	"\vanswer_text\x18\x04 \x01(\fR\n" +
-	"answerText\x120\n" +
-	"\x14answer_signature_der\x18\x05 \x01(\fR\x12answerSignatureDer\x12\x19\n" +
-	"\bkey_plan\x18\x06 \x01(\fR\akeyPlanJ\x04\b\x01\x10\x04R\frequest_textR\x0freleaser_publicR\x06sealed\"\x1a\n" +
-	"\x18FinishPinReleaseResponse2\xe4\n" +
-	"\n" +
+	"\x06serial\x18\x05 \x01(\rR\x06serial2\xb5\b\n" +
 	"\x0fKeyStoreService\x12a\n" +
 	"\fCapabilities\x12'.atoom.key.v1alpha1.CapabilitiesRequest\x1a(.atoom.key.v1alpha1.CapabilitiesResponse\x12O\n" +
 	"\x06Ensure\x12!.atoom.key.v1alpha1.EnsureRequest\x1a\".atoom.key.v1alpha1.EnsureResponse\x12I\n" +
@@ -1977,10 +1627,7 @@ const file_atoom_key_v1alpha1_keystore_proto_rawDesc = "" +
 	"\x0fGenerateDataKey\x12*.atoom.key.v1alpha1.GenerateDataKeyRequest\x1a+.atoom.key.v1alpha1.GenerateDataKeyResponse\x12\xa6\x01\n" +
 	"#GenerateDataKeyPairWithoutPlaintext\x12>.atoom.key.v1alpha1.GenerateDataKeyPairWithoutPlaintextRequest\x1a?.atoom.key.v1alpha1.GenerateDataKeyPairWithoutPlaintextResponse\x12O\n" +
 	"\x06Attest\x12!.atoom.key.v1alpha1.AttestRequest\x1a\".atoom.key.v1alpha1.AttestResponse\x12p\n" +
-	"\x11VerifyAttestation\x12,.atoom.key.v1alpha1.VerifyAttestationRequest\x1a-.atoom.key.v1alpha1.VerifyAttestationResponse\x12j\n" +
-	"\x0fBeginPinRelease\x12*.atoom.key.v1alpha1.BeginPinReleaseRequest\x1a+.atoom.key.v1alpha1.BeginPinReleaseResponse\x12R\n" +
-	"\aSealPin\x12\".atoom.key.v1alpha1.SealPinRequest\x1a#.atoom.key.v1alpha1.SealPinResponse\x12m\n" +
-	"\x10FinishPinRelease\x12+.atoom.key.v1alpha1.FinishPinReleaseRequest\x1a,.atoom.key.v1alpha1.FinishPinReleaseResponseB\xc2\x01\n" +
+	"\x11VerifyAttestation\x12,.atoom.key.v1alpha1.VerifyAttestationRequest\x1a-.atoom.key.v1alpha1.VerifyAttestationResponseB\xc2\x01\n" +
 	"\x16com.atoom.key.v1alpha1B\rKeystoreProtoP\x01Z/atoom.id/key/gen/atoom/key/v1alpha1;keyv1alpha1\xa2\x02\x03AKX\xaa\x02\x12Atoom.Key.V1alpha1\xca\x02\x12Atoom\\Key\\V1alpha1\xe2\x02\x1eAtoom\\Key\\V1alpha1\\GPBMetadata\xea\x02\x14Atoom::Key::V1alpha1b\x06proto3"
 
 var (
@@ -1995,7 +1642,7 @@ func file_atoom_key_v1alpha1_keystore_proto_rawDescGZIP() []byte {
 	return file_atoom_key_v1alpha1_keystore_proto_rawDescData
 }
 
-var file_atoom_key_v1alpha1_keystore_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_atoom_key_v1alpha1_keystore_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_atoom_key_v1alpha1_keystore_proto_goTypes = []any{
 	(*CapabilitiesRequest)(nil),                         // 0: atoom.key.v1alpha1.CapabilitiesRequest
 	(*CapabilitiesResponse)(nil),                        // 1: atoom.key.v1alpha1.CapabilitiesResponse
@@ -2022,17 +1669,11 @@ var file_atoom_key_v1alpha1_keystore_proto_goTypes = []any{
 	(*AttestResponse)(nil),                              // 22: atoom.key.v1alpha1.AttestResponse
 	(*VerifyAttestationRequest)(nil),                    // 23: atoom.key.v1alpha1.VerifyAttestationRequest
 	(*VerifyAttestationResponse)(nil),                   // 24: atoom.key.v1alpha1.VerifyAttestationResponse
-	(*BeginPinReleaseRequest)(nil),                      // 25: atoom.key.v1alpha1.BeginPinReleaseRequest
-	(*BeginPinReleaseResponse)(nil),                     // 26: atoom.key.v1alpha1.BeginPinReleaseResponse
-	(*SealPinRequest)(nil),                              // 27: atoom.key.v1alpha1.SealPinRequest
-	(*SealPinResponse)(nil),                             // 28: atoom.key.v1alpha1.SealPinResponse
-	(*FinishPinReleaseRequest)(nil),                     // 29: atoom.key.v1alpha1.FinishPinReleaseRequest
-	(*FinishPinReleaseResponse)(nil),                    // 30: atoom.key.v1alpha1.FinishPinReleaseResponse
-	(*timestamppb.Timestamp)(nil),                       // 31: google.protobuf.Timestamp
+	(*timestamppb.Timestamp)(nil),                       // 25: google.protobuf.Timestamp
 }
 var file_atoom_key_v1alpha1_keystore_proto_depIdxs = []int32{
 	2,  // 0: atoom.key.v1alpha1.CapabilitiesResponse.purposes:type_name -> atoom.key.v1alpha1.PurposeInfo
-	31, // 1: atoom.key.v1alpha1.EnsureResponse.created_at:type_name -> google.protobuf.Timestamp
+	25, // 1: atoom.key.v1alpha1.EnsureResponse.created_at:type_name -> google.protobuf.Timestamp
 	11, // 2: atoom.key.v1alpha1.EncryptRequest.context:type_name -> atoom.key.v1alpha1.EncryptionContext
 	11, // 3: atoom.key.v1alpha1.DecryptRequest.context:type_name -> atoom.key.v1alpha1.EncryptionContext
 	11, // 4: atoom.key.v1alpha1.GenerateDataKeyRequest.context:type_name -> atoom.key.v1alpha1.EncryptionContext
@@ -2048,25 +1689,19 @@ var file_atoom_key_v1alpha1_keystore_proto_depIdxs = []int32{
 	18, // 14: atoom.key.v1alpha1.KeyStoreService.GenerateDataKeyPairWithoutPlaintext:input_type -> atoom.key.v1alpha1.GenerateDataKeyPairWithoutPlaintextRequest
 	21, // 15: atoom.key.v1alpha1.KeyStoreService.Attest:input_type -> atoom.key.v1alpha1.AttestRequest
 	23, // 16: atoom.key.v1alpha1.KeyStoreService.VerifyAttestation:input_type -> atoom.key.v1alpha1.VerifyAttestationRequest
-	25, // 17: atoom.key.v1alpha1.KeyStoreService.BeginPinRelease:input_type -> atoom.key.v1alpha1.BeginPinReleaseRequest
-	27, // 18: atoom.key.v1alpha1.KeyStoreService.SealPin:input_type -> atoom.key.v1alpha1.SealPinRequest
-	29, // 19: atoom.key.v1alpha1.KeyStoreService.FinishPinRelease:input_type -> atoom.key.v1alpha1.FinishPinReleaseRequest
-	1,  // 20: atoom.key.v1alpha1.KeyStoreService.Capabilities:output_type -> atoom.key.v1alpha1.CapabilitiesResponse
-	4,  // 21: atoom.key.v1alpha1.KeyStoreService.Ensure:output_type -> atoom.key.v1alpha1.EnsureResponse
-	6,  // 22: atoom.key.v1alpha1.KeyStoreService.Sign:output_type -> atoom.key.v1alpha1.SignResponse
-	8,  // 23: atoom.key.v1alpha1.KeyStoreService.PublicKey:output_type -> atoom.key.v1alpha1.PublicKeyResponse
-	10, // 24: atoom.key.v1alpha1.KeyStoreService.Ecdh:output_type -> atoom.key.v1alpha1.EcdhResponse
-	13, // 25: atoom.key.v1alpha1.KeyStoreService.Encrypt:output_type -> atoom.key.v1alpha1.EncryptResponse
-	15, // 26: atoom.key.v1alpha1.KeyStoreService.Decrypt:output_type -> atoom.key.v1alpha1.DecryptResponse
-	17, // 27: atoom.key.v1alpha1.KeyStoreService.GenerateDataKey:output_type -> atoom.key.v1alpha1.GenerateDataKeyResponse
-	19, // 28: atoom.key.v1alpha1.KeyStoreService.GenerateDataKeyPairWithoutPlaintext:output_type -> atoom.key.v1alpha1.GenerateDataKeyPairWithoutPlaintextResponse
-	22, // 29: atoom.key.v1alpha1.KeyStoreService.Attest:output_type -> atoom.key.v1alpha1.AttestResponse
-	24, // 30: atoom.key.v1alpha1.KeyStoreService.VerifyAttestation:output_type -> atoom.key.v1alpha1.VerifyAttestationResponse
-	26, // 31: atoom.key.v1alpha1.KeyStoreService.BeginPinRelease:output_type -> atoom.key.v1alpha1.BeginPinReleaseResponse
-	28, // 32: atoom.key.v1alpha1.KeyStoreService.SealPin:output_type -> atoom.key.v1alpha1.SealPinResponse
-	30, // 33: atoom.key.v1alpha1.KeyStoreService.FinishPinRelease:output_type -> atoom.key.v1alpha1.FinishPinReleaseResponse
-	20, // [20:34] is the sub-list for method output_type
-	6,  // [6:20] is the sub-list for method input_type
+	1,  // 17: atoom.key.v1alpha1.KeyStoreService.Capabilities:output_type -> atoom.key.v1alpha1.CapabilitiesResponse
+	4,  // 18: atoom.key.v1alpha1.KeyStoreService.Ensure:output_type -> atoom.key.v1alpha1.EnsureResponse
+	6,  // 19: atoom.key.v1alpha1.KeyStoreService.Sign:output_type -> atoom.key.v1alpha1.SignResponse
+	8,  // 20: atoom.key.v1alpha1.KeyStoreService.PublicKey:output_type -> atoom.key.v1alpha1.PublicKeyResponse
+	10, // 21: atoom.key.v1alpha1.KeyStoreService.Ecdh:output_type -> atoom.key.v1alpha1.EcdhResponse
+	13, // 22: atoom.key.v1alpha1.KeyStoreService.Encrypt:output_type -> atoom.key.v1alpha1.EncryptResponse
+	15, // 23: atoom.key.v1alpha1.KeyStoreService.Decrypt:output_type -> atoom.key.v1alpha1.DecryptResponse
+	17, // 24: atoom.key.v1alpha1.KeyStoreService.GenerateDataKey:output_type -> atoom.key.v1alpha1.GenerateDataKeyResponse
+	19, // 25: atoom.key.v1alpha1.KeyStoreService.GenerateDataKeyPairWithoutPlaintext:output_type -> atoom.key.v1alpha1.GenerateDataKeyPairWithoutPlaintextResponse
+	22, // 26: atoom.key.v1alpha1.KeyStoreService.Attest:output_type -> atoom.key.v1alpha1.AttestResponse
+	24, // 27: atoom.key.v1alpha1.KeyStoreService.VerifyAttestation:output_type -> atoom.key.v1alpha1.VerifyAttestationResponse
+	17, // [17:28] is the sub-list for method output_type
+	6,  // [6:17] is the sub-list for method input_type
 	6,  // [6:6] is the sub-list for extension type_name
 	6,  // [6:6] is the sub-list for extension extendee
 	0,  // [0:6] is the sub-list for field type_name
@@ -2083,7 +1718,7 @@ func file_atoom_key_v1alpha1_keystore_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_key_v1alpha1_keystore_proto_rawDesc), len(file_atoom_key_v1alpha1_keystore_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   31,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

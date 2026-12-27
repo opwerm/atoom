@@ -110,7 +110,7 @@ func (a admin) Unlock(ctx context.Context, req *connect.Request[keyv1alpha1.Unlo
 }
 
 // unlockHeld puts the PIN in locked memory and gives it to the card once: the admin socket's Unlock and a PIN release
-// (FinishPinRelease) take this one path. The caller holds mu, has checked that no PIN is held, and wipes pin. A PIN the
+// (Finish) take this one path. The caller holds mu, has checked that no PIN is held, and wipes pin. A PIN the
 // card refuses is dropped and never tried again, and a card with one attempt left, or none, is not sent a PIN.
 func (s *Service) unlockHeld(ctx context.Context, method string, pin []byte) *connect.Error {
 	if len(pin) < pinMin || len(pin) > pinMax {

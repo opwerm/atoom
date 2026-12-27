@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	pinreleasev1alpha1 "atoom.id/key/gen/atoom/key/pinrelease/v1alpha1"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/yubikeypiv/internal/card"
 	"atoom.id/key/yubikeypiv/internal/card/cardtest"
@@ -45,18 +46,18 @@ func bytesFieldsOf(md protoreflect.MessageDescriptor, seen map[protoreflect.Full
 // attestation of origin (REQ-KEYS-026) rests on.
 func TestNoAnswerOfTheCardDriverHoldsAPrivateKey(t *testing.T) {
 	allowed := map[string]string{
-		"EnsureResponse.spki_der":                       "a public key",
-		"SignResponse.signature_der":                    "a signature",
-		"PublicKeyResponse.spki_der":                    "a public key",
-		"EcdhResponse.shared_secret":                    "the agreed secret with a peer's public key, not the key",
-		"AttestResponse.attestation":                    "a certificate",
-		"AttestResponse.attestation_signer":             "a certificate",
-		"VerifyAttestationResponse.spki_der":            "a public key",
-		"BeginPinReleaseResponse.ephemeral_public":      "a public key",
-		"BeginPinReleaseResponse.request_text":          "the text of a request",
-		"BeginPinReleaseResponse.request_signature_der": "a signature",
-		"SealPinResponse.answer_text":                   "the text of an answer, the PIN sealed to a one-time public key",
-		"SealPinResponse.answer_signature_der":          "a signature",
+		"EnsureResponse.spki_der":             "a public key",
+		"SignResponse.signature_der":          "a signature",
+		"PublicKeyResponse.spki_der":          "a public key",
+		"EcdhResponse.shared_secret":          "the agreed secret with a peer's public key, not the key",
+		"AttestResponse.attestation":          "a certificate",
+		"AttestResponse.attestation_signer":   "a certificate",
+		"VerifyAttestationResponse.spki_der":  "a public key",
+		"BeginResponse.ephemeral_public":      "a public key",
+		"BeginResponse.request_text":          "the text of a request",
+		"BeginResponse.request_signature_der": "a signature",
+		"SealResponse.answer_text":            "the text of an answer, the PIN sealed to a one-time public key",
+		"SealResponse.answer_signature_der":   "a signature",
 
 		// The root layer: the card driver refuses a ROOT purpose and answers none of these calls (unimplemented), so no key of
 		// the card is in them. For the drivers that do answer, the blobs are ciphertext under a root that never leaves its store.
@@ -72,9 +73,15 @@ func TestNoAnswerOfTheCardDriverHoldsAPrivateKey(t *testing.T) {
 	if svc == nil {
 		t.Fatal("KeyStoreService not found")
 	}
-	methods := svc.Methods()
-	for i := range methods.Len() {
-		bytesFieldsOf(methods.Get(i).Output(), map[protoreflect.FullName]bool{}, &got)
+	rel := pinreleasev1alpha1.File_atoom_key_pinrelease_v1alpha1_pinrelease_proto.Services().ByName("PinReleaseService")
+	if rel == nil {
+		t.Fatal("PinReleaseService not found")
+	}
+	for _, sd := range []protoreflect.ServiceDescriptor{svc, rel} {
+		methods := sd.Methods()
+		for i := range methods.Len() {
+			bytesFieldsOf(methods.Get(i).Output(), map[protoreflect.FullName]bool{}, &got)
+		}
 	}
 	for _, f := range got {
 		if _, ok := allowed[f]; !ok {

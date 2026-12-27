@@ -2,7 +2,6 @@ package route_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -173,9 +172,5 @@ func TestWhatIsNotRouted(t *testing.T) {
 	_, err = c.VerifyAttestation(ctx, connect.NewRequest(&keyv1alpha1.VerifyAttestationRequest{}))
 	if connect.CodeOf(err) != connect.CodeUnimplemented {
 		t.Fatalf("VerifyAttestation: %v", err)
-	}
-	var ce *connect.Error
-	if _, err := c.BeginPinRelease(ctx, connect.NewRequest(&keyv1alpha1.BeginPinReleaseRequest{})); !errors.As(err, &ce) || ce.Code() != connect.CodeUnimplemented {
-		t.Fatalf("BeginPinRelease: %v", err)
 	}
 }

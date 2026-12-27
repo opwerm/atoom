@@ -155,18 +155,6 @@ func TestUnofferedCallsAreUnimplemented(t *testing.T) {
 	if connect.CodeOf(err) != connect.CodeUnimplemented {
 		t.Errorf("VerifyAttestation: %v", err)
 	}
-	_, err = c.BeginPinRelease(ctx, connect.NewRequest(&keyv1alpha1.BeginPinReleaseRequest{}))
-	if connect.CodeOf(err) != connect.CodeUnimplemented {
-		t.Errorf("BeginPinRelease: %v", err)
-	}
-	_, err = c.SealPin(ctx, connect.NewRequest(&keyv1alpha1.SealPinRequest{}))
-	if connect.CodeOf(err) != connect.CodeUnimplemented {
-		t.Errorf("SealPin: %v", err)
-	}
-	_, err = c.FinishPinRelease(ctx, connect.NewRequest(&keyv1alpha1.FinishPinReleaseRequest{}))
-	if connect.CodeOf(err) != connect.CodeUnimplemented {
-		t.Errorf("FinishPinRelease: %v", err)
-	}
 	// The key of a card's PIN release is held only when the host declares the name.
 	_, err = c.Ensure(ctx, connect.NewRequest(&keyv1alpha1.EnsureRequest{Purpose: "pin-release", Algorithm: "ES384"}))
 	want(t, err, connect.CodeInvalidArgument, "purpose")

@@ -11,7 +11,7 @@ import (
 // A released PIN that the card refused stops the PIN release on this board until a person unlocks it (ADR 0006,
 // "Touch and PIN"). The stop is the driver's, in its state directory, so that a restart of key@ or of the driver does
 // not try another released PIN: each try counts against the card's retry limit. While the mark is there,
-// FinishPinRelease sends the card no PIN; a successful unlock on the admin socket removes it.
+// Finish of the PIN release sends the card no PIN; a successful unlock on the admin socket removes it.
 
 const refusedMarkFile = "pin-release.refused"
 

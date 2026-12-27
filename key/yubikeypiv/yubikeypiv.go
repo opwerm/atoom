@@ -4,8 +4,8 @@
 //
 // It is a library and a thin main. The library is the Connect handler and the logic behind it; the main (cmd/yubikeypiv) serves it on
 // sockets and nothing more. What a larger system adds around it (the peer check of the key socket, the registry owner, the command line,
-// the verification of a signed key plan) stays in that system and is plugged in at three places: Host.Serve, AdminConfig.Allow and
-// Options.PeerKeys.
+// the list of the other boards' keys, the rule for a release) stays in that system and is plugged in at: Host.Serve and
+// Host.ServeRelease, AdminConfig.Allow, Options.PeerKeys and Options.Allow.
 //
 // The card holds the keys and they never leave it. The driver holds the card exclusively, from start to stop. It starts locked: it has no
 // PIN, so a key that needs one is refused with the reason "locked" until an administrator delivers the PIN on the local admin socket
@@ -57,26 +57,31 @@ var ErrSerial = errors.New("the serial is required unless the host allows factor
 type Host struct {
 	// Serve serves the handler of the key-store service on the host's own listener until ctx ends, and returns nil when it ends so.
 	Serve func(ctx context.Context, path string, h http.Handler) error
-	// HandlerOptions are the Connect options of the handler: the read limit, the interceptors of the host.
+	// ServeRelease serves the handler of the PIN release service, for the carrier, as Serve does. It is a listener of its own, so that
+	// who signs and who releases a PIN are kept apart with no rule for each call. None: the service is not served, and Run refuses a
+	// host that has PeerKeys and none.
+	ServeRelease func(ctx context.Context, path string, h http.Handler) error
+	// HandlerOptions are the Connect options of the handlers: the read limit, the interceptors of the host.
 	HandlerOptions []connect.HandlerOption
 }
 
-// PeerKeys is the check of the other side of a PIN release that the host makes (sluis verifies its signed KeyPlan here). The driver
-// hands it the document that came with the call and the node that signed the text; it gets back the pin-release key that the
-// document lists for that node, or a refusal. The driver then checks the signature of the text with that key itself.
+// PeerKeys is the host's list of the pin-release keys of the other boards, from the host's own source. The driver asks it for the node
+// that signed a text of the PIN release, and checks the signature with that key itself.
 //
-// The reasons of the driver's refusals: an error that wraps ErrUnlisted is "unlisted" (the document is good and does not list the node
-// with a pin-release key); any other error is "key_plan" (the document is refused). The error text is logged, so it names a step and never
-// a value of the document. A host that has no key plan returns an error for every call, and the driver then releases nothing.
+// The reasons of the driver's refusals: an error that wraps ErrUnlisted is "peer" (the list is good and has no pin-release key for the
+// node, or the host no longer takes that node); any other error is "peer_keys" (the list is missing or refused). The error text is
+// logged, so it names a step and never a value of the list. A host that has no list returns an error for every call, and the driver
+// then releases nothing.
 //
-// PeerKey is called once for each PIN release call, before anything else is opened, and may keep its own state (sluis keeps the highest
-// seq it has verified, in a state directory of its own). It is called by several calls at once and must be safe for that.
+// PeerKey is called once for each Seal and Finish that gets that far, BEFORE the signature is verified, since it names the key for
+// that check: a host refuses there a board that is no longer active, and nothing else. What judges a request (its age, an id answered
+// before) belongs in Options.Allow. It is called by several calls at once and must be safe for that.
 type PeerKeys interface {
-	PeerKey(ctx context.Context, keyPlan []byte, node string) (*ecdsa.PublicKey, error)
+	PeerKey(ctx context.Context, node string) (*ecdsa.PublicKey, error)
 }
 
-// ErrUnlisted is what a PeerKeys returns for a document that does not list the node with an EC P-384 pin-release key. The driver also
-// refuses the node of its own card and an empty node, whatever the host answers.
+// ErrUnlisted is what a PeerKeys returns for a node it does not list with an EC P-384 pin-release key. The driver also refuses the
+// node of its own card and an empty node, whatever the host answers.
 var ErrUnlisted = errors.New("the node is not listed with a pin-release key")
 
 // Options are what the driver needs besides the host.
@@ -99,8 +104,14 @@ type Options struct {
 	Node string
 	// Boundary is the boundary of the node, which the PIN release names.
 	Boundary string
-	// PeerKeys checks the other side of a PIN release (see PeerKeys). None refuses every PIN release.
+	// PeerKeys names the keys of the other boards (see PeerKeys). With one, the PIN release is on and Allow is required; none refuses
+	// every Seal and Finish.
 	PeerKeys PeerKeys
+	// Allow is the host's last word on a release: it runs in Seal after the signature of the request is verified and before the PIN is
+	// sealed, and an error seals nothing (reason "refused"). Here the host judges the age of the request and whether it was answered
+	// before, and whether it trusts an id that its carrier chose. The error text is logged, so it names a step and never a value. It is
+	// called by several calls at once. Required with PeerKeys (ErrNoAllow).
+	Allow func(ctx context.Context, r ReleaseRequest) error
 	// PinReleaseDomains are the first fields of the PIN release texts (key/pinrelease): every node that releases a PIN to another
 	// uses the same pair. The zero value is atoom's neutral pair. A host whose cards already release PINs keeps the pair they were
 	// made with: sluis passes "sluis-pin-release-v1" and "sluis-pin-release-answer-v1". A pair that cannot keep the two texts apart
@@ -164,8 +175,9 @@ type Service struct {
 	boundary string
 	domains  pinrelease.Domains
 	peers    PeerKeys
+	allow    func(context.Context, ReleaseRequest) error
 	caller   func(context.Context) string
-	logger   *slog.Logger
+	logger  *slog.Logger
 	// refused is set when the card refused a released PIN: the driver then tries no released PIN until a person
 	// unlocks it on the admin socket (refused.go). The caller holds mu.
 	refused refusedMark
@@ -206,6 +218,9 @@ func New(opts Options) (*Service, error) {
 	if err := opts.PinReleaseDomains.Check(); err != nil {
 		return nil, err
 	}
+	if opts.PeerKeys != nil && opts.Allow == nil {
+		return nil, ErrNoAllow
+	}
 	set, err := purpose.New(opts.Purposes)
 	if err != nil {
 		return nil, err
@@ -229,7 +244,7 @@ func New(opts Options) (*Service, error) {
 	s := &Service{factory: opts.AllowFactoryDefaults, node: opts.Node, mgmtKey: opts.ManagementKey, plan: plan, infos: planInfos(plan), card: c,
 		keys: map[string]*slotKey{}, dead: make(chan struct{}),
 		rsaTickets: make(chan struct{}, queue),
-		boundary:   opts.Boundary, domains: opts.PinReleaseDomains, peers: opts.PeerKeys, caller: opts.Caller, logger: opts.Logger, refused: refusedMark{dir: opts.StateDir}}
+		boundary:   opts.Boundary, domains: opts.PinReleaseDomains, peers: opts.PeerKeys, allow: opts.Allow, caller: opts.Caller, logger: opts.Logger, refused: refusedMark{dir: opts.StateDir}}
 	if err := s.refused.restore(s.log()); err != nil {
 		_ = c.Close()
 		return nil, err
@@ -524,7 +539,7 @@ func (s *Service) refuse(ctx context.Context, method string, code connect.Code, 
 }
 
 // refuseAt is refuse with the level of the journal line. The refusal itself is the same at any level; only an answer that is
-// the expected one of a poll is logged below a warning (BeginPinRelease on an unlocked driver).
+// the expected one of a poll is logged below a warning (Begin of the PIN release on an unlocked driver).
 func (s *Service) refuseAt(ctx context.Context, level slog.Level, method string, code connect.Code, reason, field string) *connect.Error {
 	caller := ""
 	if s.caller != nil {
@@ -696,7 +711,7 @@ func (s *Service) Sign(ctx context.Context, req *connect.Request[keyv1alpha1.Sig
 		return nil, s.refuse(ctx, "Sign", connect.CodeInvalidArgument, reasonAlgorithm, "algorithm")
 	}
 	// A purpose that the host declared without the operation is not one this host lets sign. The pin-release key is one: it signs while
-	// the board is locked (PIN never), so it signs only the texts the driver writes itself, in BeginPinRelease and SealPin: a digest
+	// the board is locked (PIN never), so it signs only the texts the driver writes itself, in Begin and Seal of the PIN release: a digest
 	// from a caller could be of a request with a key of the caller's own.
 	if !e.sign {
 		return nil, s.refuse(ctx, "Sign", connect.CodeInvalidArgument, reasonPurpose, "purpose")
@@ -840,14 +855,19 @@ func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) 
 	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.HandlerOptions(opts...)...)
 }
 
-// Run opens the card and serves the key-store port on the host's server, and the unlock service on admin, until ctx
-// ends. The card is closed and the PIN wiped on the way out. A card or a key that is refused is a *Problems error.
+// Run opens the card and serves the key-store port on the host's server, the PIN release on the host's other server when it has one
+// (Host.ServeRelease), and the unlock service on admin, until ctx ends. The card is closed and the PIN wiped on the way out. A card
+// or a key that is refused is a *Problems error.
 //
 // Run does not harden the process: that is a call the host makes, first thing in its main and before any key is opened
 // (atoom.id/common/harden, record 0049). The thin main of this driver does.
 func Run(ctx context.Context, opts Options, host Host, admin AdminConfig) error {
 	if host.Serve == nil {
 		return errors.New("yubikeypiv: the host has no Serve")
+	}
+	// A release that is on and served nowhere would look to a carrier like a driver with nothing to release.
+	if opts.PeerKeys != nil && host.ServeRelease == nil {
+		return errors.New("yubikeypiv: the PIN release is on (PeerKeys) and the host has no ServeRelease")
 	}
 	svc, err := New(opts)
 	if err != nil {
@@ -859,9 +879,15 @@ func Run(ctx context.Context, opts Options, host Host, admin AdminConfig) error 
 	path, h := svc.Handler(host.HandlerOptions...)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
+	servers := 2
 	go func() { errc <- ServeAdmin(ctx, admin, svc) }()
 	go func() { errc <- host.Serve(ctx, path, h) }()
+	if host.ServeRelease != nil {
+		releasePath, releaseHandler := svc.ReleaseHandler(host.HandlerOptions...)
+		servers++
+		go func() { errc <- host.ServeRelease(ctx, releasePath, releaseHandler) }()
+	}
 	// The first server to end ends the driver; so does a card that is gone, which wipes the PIN first (cardGone).
 	var first error
 	received, gone := 0, false
@@ -872,7 +898,7 @@ func Run(ctx context.Context, opts Options, host Host, admin AdminConfig) error 
 		gone = true
 	}
 	cancel()
-	for ; received < 2; received++ {
+	for ; received < servers; received++ {
 		if e := <-errc; first == nil {
 			first = e
 		}

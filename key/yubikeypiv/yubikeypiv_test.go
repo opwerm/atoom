@@ -25,6 +25,7 @@ import (
 
 	"atoom.id/common/refusal"
 	"atoom.id/key/conformance"
+	"atoom.id/key/gen/atoom/key/pinrelease/v1alpha1/pinreleasev1alpha1connect"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/pinrelease"
@@ -61,16 +62,22 @@ type running struct {
 	admin keyv1alpha1connect.UnlockServiceClient
 	adm   string
 	card  *cardtest.Card
+	rel   pinreleasev1alpha1connect.PinReleaseServiceClient
+	peers *planChecker // the driver's PeerKeys, when it is the tests' checker
 }
 
 // inProcess is the host of a test: it serves the key-store handler on an in-process HTTP server, as a consumer that links the
 // driver does, and says where it listens.
 type inProcess struct {
-	ready chan keyv1alpha1connect.KeyStoreServiceClient
+	ready   chan keyv1alpha1connect.KeyStoreServiceClient
+	release chan pinreleasev1alpha1connect.PinReleaseServiceClient
 }
 
 func newInProcess() *inProcess {
-	return &inProcess{ready: make(chan keyv1alpha1connect.KeyStoreServiceClient, 1)}
+	return &inProcess{
+		ready:   make(chan keyv1alpha1connect.KeyStoreServiceClient, 1),
+		release: make(chan pinreleasev1alpha1connect.PinReleaseServiceClient, 1),
+	}
 }
 
 func (h *inProcess) host() yubikeypiv.Host {
@@ -80,6 +87,14 @@ func (h *inProcess) host() yubikeypiv.Host {
 		srv := httptest.NewServer(mux)
 		defer srv.Close()
 		h.ready <- keyv1alpha1connect.NewKeyStoreServiceClient(srv.Client(), srv.URL)
+		<-ctx.Done()
+		return nil
+	}, ServeRelease: func(ctx context.Context, path string, handler http.Handler) error {
+		mux := http.NewServeMux()
+		mux.Handle(path, handler)
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+		h.release <- pinreleasev1alpha1connect.NewPinReleaseServiceClient(srv.Client(), srv.URL)
 		<-ctx.Done()
 		return nil
 	}}
@@ -121,8 +136,13 @@ func startRun(t *testing.T, c *cardtest.Card, factory bool, allowAdmin func(uint
 	if opts.Boundary == "" {
 		opts.Boundary = "test"
 	}
+	// The release is on with a PeerKeys and then needs the host's rule: these tests allow all unless they say otherwise.
+	if opts.PeerKeys != nil && opts.Allow == nil {
+		opts.Allow = func(context.Context, yubikeypiv.ReleaseRequest) error { return nil }
+	}
 	base := shortDir(t)
-	r := running{adm: filepath.Join(base, "a.sock"), card: c}
+	peers, _ := opts.PeerKeys.(*planChecker)
+	r := running{adm: filepath.Join(base, "a.sock"), card: c, peers: peers}
 	host := newInProcess()
 	admin := yubikeypiv.AdminConfig{Socket: r.adm, Allow: allowAdmin}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -151,6 +171,13 @@ func startRun(t *testing.T, c *cardtest.Card, factory bool, allowAdmin func(uint
 		t.Fatalf("Run returned early: %v", res.err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the key-store handler was not served")
+	}
+	select {
+	case r.rel = <-host.release:
+	case <-res.finished:
+		t.Fatalf("Run returned early: %v", res.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the PIN release handler was not served")
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -246,6 +273,14 @@ func TestTheKitPassesOnTheFakeCardOnceUnlocked(t *testing.T) {
 	if !strings.Contains(out.String(), "22 cases, 15 ok, 0 failed, 7 skipped") {
 		t.Fatalf("report:\n%s", out.String())
 	}
+	if err := conformance.RunRelease(context.Background(), r.key, r.rel, conformance.ReleaseSuite(), &out); err != nil {
+		t.Fatalf("the kit of the PIN release failed: %v\n%s", err, out.String())
+	}
+	// And locked, when Begin makes a request.
+	locked := startOpts(t, cardtest.New(), factoryDefaults, self(), yubikeypiv.Options{Purposes: conformance.Declaration(), Node: "node-b"})
+	if err := conformance.RunRelease(context.Background(), locked.key, locked.rel, conformance.ReleaseSuite(), &out); err != nil {
+		t.Fatalf("the kit of the PIN release failed on a locked driver: %v\n%s", err, out.String())
+	}
 }
 
 // verifies: REQ-KEYS-026
@@ -312,7 +347,7 @@ func TestItStartsLocked(t *testing.T) {
 	if _, err := r.key.PublicKey(context.Background(), connect.NewRequest(&keyv1alpha1.PublicKeyRequest{Purpose: "token-signing"})); err != nil {
 		t.Fatalf("PublicKey while locked: %v", err)
 	}
-	if _, err := r.key.BeginPinRelease(context.Background(), connect.NewRequest(&keyv1alpha1.BeginPinReleaseRequest{RequestId: "01a1a66e-2a00-7abc-8def-0123456789ab"})); err != nil {
+	if err := beginID(r, "01a1a66e-2a00-7abc-8def-0123456789ab"); err != nil {
 		t.Fatalf("a signed request while locked: %v", err)
 	}
 	// Unlocked, the same call works.

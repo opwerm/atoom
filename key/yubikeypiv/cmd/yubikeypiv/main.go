@@ -1,7 +1,7 @@
 // Command yubikeypiv is the thin main of the YubiKey PIV key driver: it serves the key port over the keys of a card, on a UNIX socket,
 // and the unlock service on a local admin socket, and does nothing else. The library (atoom.id/key/yubikeypiv) is the
-// driver; a larger system that needs a peer check, an owner, a signed key plan or a command line of its own wraps the library instead
-// (sluis does). This main takes no key plan, so it releases no PIN to a peer: the PIN is delivered on the admin socket alone.
+// driver; a larger system that needs a peer check, an owner, a list of the other boards' keys or a command line of its own wraps the
+// library instead. This main has no such list, so it does not serve the PIN release: the PIN is delivered on the admin socket alone.
 //
 //	yubikeypiv serve --socket PATH --admin-socket PATH --node NAME --purposes FILE
 //	                 [--allow-factory-defaults] [--boundary NAME] [--reader NAME] [--serial N] [--state-dir DIR] [--admin-uid N]
