@@ -1,6 +1,6 @@
 # 0079. The key and seal contracts do not break
 
-Status: proposed, 2026-12-26. Nothing of it is built. It partly supersedes [0015](0015-versioning-and-consumption.md): the sentence "`v1alpha1` may break until it becomes `v1beta1`" no longer holds for the contracts named here. It starts with the release that carries [0080](0080-the-pin-release-is-a-contract-of-its-own.md).
+Status: accepted, 2026-12-27 (the owner's decision). Nothing of it is built. It partly supersedes [0015](0015-versioning-and-consumption.md): the sentence "`v1alpha1` may break until it becomes `v1beta1`" no longer holds for the contracts named here. It starts with the release that carries [0080](0080-the-pin-release-is-a-contract-of-its-own.md).
 
 ## Context
 
