@@ -25,29 +25,31 @@ What the `key/yubikeypiv` driver does with the keys of a card, with its PIN and 
 
 ## The PIN release between cards
 
-A locked driver can get its PIN from a driver of another card that is already unlocked, with no person. The PIN never leaves a driver in clear. The wire format of the two signed texts and of the sealing is in [key/pinrelease](../../pinrelease/docs/README.md). The calls are `BeginPinRelease`, `SealPin` and `FinishPinRelease` of the [key port](../../docs/key-port.md).
+A locked driver can get its PIN from a driver of another card that is already unlocked, with no person. The PIN never leaves a driver in clear. The wire format of the two signed texts and of the sealing is in [key/pinrelease](../../pinrelease/docs/README.md). The calls are `Begin`, `Seal` and `Finish` of [`PinReleaseService`](../../proto/atoom/key/pinrelease/v1alpha1/pinrelease.proto) (`atoom.key.pinrelease.v1alpha1`), which is not a part of the [key port](../../docs/key-port.md). The host serves it on a listener of its own (`Host.ServeRelease`), for the program that carries the texts, so that who asks for signatures never reaches it.
 
-**A card-only feature.** The software driver has no PIN and attests nothing, so it refuses these calls (and `Attest` and `VerifyAttestation`) with a reason, and takes no part in a release. A host that does not give the driver a `PeerKeys` releases no PIN to a peer.
+**A card-only feature.** A driver without a PIN, such as the software driver, does not mount the service: a call is answered `unimplemented` with no `Refusal` detail. A host that does not give the driver a `PeerKeys` releases no PIN to a peer.
 
 **One PIN for a group of cards.** The driver of the unlocked card seals the PIN that its own card took, and the locked card gives that PIN to its own card. A release works only between cards that have the same PIN, which a host arranges when it provisions them.
 
 **How it goes.**
 
-1. The locked driver calls `BeginPinRelease` with a request id (a UUIDv7). The driver makes an ephemeral P-384 key for this request, keeps the private half, and writes the text of its own request: its boundary, its node, the id and the public key. It signs the text with the `pin-release` key (slot `87`). A driver that holds the PIN refuses (`unlocked`).
-2. The host carries the signed request to the driver of an unlocked peer, with the host's signed key plan, and calls `SealPin`. The driver verifies the request, seals its PIN to the ephemeral key (ECDH P-384, HKDF-SHA384, AES-256-GCM), writes the answer text itself and signs it with its own `pin-release` key.
-3. The host carries the answer back and calls `FinishPinRelease`. The driver verifies the answer, opens it with the one-time key and gives the PIN to its card once, by the same path as an unlock.
+1. The carrier calls `Begin` on the locked driver, with a request id (a UUIDv7) or none, and then the driver makes it. The driver makes an ephemeral P-384 key for this request, keeps the private half, and writes the text of its own request: its boundary, its node, the id and the public key. It signs the text with the `pin-release` key (slot `87`). A driver that holds the PIN refuses (`unlocked`).
+2. The carrier takes the signed request to the driver of an unlocked peer and calls `Seal`. The driver verifies the request, asks its host to allow the release (`Allow`), seals its PIN to the ephemeral key (ECDH P-384, HKDF-SHA384, AES-256-GCM), writes the answer text itself and signs it with its own `pin-release` key.
+3. The carrier takes the answer back and calls `Finish`. The driver verifies the answer, opens it with the one-time key and gives the PIN to its card once, by the same path as an unlock.
 
-**The `pin-release` key signs while the card is locked.** It sits in slot `87`, with PIN never and touch never. Because it needs no PIN, the driver signs with it only texts that the driver writes itself, from its own configuration: the request in `BeginPinRelease` and the answer in `SealPin`. `Sign` refuses the purpose, so a caller cannot have a digest of its choosing signed.
+**The `pin-release` key signs while the card is locked.** It sits in slot `87`, with PIN never and touch never. Because it needs no PIN, the driver signs with it only texts that the driver writes itself, from its own configuration: the request in `Begin` and the answer in `Seal`. `Sign` refuses the purpose, so a caller cannot have a digest of its choosing signed.
 
 **What the driver checks itself,** with its own crypto, so that the word of its caller alone releases nothing:
 
-- **The request** (the releasing side, `SealPin`): it is of this driver's boundary, from a node other than its own, and its ES384 signature verifies with the `pin-release` key that the host's `PeerKeys` returns for that node. The driver seals to the exact text it verified, to the ephemeral key inside it.
-- **The answer** (the requesting side, `FinishPinRelease`): it is for the request this driver wrote (its id and the SHA-384 of its text), from another node of its boundary, and its signature verifies with that node's `pin-release` key. The driver verifies before it opens, so an answer that fails is no PIN attempt. The one-time key is used once.
+- **The request** (the releasing side, `Seal`): it is of this driver's boundary, from a node other than its own, and its ES384 signature verifies with the `pin-release` key that the host's `PeerKeys` returns for that node. The driver seals to the exact text it verified, to the ephemeral key inside it.
+- **The answer** (the requesting side, `Finish`): it is for the request this driver wrote (its id and the SHA-384 of its text), from another node of its boundary, and its signature verifies with that node's `pin-release` key. The driver verifies before it opens, so an answer that fails is no PIN attempt. The one-time key is used once.
 - **The attestation of a peer's slot** (`VerifyAttestation`): the driver reads an attestation of another card against the same Yubico anchors as its own, with the same rules (a card generated the key; the firmware, serial, slot and both policies are stated) and the firmware floor, and returns the key of the signed bytes, the slot, the two policies and the serial. Certificates of the request longer than 16 KiB are refused before they are parsed. What the slot must be (`87`, PIN never, touch never, the key the host lists) is the host's check on that answer, because the driver is the one that links the check, [key/pivattest](../../pivattest/README.md), with the pinned Yubico anchors. `Attest` returns the attestation of the key of a purpose, for the host's key plan.
 
-**`PeerKeys` is the host's part.** It is an interface, `PeerKey(ctx, keyPlan, node) (*ecdsa.PublicKey, error)`. The driver gives it the key plan document that came with the call and the node that signed the text, and it returns the `pin-release` key the document lists for that node. An error that wraps `ErrUnlisted` is the reason `peer`; any other error is `key_plan`. The driver also refuses its own node, an empty node and a key that is not P-384, whatever the host says. It is called once for each release call and by several calls at once.
+**`PeerKeys` and `Allow` are the host's part.** `PeerKeys` is an interface, `PeerKey(ctx, node) (*ecdsa.PublicKey, error)`. The driver gives it the node that signed the text, and it returns the `pin-release` key that the host's own source lists for that node. An error that wraps `ErrUnlisted` is the reason `peer`; any other error is `peer_keys`. The driver also refuses its own node, an empty node and a key that is not P-384, whatever the host says. It is called before the signature is checked, because it names the key for that check, once in each `Seal` and `Finish` and by several calls at once.
 
-**What the driver does not check:** that the document is the newest one, that a request id is fresh or used before, and revocation of the peer. It cannot see the host's store. Those checks are the host's, made in `PeerKeys` and before the calls.
+`Allow` (`func(ctx, ReleaseRequest) error`) is asked in `Seal` after the signature of the request is verified and before the PIN is sealed. It gets the node, the request id, the time the id carries (so that no host reads it out of the id) and the group. An error seals nothing (`refused`). The age of a request, "answered before" and whether an id that the carrier chose is trusted are judged here; judged earlier, a carrier could use up ids with false texts. A host that sets `PeerKeys` and no `Allow` does not start (`ErrNoAllow`). `Finish` asks no second question: the driver holds the request that the answer must belong to.
+
+**What the driver does not check:** that the host's list is the newest one, that a request id is fresh or used before, and revocation of the peer. It cannot see the host's store. Those checks are the host's, made in `PeerKeys`, in `Allow` and by the carrier before the calls (an id answered before a restart).
 
 **What it guarantees, and what it does not.**
 
@@ -58,7 +60,7 @@ A locked driver can get its PIN from a driver of another card that is already un
 
 **A refused released PIN stops the release.** The driver keeps the stop in its state directory (`pin-release.refused`, `Options.StateDir`) and makes no request and tries no released PIN while it is there, after a restart too. A successful unlock on the admin socket removes it. A stop that cannot be saved ends the driver, and the driver does not start on a state directory it cannot write. With no state directory (the `check` command) the stop is kept in memory only.
 
-**The reasons of the PIN release calls.**
+**The reasons of the PIN release calls,** and `attestation`, which is of `VerifyAttestation` on the key port.
 
 | Reason | Meaning |
 | --- | --- |
@@ -67,7 +69,8 @@ A locked driver can get its PIN from a driver of another card that is already un
 | `sealed` | the sealed PIN does not open |
 | `request_text`, `answer_text` | the text is not of the format, not this node's, or not for the request in flight |
 | `attestation` | an attestation does not verify, is not of a key a card generated, does not state a fact, or a certificate of it is over 16 KiB |
-| `key_plan` | `PeerKeys` refused the document |
+| `peer_keys` | the host's list of keys is missing or `PeerKeys` refused it |
+| `refused` | the host's `Allow` said no |
 | `boundary` | the text is of another boundary |
 | `peer` | the other node is this one, or the host lists no `pin-release` key for it |
 | `signature` | the signature does not verify with the peer's `pin-release` key |
@@ -89,7 +92,7 @@ The driver knows nothing of the installation it runs in ([record 0021](../../../
 
 - **The key socket:** a listener and a check of who may call (`Host.Serve`). atoom's thin main gives a UNIX socket with the [socket guard](../../../docs/socket-guard.md).
 - **The admin socket's rule:** who may deliver the PIN (`AdminConfig.Allow`), and the way the PIN reaches it. A host should read the PIN from standard input or a prompt and never put it in an argument, an environment variable or a line of output.
-- **`PeerKeys`,** when it wants PIN release: the check of the signed key plan, of the sequence of its documents and of revocation, and the carrying of the texts between cards. sluis's decisions are [0006](https://github.com/truvity/sluis/blob/main/docs/decisions/0006-keys-and-sealing.md), [0008](https://github.com/truvity/sluis/blob/main/docs/decisions/0008-boundaries-and-tenants.md) and [0041](https://github.com/truvity/sluis/blob/main/docs/decisions/0041-a-compromised-key-is-revoked-then-replaced.md).
+- **`PeerKeys`, `Allow` and `Host.ServeRelease`,** when it wants PIN release: its own list of the other boards' keys (such as a signed key plan, with the sequence of its documents and revocation), the rule for each release, a listener for the carrier, and the carrying of the texts between cards. sluis's decisions are [0006](https://github.com/truvity/sluis/blob/main/docs/decisions/0006-keys-and-sealing.md), [0008](https://github.com/truvity/sluis/blob/main/docs/decisions/0008-boundaries-and-tenants.md) and [0041](https://github.com/truvity/sluis/blob/main/docs/decisions/0041-a-compromised-key-is-revoked-then-replaced.md).
 - **`Logger`,** the host's logger for the lines the driver writes; nil means `slog.Default()`, and the thin main does not set it.
 - **The set-up of the card service and of the user** the driver runs as ([examples/](examples/README.md)).
 - **The purposes,** and what each key is used for: the host declares them to the driver (`Options.Purposes`, or `--purposes FILE`), with a slot for each but `pin-release` ([card-slot-map.md](card-slot-map.md)); `purpose.Reference()` names the slots of the reference map.

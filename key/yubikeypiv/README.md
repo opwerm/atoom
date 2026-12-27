@@ -5,7 +5,7 @@ The YubiKey PIV key driver of atoom: the [key port](../README.md) over the keys 
 | | |
 | --- | --- |
 | Go module | `atoom.id/key/yubikeypiv` (requires the port, the common types, `key/slotplan`, `key/pinrelease`, `key/pivattest`, piv-go, and the kit for its tests; no other driver) |
-| Library | package `yubikeypiv`: `New(Options)` (with `Options.Purposes`, the host's declaration) opens the card and returns a `Service` (`Handler()`, `Close()`); `Run(ctx, opts, host, admin)` serves the key socket through the host and the unlock service on the admin socket; `Check(opts)` |
+| Library | package `yubikeypiv`: `New(Options)` (with `Options.Purposes`, the host's declaration) opens the card and returns a `Service` (`Handler()`, `ReleaseHandler()`, `Close()`); `Run(ctx, opts, host, admin)` serves the key socket and, when the host has one, the PIN release socket through the host, and the unlock service on the admin socket; `Check(opts)` |
 | Thin main | `cmd/yubikeypiv`: `yubikeypiv serve ... --purposes FILE` (the key socket is mode 0600 and admits this process's uid), `yubikeypiv check --purposes FILE`, `yubikeypiv version`; `--reader NAME` names the PC/SC reader of the card ([which card it opens](#which-card-it-opens)) |
 | Guard flags | `--allow-uid UID` (repeatable; without it only this process's uid may call), `--allow-any-uid`, `--socket-gid GID`, `--socket-mode MODE`: the [socket guard](../../docs/socket-guard.md) |
 | C code | behind the build tag **`atoom_card`** (cgo, libpcsclite). Without the tag the driver builds everywhere with no C code, and refuses to open a card |
@@ -17,7 +17,7 @@ The YubiKey PIV key driver of atoom: the [key port](../README.md) over the keys 
 - **Starts locked.** The driver holds the card exclusively and has no PIN until an administrator delivers it on the local admin socket (`UnlockService`); a key that needs the PIN is refused with the reason `locked` until then. A wrong PIN is tried once and never retried, and the driver does not send a PIN to a card with one attempt left.
 - **Keeps one slot for each key.** The host declares its purposes (a name, an algorithm, the operations, and a slot for each but `pin-release`), and the slot plan gives each a PIV slot, a policy for PIN and touch, and an algorithm. A key is made on the card, with the factory management key, only when the host allows factory defaults (`Options.AllowFactoryDefaults`, `--allow-factory-defaults`); any other card is provisioned by its owner before the driver sees it. It verifies the attestation of every key it adopts against Yubico's roots (with [key/pivattest](../pivattest/README.md), which pins them), refuses an attestation that is not of a key a card generated and one that does not state the firmware, the serial, the slot and both policies, refuses a firmware below 5.7 (the EUCLEAK fix) and a card whose serial is not the one it was told, and refuses an imported key. The key it serves is the key in the signed bytes of the attestation.
 - **Resets the card's session** at start and exit, so that a card left PIN-verified by an earlier process is never trusted.
-- **Takes part in the PIN release** between cards (`BeginPinRelease`, `SealPin`, `FinishPinRelease`) when its host gives it a way to check the other node's key (below).
+- **Takes part in the PIN release** between cards (`Begin`, `Seal`, `Finish` of `atoom.key.pinrelease.v1alpha1.PinReleaseService`, a service of its own, served apart from the key port) when its host gives it a way to check the other node's key and a rule for each release (below).
 
 ## Which card it opens
 
@@ -33,16 +33,18 @@ The driver connects to **one reader only** and never chooses one for the operato
 
 ## The host seam
 
-The driver runs unchanged inside a larger system, which keeps what is its own and plugs in at four places:
+The driver runs unchanged inside a larger system, which keeps what is its own and plugs in at these places:
 
 | Place | What the host provides | atoom's thin main |
 | --- | --- | --- |
 | `Host.Serve` (and `Host.HandlerOptions`) | the server of the key socket: its listener, its peer-credential check, its interceptors | the [socket guard](../../docs/socket-guard.md): a UNIX socket, mode 0600 by default, callers by uid (`--allow-uid`), `--socket-gid`, `--socket-mode` |
+| `Host.ServeRelease` | the server of the PIN release, a listener of its own for the program that carries the texts between boards | none: a main without it serves no PIN release |
 | `AdminConfig.Allow` | which peer uid may use the admin socket | one uid (`--admin-uid`, default root); the socket is mode 0600 as well; the guard flags do not apply to it |
-| `Options.PeerKeys` | the check of the other side of a PIN release: it verifies the signed key plan that came with the call and returns the pin-release key it lists for the node | none: a main without it releases no PIN to a peer |
+| `Options.PeerKeys` | the check of the other side of a PIN release: it returns, from the host's own source (such as its signed key plan), the pin-release key of the node | none: a main without it releases no PIN to a peer |
+| `Options.Allow` | the last word on a release, asked in `Seal` after the request's signature is verified and before the PIN is sealed | none; required with `PeerKeys` |
 | `Options.Logger` | the logger for the lines the driver writes; nil means `slog.Default()` | none: the thin main does not set it |
 
-`PeerKeys` is an interface (`PeerKey(ctx, keyPlan, node) (*ecdsa.PublicKey, error)`): an error that wraps `ErrUnlisted` is the reason `peer`, any other is `key_plan`; the driver also refuses its own node, an empty one and a key that is not P-384 whatever the host says. What a host such as sluis puts behind it (the publisher's signature on its signed key plan, the kind, the sequence of documents, the durable mark of the highest one) stays with the host. The driver keeps what is the card's: the checks of the boundary and of the other side's signature, and the stop that a refused released PIN leaves in its state directory.
+`PeerKeys` is an interface (`PeerKey(ctx, node) (*ecdsa.PublicKey, error)`): an error that wraps `ErrUnlisted` is the reason `peer`, any other is `peer_keys`; the driver also refuses its own node, an empty one and a key that is not P-384 whatever the host says. `Allow` (`func(ctx, ReleaseRequest) error`) gets the node, the request id, the time the id carries and the group; an error is the reason `refused` and nothing is sealed. A host that sets `PeerKeys` and no `Allow` does not start (`ErrNoAllow`), and `Run` refuses a host that sets `PeerKeys` and no `Host.ServeRelease`. What a host such as sluis puts behind it (the publisher's signature on its signed key plan, the kind, the sequence of documents, the durable mark of the highest one) stays with the host. The driver keeps what is the card's: the checks of the boundary and of the other side's signature, and the stop that a refused released PIN leaves in its state directory.
 
 ## Build tag and platforms
 

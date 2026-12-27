@@ -14,7 +14,6 @@ The port has these calls:
 | `Encrypt`, `Decrypt` | the root layer: key material of at most 4096 octets in and out of a blob, under the root of a purpose and an encryption context |
 | `GenerateDataKey`, `GenerateDataKeyPairWithoutPlaintext` | the root layer: a new data key, or a new key pair, as a blob under the root |
 | `Attest`, `VerifyAttestation` | the attestation of a key, and the reading of another card's attestation against the store's own anchors |
-| `BeginPinRelease`, `SealPin`, `FinishPinRelease` | the PIN release between two cards (below) |
 | `UnlockService.Status`, `UnlockService.Unlock`, `UnlockService.Lock` | the locked start of a card, and its lock, on a local admin socket |
 
 The store never decides who may ask. The host that serves it decides that (a socket's permissions, [the socket guard](../../docs/socket-guard.md), a rule of its own) and audits what it asks for. A driver has no audit emitter.
@@ -132,13 +131,13 @@ A driver that fronts a key service names the service's call in what it answers, 
 
 ## The PIN release
 
-A card that starts locked needs a PIN from an administrator, once. A board whose peers are unlocked can be given the PIN by them instead, without a person:
+A card that starts locked needs a PIN from an administrator, once. A board whose peers are unlocked can be given the PIN by them instead, without a person. This is not a part of the key port: it is a service of its own, `atoom.key.pinrelease.v1alpha1.PinReleaseService` ([pinrelease.proto](../proto/atoom/key/pinrelease/v1alpha1/pinrelease.proto), [record 0080](../../docs/decisions/0080-the-pin-release-is-a-contract-of-its-own.md)), which a host mounts apart from the key socket:
 
-1. `BeginPinRelease`: the locked driver makes a one-time key and a signed request;
-2. `SealPin`: an unlocked peer checks the request and seals its PIN to the key;
-3. `FinishPinRelease`: the locked driver opens the answer and gives the PIN to its card once.
+1. `Begin`: the locked driver makes a one-time key and a signed request;
+2. `Seal`: an unlocked peer checks the request and seals its PIN to the key;
+3. `Finish`: the locked driver opens the answer and gives the PIN to its card once.
 
-The texts and the sealing are [pinrelease](../pinrelease/README.md). The driver checks the signatures with the pin-release key of the other node, which it asks its host for through the `PeerKeys` interface ([the card driver](../yubikeypiv/docs/slots-pin-touch.md)); atoom does not define the document that carries those keys. A host that has none releases nothing. A store with no PIN (software) refuses the three calls with `unlocked` or `no_pin`; a store with no card (KMS) answers `unimplemented`.
+The texts and the sealing are [pinrelease](../pinrelease/README.md). The driver checks the signatures with the pin-release key of the other node, which it asks its host for through the `PeerKeys` interface, and it asks its host to allow each release before it seals ([the card driver](../yubikeypiv/docs/slots-pin-touch.md)); atoom does not define the document that carries those keys. A host that has none releases nothing. A driver without a PIN (software, KMS) does not mount the service: a call is answered `unimplemented` with no `Refusal` detail.
 
 ## The unlock service
 

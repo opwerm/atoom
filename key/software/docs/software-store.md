@@ -41,7 +41,7 @@ The driver refuses to start on a state directory or a file that does not follow 
 
 `software check --state-dir DIR --purposes FILE` runs the same checks, reads and writes nothing, and lists the problems; the log lines with the paths go to the standard error before them.
 
-A call is refused with a reason from the port's list: `purpose`, `algorithm`, `digest` (wrong length: 48 octets for `ES384`, 32 for `ES256` and `RS256`), `peer_public` (not a point on P-384), `absent` (the key is not made), `taken` (`already_exists`: `Ensure` lost the race to another writer whose key file cannot be used, above) and `store` (an I/O error; the journal has the cause, the answer does not). `Attest` and `VerifyAttestation` are refused with `no_attestation`, and the three calls of the PIN release with `unlocked` or `no_pin`: a software store has no PIN and is never locked.
+A call is refused with a reason from the port's list: `purpose`, `algorithm`, `digest` (wrong length: 48 octets for `ES384`, 32 for `ES256` and `RS256`), `peer_public` (not a point on P-384), `absent` (the key is not made), `taken` (`already_exists`: `Ensure` lost the race to another writer whose key file cannot be used, above) and `store` (an I/O error; the journal has the cause, the answer does not). `Attest` and `VerifyAttestation` are refused with `no_attestation`. The PIN release service is not served: a software store has no PIN and is never locked, so its calls answer `unimplemented` with no `Refusal` detail.
 
 ## The lab root
 
