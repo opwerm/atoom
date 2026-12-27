@@ -109,11 +109,11 @@ func caseNoRelease(ctx context.Context, _ Client, r ReleaseClient) error {
 func caseReleaseBadTexts(ctx context.Context, _ Client, r ReleaseClient) error {
 	_, err := r.Seal(ctx, connect.NewRequest(&pinreleasev1alpha1.SealRequest{RequestText: []byte("no request")}))
 	if err := wantRefusal(err, connect.CodeInvalidArgument, reasonRequestText); err != nil {
-		return fmt.Errorf("Seal: %w", err)
+		return fmt.Errorf("the call Seal: %w", err)
 	}
 	_, err = r.Finish(ctx, connect.NewRequest(&pinreleasev1alpha1.FinishRequest{AnswerText: []byte("no answer")}))
 	if err := wantRefusal(err, connect.CodeInvalidArgument, reasonAnswerText); err != nil {
-		return fmt.Errorf("Finish: %w", err)
+		return fmt.Errorf("the call Finish: %w", err)
 	}
 	return nil
 }
