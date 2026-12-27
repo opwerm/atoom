@@ -5,11 +5,15 @@
 //	atoom-transcribe-openai [serve] --socket PATH --address URL --model NAME --engine-version V --service NAME --reach machine|network|hosted
 //	                        [--language CODE] [--region NAME]... [--token-file FILE] [limits and engine flags]
 //	                        [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	                        [--allow-memory-read-by-same-user]
 //	atoom-transcribe-openai version  (also --version)
 //
 // The flags, the limits and their defaults are in the driver's README. The socket is guarded (atoom.id/socket,
 // docs/socket-guard.md): mode 0600 and the uid of the process by default. The exit status is 0 on success, 1 on a failure and 2 on
 // a usage error.
+//
+// Started by Lambda as the extension atoom-transcribe-openai, it serves with the flags of ATOOM_TRANSCRIBE_OPENAI_ARGS, registers with the
+// Extensions API once its socket answers, and stops on SHUTDOWN (socket.LambdaMain, records 0038 and 0085).
 package main
 
 import (
@@ -24,6 +28,7 @@ import (
 	"syscall"
 
 	"atoom.id/common/nodump"
+	"atoom.id/common/place"
 	"atoom.id/model"
 	client "atoom.id/model/openai"
 	atoomsocket "atoom.id/socket"
@@ -34,10 +39,11 @@ import (
 var version = ""
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
-	stop()
-	os.Exit(code)
+	os.Exit(atoomsocket.LambdaMain(os.Args, []string{"serve"}, os.Stderr, func(args []string) int {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return run(ctx, args, os.Stdout, os.Stderr)
+	}))
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -70,11 +76,12 @@ func versionString() string {
 }
 
 // settings reads the flags of serve into the options of the driver and the path of the socket.
-func settings(args []string, stderr io.Writer) (openai.Options, atoomsocket.Config, error) {
+func settings(args []string, accepts *nodump.Options, stderr io.Writer) (openai.Options, atoomsocket.Config, error) {
 	fs := flag.NewFlagSet("atoom-transcribe-openai serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var guard atoomsocket.Flags
 	guard.Register(fs)
+	accepts.Register(fs)
 	socket := fs.String("socket", "", "the UNIX socket to serve on (required)")
 	var o openai.Options
 	c := &o.Client
@@ -120,15 +127,20 @@ func settings(args []string, stderr io.Writer) (openai.Options, atoomsocket.Conf
 }
 
 func serve(ctx context.Context, args []string, stderr io.Writer) int {
-	o, cfg, err := settings(args, stderr)
+	accepts := nodump.Options{Place: place.Here()}
+	o, cfg, err := settings(args, &accepts, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "atoom-transcribe-openai serve:", err)
 		return 2
 	}
 	// No core dump holds a file, and no other process of this user reads this one's memory or open files.
-	if err := nodump.Process(); err != nil {
+	missing, err := nodump.ProcessWith(accepts)
+	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if missing {
+		_, _ = fmt.Fprintln(stderr, "atoom-transcribe-openai:", nodump.Warning)
 	}
 	d, err := openai.New(o)
 	if err != nil {

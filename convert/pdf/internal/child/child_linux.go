@@ -68,7 +68,7 @@ func (c Config) Args() []string {
 	}
 	return []string{
 		"--cache", c.Cache, "--module-memory", strconv.FormatUint(c.ModuleMax, 10), "--data-memory", strconv.FormatUint(c.Bounds.Data, 10),
-		"--cpu", strconv.FormatUint(c.Bounds.CPU, 10), "--pages", strconv.FormatUint(c.Pages, 10),
+		"--cpu", strconv.FormatUint(c.Bounds.CPU, 10), "--readable=" + strconv.FormatBool(c.Bounds.Readable), "--pages", strconv.FormatUint(c.Pages, 10),
 		"--text-bytes", strconv.FormatUint(c.TextBytes, 10), "--output-bytes", strconv.FormatUint(c.OutputByte, 10),
 		"--walls", strconv.FormatUint(c.Walls, 10), "--wall", c.Wall.String(), "--first", strconv.FormatUint(c.First, 10),
 		"--draw", strings.Join(pages, ","), "--side", strconv.FormatUint(c.Side, 10),
@@ -85,6 +85,7 @@ func Parse(args []string) (Config, error) {
 	fs.Uint64Var(&c.ModuleMax, "module-memory", 0, "")
 	fs.Uint64Var(&c.Bounds.Data, "data-memory", 0, "")
 	fs.Uint64Var(&c.Bounds.CPU, "cpu", 0, "")
+	fs.BoolVar(&c.Bounds.Readable, "readable", false, "")
 	fs.Uint64Var(&c.Pages, "pages", 0, "")
 	fs.Uint64Var(&c.TextBytes, "text-bytes", 0, "")
 	fs.Uint64Var(&c.OutputByte, "output-bytes", 0, "")

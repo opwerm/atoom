@@ -3,6 +3,7 @@
 package child
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"runtime/debug"
@@ -21,6 +22,8 @@ type Bounds struct {
 	Data uint64
 	// CPU is the most CPU time, in seconds. The kernel kills the process there.
 	CPU uint64
+	// Readable lets the child go on when the kernel does not let it close its memory to the other processes of its user (EPERM).
+	Readable bool
 }
 
 // openFiles is the most files the child may have open.
@@ -51,7 +54,11 @@ func Confine(b Bounds) error {
 		}
 	}
 	// Not dumpable: no core dump through a pipe, and no other process of the same user reads this one's memory.
-	return unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
+	err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
+	if b.Readable && errors.Is(err, unix.EPERM) {
+		return nil
+	}
+	return err
 }
 
 // setLimit sets a limit, soft and hard alike, and never above the hard limit that holds already.

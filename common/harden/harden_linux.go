@@ -12,8 +12,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"atoom.id/common/place"
 )
 
 // The constants of linux/prctl.h, linux/mman.h and linux/mman-common.h that package syscall does not name.
@@ -59,12 +57,11 @@ func ProcessWith(o Options) (Report, error) {
 	}
 	for _, s := range steps {
 		what, err := s.do()
-		if refused := (*dumpableRefused)(nil); errors.As(err, &refused) {
-			if o.Place.Lambda() && o.AllowMemoryReadBySameUser {
+		if err != nil && s.name == StepDumpable {
+			if err = o.Judge(err); err == nil {
 				r.Missing = append(r.Missing, s.name)
 				continue
 			}
-			err = refused.explain(o.Place)
 		}
 		if err != nil {
 			return r, &StepError{Step: s.name, Err: err}
@@ -85,19 +82,6 @@ func ProcessWith(o Options) (Report, error) {
 	return r, nil
 }
 
-// dumpableRefused is the answer EPERM to PR_SET_DUMPABLE, the only error of a step that Options can accept.
-type dumpableRefused struct{ err error }
-
-func (e *dumpableRefused) Error() string { return e.err.Error() }
-func (e *dumpableRefused) Unwrap() error { return e.err }
-
-func (e *dumpableRefused) explain(p place.Place) error {
-	if p.Lambda() {
-		return fmt.Errorf("%w: AWS Lambda does not allow it, and without it every extension of this function can read the opened keys; --%s accepts that", e.err, AllowFlag)
-	}
-	return fmt.Errorf("%w: a system call filter (seccomp) of the container or the unit is the likely cause", e.err)
-}
-
 func prctlNotDumpable() error {
 	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetDumpable, 0, 0, 0, 0, 0); errno != 0 {
 		return errno
@@ -108,11 +92,7 @@ func prctlNotDumpable() error {
 // setNonDumpable makes the process non-dumpable and reads the flag back.
 func setNonDumpable() (string, error) {
 	if err := setDumpable(); err != nil {
-		err = fmt.Errorf("prctl(PR_SET_DUMPABLE, 0): %w", err)
-		if errors.Is(err, syscall.EPERM) {
-			return "", &dumpableRefused{err}
-		}
-		return "", err
+		return "", fmt.Errorf("prctl(PR_SET_DUMPABLE, 0): %w", err)
 	}
 	got, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prGetDumpable, 0, 0, 0, 0, 0)
 	if errno != 0 {

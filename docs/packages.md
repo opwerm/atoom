@@ -21,11 +21,11 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 | `search/sqlite` | `atoom-search-sqlite` | `atoom-driver-search-sqlite` | `atoom-search-sqlite` | linux, darwin | no: Lambda has no lasting local disk |
 | `search/postgres` | `atoom-search-postgres` | `atoom-driver-search-postgres` | `atoom-search-postgres` | linux, darwin | no: as `store/postgres` |
 | `destination/dir` | `atoom-destination-dir` | `atoom-driver-destination-dir` | `atoom-destination-dir` | linux | no: Lambda has no lasting local disk |
-| `convert/pdf` | `atoom-convert-pdf` | `atoom-driver-convert-pdf` | `atoom-convert-pdf` | linux | no: not tried; a child needs `memfd` and `/proc` |
-| `convert/scan-openai` | `atoom-convert-scan-openai` | `atoom-driver-convert-scan-openai` | `atoom-convert-scan-openai` | linux, darwin | no: not tried |
-| `describe/openai` | `atoom-describe-openai` | `atoom-driver-describe-openai` | `atoom-describe-openai` | linux, darwin | no: not tried |
-| `embed/openai` | `atoom-embed-openai` | `atoom-driver-embed-openai` | `atoom-embed-openai` | linux, darwin | no: not tried |
-| `transcribe/openai` | `atoom-transcribe-openai` | `atoom-driver-transcribe-openai` | `atoom-transcribe-openai` | linux, darwin | no: not tried |
+| `convert/pdf` | `atoom-convert-pdf` | `atoom-driver-convert-pdf` | `atoom-convert-pdf` | linux | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open) |
+| `convert/scan-openai` | `atoom-convert-scan-openai` | `atoom-driver-convert-scan-openai` | `atoom-convert-scan-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
+| `describe/openai` | `atoom-describe-openai` | `atoom-driver-describe-openai` | `atoom-describe-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
+| `embed/openai` | `atoom-embed-openai` | `atoom-driver-embed-openai` | `atoom-embed-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
+| `transcribe/openai` | `atoom-transcribe-openai` | `atoom-driver-transcribe-openai` | `atoom-transcribe-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
 | `notify/mail` | `atoom-notify-mail` | `atoom-driver-notify-mail` | `atoom-notify-mail` | linux, darwin | extension zip, untested; the heartbeat and the expected templates do not work there |
 | `notify/telegram` | `atoom-notify-telegram` | `atoom-driver-notify-telegram` | `atoom-notify-telegram` | linux, darwin | extension zip, untested; as `notify/mail` |
 | `ask/telegram` | `atoom-ask-telegram` | `atoom-driver-ask-telegram` | `atoom-ask-telegram` | linux, darwin | no: it polls and holds state |
@@ -38,7 +38,7 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 
 **Blocks** are the second kind of row. The thin main of a block is how a host in another language reaches it (sluis's Rust `signer` reaches the `token` block, [record 0020](decisions/0020-the-token-block-is-stateless.md); a Go host such as audit reaches the Rust `state` block, [record 0028](decisions/0028-the-state-block-and-its-registry-of-kinds.md)), and it is released in the same forms as a driver, under names of its own: `atoom-block-<name>` for the executable, the package, the tarball and the image. The release scripts treat the two kinds alike, and the checks hold each to its names: `release-check-table`, the packages, the smoke, and the evidence of the candidate, which lists the blocks it smoked beside the drivers.
 
-The **Lambda** column is the form of [record 0010](decisions/0010-distribution-per-driver-and-lambda.md), shaped by [record 0038](decisions/0038-how-a-driver-runs-as-a-lambda-extension.md) (the shape `lambda-extension`): for each driver that says "extension zip", one zip for **arm64** (Lambda functions are arm64 only), `atoom-<id>_<version>_linux_arm64.zip`, that holds one file, `extensions/atoom-<id>`: the executable of the linux/arm64 tarball, byte for byte. The `lambda` column of [`drivers.tsv`](../tools/release/drivers.tsv) says which rows have one. A Go driver used by a Go function needs no extension: the function links the library and mounts its handler in-process ([0023](decisions/0023-session-to-done-first.md)). **On real Lambda only the `atoom-aws` zip was tried** (2026-12-25); the others are untested. A process that must [harden](../common/harden/doc.go) does not start on Lambda today: that is `atoom-aws` with a key that decrypts, encrypts under a root or agrees. [Record 0085](decisions/0085-one-program-for-every-installation-shape.md) says how such a program will be allowed there; it is not built.
+The **Lambda** column is the form of [record 0010](decisions/0010-distribution-per-driver-and-lambda.md), shaped by [record 0038](decisions/0038-how-a-driver-runs-as-a-lambda-extension.md) (the shape `lambda-extension`): for each driver that says "extension zip", one zip for **arm64** (Lambda functions are arm64 only), `atoom-<id>_<version>_linux_arm64.zip`, that holds one file, `extensions/atoom-<id>`: the executable of the linux/arm64 tarball, byte for byte. The `lambda` column of [`drivers.tsv`](../tools/release/drivers.tsv) says which rows have one. A Go driver used by a Go function needs no extension: the function links the library and mounts its handler in-process ([0023](decisions/0023-session-to-done-first.md)). **On real Lambda only the `atoom-aws` zip was tried** (2026-12-25); the others are untested. Every one but `transport/nats` is started in CI the way Lambda does it, beside a stand-in of its API (`tools/scripts/conformance-lambda.sh`).
 
 Planned drivers, each released in every form it can run in once it is built:
 
@@ -56,11 +56,22 @@ The thin main is the extension ([record 0038](decisions/0038-how-a-driver-runs-a
 
 `atoom-aws` differs in two points: `ATOOM_AWS_ARGS` is the flags of `serve`, normally `["--config","/var/task/atoom-aws.json"]`, no `--socket` is added (the file names the sockets, under `/tmp`), and it registers once every listener is bound ([an example](../programs/aws/README.md#as-a-lambda-extension)).
 
+### A program whose memory Lambda leaves open
+
+Lambda does not let a process close its memory to the other processes of its user ([record 0085](decisions/0085-one-program-for-every-installation-shape.md)). So these programs stop there with an error, unless their flags hold **`--allow-memory-read-by-same-user`**: `atoom-aws` with a key that decrypts, encrypts under a root or agrees, and the drivers that work on files, pictures, speech and texts, `convert/pdf`, `convert/scan-openai`, `describe/openai`, `embed/openai` and `transcribe/openai`.
+
+- With the flag, every other process of the same function can read what the program holds: the opened keys, or the files, and a token for the model server. That is the function itself and every extension, whoever wrote it. The start line says `MISSING dumpable`.
+- In every other place the flag changes nothing.
+- `convert/pdf` starts a process for each file, and that process reads a file from a stranger. On Lambda it cannot close itself to the driver, nor the driver to it. What still holds it is WebAssembly, and Landlock and seccomp where the kernel gives them; whether Lambda does is not known yet. Without both it does not start unless `--allow-unconfined` is there too ([its page](../convert/pdf/README.md#a-host-that-lacks-a-part)).
+- It compiles PDFium at each start. That took 3.5 seconds on a workstation, and Lambda gives an extension 10 seconds. **Not tried on real Lambda.**
+
 Started with arguments, or in any other place, the same executable runs as it always did. A function that needs a driver in another language sets the variable, for example `ATOOM_SOURCE_FILE_ARGS=["--dir","/opt/<project>/config"]`, and dials the socket. Merging the zips a function needs into **one layer** is the consumer's: each zip holds one file under `extensions/`, so unpacking them into one tree and zipping it makes the layer. atoom ships no layer tool.
 
 ## The Go file driver
 
 `source/file` is a driver in two languages, in one directory ([its page](../source/file/README.md)). The Rust crate is the row `source-file` above: the executable `atoom-source-file`, the package, the image, the tarball. The Go module `atoom.id/source/file` is **a library**: it is what a Go function or a Go host links in, with no Lambda zip ([0010](decisions/0010-distribution-per-driver-and-lambda.md)). Its thin main (`cmd/file`) serves the conformance run, and a Go host that wants a sidecar builds it; it has no row because the id of a row is its directory (`source-file`), a release carries one executable for one driver, and the Rust one holds the name. The Go library is released as every Go module is: a tag `source/file/vX.Y.Z` with the tag of the repository.
+
+`store/memory` is the same: the released program is the Rust one, and the Go module `atoom.id/store/memory` is a library ([its page](../store/memory/README.md)).
 
 ## The naming rules
 
