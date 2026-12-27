@@ -48,7 +48,7 @@ Planned drivers, each released in every form it can run in once it is built:
 
 ## The Lambda extension
 
-The thin main is the extension ([record 0038](decisions/0038-how-a-driver-runs-as-a-lambda-extension.md)). Lambda starts `/opt/extensions/atoom-<id>` with no argument and `AWS_LAMBDA_RUNTIME_API` set; the program then:
+The thin main is the extension ([record 0038](decisions/0038-how-a-driver-runs-as-a-lambda-extension.md)). Lambda starts `/opt/extensions/atoom-<id>` with no argument, and the program sees from the variables that Lambda reserves that it is an extension and no function ([record 0085](decisions/0085-one-program-for-every-installation-shape.md)). Then it:
 
 - serves with the flags of the environment variable **`ATOOM_<ID>_ARGS`**, a JSON array of strings (the id in capitals, dashes as underscores: `ATOOM_KEY_AWSKMS_ARGS`), the flags of `serve` for a main that has that subcommand;
 - serves on **`/tmp/atoom/<id>.sock`** unless the array names `--socket`; the guard's default (the uid of the process) admits the function, which Lambda runs as the same user;
@@ -56,7 +56,7 @@ The thin main is the extension ([record 0038](decisions/0038-how-a-driver-runs-a
 
 `atoom-aws` differs in two points: `ATOOM_AWS_ARGS` is the flags of `serve`, normally `["--config","/var/task/atoom-aws.json"]`, no `--socket` is added (the file names the sockets, under `/tmp`), and it registers once every listener is bound ([an example](../programs/aws/README.md#as-a-lambda-extension)).
 
-Started with arguments, or without the API, the same executable runs as it always did. A function that needs a driver in another language sets the variable, for example `ATOOM_SOURCE_FILE_ARGS=["--dir","/opt/<project>/config"]`, and dials the socket. Merging the zips a function needs into **one layer** is the consumer's: each zip holds one file under `extensions/`, so unpacking them into one tree and zipping it makes the layer. atoom ships no layer tool.
+Started with arguments, or in any other place, the same executable runs as it always did. A function that needs a driver in another language sets the variable, for example `ATOOM_SOURCE_FILE_ARGS=["--dir","/opt/<project>/config"]`, and dials the socket. Merging the zips a function needs into **one layer** is the consumer's: each zip holds one file under `extensions/`, so unpacking them into one tree and zipping it makes the layer. atoom ships no layer tool.
 
 ## The Go file driver
 

@@ -154,7 +154,7 @@ The texts and the sealing are [pinrelease](../pinrelease/README.md). The driver 
 | [key/software](../software/README.md) | keys in files (P-256, P-384, RSA-2048); with `--lab-root`, a root key set in a file (development and lab hosts only) | no | development, tests, CI, a local installation |
 | [key/yubikeypiv](../yubikeypiv/README.md) | a YubiKey 5 over PIV and PC/SC (build tag `atoom_card`) | yes | a host with a card: one card, one reader |
 | [key/yubikey](../yubikey/README.md) | a YubiKey 5 (firmware 5.7 or later) over PIV and direct USB, pure Go, Linux; no RSA yet | yes | a host with a card, found by its serial, that declares the PIN and touch policy of each key |
-| [key/awskms](../awskms/README.md) | AWS KMS asymmetric keys, and a symmetric KMS key as a root | no | AWS: Lambda (signing keys only: [record 0055](../../docs/decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md#consequences)), Kubernetes, EC2 |
+| [key/awskms](../awskms/README.md) | AWS KMS asymmetric keys, and a symmetric KMS key as a root | no | AWS: Lambda (a key that decrypts or agrees only with a setting: [record 0085](../../docs/decisions/0085-one-program-for-every-installation-shape.md)), Kubernetes, EC2 |
 
 The stores that could become drivers, and what each can prove, are in [key stores](key-stores.md).
 

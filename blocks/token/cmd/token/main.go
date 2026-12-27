@@ -35,7 +35,8 @@
 // (--role minter), which holds the only credential that can mint, each first harden the process (atoom.id/common/harden,
 // records 0049 and 0056): non-dumpable, no core file, no heap profile or debug endpoint, and the memory out of swap (all locked, or a
 // host with no swap that a watcher keeps checking), and it exits with status 1 when a step fails (a host that has swap needs
-// RLIMIT_MEMLOCK unlimited or CAP_IPC_LOCK). When the watcher finds swap, the main stops serving, which closes a hosted seal block and
+// RLIMIT_MEMLOCK unlimited or CAP_IPC_LOCK). On AWS Lambda one step is refused, and --allow-memory-read-by-same-user accepts that (record
+// 0085). When the watcher finds swap, the main stops serving, which closes a hosted seal block and
 // zeroes its opened keys, and exits with status 70. A process over --seal-socket that is no minter opens nothing in this process, and
 // the seal host hardens itself: it does not.
 //
@@ -62,6 +63,7 @@ import (
 	"atoom.id/blocks/token"
 	"atoom.id/common/call"
 	"atoom.id/common/harden"
+	"atoom.id/common/place"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/purpose"
 	atoomsocket "atoom.id/socket"
@@ -73,7 +75,7 @@ var version = ""
 
 // hardenProcess is the process hardening of record 0049 (atoom.id/common/harden). The tests of this main run the
 // command in their own process, which must not be closed to dumps or locked in memory, so they replace it; the binary never does.
-var hardenProcess = harden.Process
+var hardenProcess = harden.ProcessWith
 
 // onSwapLoss registers the hook of the no-swap path (harden.OnSwapLoss); the tests replace it to see that it comes before hardenProcess.
 var onSwapLoss = harden.OnSwapLoss
@@ -128,6 +130,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var guard atoomsocket.Flags
 	guard.Register(fs)
+	accepts := harden.Options{Place: place.Here()}
+	accepts.Register(fs)
 	socket := fs.String("socket", "", "the UNIX socket to serve on (required)")
 	purposes := fs.String("purposes", "", "the JSON file of the block's purposes (required)")
 	sealSocket := fs.String("seal-socket", "", "the UNIX socket of the seal block that holds the keys")
@@ -205,7 +209,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 			cancel()
 			time.Sleep(swapLossGrace)
 		})
-		r, err := hardenProcess()
+		r, err := hardenProcess(accepts)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "token serve:", err)
 			return 1

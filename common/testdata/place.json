@@ -1,0 +1,23 @@
+{
+  "places": [
+    {"name": "a server", "set": [], "place": "elsewhere"},
+    {"name": "a server with one of the other variables", "set": ["LAMBDA_TASK_ROOT", "_HANDLER"], "place": "elsewhere"},
+    {"name": "a function from a zip", "set": ["AWS_LAMBDA_RUNTIME_API", "_HANDLER", "LAMBDA_TASK_ROOT"], "place": "lambda-function"},
+    {"name": "a function from an image", "set": ["AWS_LAMBDA_RUNTIME_API", "_HANDLER"], "place": "lambda-function"},
+    {"name": "a function without a handler", "set": ["AWS_LAMBDA_RUNTIME_API", "LAMBDA_TASK_ROOT"], "place": "lambda-function"},
+    {"name": "an extension", "set": ["AWS_LAMBDA_RUNTIME_API"], "place": "lambda-extension"}
+  ],
+  "args": [
+    {"value": "", "args": []},
+    {"value": "  ", "args": []},
+    {"value": "[]", "args": []},
+    {"value": "[\"serve\",\"--config\",\"/opt/a b.json\"]", "args": ["serve", "--config", "/opt/a b.json"]},
+    {"value": "serve --config x", "error": true},
+    {"value": "\"serve\"", "error": true},
+    {"value": "[1]", "error": true},
+    {"value": "[null]", "error": true},
+    {"value": "null", "error": true},
+    {"value": "{\"args\":[]}", "error": true},
+    {"value": "[\"serve\"] x", "error": true}
+  ]
+}

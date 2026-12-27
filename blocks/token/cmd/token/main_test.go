@@ -85,9 +85,11 @@ func TestTheMinterAndTheServerThatHostsItsSealBlockHardenTheProcess(t *testing.T
 	old := hardenProcess
 	t.Cleanup(func() { hardenProcess = old })
 	var calls int
+	var accepts harden.Options
 	attempt := func(fail bool, extra ...string) (int, string) {
 		calls = 0
-		hardenProcess = func() (harden.Report, error) {
+		hardenProcess = func(o harden.Options) (harden.Report, error) {
+			accepts = o
 			calls++
 			if fail {
 				return harden.Report{}, errors.New("the memory cannot be locked")
@@ -108,6 +110,12 @@ func TestTheMinterAndTheServerThatHostsItsSealBlockHardenTheProcess(t *testing.T
 	}
 	if _, msg := attempt(false, "--role", "server", "--key-socket", dir+"/k"); calls != 1 || !strings.Contains(msg, "process hardened: dumpable: set") {
 		t.Fatalf("a server that hosts its seal block, all steps applied: %d calls, %q; want 1 call and the report in the start line", calls, msg)
+	}
+	if accepts.AllowMemoryReadBySameUser {
+		t.Fatal("the setting of record 0085 is on by default")
+	}
+	if attempt(false, "--role", "server", "--key-socket", dir+"/k", "--"+harden.AllowFlag); !accepts.AllowMemoryReadBySameUser {
+		t.Fatal("the setting of record 0085 did not reach the hardening")
 	}
 	if _, msg := attempt(true, "--role", "server", "--seal-socket", dir+"/q"); calls != 0 || strings.Contains(msg, "cannot be locked") {
 		t.Fatalf("a server over --seal-socket hardened (%d calls, %q)", calls, msg)
@@ -137,7 +145,7 @@ func TestAProcessThatHostsASealBlockHardensItself(t *testing.T) {
 	onSwapLoss = func(func(error)) { order = append(order, "hook") }
 	attempt := func(fail bool) (int, string) {
 		order = nil
-		hardenProcess = func() (harden.Report, error) {
+		hardenProcess = func(harden.Options) (harden.Report, error) {
 			order = append(order, "harden")
 			if fail {
 				return harden.Report{}, errors.New("the memory cannot be locked")
@@ -296,7 +304,7 @@ func TestServeHostsASealBlockAndPassesTheKit(t *testing.T) {
 	// The main hardens a process that hosts a seal block; the test's own process must not be closed to dumps or locked in memory.
 	oldHarden, oldHook := hardenProcess, onSwapLoss
 	t.Cleanup(func() { hardenProcess, onSwapLoss = oldHarden, oldHook })
-	hardenProcess = func() (harden.Report, error) { return harden.Report{Steps: []string{"stubbed"}}, nil }
+	hardenProcess = func(harden.Options) (harden.Report, error) { return harden.Report{Steps: []string{"stubbed"}}, nil }
 	onSwapLoss = func(func(error)) {}
 	dir := shortDir(t)
 	k, s := keysAndStore(t, dir)

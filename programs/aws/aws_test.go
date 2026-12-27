@@ -44,7 +44,7 @@ func TestMain(m *testing.M) {
 			_ = os.Unsetenv(name)
 		}
 	}
-	hardenProcess = func() (harden.Report, error) {
+	hardenProcess = func(harden.Options) (harden.Report, error) {
 		return harden.Report{Steps: []string{"stand-in of the tests"}, MemoryPath: harden.MemoryMlocked}, nil
 	}
 	onSwapLoss = func(func(error)) {}
@@ -93,7 +93,7 @@ func running(t *testing.T, path string) (stop func() (int, string)) {
 	var errb bytes.Buffer
 	ready := make(chan struct{})
 	done := make(chan int, 1)
-	go func() { done <- serve(ctx, cancel, c, &errb, func() { close(ready) }) }()
+	go func() { done <- serve(ctx, cancel, c, harden.Options{}, &errb, func() { close(ready) }) }()
 	select {
 	case <-ready:
 	case code := <-done:
@@ -366,7 +366,9 @@ func TestAKeyThatBringsMaterialHardensBeforeAnyClient(t *testing.T) {
 	t.Cleanup(func() { hardenProcess, loadAWS, onSwapLoss = oldHarden, oldLoad, oldHook })
 	refuse := true
 	onSwapLoss = func(func(error)) { events = append(events, "hook") }
-	hardenProcess = func() (harden.Report, error) {
+	var accepts harden.Options
+	hardenProcess = func(o harden.Options) (harden.Report, error) {
+		accepts = o
 		events = append(events, "harden")
 		if refuse {
 			return harden.Report{}, &harden.StepError{Step: harden.StepMemoryLock, Err: errors.New("cannot allocate memory")}
@@ -386,6 +388,12 @@ func TestAKeyThatBringsMaterialHardensBeforeAnyClient(t *testing.T) {
 	code, _, errb = invoke("serve", "--config", path)
 	if code != 1 || !slices.Equal(events, []string{"hook", "harden", "aws"}) || !strings.Contains(errb, "process hardened") {
 		t.Fatalf("applied: %d %v %q", code, events, errb)
+	}
+	if accepts.AllowMemoryReadBySameUser {
+		t.Fatal("the setting is on by default")
+	}
+	if _, _, _ = invoke("serve", "--config", path, "--allow-memory-read-by-same-user"); !accepts.AllowMemoryReadBySameUser {
+		t.Fatal("the setting did not reach the hardening")
 	}
 	events = nil
 	signing := write(t, "d", `{"drivers":[{"name":"k","driver":"key-awskms","socket":"/s/k","settings":{"purposes":"`+purposes(t, "ES256", "sign")+`"}}]}`)

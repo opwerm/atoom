@@ -2,8 +2,9 @@
 //!
 //! The contract is the proto package `atoom.common.v1alpha1` (`Refusal`, `IndexEntry`); the generated messages are in
 //! [`atoom::common::v1alpha1`]. The module [`refusal`] builds a Connect error that carries the `Refusal` detail and reads the reason
-//! back. The Go twin is the module `atoom.id/common`.
+//! back. [`place`] tells a main where it was started. The Go twin is the module `atoom.id/common`.
 #![allow(clippy::all, missing_docs, unreachable_pub, unused_qualifications)]
 connectrpc::include_generated!();
 
+pub mod place;
 pub mod refusal;
