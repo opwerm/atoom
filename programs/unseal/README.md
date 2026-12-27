@@ -90,4 +90,17 @@ rm /dev/shm/identity
 
 **Keep the program beside every recovery key,** as an executable and as source, with a file that it opens.
 
-**Not tried yet:** a real card, and a small board. The card was a simulated one; `age` was the real program.
+## On a small board with a real card
+
+Measured on 2026-12-27 by `TestRealCardOpens`, in the hardware run that is started by hand: an arm64 board with four cores, and a YubiKey 5A with firmware 5.8.0.
+
+| What | Median | Slowest |
+| --- | --- | --- |
+| Open a small sealed file, the P-384 half in the card, 20 times | 147 ms | 150 ms |
+| The same with both halves in software | 5.1 ms | 6.7 ms |
+
+- The code of `open` also opened 20 files in one run with one PIN.
+- 128 MiB, sealed and opened at the same time in memory, took 1.6 s (81 MiB/s).
+- The key of this test asked for no touch, and the test gave the program its card and its key.
+
+**Not tried yet:** the calls with `--card` and `--paper` on a real card, with a touch for each file. They ran with a simulated card. `age` was the real program.
