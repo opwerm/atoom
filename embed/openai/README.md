@@ -101,4 +101,24 @@ The socket flags (`--allow-uid`, `--socket-gid`, `--socket-mode`) are those of [
 
 From the measurement of the threshold on the same day: Q4_K_M (0.968 to 0.984) and Q2_K fail the check of this card.
 
-**Not measured:** a GPU, ARM, another build of llama.cpp, vLLM or another server, texts near 8,192 tokens against the reference, the quality of the search.
+2026-12-27, **the model server on the GPU of an NVIDIA Jetson Orin**, llama.cpp build 13681, Q8_0, the flags above with `-ngl 99` and without the prompt cache. The driver ran on another machine, x86-64, and reached the server over a network: about 8 ms of each time below is the way there and back.
+
+| What | Result |
+| --- | --- |
+| cosine to the reference vectors | 0.9987 to 0.9995: `checked`, the first call with the check 0.18 s |
+| the same with `--pooling mean` | `failed`, the call `denied` |
+| the conformance kit, with and without `--text-tokens` | all cases that apply pass (12; 2 do not apply) |
+| tokens counted against the server's usage (five texts, up to 1,068 tokens) | equal |
+| `--text-tokens 1536`: texts of 257, 1,536, 1,538 and 246 tokens in one call | the third is `bound`, the others have their vectors |
+
+One question, alone and while 64 documents (13,523 tokens, so not the documents of the table above) are embedded; three rounds each:
+
+| `--server-batch` | the question alone | beside the documents | at most | the documents |
+| --- | --- | --- | --- | --- |
+| 1 | 34 ms | median 0.07 s | 0.15 s | 5.4 to 5.5 s |
+| **4**, the default | 38 ms | median 0.23 s | 0.33 s | 4.4 to 4.5 s |
+| 64 | 38 ms | median 2.2 s, of 6 questions only | 4.3 s | 4.6 s |
+
+A larger batch than the default gains nothing here, and questions wait longer.
+
+**Not measured:** the driver itself on ARM, vLLM or another server, texts near 8,192 tokens against the reference, other work on the same GPU, a run of many hours, the quality of the search.
