@@ -359,6 +359,56 @@ async fn the_reload_rules() {
     );
 }
 
+/// A program that brings its own schema: the document holds policies only, and the loader says since when it is behind the source.
+#[tokio::test]
+async fn the_programs_own_schema() {
+    const OWN: &str = r#"entity User; entity Route; action "GET" appliesTo { principal: [User], resource: [Route], context: { path: String } };"#;
+    let rules =
+        |text: &str| serde_json::to_vec(&serde_json::json!({"policies": {"rule": text}})).unwrap();
+    let f = Fake::new(Watch::NONE);
+    let good = rules("permit (principal, action, resource);");
+    f.set(good.clone());
+    let mut opts = Options::new(f.client());
+    opts.schema = Some(OWN.to_owned());
+    let l = Loader::start(opts.clone()).await.unwrap();
+    assert_eq!(l.behind(), None);
+
+    f.set(rules(
+        "forbid (principal, action, resource) when { context has extra };",
+    ));
+    let out = l.reload().await;
+    assert_eq!(out.pass, Pass::Rejected);
+    let why = out.error.unwrap();
+    assert!(
+        why.to_string()
+            .contains("rule: reads or tests context.extra"),
+        "{why}"
+    );
+    let first = l.behind().unwrap();
+    assert_eq!(first.why, why);
+
+    f.down(true);
+    l.reload().await;
+    let second = l.behind().unwrap();
+    assert_eq!(
+        second.since, first.since,
+        "the time of the first failure moved"
+    );
+    assert!(matches!(second.why, LoadError::Unavailable(_)));
+    f.down(false);
+
+    // Back to the one in force: unchanged, and in step again.
+    f.set(good);
+    assert_eq!(l.reload().await.pass, Pass::Unchanged);
+    assert_eq!(l.behind(), None);
+
+    opts.schema = Some("entity {".to_owned());
+    assert!(matches!(
+        Loader::start(opts).await,
+        Err(LoadError::Schema(_))
+    ));
+}
+
 async fn wait_for(what: &str, cond: impl Fn() -> bool) {
     for _ in 0..1000 {
         if cond() {

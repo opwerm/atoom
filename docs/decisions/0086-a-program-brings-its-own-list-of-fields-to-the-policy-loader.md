@@ -1,6 +1,6 @@
 # 0086. A program can bring its own list of fields to the policy loader
 
-Status: proposed, 2026-12-27. It adds a mode to [0019](0019-the-policy-bundle-and-its-loader.md); a bundle that brings its schema works as before.
+Status: accepted, 2026-12-27 (the owner's decision). It adds a mode to [0019](0019-the-policy-bundle-and-its-loader.md); a bundle that brings its schema works as before.
 
 ## Context
 
@@ -19,13 +19,14 @@ Strict validation against the program's list would not find all of it either: fo
 5. **A decision has three answers** beside allow and deny: *forbidden*, *nothing said* and *allowed*. A program that shows a thing when one of its places is allowed and none is forbidden needs the difference. A policy that failed while it was asked makes it *forbidden*: Cedar skips such a policy, and it may have been the one that forbids. *Forbidden* is the zero value.
 6. **The loader says since when the set in force is an older one**, and why, for an alert.
 
-The option is in Go only: no Rust program uses this loader today.
+The Go module and the Rust crate do the same, and both run one file of cases ([`own-schema.json`](../../policy/testdata/own-schema.json)). How they find a missing field differs: Go follows the names through the resolved schema, which `cedar-go` gives; Rust asks `cedar-policy` itself, with a probe that has the head of the policy and the body "the request has this field", and takes the warning that it can never hold.
 
 ## Consequences
 
 - A deployment cannot add an action or a field in its policy file. A program that lets it (an HTTP method, for example) takes it from its own settings and adds it to the schema text before it starts the loader.
 - The digest of a set stays the digest of the document. The schema belongs to the version of the program, which the program logs.
 - Without the option nothing changes, the silent `forbid` included.
+- In Rust a template is held to the same rule. The values of its links do not narrow the types.
 
 ## Roads not taken
 

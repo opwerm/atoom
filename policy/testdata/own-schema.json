@@ -1,0 +1,166 @@
+{
+ "description": "A program that brings its own schema (record 0086). refused: a policy that reads or tests a field that no request of the schema can have, and what the fault names. loaded: policies that load beside the schema. answers: policies, and for each folder the decision and the answer for User \"a\", action \"read\", hour 9, no other field. The Go package and the Rust crate run every case.",
+ "schema": "type Address = { street: String, notes?: { text: String } };\nentity Group;\nentity User in [Group] { email: String, home?: Address, boss?: User } tags String;\nentity Program in [Group] { site: String };\nentity Source;\nentity Folder in [Source] { name: String, owner: User };\naction any;\naction read, count in [any] appliesTo { principal: [User, Program], resource: [Folder, Source], context: { hour: Long, client?: String } };\naction write in [any] appliesTo { principal: [User], resource: [Folder], context: { hour: Long, reason: String } };\n",
+ "refused": [
+  {
+   "policy": "forbid (principal, action, resource) when { context has extra };",
+   "reads": "context.extra"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { context has extra && context.extra == \"x\" };",
+   "reads": "context.extra"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { context.extra == \"x\" };",
+   "reads": "context.extra"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { principal has extra };",
+   "reads": "principal.extra"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { resource has extra };",
+   "reads": "resource.extra"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { context.hour == 1 || !(context has extra) };",
+   "reads": "context.extra"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { if context has extra then true else false };",
+   "reads": "context.extra"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { [1, 2].contains(if context has extra then 1 else 3) };",
+   "reads": "context.extra"
+  },
+  {
+   "policy": "permit (principal, action, resource) unless { context has extra };",
+   "reads": "context.extra"
+  },
+  {
+   "policy": "permit (principal, action, resource) when { true } unless { context has extra };",
+   "reads": "context.extra"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { principal has home && principal.home has town };",
+   "reads": "principal.home.town"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { principal has home.notes.author };",
+   "reads": "principal.home.notes.author"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { resource has owner.age };",
+   "reads": "resource.owner.age"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { principal has home.town.name };",
+   "reads": "principal.home.town"
+  },
+  {
+   "policy": "forbid (principal is Program, action, resource) when { principal has email };",
+   "reads": "principal.email"
+  },
+  {
+   "policy": "forbid (principal == Program::\"p\", action, resource) when { principal has email };",
+   "reads": "principal.email"
+  },
+  {
+   "policy": "forbid (principal is Program in Group::\"g\", action, resource) when { principal has email };",
+   "reads": "principal.email"
+  },
+  {
+   "policy": "forbid (principal, action, resource is Source) when { resource has name };",
+   "reads": "resource.name"
+  },
+  {
+   "policy": "forbid (principal, action == Action::\"read\", resource) when { context has reason };",
+   "reads": "context.reason"
+  },
+  {
+   "policy": "forbid (principal, action in [Action::\"read\", Action::\"count\"], resource) when { context has reason };",
+   "reads": "context.reason"
+  },
+  {
+   "policy": "forbid (principal is Program, action in Action::\"any\", resource) when { context has reason };",
+   "reads": "context.reason"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { principal is User && principal.hasTag(\"x\") };",
+   "reads": "a tag"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { principal is User && principal.hasTag(\"x\") && principal.getTag(\"x\") == \"y\" };",
+   "reads": "a tag"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { User::\"boss\" has email };",
+   "reads": "the field email of something other than principal, resource or context"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { action has extra };",
+   "reads": "action.extra"
+  },
+  {
+   "policy": "forbid (principal, action, resource) when { context[\"two words\"] == 1 };",
+   "reads": "context.two words"
+  }
+ ],
+ "loaded": [
+  "permit (principal, action, resource);",
+  "forbid (principal, action, resource) when { context.hour == 1 };",
+  "forbid (principal, action, resource) when { context has client && context.client == \"x\" };",
+  "forbid (principal, action, resource) when { principal has email && principal.email == \"x\" };",
+  "forbid (principal in Group::\"g\", action, resource) when { principal has email };",
+  "forbid (principal is User, action in Action::\"any\", resource) when { context has reason };",
+  "forbid (principal, action == Action::\"write\", resource) when { context.reason == \"x\" };",
+  "forbid (principal is User, action, resource) when { principal has home.notes.text && principal.home.notes.text == \"x\" };",
+  "forbid (principal is User, action, resource is Folder) when { resource.owner == principal && resource.owner.email like \"x*\" };",
+  "forbid (principal is User, action, resource) when { principal has boss.boss.boss.email };",
+  "@getTag(\"x\") forbid (principal, action, resource) when { {extra: \"context.extra\"} == {extra: \"has extra\"} };"
+ ],
+ "answers": {
+  "policies": {
+   "open": "permit (principal, action, resource == Folder::\"open\");",
+   "both": "permit (principal, action, resource == Folder::\"both\");",
+   "not-both": "forbid (principal, action, resource == Folder::\"both\");",
+   "closed": "forbid (principal, action, resource == Folder::\"closed\");",
+   "bad": "permit (principal, action, resource == Folder::\"bad forbid\");",
+   "bad-forbid": "forbid (principal, action, resource == Folder::\"bad forbid\") when { 9223372036854775807 + context.hour > 0 };",
+   "bad-permit": "permit (principal, action, resource == Folder::\"bad permit\") when { 9223372036854775807 + context.hour > 0 };"
+  },
+  "cases": [
+   {
+    "folder": "open",
+    "allow": true,
+    "answer": "allowed"
+   },
+   {
+    "folder": "both",
+    "allow": false,
+    "answer": "forbidden"
+   },
+   {
+    "folder": "closed",
+    "allow": false,
+    "answer": "forbidden"
+   },
+   {
+    "folder": "new",
+    "allow": false,
+    "answer": "nothing said"
+   },
+   {
+    "folder": "bad forbid",
+    "allow": true,
+    "answer": "forbidden"
+   },
+   {
+    "folder": "bad permit",
+    "allow": false,
+    "answer": "forbidden"
+   }
+  ]
+ }
+}

@@ -13,18 +13,30 @@ import (
 	sourcev1alpha1 "atoom.id/source/gen/atoom/source/v1alpha1"
 )
 
-// ownSchema is what a program brings: people and programs that read folders of a source.
-const ownSchema = `
-type Address = { street: String, notes?: { text: String } };
-entity Group;
-entity User in [Group] { email: String, home?: Address, boss?: User } tags String;
-entity Program in [Group] { site: String };
-entity Source;
-entity Folder in [Source] { name: String, owner: User };
-action any;
-action read, count in [any] appliesTo { principal: [User, Program], resource: [Folder, Source], context: { hour: Long, client?: String } };
-action write in [any] appliesTo { principal: [User], resource: [Folder], context: { hour: Long, reason: String } };
-`
+// ownSchemaVectors is testdata/own-schema.json, which the Rust crate runs too.
+type ownSchemaVectors struct {
+	Schema  string `json:"schema"`
+	Refused []struct {
+		Policy string `json:"policy"`
+		Reads  string `json:"reads"`
+	} `json:"refused"`
+	Loaded  []string `json:"loaded"`
+	Answers struct {
+		Policies map[string]string `json:"policies"`
+		Cases    []struct {
+			Folder string `json:"folder"`
+			Allow  bool   `json:"allow"`
+			Answer string `json:"answer"`
+		} `json:"cases"`
+	} `json:"answers"`
+}
+
+// own reads the vectors: a program with people and programs that read folders of a source.
+func own(t testing.TB) (v ownSchemaVectors) {
+	t.Helper()
+	readJSON(t, "testdata/own-schema.json", &v)
+	return v
+}
 
 func rules(t *testing.T, policies map[string]string) *Bundle {
 	t.Helper()
@@ -32,62 +44,24 @@ func rules(t *testing.T, policies map[string]string) *Bundle {
 }
 
 func TestCompileWithRefusesAFieldThatTheProgramDoesNotProvide(t *testing.T) {
-	const all = `forbid (principal, action, resource) when { `
-	for _, c := range []struct{ text, what string }{
-		{all + `context has extra };`, "context.extra"},
-		{all + `context has extra && context.extra == "x" };`, "context.extra"},
-		{all + `context.extra == "x" };`, "context.extra"},
-		{all + `principal has extra };`, "principal.extra"},
-		{all + `resource has extra };`, "resource.extra"},
-		{all + `context.hour == 1 || !(context has extra) };`, "context.extra"},
-		{all + `if context has extra then true else false };`, "context.extra"},
-		{all + `[1, 2].contains(if context has extra then 1 else 3) };`, "context.extra"},
-		{`permit (principal, action, resource) unless { context has extra };`, "context.extra"},
-		{`permit (principal, action, resource) when { true } unless { context has extra };`, "context.extra"},
-		// Nested, through a record and through an entity.
-		{all + `principal has home && principal.home has town };`, "principal.home.town"},
-		{all + `principal has home.notes.author };`, "principal.home.notes.author"},
-		{all + `resource has owner.age };`, "resource.owner.age"},
-		// The head names who and what it is about: only User has an email, only write has a reason.
-		{`forbid (principal is Program, action, resource) when { principal has email };`, "principal.email"},
-		{`forbid (principal == Program::"p", action, resource) when { principal has email };`, "principal.email"},
-		{`forbid (principal is Program in Group::"g", action, resource) when { principal has email };`, "principal.email"},
-		{`forbid (principal, action, resource is Source) when { resource has name };`, "resource.name"},
-		{`forbid (principal, action == Action::"read", resource) when { context has reason };`, "context.reason"},
-		{`forbid (principal, action in [Action::"read", Action::"count"], resource) when { context has reason };`, "context.reason"},
-		// No action that takes a Program has a reason.
-		{`forbid (principal is Program, action in Action::"any", resource) when { context has reason };`, "context.reason"},
-		// A tag, also where the schema declares tags.
-		{all + `principal is User && principal.hasTag("x") };`, "a tag"},
-		{all + `principal is User && principal.hasTag("x") && principal.getTag("x") == "y" };`, "a tag"},
-		{all + `User::"boss" has email };`, "the field email of something other than principal, resource or context"},
-	} {
-		_, err := CompileWith(rules(t, map[string]string{"fine": `permit (principal, action, resource);`, "rule": c.text}), ownSchema)
+	v := own(t)
+	if len(v.Refused) < 20 {
+		t.Fatalf("only %d cases", len(v.Refused))
+	}
+	for _, c := range v.Refused {
+		_, err := CompileWith(rules(t, map[string]string{"fine": `permit (principal, action, resource);`, "rule": c.Policy}), v.Schema)
 		var f *Fault
-		if !errors.As(err, &f) || f.Class != ClassValidation || f.ID != "rule" || f.Rule != "reads or tests "+c.what+", which the program does not provide" {
-			t.Errorf("%s\n  got  %v\n  want %s", c.text, err, c.what)
+		if !errors.As(err, &f) || f.Class != ClassValidation || f.ID != "rule" || f.Rule != "reads or tests "+c.Reads+", which the program does not provide" {
+			t.Errorf("%s\n  got  %v\n  want %s", c.Policy, err, c.Reads)
 		}
 	}
 }
 
 func TestCompileWithLoadsWhatTheProgramProvides(t *testing.T) {
-	const all = `forbid (principal, action, resource) when { `
-	for _, text := range []string{
-		`permit (principal, action, resource);`,
-		all + `context.hour == 1 };`,
-		all + `context has client && context.client == "x" };`,
-		all + `principal has email && principal.email == "x" };`, // One of the two types has it.
-		`forbid (principal in Group::"g", action, resource) when { principal has email };`,
-		`forbid (principal is User, action in Action::"any", resource) when { context has reason };`,
-		`forbid (principal, action == Action::"write", resource) when { context.reason == "x" };`,
-		`forbid (principal is User, action, resource) when { principal has home.notes.text && principal.home.notes.text == "x" };`,
-		`forbid (principal is User, action, resource is Folder) when { resource.owner == principal && resource.owner.email like "x*" };`,
-		`forbid (principal is User, action, resource) when { principal has boss.boss.boss.email };`,
-		// An annotation, a text and a record are not reads.
-		`@getTag("x") forbid (principal, action, resource) when { {extra: "context.extra"} == {extra: "has extra"} };`,
-		all + strings.Repeat(`context.hour == 1 || `, 5000) + `false };`,
-	} {
-		if _, err := CompileWith(rules(t, map[string]string{"rule": text}), ownSchema); err != nil {
+	v := own(t)
+	long := `forbid (principal, action, resource) when { ` + strings.Repeat(`context.hour == 1 || `, 5000) + `false };`
+	for _, text := range append(v.Loaded, long) {
+		if _, err := CompileWith(rules(t, map[string]string{"rule": text}), v.Schema); err != nil {
 			t.Errorf("%.120s: %v", text, err)
 		}
 	}
@@ -95,7 +69,7 @@ func TestCompileWithLoadsWhatTheProgramProvides(t *testing.T) {
 
 // What strict validation refuses stays its own fault, and names no field: here the head names a type that is not declared.
 func TestCompileWithLeavesTheRestToValidation(t *testing.T) {
-	_, err := CompileWith(rules(t, map[string]string{"rule": `forbid (principal is Nobody, action, resource) when { principal has x };`}), ownSchema)
+	_, err := CompileWith(rules(t, map[string]string{"rule": `forbid (principal is Nobody, action, resource) when { principal has x };`}), own(t).Schema)
 	var f *Fault
 	if !errors.As(err, &f) || f.Class != ClassValidation || !strings.Contains(f.Rule, "strict validation") {
 		t.Fatalf("got %v", err)
@@ -108,7 +82,7 @@ func TestCompileWithLeavesTheRestToValidation(t *testing.T) {
 // Without the option such a policy loads and forbids nothing: the reason for the option. It fails when Compile learns to refuse it.
 func TestCompileLoadsAForbidOnAFieldThatOnlyTheFileDeclares(t *testing.T) {
 	const forbid = `forbid (principal, action, resource) when { context has secret && context.secret };`
-	file := strings.Replace(ownSchema, "client?: String", "client?: String, secret?: Bool", 1)
+	file := strings.Replace(own(t).Schema, "client?: String", "client?: String, secret?: Bool", 1)
 	b := rules(t, map[string]string{"all": `permit (principal, action, resource);`, "secret": forbid})
 	b.Schema = file
 	set, err := Compile(b)
@@ -118,7 +92,7 @@ func TestCompileLoadsAForbidOnAFieldThatOnlyTheFileDeclares(t *testing.T) {
 	if d, err := set.Decide(readBy("a", "f")); err != nil || !d.Allow {
 		t.Fatalf("%+v, %v", d, err)
 	}
-	if _, err := CompileWith(b, ownSchema); err == nil {
+	if _, err := CompileWith(b, own(t).Schema); err == nil {
 		t.Fatal("the same rule loaded beside the program's own schema")
 	}
 }
@@ -157,33 +131,18 @@ func readBy(who, what string) Request {
 }
 
 func TestAnswers(t *testing.T) {
-	const fails = `9223372036854775807 + context.hour > 0`
-	set, err := CompileWith(rules(t, map[string]string{
-		"open":       `permit (principal, action, resource == Folder::"open");`,
-		"both":       `permit (principal, action, resource == Folder::"both");`,
-		"not-both":   `forbid (principal, action, resource == Folder::"both");`,
-		"closed":     `forbid (principal, action, resource == Folder::"closed");`,
-		"bad":        `permit (principal, action, resource == Folder::"bad forbid");`,
-		"bad-forbid": `forbid (principal, action, resource == Folder::"bad forbid") when { ` + fails + ` };`,
-		"bad-permit": `permit (principal, action, resource == Folder::"bad permit") when { ` + fails + ` };`,
-	}), ownSchema)
+	v := own(t)
+	set, err := CompileWith(rules(t, v.Answers.Policies), v.Schema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for what, want := range map[string]struct {
-		allow  bool
-		answer Answer
-	}{
-		"open":       {true, Allowed},
-		"both":       {false, Forbidden},
-		"closed":     {false, Forbidden},
-		"new":        {false, NothingSaid},
-		"bad forbid": {true, Forbidden}, // Cedar skips the forbid that failed.
-		"bad permit": {false, Forbidden},
-	} {
-		d, err := set.Decide(readBy("a", what))
-		if err != nil || d.Allow != want.allow || d.Answer != want.answer {
-			t.Errorf("%s: %+v, %v; want %+v", what, d, err, want)
+	if len(v.Answers.Cases) < 6 {
+		t.Fatalf("only %d cases", len(v.Answers.Cases))
+	}
+	for _, c := range v.Answers.Cases {
+		d, err := set.Decide(readBy("a", c.Folder))
+		if err != nil || d.Allow != c.Allow || d.Answer.String() != c.Answer {
+			t.Errorf("%s: %+v, %v; want %+v", c.Folder, d, err, c)
 		}
 	}
 	r := readBy("a", "open")
@@ -198,7 +157,7 @@ func TestAnswers(t *testing.T) {
 
 // A thing in no folder is asked for with its source: the resource of another type of the same action.
 func TestASourceWithoutAFolder(t *testing.T) {
-	set, err := CompileWith(rules(t, map[string]string{"mail": `permit (principal, action, resource in Source::"mail");`}), ownSchema)
+	set, err := CompileWith(rules(t, map[string]string{"mail": `permit (principal, action, resource in Source::"mail");`}), own(t).Schema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +172,7 @@ func TestLoaderWithTheProgramsSchema(t *testing.T) {
 	src := newFakeSource(sourcev1alpha1.Watch_NONE)
 	good := []byte(`{"policies":{"all":"permit (principal, action, resource);"}}`)
 	src.set(good)
-	opts := Options{Source: src.client(t), Schema: ownSchema}
+	opts := Options{Source: src.client(t), Schema: own(t).Schema}
 	l, err := New(t.Context(), opts)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +213,7 @@ func BenchmarkFolders(b *testing.B) {
 	for i := range 49 {
 		policies[fmt.Sprintf("r%d", i)] = fmt.Sprintf(`forbid (principal, action == Action::"read", resource == Folder::"x%d") when { context.hour > 8 };`, i)
 	}
-	set, err := CompileWith(&Bundle{Policies: policies}, ownSchema)
+	set, err := CompileWith(&Bundle{Policies: policies}, own(b).Schema)
 	if err != nil {
 		b.Fatal(err)
 	}

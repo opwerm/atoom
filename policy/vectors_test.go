@@ -13,7 +13,7 @@ import (
 // The decision test set (record 0019): the same files run by the Rust crate (tests/vectors.rs). A case whose engine differs names the
 // gap; the Go verdict is then expect_go, so that a gap that closes fails here until the file says so.
 
-func readJSON(t *testing.T, file string, into any) {
+func readJSON(t testing.TB, file string, into any) {
 	t.Helper()
 	raw, err := os.ReadFile(file) // #nosec G304 -- a test vector of this package
 	if err != nil {

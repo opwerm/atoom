@@ -1,7 +1,7 @@
 //! A compiled set (record 0019, "Compiling" and "Deciding"): the schema and the policies checked against it in strict mode, and one
 //! decision over the entities the caller gives, with no I/O.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fmt::Write as _;
 use std::str::FromStr as _;
@@ -14,6 +14,7 @@ use cedar_policy::{
 };
 
 use crate::bundle::{Bundle, Class, Fault, fault};
+use crate::fields::unprovided;
 
 /// The number of the next set compiled in this process: what ties [`CheckedEntities`] to the set that checked them.
 static NEXT_SET: AtomicU64 = AtomicU64::new(1);
@@ -37,11 +38,26 @@ impl fmt::Debug for Set {
     }
 }
 
+/// The decision in three: a denial says whether a policy forbids, or no policy speaks of it. A caller that asks for each place a thing
+/// is in, and shows the thing when one place is [`Answer::Allowed`] and none is [`Answer::Forbidden`], needs the difference.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Answer {
+    /// A forbid holds, or a policy errored: Cedar skips a policy that errors, so a forbid that errored may stand behind an allow. A
+    /// [`Misfit`] is forbidden too. It is the default, so an answer that nobody gave opens nothing.
+    #[default]
+    Forbidden,
+    /// No policy speaks of it. It is a denial.
+    NothingSaid,
+    /// A permit holds, no forbid does, and no policy errored.
+    Allowed,
+}
+
 /// What the set decided: allow or deny, the policies that determined it (sorted), the policies that errored (sorted; an erroring
 /// policy counts as neither permit nor forbid), and the digest of the set, for the audit record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision {
     pub allow: bool,
+    pub answer: Answer,
     pub reasons: Vec<String>,
     pub errors: Vec<String>,
     pub digest: String,
@@ -108,11 +124,26 @@ pub fn uid(ty: &str, id: &str) -> Option<EntityUid> {
     Some(EntityUid::from_type_name_and_id(ty, EntityId::new(id)))
 }
 
+/// Parses a schema in the Cedar schema syntax.
+pub(crate) fn resolve(text: &str) -> Result<Schema, Fault> {
+    let Ok((schema, _warnings)) = Schema::from_cedarschema_str(text) else {
+        return fault(Class::Schema, "", "the schema does not parse");
+    };
+    Ok(schema)
+}
+
 impl Set {
-    /// Reads a document and compiles it ([`Bundle::parse`], then [`Set::compile`]), with the document's digest.
-    pub(crate) fn from_document(doc: &[u8], digest: &[u8; 48]) -> Result<Self, Fault> {
-        let b = Bundle::parse(doc)?;
-        let mut s = Self::compile(&b)?;
+    /// Reads a document and compiles it, with the document's digest: [`Bundle::parse`] and [`Set::compile`], or, for a program that
+    /// brings its own schema, [`Bundle::parse_rules`] and [`Set::compile_with`].
+    pub(crate) fn from_document(
+        doc: &[u8],
+        digest: &[u8; 48],
+        own: Option<&str>,
+    ) -> Result<Self, Fault> {
+        let mut s = match own {
+            Some(schema) => Self::compile_with(&Bundle::parse_rules(doc)?, schema)?,
+            None => Self::compile(&Bundle::parse(doc)?)?,
+        };
         s.digest = String::with_capacity(2 * digest.len());
         for byte in digest {
             let _ = write!(s.digest, "{byte:02x}");
@@ -128,9 +159,23 @@ impl Set {
     ///
     /// The [`Fault`] of the first check that fails.
     pub fn compile(b: &Bundle) -> Result<Self, Fault> {
-        let Ok((schema, _warnings)) = Schema::from_cedarschema_str(&b.schema) else {
-            return fault(Class::Schema, "", "the schema does not parse");
-        };
+        Self::build(b, resolve(&b.schema)?, false)
+    }
+
+    /// [`Set::compile`] with the schema of the program (its own list of entity types, actions and fields) in place of the bundle's,
+    /// which is not used. The set checks its requests against the same schema.
+    ///
+    /// It refuses more than strict validation does: a policy that reads, or tests with `has`, a field that no request of this schema
+    /// can have, or a tag. The fault is of [`Class::Validation`] and names the field.
+    ///
+    /// # Errors
+    ///
+    /// The [`Fault`] of the first check that fails; of [`Class::Schema`] for a schema that the program got wrong.
+    pub fn compile_with(b: &Bundle, schema: &str) -> Result<Self, Fault> {
+        Self::build(b, resolve(schema)?, true)
+    }
+
+    fn build(b: &Bundle, schema: Schema, own: bool) -> Result<Self, Fault> {
         let mut set = PolicySet::new();
         for (id, text) in &b.policies {
             let Ok(p) = Policy::parse(Some(PolicyId::new(id)), text) else {
@@ -186,7 +231,33 @@ impl Set {
                 );
             }
         }
-        let result = Validator::new(schema.clone()).validate(&set, ValidationMode::Strict);
+        let validator = Validator::new(schema.clone());
+        if own {
+            // By id: the static policies and the templates. A linked policy reads what its template reads.
+            let mut texts = BTreeMap::new();
+            for id in b.policies.keys() {
+                texts.insert(id, set.policy(&PolicyId::new(id)).map(|p| p.to_json().ok()));
+            }
+            for id in b.templates.keys() {
+                texts.insert(
+                    id,
+                    set.template(&PolicyId::new(id)).map(|t| t.to_json().ok()),
+                );
+            }
+            for (id, json) in texts {
+                let Some(json) = json.flatten() else {
+                    return fault(Class::Policy, id, "the policy has no JSON form");
+                };
+                if let Some(what) = unprovided(&json, &validator) {
+                    return fault(
+                        Class::Validation,
+                        id,
+                        format!("reads or tests {what}, which the program does not provide"),
+                    );
+                }
+            }
+        }
+        let result = validator.validate(&set, ValidationMode::Strict);
         if let Some(id) = result
             .validation_errors()
             .map(|e| e.policy_id().to_string())
@@ -339,8 +410,19 @@ impl Set {
             .collect();
         reasons.sort();
         errors.sort();
+        let allow = resp.decision() == CedarDecision::Allow;
+        let answer = if !errors.is_empty() {
+            Answer::Forbidden
+        } else if allow {
+            Answer::Allowed
+        } else if reasons.is_empty() {
+            Answer::NothingSaid
+        } else {
+            Answer::Forbidden
+        };
         Ok(Decision {
-            allow: resp.decision() == CedarDecision::Allow,
+            allow,
+            answer,
             reasons,
             errors,
             digest: self.digest.clone(),
