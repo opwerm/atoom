@@ -160,7 +160,8 @@ proto-lint:
     buf lint
 
 # Compare the contracts with the last release (`buf breaking`, tools/scripts/proto-breaking.sh, held first to its own test). Before the
-# first release there is nothing to compare with, and it says so. A contract removed on purpose is a line of tools/scripts/proto-removed.txt.
+# first release there is nothing to compare with, and it says so. A contract removed on purpose is a line of tools/scripts/proto-removed.txt,
+# and calls removed on purpose from a service that stays are a line of tools/scripts/proto-removed-calls.txt.
 # While the contracts are v1alpha1 a break is allowed; the pull request then carries the `breaking:<library>` label and the
 # release raises the minor version (docs/archive/extraction-plan.md, section 8).
 proto-breaking:

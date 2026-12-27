@@ -93,4 +93,51 @@ release v0.3.0
 remove_gone
 want "a line of an earlier release does not excuse a later removal" 1 "atoom/gone/v1alpha1/gone.proto"
 
+# Removed calls: the module svc has a service of the calls Keep, Gone and Lost.
+# service <call>...
+service() {
+    mkdir -p "$repo/svc/proto/atoom/svc/v1alpha1"
+    {
+        printf 'syntax = "proto3";\npackage atoom.svc.v1alpha1;\nservice S {\n'
+        for c in "$@"; do echo "  rpc $c(${c}Request) returns (${c}Response);"; done
+        echo '}'
+        for c in "$@"; do printf 'message %sRequest {}\nmessage %sResponse {}\n' "$c" "$c"; done
+    } >"$repo/svc/proto/atoom/svc/v1alpha1/svc.proto"
+}
+listed_calls() { printf '%s\n' "# removed" "$@" >"$repo/tools/scripts/proto-removed-calls.txt"; }
+begin_calls() {
+    begin "$1"
+    service Keep Gone Lost && modules alpha gone zulu svc
+    release v0.2.0
+}
+calls_entry='atoom.svc.v1alpha1.S Gone,Lost v0.2.0 0001'
+
+begin_calls calls
+service Keep && listed_calls "$calls_entry"
+want "listed removed calls" 0 "no break since v0.2.0"
+
+begin_calls calls_unlisted
+service Keep
+want "removed calls with no line" 1 'RPC "Gone" on service "S" was deleted'
+
+begin_calls calls_other
+service Keep && listed_calls "$calls_entry" && module zulu int64
+want "another break beside listed removed calls" 1 'atoom/zulu/v1alpha1/zulu.proto'
+
+begin_calls calls_part
+service Keep && listed_calls 'atoom.svc.v1alpha1.S Gone v0.2.0 0001'
+want "a removed call that the line does not name" 1 'RPC "Lost" on service "S" was deleted'
+
+begin_calls calls_kept
+service Keep Lost && listed_calls "$calls_entry"
+want "a listed call that is still there" 1 "atoom.svc.v1alpha1.S.Lost: listed as removed, but it was not removed"
+
+begin_calls calls_record
+service Keep && listed_calls 'atoom.svc.v1alpha1.S Gone,Lost v0.2.0 0002'
+want "a line of calls that names no record" 1 "there is no record 0002"
+
+begin_calls calls_past
+service Keep && listed_calls 'atoom.svc.v1alpha1.S Gone,Lost v0.1.0 0001'
+want "a line of calls of an earlier release does nothing" 1 'RPC "Gone" on service "S" was deleted'
+
 exit "$fail"
