@@ -1,6 +1,8 @@
 //! Where a program was started: as a function of AWS Lambda, as an extension beside one, or anywhere else (record 0085). The twin of the Go
 //! package `atoom.id/common/place`, over the same table. Only a main asks: a driver, a block or a library never does (record 0021).
 
+use std::path::Path;
+
 /// The variable in which Lambda gives a function or an extension the address (host:port) of its APIs.
 pub const RUNTIME_API_ENV: &str = "AWS_LAMBDA_RUNTIME_API";
 
@@ -15,16 +17,26 @@ pub enum Place {
     LambdaExtension,
 }
 
+/// The directory that Lambda starts extensions from, and nothing else.
+const EXTENSIONS: &str = "/opt/extensions";
+
 /// The place of this process.
 pub fn here() -> Place {
-    from(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+    let program = std::env::args_os().next().unwrap_or_default();
+    from(Path::new(&program), |name| {
+        std::env::var_os(name).is_some_and(|v| !v.is_empty())
+    })
 }
 
-/// [`here`] over another answer to "is this variable set". Lambda reserves all three, so nobody can set them in the configuration of a
-/// function. One of the last two is enough, because a function from an image may lack `LAMBDA_TASK_ROOT`.
-pub fn from(set: impl Fn(&str) -> bool) -> Place {
+/// [`here`] over another program name (the first word of the command line) and another answer to "is this variable set". Lambda reserves
+/// all three variables, so nobody can set them in the configuration of a function. On Lambda a program started from the directory of the
+/// extensions is one, whatever the variables say: AWS's base images set `LAMBDA_TASK_ROOT` for every process. One of the last two is
+/// enough for a function, because a function from another image may lack `LAMBDA_TASK_ROOT`.
+pub fn from(program: &Path, set: impl Fn(&str) -> bool) -> Place {
     if !set(RUNTIME_API_ENV) {
         Place::Elsewhere
+    } else if program.parent() == Some(Path::new(EXTENSIONS)) {
+        Place::LambdaExtension
     } else if set("_HANDLER") || set("LAMBDA_TASK_ROOT") {
         Place::LambdaFunction
     } else {
@@ -66,7 +78,8 @@ mod tests {
                 "lambda-extension" => Place::LambdaExtension,
                 other => panic!("{other}"),
             };
-            assert_eq!(from(|k| set.iter().any(|s| s == k)), want, "{row}");
+            let program = Path::new(row["program"].as_str().unwrap_or_default());
+            assert_eq!(from(program, |k| set.iter().any(|s| s == k)), want, "{row}");
         }
     }
 

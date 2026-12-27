@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -28,15 +29,21 @@ const (
 	taskRootEnv   = "LAMBDA_TASK_ROOT"
 )
 
-// Here is the place of this process.
-func Here() Place { return From(os.Getenv) }
+// extensions is the directory that Lambda starts extensions from, and nothing else.
+const extensions = "/opt/extensions"
 
-// From is Here over another reader of variables. A function is known by one of two variables, because a function from an image may lack
-// LAMBDA_TASK_ROOT.
-func From(getenv func(string) string) Place {
+// Here is the place of this process.
+func Here() Place { return From(append(os.Args, "")[0], os.Getenv) }
+
+// From is Here over another program name (the first word of the command line) and another reader of variables. On Lambda a program started
+// from the directory of the extensions is one, whatever the variables say: AWS's base images set LAMBDA_TASK_ROOT for every process. A
+// function is known by one of two variables, because a function from another image may lack LAMBDA_TASK_ROOT.
+func From(program string, getenv func(string) string) Place {
 	switch {
 	case getenv(RuntimeAPIEnv) == "":
 		return Elsewhere
+	case filepath.Dir(program) == extensions:
+		return LambdaExtension
 	case getenv(handlerEnv) != "" || getenv(taskRootEnv) != "":
 		return LambdaFunction
 	default:
