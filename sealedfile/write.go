@@ -91,7 +91,9 @@ type Sum struct {
 	// SealedSize and SealedSHA256 are of the sealed file. With them a host checks a copy without a key.
 	SealedSize   int64
 	SealedSHA256 string
-	HeaderSize   int64 // octets of the header
+	// HeaderSize and FirstLineSize are octets. With all the sizes a host reads a range of the content with one request (OpenKnown).
+	HeaderSize    int64
+	FirstLineSize int64
 }
 
 // SealedSize is the size that the sealed file of a content will have. It calls no service.
@@ -112,9 +114,7 @@ func SealedSize(ctx context.Context, o Options, size int64) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("sealedfile: %w", err)
 	}
-	const piece = 64 << 10
-	plain := int64(len(first)) + size + int64(lastLineSize)
-	return int64(len(header)) + 16 + plain + (plain+piece-1)/piece*16, nil
+	return sealedSize(int64(len(header)), int64(len(first)), size), nil
 }
 
 // Writer seals one file. The content may have any length, which nobody has to know before.
@@ -124,6 +124,7 @@ type Writer struct {
 	size    int64
 	out     *counter
 	header  int64
+	first   int64
 	err     error
 	closed  bool
 	sum     Sum
@@ -157,7 +158,7 @@ func Create(ctx context.Context, dst io.Writer, o Options) (*Writer, error) {
 	if w.in, err = age.Encrypt(w.out, rs...); err != nil {
 		return nil, fmt.Errorf("sealedfile: %w", err)
 	}
-	w.header = w.out.n - 16 // behind the header age has written the nonce of the content
+	w.header, w.first = w.out.n-nonceSize, int64(len(first)) // behind the header age has written the nonce of the content
 	if _, err := w.in.Write(first); err != nil {
 		return nil, fmt.Errorf("sealedfile: %w", err)
 	}
@@ -194,7 +195,8 @@ func (w *Writer) Close() error {
 	}
 	w.sum = Sum{
 		Size: w.size, SHA256: hex.EncodeToString(sum),
-		SealedSize: w.out.n, SealedSHA256: hex.EncodeToString(w.out.hash.Sum(nil)), HeaderSize: w.header,
+		SealedSize: w.out.n, SealedSHA256: hex.EncodeToString(w.out.hash.Sum(nil)),
+		HeaderSize: w.header, FirstLineSize: w.first,
 	}
 	return nil
 }

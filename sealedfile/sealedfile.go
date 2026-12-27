@@ -52,7 +52,7 @@ var (
 	ErrID = errors.New("sealedfile: the file has another id")
 	// ErrKey is a file that none of the identities opens. Service.Open answers it for an envelope that does not open.
 	ErrKey = errors.New("sealedfile: no key for this file")
-	// ErrDamaged is content that does not match the size or the sum behind it.
+	// ErrDamaged is content that does not match the size or the sum behind it, or a piece that is not the one of its place.
 	ErrDamaged = errors.New("sealedfile: the content does not match its last line")
 )
 

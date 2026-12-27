@@ -67,7 +67,7 @@ end <the number of entries>
 
 1. Compare the id in the header with the one that is expected, before any key is asked. Two stanzas of the id, or none, are refused.
 2. Open the file key with the first recipient that can. A card that does not answer is an error of its own, not "the wrong key".
-3. By offset: read the last piece first, so a file that was cut is refused at once. A host that knows the size of the sealed file from its own list may leave this out: each piece is bound to its place, so a wrong size gives an error and never wrong octets. As a stream: the content is complete only after the last line was read and compared.
+3. By offset: read the last piece first, so a file that was cut is refused at once. A host that knows the size of the sealed file from its own list may leave this out: each piece is bound to its place, so a wrong size gives an error and never wrong octets. The place of the content also depends on the length of the first line, so such a host keeps that too, and compares its sizes with each other. As a stream: the content is complete only after the last line was read and compared.
 4. Refuse an unknown name of the form.
 
 **Who wrote a file is not proven.** Public keys are enough to write one. Compare with something that is kept elsewhere: a hash in the host's database, or a signed list.

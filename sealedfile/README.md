@@ -9,6 +9,7 @@ Files that nobody can read who only holds the store: a backup, a dump, an archiv
 | Go module | `atoom.id/sealedfile` (requires [`key/pair`](../key/pair/README.md) and `filippo.io/age`) |
 | Write | `Create`, `Writer.Sum`, `SealedSize`, `NewHeader`, `NewListWriter` |
 | Read | `Open` (by offset), `OpenStream`, `ReadHeader` (without a key), `ReadList` |
+| Read a range | `OpenKnown` or `File.Parts`, then `Parts.Span` and `Parts.Range` |
 | Documentation | [the form, on one page](docs/README.md) |
 | Test vectors | [testdata/v1](testdata/v1/vectors.json), for any language |
 
@@ -31,10 +32,19 @@ _, err = io.Copy(tmp, s)  // give tmp its name only when this ended without an e
 - **A file without a recovery key is not written.** A running seal block does not count as one.
 - **A restore needs no program of ours:** `age`, `tail`, `head` and `sha256sum` do it ([how](docs/README.md#what-is-encrypted)).
 - **A stream is complete only at its end.** `Open` refuses a file that was cut at once; `OpenStream` gives what came before and the error after it.
+- **A range of the content is one request to the store.** A host keeps the `Sum` of each file, and the first octets of it if it wants. `OpenKnown` opens the file from them, `Span` says which sealed octets to ask for, and `Range` opens them as they come:
+
+  ```go
+  p, err := sealedfile.OpenKnown(ctx, head, sum, id, identities) // head: the first sum.HeaderSize+16 octets of the file
+  from, n, err := p.Span(offset, length)
+  r, err := p.Range(get(from, n), offset, length)                // get: one request to the store
+  ```
+
+  A piece that was changed or moved is an error, never wrong octets. A range says nothing about the rest of the file. The four sizes in the `Sum` must agree with each other; keep them where nobody else can write.
 - **A new recovery key needs no new file.** `NewHeader` makes a newer header, which stands beside the file, also in a list for many files. It takes no key away.
 - **A card that nobody touched is told apart from a wrong key,** and so is a service that is away: the reading stops with that error.
 - **Who wrote a file is not proven.** Compare with a hash that is kept elsewhere.
 
 What stays with the host: the names, the catalogue, the store, the deletion, and which headers belong to which id.
 
-**Not built yet:** the plugin for the `age` program that opens a `pair`, the small program for a rehearsal, and reading by offset without the last piece. **Not tried yet:** files of several GB, a store in the cloud, a half on a real card, and the speed on a small board.
+**Not built yet:** the plugin for the `age` program that opens a `pair`, and the small program for a rehearsal. **Not tried yet:** files of several GB, a store in the cloud, a half on a real card, and the speed on a small board.
