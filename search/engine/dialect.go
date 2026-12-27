@@ -39,6 +39,9 @@ type Dialect struct {
 	// documents reads the document d of each row of the list m, by its number and in no other way: a planner that knows nothing of the words
 	// may think that reading every document is cheaper.
 	documents string
+	// A long set is asked with the values that a document has, which are few, and not with each value of the set. For that a planner needs
+	// help, in one of two ways: byDocument stands before the column, or own is the rows of the table {t} for the document d.
+	byDocument, own string
 	// hidden is the condition that a document is not in the list h.
 	hidden string
 	// place joins the first place of the document to the row r.
@@ -123,8 +126,10 @@ func SQLite() *Dialect {
 		near:      `c.rowid / 65536 * 131072 in (select k from {p}) or c.rowid / 65536 * 131072 + 1 + (select txt from part where n = c.rowid) in (select k from {p})`,
 		documents: `m cross join doc d where d.n = m.doc and `,
 		hidden:    `d.n not in (select doc from h)`,
-		place:     `p.n = r.first`,
-		key:       `integer primary key`, integer: `integer`, text: `text`, bytes: `blob`, strict: ` strict`, strictKey: ` strict, without rowid`,
+		// SQLite takes the key (doc, v) with every value of the set for each document otherwise.
+		byDocument: `+`,
+		place:      `p.n = r.first`,
+		key:        `integer primary key`, integer: `integer`, text: `text`, bytes: `blob`, strict: ` strict`, strictKey: ` strict, without rowid`,
 	}
 }
 
@@ -161,7 +166,9 @@ func Postgres() *Dialect {
 		near:      `{p}_names.k is not null or {p}_text.k is not null`,
 		documents: `m cross join lateral (select * from doc x where x.n = m.doc offset 0) d where `,
 		hidden:    `not exists (select 1 from h where h.doc = d.n)`,
-		place:     `p.doc = r.n and p.ord = r.first`,
+		// Both indexes of the table look for each value of the set otherwise, for every document (offset 0: the two selects stay two).
+		own:   `(select * from {t} w where w.doc = d.n offset 0)`,
+		place: `p.doc = r.n and p.ord = r.first`,
 		// PostgreSQL's statistics of a column are samples of what it holds, in a catalogue that no Erase of these tables reaches: only the
 		// numbers of the documents and the places have them.
 		// The schema may hold tables of others: only those of the search are changed. Their names are words and numbers of ours.

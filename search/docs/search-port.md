@@ -108,7 +108,7 @@ The host declares its fields and its languages when it starts the driver (`atoom
 | `anna bert` | From: the names | 1 |
 | `invoice OR anna` | From: the names hold `anna` | 3 |
 - **Pages:** at most `page_size` hits (0 is 50, and no page is larger than 200). The token of the next page is empty on the last one. A token is good for the same query on the same build only. A list by pages over data that changes can miss or repeat a document whose time changed between two pages.
-- **Filters**, at most 16, must all hold. `any_of` (from 1 to 100 values), `range` (an int; from `at_least` up to and without `below`), and `element` (a group). A field without a value satisfies none of them. `none` turns a filter round: no value satisfies it, so a document without the field passes. "Unread in `inbox`" and "not in `trash`" are both plain filters.
+- **Filters**, at most 16, must all hold. `any_of` (from 1 to 2,000 values, and at most 25,600 in all filters of a query together; a longer list is refused, never cut), `range` (an int; from `at_least` up to and without `below`), and `element` (a group). A field without a value satisfies none of them. `none` turns a filter round: no value satisfies it, so a document without the field passes. "Unread in `inbox`" and "not in `trash`" are both plain filters.
 - **Facets** count the documents that match, and for each field asked the documents that have each value, a document once per value. The largest counts come first, then the smaller value; at most `limit` values (0 is 20, and never more than 100).
 
 ## The words of a query

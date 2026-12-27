@@ -71,7 +71,7 @@ func RunEveryLanguage(ctx context.Context, c Clients) error {
 	grant.Scopes, grant.Tenants = append(grant.Scopes, scope), append(grant.Tenants, "t")
 	for range search.MaxFilters {
 		set := &searchv1alpha1.ValueSet{}
-		for i := range search.MaxSet {
+		for i := range search.MaxSets / search.MaxFilters {
 			set.Values = append(set.Values, &searchv1alpha1.Value{Kind: &searchv1alpha1.Value_Text{Text: fmt.Sprint("l", i)}})
 		}
 		grant.Filters = append(grant.Filters, &searchv1alpha1.Filter{Field: "label", Condition: &searchv1alpha1.Filter_AnyOf{AnyOf: set}})
