@@ -234,7 +234,7 @@ func TestAPINIsReleasedFromOneBoardToAnother(t *testing.T) {
 	_, err = to.begin()
 	wantRefusal(t, "Begin when unlocked", err, connect.CodeFailedPrecondition, "unlocked")
 	// The released PIN is held for the session: it can be released on, and ends with the idle time.
-	q, err = from.begin()
+	_, err = from.begin()
 	wantRefusal(t, "Begin of the releaser", err, connect.CodeFailedPrecondition, "unlocked")
 	from.w.clock.Advance(DefaultPINIdle)
 	if q, err = from.begin(); err != nil {
