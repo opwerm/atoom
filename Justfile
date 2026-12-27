@@ -20,9 +20,9 @@ test: go-test rust-test
 lint: go-lint rust-lint proto-lint shell-lint workflow-lint check-go-parts
 
 # The parts that CI builds and tests the Go modules in, each in a job of its own (ci.yaml): `keys` is the modules under key/, `pdf` is
-# convert/pdf, whose tests alone take ten minutes, `rest` is every other module. `just check-go-parts` holds that no module falls
+# convert/pdf, whose tests alone take ten minutes, `search` the search port and its drivers, about as long, `rest` is every other module. `just check-go-parts` holds that no module falls
 # out and that CI runs every part.
-go-parts := "keys pdf rest"
+go-parts := "keys pdf search rest"
 
 # The Go modules of the workspace (go.work), one directory per line; with a part (go-parts), those of that part.
 [private]
@@ -34,7 +34,8 @@ go-modules part="":
         "") echo "$all" ;;
         keys) grep -E '^\./key(/|$)' <<<"$all" ;;
         pdf) grep -E '^\./convert/pdf(/|$)' <<<"$all" ;;
-        rest) grep -vE '^\./(key|convert/pdf)(/|$)' <<<"$all" ;;
+        search) grep -E '^\./search(/|$)' <<<"$all" ;;
+        rest) grep -vE '^\./(key|convert/pdf|search)(/|$)' <<<"$all" ;;
         *) echo "go-modules: no part '{{ part }}' (parts: {{ go-parts }})" >&2; exit 1 ;;
     esac
 
