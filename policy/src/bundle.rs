@@ -1,6 +1,7 @@
 //! The payload (record 0019, "The payload"): a JSON object of the schema, the policies and templates by id, and the links. It is read
 //! here and compiled by [`crate::Set::compile`].
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
@@ -48,7 +49,7 @@ impl Class {
 pub struct Fault {
     pub class: Class,
     pub id: String,
-    pub rule: &'static str,
+    pub rule: Cow<'static, str>,
 }
 
 impl fmt::Display for Fault {
@@ -69,11 +70,15 @@ impl fmt::Display for Fault {
 
 impl std::error::Error for Fault {}
 
-pub(crate) fn fault<T>(class: Class, id: &str, rule: &'static str) -> Result<T, Fault> {
+pub(crate) fn fault<T>(
+    class: Class,
+    id: &str,
+    rule: impl Into<Cow<'static, str>>,
+) -> Result<T, Fault> {
     Err(Fault {
         class,
         id: id.to_owned(),
-        rule,
+        rule: rule.into(),
     })
 }
 
@@ -174,6 +179,20 @@ impl Bundle {
     ///
     /// A [`Fault`] of the class [`Class::Payload`].
     pub fn parse(payload: &[u8]) -> Result<Self, Fault> {
+        Self::read(payload, true)
+    }
+
+    /// [`Bundle::parse`] for a program that brings its own schema ([`crate::Set::compile_with`]): the payload may leave `schema` out.
+    /// One that has it is read, so that a file can serve both, and `compile_with` does not use it.
+    ///
+    /// # Errors
+    ///
+    /// A [`Fault`] of the class [`Class::Payload`].
+    pub fn parse_rules(payload: &[u8]) -> Result<Self, Fault> {
+        Self::read(payload, false)
+    }
+
+    fn read(payload: &[u8], need_schema: bool) -> Result<Self, Fault> {
         let Some(Json::Obj(m)) = parse(payload) else {
             return fault(Class::Payload, "", "not a JSON object");
         };
@@ -186,8 +205,10 @@ impl Bundle {
                 "a member that is not schema, policies, templates or links",
             );
         }
-        let Some(Json::Str(schema)) = get(&m, "schema") else {
-            return fault(Class::Payload, "schema", "needs the schema, a string");
+        let schema = match get(&m, "schema") {
+            Some(Json::Str(schema)) => schema.clone(),
+            None if !need_schema => String::new(),
+            _ => return fault(Class::Payload, "schema", "needs the schema, a string"),
         };
         if get(&m, "policies").is_none() {
             return fault(Class::Payload, "policies", "needs the policies, an object");
@@ -220,7 +241,7 @@ impl Bundle {
             }
         }
         Ok(Self {
-            schema: schema.clone(),
+            schema,
             policies,
             templates,
             links,

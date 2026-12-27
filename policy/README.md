@@ -8,9 +8,9 @@ The Cedar policy loader ([record 0019](../docs/decisions/0019-the-policy-bundle-
 | Engine | `github.com/cedar-policy/cedar-go` v1.9.5, strict validation from `x/exp/schema/validate` | `cedar-policy` `=4.16.0`, the reference |
 | Document | the plain bundle, at most `MaxDocument` (3 MiB); a signed document is `ErrNotPlain` | the same; `MAX_DOCUMENT`, `LoadError::NotPlain` |
 | Bundle and set | `ParseBundle`, `Compile`, `Set.Decide` | `Bundle::parse`, `Set::compile`, `Set::decide` |
-| A program with its own schema | `Options.Schema`; `ParseRules`, `CompileWith` | no |
-| Three answers | `Decision.Answer` | no |
-| Loader | `New(ctx, Options)`, `Loader.Current`, `Loader.Reload`, `Loader.Run`, `Loader.Behind` | `Loader::start(Options)`, `current`, `reload`, `run` |
+| A program with its own schema | `Options.Schema`; `ParseRules`, `CompileWith` | `Options::schema`; `Bundle::parse_rules`, `Set::compile_with` |
+| Three answers | `Decision.Answer` | `Decision::answer` |
+| Loader | `New(ctx, Options)`, `Loader.Current`, `Loader.Reload`, `Loader.Run`, `Loader.Behind` | `Loader::start(Options)`, `current`, `reload`, `run`, `behind` |
 | Test set | `go test` runs [`testdata/`](testdata/) | `cargo test` runs the same files |
 
 ```go

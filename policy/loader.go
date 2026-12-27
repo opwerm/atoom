@@ -93,9 +93,12 @@ type Loader struct {
 	last    time.Time // the time of the last read by Run
 	// pollAfter is the poll_after of the last answer of a POLL source.
 	pollAfter time.Duration
-	// behind and why: see Behind.
-	behind time.Time
-	why    error
+	behind    atomic.Pointer[behind] // nil while the set in force is the one that the source serves
+}
+
+type behind struct {
+	since time.Time
+	why   error
 }
 
 // New reads and compiles the bundle once: the cold start. It returns an error, and no loader, when there is no valid set: a host does
@@ -131,11 +134,12 @@ func (l *Loader) Current() *Set { return l.current.Load() }
 
 // Behind says since when the set in force is an older one because the source could not be read or its document was refused, and the
 // last reason. The time is zero while the set is the one that the source serves. It is for an alert: OnReload alone does not say when a
-// refused document was put back to the one in force. The reason names an id or a field of the document, never a value of a request.
-func (l *Loader) Behind() (time.Time, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.behind, l.why
+// refused document was put back to the one in force. It does not wait for a pass. The reason names an id or a field of the document, never a value of a request.
+func (l *Loader) Behind() (since time.Time, why error) {
+	if b := l.behind.Load(); b != nil {
+		return b.since, b.why
+	}
+	return time.Time{}, nil
 }
 
 // Decide decides r with the set in force (Set.Decide). It does no I/O.
@@ -153,12 +157,13 @@ func (l *Loader) Reload(ctx context.Context) Outcome {
 	}
 	switch out.Result {
 	case Rejected, Unavailable:
-		if l.behind.IsZero() {
-			l.behind = time.Now()
+		since, _ := l.Behind()
+		if since.IsZero() {
+			since = time.Now()
 		}
-		l.why = out.Err
+		l.behind.Store(&behind{since, out.Err})
 	default:
-		l.behind, l.why = time.Time{}, nil
+		l.behind.Store(nil)
 	}
 	if out.Result != Unchanged && l.opts.OnReload != nil {
 		l.opts.OnReload(out)

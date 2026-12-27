@@ -3,7 +3,7 @@
 
 use std::fmt;
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use atoom_socket::{Client, Transport};
 use atoom_source::atoom::source::v1alpha1::{
@@ -14,7 +14,7 @@ use aws_lc_rs::digest;
 use connectrpc::ConnectError;
 
 use crate::bundle::Fault;
-use crate::set::Set;
+use crate::set::{Set, resolve};
 
 /// The name the bundle is read by through the source port (the file driver serves it from `policy-bundle.jws`, a file name it keeps;
 /// the bytes are the plain bundle).
@@ -39,6 +39,10 @@ pub struct Options {
     pub source: Client,
     /// The name the bundle is read by.
     pub name: String,
+    /// The program's own schema, in the Cedar schema syntax: the entity types, actions and fields that it gives a decision. The document
+    /// then holds policies only, a schema in it is not used, and a policy that reads or tests a field that is not in this schema is
+    /// refused ([`Set::compile_with`]). `None`: the document brings the schema.
+    pub schema: Option<String>,
     /// The least time between two reads by [`Loader::run`].
     pub min_interval: Duration,
     /// See [`DEFAULT_POLL_EVERY`].
@@ -54,6 +58,7 @@ impl Options {
         Self {
             source,
             name: DEFAULT_NAME.to_owned(),
+            schema: None,
             min_interval: DEFAULT_MIN_INTERVAL,
             poll_every: DEFAULT_POLL_EVERY,
             on_reload: None,
@@ -86,6 +91,8 @@ pub enum LoadError {
     TooLarge,
     /// The bundle was refused.
     Bundle(Fault),
+    /// [`Options::schema`], the program's own, is not a schema.
+    Schema(Fault),
 }
 
 impl fmt::Display for LoadError {
@@ -97,6 +104,7 @@ impl fmt::Display for LoadError {
             ),
             Self::TooLarge => f.write_str("the document is larger than the bound"),
             Self::Bundle(b) => b.fmt(f),
+            Self::Schema(b) => write!(f, "the schema of the program: {}", b.rule),
         }
     }
 }
@@ -109,6 +117,14 @@ pub struct Outcome {
     pub pass: Pass,
     pub digest: String,
     pub error: Option<LoadError>,
+}
+
+/// Since when the set in force is an older one, and the last reason. The reason names an id or a field of the document, never a value of a
+/// request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Behind {
+    pub since: SystemTime,
+    pub why: LoadError,
 }
 
 /// What one pass keeps between passes.
@@ -135,6 +151,7 @@ pub struct Loader {
     opts: Options,
     current: RwLock<Arc<Set>>,
     held: tokio::sync::Mutex<Held>,
+    behind: RwLock<Option<Behind>>,
 }
 
 impl fmt::Debug for Loader {
@@ -206,7 +223,7 @@ async fn pass(opts: &Options, held: &mut Held, current: Option<&Arc<Set>>) -> St
         held.version = r.version;
         return Step::Unchanged;
     }
-    match Set::from_document(&r.data, &sum) {
+    match Set::from_document(&r.data, &sum, opts.schema.as_deref()) {
         Ok(s) => {
             held.version = r.version;
             held.digest = sum;
@@ -241,6 +258,9 @@ impl Loader {
     ///
     /// The reason when there is no valid set: a host does not start without one.
     pub async fn start(opts: Options) -> Result<Self, LoadError> {
+        if let Some(schema) = &opts.schema {
+            resolve(schema).map_err(LoadError::Schema)?;
+        }
         let mut held = Held::new();
         let set = match pass(&opts, &mut held, None).await {
             Step::Apply(s) => s,
@@ -262,6 +282,7 @@ impl Loader {
             opts,
             current: RwLock::new(set),
             held: tokio::sync::Mutex::new(held),
+            behind: RwLock::new(None),
         })
     }
 
@@ -269,6 +290,17 @@ impl Loader {
     #[must_use]
     pub fn current(&self) -> Arc<Set> {
         self.current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Since when the set in force is an older one, because the source could not be read or its document was refused; `None` while it is
+    /// the one that the source serves. It is for an alert and does not wait for a pass: `on_reload` alone does not say when a refused
+    /// document was put back to the one in force.
+    #[must_use]
+    pub fn behind(&self) -> Option<Behind> {
+        self.behind
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -290,6 +322,16 @@ impl Loader {
             Step::Unchanged => (Pass::Unchanged, None),
             Step::Fail(p, e) => (p, Some(e)),
         };
+        {
+            let mut behind = self
+                .behind
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *behind = error.clone().map(|why| Behind {
+                since: behind.as_ref().map_or_else(SystemTime::now, |b| b.since),
+                why,
+            });
+        }
         let now = self.current();
         let out = Outcome {
             pass: p,

@@ -17,15 +17,16 @@
 //! the module `atoom.id/policy`; both run the decision test set in `testdata/`.
 
 mod bundle;
+mod fields;
 mod loader;
 mod set;
 
 pub use bundle::{Bundle, Class, EntityRef, Fault, Link};
 pub use loader::{
-    DEFAULT_MIN_INTERVAL, DEFAULT_NAME, DEFAULT_POLL_EVERY, LoadError, Loader, MAX_DOCUMENT,
-    OnReload, Options, Outcome, Pass,
+    Behind, DEFAULT_MIN_INTERVAL, DEFAULT_NAME, DEFAULT_POLL_EVERY, LoadError, Loader,
+    MAX_DOCUMENT, OnReload, Options, Outcome, Pass,
 };
-pub use set::{CheckedEntities, Decision, Misfit, Set, uid};
+pub use set::{Answer, CheckedEntities, Decision, Misfit, Set, uid};
 
 /// The engine itself, for the types a caller builds a request with.
 pub use cedar_policy;
