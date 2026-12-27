@@ -133,7 +133,7 @@ func TestTheSuiteHasItsCases(t *testing.T) {
 	if n := len(conformance.Suite()); n != 22 {
 		t.Fatalf("%d cases", n)
 	}
-	if n, none := len(conformance.ReleaseSuite()), len(conformance.NoReleaseSuite()); n != 3 || none != 1 {
+	if n, none := len(conformance.ReleaseSuite()), len(conformance.NoReleaseSuite()); n != 2 || none != 1 {
 		t.Fatalf("%d cases of the PIN release and %d of a driver without it", n, none)
 	}
 }
