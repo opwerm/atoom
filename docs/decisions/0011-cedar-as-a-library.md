@@ -2,9 +2,11 @@
 
 Status: accepted, 2026-11-20
 
+*Corrected on 2026-12-27:* the context named one project that has no Cedar policies.
+
 ## Context
 
-sluis, session, audit and ritueel decide with Cedar. Cedar is a library by design, with no loader and no network API:
+sluis, session and audit decide with Cedar. Cedar is a library by design, with no loader and no network API:
 - `cedar-policy` (Rust) is the reference;
 - `cedar-go` is a separate native implementation, which lags in places (entity tags);
 - Java and WebAssembly bindings wrap the Rust engine.
