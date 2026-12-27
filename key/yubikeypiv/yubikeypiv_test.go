@@ -30,6 +30,7 @@ import (
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/pinrelease"
 	"atoom.id/key/purpose"
+	"atoom.id/key/releaser"
 	"atoom.id/key/signature"
 	"atoom.id/key/yubikeypiv"
 	"atoom.id/key/yubikeypiv/internal/card"
@@ -138,7 +139,7 @@ func startRun(t *testing.T, c *cardtest.Card, factory bool, allowAdmin func(uint
 	}
 	// The release is on with a PeerKeys and then needs the host's rule: these tests allow all unless they say otherwise.
 	if opts.PeerKeys != nil && opts.Allow == nil {
-		opts.Allow = func(context.Context, yubikeypiv.ReleaseRequest) error { return nil }
+		opts.Allow = func(context.Context, releaser.ReleaseRequest) error { return nil }
 	}
 	base := shortDir(t)
 	peers, _ := opts.PeerKeys.(*planChecker)
@@ -347,7 +348,7 @@ func TestItStartsLocked(t *testing.T) {
 	if _, err := r.key.PublicKey(context.Background(), connect.NewRequest(&keyv1alpha1.PublicKeyRequest{Purpose: "token-signing"})); err != nil {
 		t.Fatalf("PublicKey while locked: %v", err)
 	}
-	if err := beginID(r, "01a1a66e-2a00-7abc-8def-0123456789ab"); err != nil {
+	if err := beginErr(r); err != nil {
 		t.Fatalf("a signed request while locked: %v", err)
 	}
 	// Unlocked, the same call works.

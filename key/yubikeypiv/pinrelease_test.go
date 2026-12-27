@@ -201,16 +201,16 @@ func signPlanWith(t *testing.T, key *ecdsa.PrivateKey, seq uint64, kind string, 
 // begin makes the locked driver's one-time key and its signed request, as key@ asks for them.
 func begin(t *testing.T, r running) (text, sig []byte) {
 	t.Helper()
-	res, err := r.rel.Begin(context.Background(), connect.NewRequest(&pinreleasev1alpha1.BeginRequest{RequestId: newID(t)}))
+	res, err := r.rel.Begin(context.Background(), connect.NewRequest(&pinreleasev1alpha1.BeginRequest{}))
 	if err != nil {
 		t.Fatalf("Begin: %v", err)
 	}
 	return res.Msg.GetRequestText(), res.Msg.GetRequestSignatureDer()
 }
 
-// beginID asks for a request with an id and returns the refusal, if any.
-func beginID(r running, id string) error {
-	_, err := r.rel.Begin(context.Background(), connect.NewRequest(&pinreleasev1alpha1.BeginRequest{RequestId: id}))
+// beginErr asks for a request and returns the refusal, if any.
+func beginErr(r running) error {
+	_, err := r.rel.Begin(context.Background(), connect.NewRequest(&pinreleasev1alpha1.BeginRequest{}))
 	return err
 }
 
@@ -285,7 +285,7 @@ func TestALockedDriverIsUnlockedByAPeersRelease(t *testing.T) {
 		t.Fatalf("the unlocked driver does not sign: %v", err)
 	}
 	// Unlocked now: a second request has nothing to release to.
-	wantRefused(t, beginID(b.locked, newID(t)), connect.CodeFailedPrecondition, "unlocked")
+	wantRefused(t, beginErr(b.locked), connect.CodeFailedPrecondition, "unlocked")
 }
 
 // key@ asks an unlocked driver for a request every 30 s, as the only way to learn that the driver was locked again. The answer
@@ -300,7 +300,7 @@ func TestAnUnlockedDriverRefusesTheKeyPollWithoutAWarning(t *testing.T) {
 	}
 	j := captureJournal(t)
 	for range 3 {
-		wantRefused(t, beginID(b.locked, newID(t)), connect.CodeFailedPrecondition, "unlocked")
+		wantRefused(t, beginErr(b.locked), connect.CodeFailedPrecondition, "unlocked")
 	}
 	if n := j.count("DEBUG refused method=PinRelease.Begin code=failed_precondition reason=unlocked"); n != 3 {
 		t.Errorf("%d debug lines for the refusals of an unlocked driver, want 3: %q", n, j.logs)
@@ -309,9 +309,10 @@ func TestAnUnlockedDriverRefusesTheKeyPollWithoutAWarning(t *testing.T) {
 		t.Errorf("%d warnings for the poll of an unlocked driver: %q", n, j.logs)
 	}
 	// Another refusal of the same call is not the expected one and stays a warning.
-	wantRefused(t, beginID(b.locked, "not-a-uuid"), connect.CodeInvalidArgument, "request_text")
+	bare := startOpts(t, cardtest.New(), factoryDefaults, self(), yubikeypiv.Options{Purposes: refPurposes(), Node: lockedNode})
+	wantRefused(t, beginErr(bare), connect.CodeNotFound, "absent")
 	if n := j.count("WARN refused method=PinRelease.Begin"); n != 1 {
-		t.Errorf("%d warnings for a bad request id, want 1: %q", n, j.logs)
+		t.Errorf("%d warnings for a Begin with no pin-release key, want 1: %q", n, j.logs)
 	}
 }
 
@@ -337,7 +338,6 @@ func TestThePinReleaseKeySignsOnlyTheDriversOwnTexts(t *testing.T) {
 	if !ecdsa.VerifyASN1(pub.(*ecdsa.PublicKey), pinrelease.Digest(text), sig) {
 		t.Fatal("the request is not signed by the driver's pin-release key")
 	}
-	wantRefused(t, beginID(b.locked, "not-a-uuid"), connect.CodeInvalidArgument, "request_text")
 }
 
 // verifies: REQ-KEYS-115
@@ -553,7 +553,7 @@ func TestARefusedReleasedPINStopsTheReleaseAcrossARestart(t *testing.T) {
 	}
 	wantStopped := func(r running) {
 		t.Helper()
-		wantRefused(t, beginID(r, newID(t)), connect.CodeFailedPrecondition, "pin_refused")
+		wantRefused(t, beginErr(r), connect.CodeFailedPrecondition, "pin_refused")
 		wantRefused(t, finish(r, a.GetAnswerText(), a.GetAnswerSignatureDer(), plan), connect.CodeFailedPrecondition, "pin_refused")
 	}
 	wantStopped(locked)
