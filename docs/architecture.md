@@ -142,7 +142,7 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 
 ## Drivers
 
-A Go host binds drivers by name through the [registry](../driver/README.md): each driver module that has one offers an `Entry()`, and one socket entry binds any driver that serves the port on a UNIX socket. The entries built are `key/software`, `key/awskms`, `store/postgres` and `store/dynamodb`. Each driver has a README and a page in its `docs/` folder. [Packages](packages.md) lists every driver with the forms it is released in, Lambda included. Every program that serves a socket guards it the same way ([socket guard](socket-guard.md)). The research behind a backend is next to the driver ([0006](decisions/0006-driver-research-lives-here.md)).
+A Go host binds drivers by name through the [registry](../driver/README.md): each driver module that has one offers an `Entry()`, and one socket entry binds any driver that serves the port on a UNIX socket. The entries built are `key/software`, `key/awskms`, `store/postgres`, `store/dynamodb` and `store/memory`. Each driver has a README and a page in its `docs/` folder. [Packages](packages.md) lists every driver with the forms it is released in, Lambda included. Every program that serves a socket guards it the same way ([socket guard](socket-guard.md)). The research behind a backend is next to the driver ([0006](decisions/0006-driver-research-lives-here.md)).
 
 ## Where each kind of fact lives
 

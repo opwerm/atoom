@@ -61,7 +61,7 @@ Each driver has a README and a docs folder.
 | key | awskms | [README](../key/awskms/README.md) | [docs](../key/awskms/docs/) |
 | key | yubikey | [README](../key/yubikey/README.md) | [docs](../key/yubikey/docs/) |
 | store | rqlite | [README](../store/rqlite/README.md) | [docs](../store/rqlite/docs/) |
-| store | memory | [README](../store/memory/README.md) | [docs](../store/memory/docs/) |
+| store | memory | [README](../store/memory/README.md) (Go and Rust) | [docs](../store/memory/docs/) |
 | store | dynamodb | [README](../store/dynamodb/README.md) | [docs](../store/dynamodb/docs/) |
 | store | postgres | [README](../store/postgres/README.md) | [docs](../store/postgres/docs/) |
 | source | file | [README](../source/file/README.md) | [docs](../source/file/docs/) |

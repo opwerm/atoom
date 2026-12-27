@@ -88,6 +88,13 @@ pids+=($!)
 wait_for "the memory driver" test -S "$tmp/memory.sock"
 run_kit "store-memory" "$tmp/memory.sock" lossy snapshot restore
 
+# The same driver in Go, which a Go host links (cmd/memory is for this run and is not released).
+(cd store/memory && CGO_ENABLED=0 go build -o "$tmp/store-memory-go" ./cmd/memory)
+"$tmp/store-memory-go" serve --socket "$tmp/memory-go.sock" --sweep-interval 1h --allow-restore &
+pids+=($!)
+wait_for "the memory driver in Go" test -S "$tmp/memory-go.sock"
+run_kit "store-memory-go" "$tmp/memory-go.sock" lossy snapshot restore
+
 # The DynamoDB driver, against DynamoDB Local. The image is the multi-arch index of amazon/dynamodb-local 3.3.2, pinned by digest (it has
 # linux/amd64 and linux/arm64 manifests, so each native runner pulls its own); it runs in memory, with no data volume, on a random loopback
 # port, and is removed when the script ends. The credentials are placeholders that DynamoDB Local does not check. It is pulled from Amazon
