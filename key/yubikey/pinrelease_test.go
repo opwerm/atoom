@@ -89,6 +89,12 @@ func (b *board) serveBoard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
+	b.take(t, s)
+}
+
+// take serves a started driver as the driver of the board.
+func (b *board) take(t *testing.T, s *Service) {
+	t.Helper()
 	b.running = serve(t, s, false)
 	mux := http.NewServeMux()
 	mux.Handle(s.ReleaseHandler())
@@ -105,8 +111,15 @@ func newBoard(t *testing.T, node string, peers *peerList, o pivtest.Options) *bo
 	b := &board{w: w, card: w.addCard(o, attestAs{})}
 	b.opts = b.options(node, peers, t.TempDir())
 	b.serveBoard(t)
-	spki := b.ensure(t, "pin-release", ES384).GetSpkiDer()
+	b.list(t, node, peers)
 	b.ensure(t, "sig", ES384)
+	return b
+}
+
+// list makes the board's pin-release key and puts it on the host's list.
+func (b *board) list(t *testing.T, node string, peers *peerList) {
+	t.Helper()
+	spki := b.ensure(t, "pin-release", ES384).GetSpkiDer()
 	pub, err := x509.ParsePKIXPublicKey(spki)
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +127,6 @@ func newBoard(t *testing.T, node string, peers *peerList, o pivtest.Options) *bo
 	peers.mu.Lock()
 	defer peers.mu.Unlock()
 	peers.keys[node] = pub.(*ecdsa.PublicKey)
-	return b
 }
 
 // pair is two boards that list each other: one unlocked for the session, one locked.
