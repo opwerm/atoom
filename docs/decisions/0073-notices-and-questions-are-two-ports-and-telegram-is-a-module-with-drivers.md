@@ -1,13 +1,12 @@
 # 0073. Notices and questions are two ports, and Telegram is a module with drivers
 
-Status: proposed, 2026-12-25. Built so far, and released from v0.32.0: the contracts of `notify` and `ask`, their libraries and conformance kits, the shared library [`sentence`](../../sentence/README.md) the mail driver of `notify`, and of the module `telegram` the core, the Bot API client and the bot drivers of both ports, tested against a fake Bot API and once, by hand, with a test bot on the real one. Not built: `account`, and the library `login`. The owner decided the shape of the two ports, of the module and of the sign-in library, and that `notify` and `ask` are built now; the other details are proposals.
+Status: proposed, 2026-12-25. Built so far, and released from v0.32.0: the contracts of `notify` and `ask`, their libraries and conformance kits, the shared library [`sentence`](../../sentence/README.md) the mail driver of `notify`, and of the module `telegram` the core, the Bot API client and the bot drivers of both ports, tested against a fake Bot API and once, by hand, with a test bot on the real one. Not built: the library `login`. A part that was only proposed was taken out on 2026-12-27. The owner decided the shape of the two ports, of the module and of the sign-in library, and that `notify` and `ask` are built now; the other details are proposals.
 
 Read as built where the text below is open or says otherwise: the port pages ([notify](../../notify/docs/notify-port.md), [ask](../../ask/docs/ask-port.md)) state the rules.
 ## Context
 
 - Services need to tell a person that something happened. A sign-in service and a key-ceremony tool are such consumers. The tool's status check needs two urgencies, a daily repeat of what still stands, and a way to notice that the check itself did not run.
 - Some steps, such as a deploy, should wait until a named person says yes or no.
-- An archive reads a person's own Telegram account. A bot and that reader use the same service and must not share rights.
 - Sign-in with an outside provider differs from provider to provider.
 
 ## Decision
@@ -16,7 +15,7 @@ Read as built where the text below is open or says otherwise: the port pages ([n
 | --- | --- | --- | --- |
 | `notify` | port | sends a short text to a named destination | none |
 | `ask` | port | asks a question with fixed answers and takes one answer | yes |
-| `telegram` | module | a core, `bot` (drivers of both ports) and `account` (a driver of the planned port `collect`) | `bot` for `ask`, and `account` |
+| `telegram` | module | a core and `bot` (drivers of both ports) | for `ask` |
 | `login` | library, later | checks a sign-in by an outside provider | none of its own |
 
 - A **destination** is a name in the installation's configuration, of one of two kinds. A call never carries an address outside what a destination allows, so a caller cannot be turned into a sender to anyone.
@@ -137,34 +136,12 @@ Cancel(question_id)
 | --- | --- | --- |
 | core | ids of people, chats and channels; UTF-16 lengths; secret files | none |
 | `bot` | the drivers of `notify` and `ask`, over the HTTP Bot API | a bot token |
-| `account` | a collector that reads a person's own account for an archive, over MTProto; **it never sends** | the person's session |
 
-- `account` is a driver of the planned port `collect`, which reads from outside systems for an archive. `collect` gets a record of its own.
-- The core holds only what both parts use today. There is no "chat" abstraction. Waiting on limits and safe logging stay in each part until the code is really the same. **Converting ids is the core's most important job:** the two APIs write them differently, as signed numbers (`-100…` for a channel) in one and as a kind and a bare number in the other.
-- `bot` and `account` are separate programs with separate credentials and separate Go modules ([0003](0003-libraries-with-thin-dependencies.md)). On a plain host they are separate Linux users; on Kubernetes separate pods, ServiceAccounts and Secrets or volumes, with the session mounted in the collector only.
+- The core holds only what more than one program uses. There is no "chat" abstraction. Waiting on limits and safe logging stay in each part until the code is really the same. **Converting ids is the core's most important job:** the two APIs write them differently, as signed numbers (`-100…` for a channel) in one and as a kind and a bare number in the other.
 - `notify` and `ask` are two programs of `bot`, **with two bots by default**, so that a leaked notice token does not reach questions. One bot for both is allowed, with a warning at start.
 - Safe logging matters in `bot`: the Bot API has the token in the request's address, and HTTP errors quote the address.
 
-**The guard of `account`.**
-
-- It never sends. It does write: the list for reading holds one call that writes a draft, which only the owner of the account sees.
-- There is a list of allowed calls for each command: read, count, sign in, sign out. A call of authentication is never in the list for reading, and no list for reading holds the press of a button.
-- **A CI test** compares each whole list with an exact expected list, not a search for calls that send, and fails if the account program links the sending package.
-- At run time a call outside the list is refused. The check also looks into the arguments of a call and refuses a call that wraps another. Both checks stay. The MTProto library itself can send, so these are the guard, not the absence of code.
-
-**What the archive never holds.**
-
-- **The chat of an `ask` bot is blocked by the bot's own user id, before the bot starts.** In a private chat the bot sees the person's id as the chat id; in the person's account the same chat has the bot's user id. A group is blocked by its id, and a small group gets a second id when it becomes a supergroup, which is blocked too.
-- The block is in the collector and in whatever serves the archive. It guards against a mistake and keeps the questions out of the archive. It does not stop a thief of the session file, who runs a program of their own; the separation above does that.
-- Telegram's own chat of login codes (`777000`) is blocked in the code, with no switch, apart from the configured blocks, and stays so after the move.
-
-**The move of the existing collector.**
-
-- The collector comes to this repository, with sign-in, sign-out and count as its commands, and with its own small contract (status, drafts, fetch a file, history depth), because the collector is that contract's server.
-- The server that reads the archive and its chart stay where they are, and use the contract published here as a client.
-- The archive's contract is in atoom before the move.
-- The code comes as a new commit without its old history, after a check for private data.
-- It is one step with no change of behaviour, which means: the same source name, item ids and file keys (proof: the old mapper's test files give the same result); the session file is carried over, with no new sign-in; and the old program is stopped before the new one starts, since Telegram may end a session that two programs use.
+**A copy of a person's chats must not hold the questions.** A program that keeps such a copy leaves out the chat with the `ask` bot, before the bot starts. In the person's own account that chat has the bot's user id.
 
 As built, `telegram` (the core) and `telegram/bot` (the Bot API client) are shared libraries, and each bot driver is a small module under its port's directory, `notify/telegram` and `ask/telegram`, as [0002](0002-ports-and-drivers-over-connectrpc.md) names drivers: no exception is needed. The same holds for [the packaging](#packaging-and-build-order): the two programs are `atoom-notify-telegram` and `atoom-ask-telegram`.
 
@@ -200,7 +177,6 @@ It is built when sign-in with GitHub or Telegram is really wanted. By 0053's sec
 | A person taps on a sign-in that they did not cause | off by default; two consents; the text of the question; limits; the session is weak | a person who taps lets a stranger in, with the rights of a weak session |
 | Wrong person in a group | the list of user ids | others read the question; a listed person taps by mistake |
 | Rate limit, or a flood from a broken caller | a limit for each destination, caller and urgency; `quota`; waiting inside the deadline only | an urgent flood uses the limit, and a real notice is refused |
-| Stolen session file of the account | its own Linux user, or its own pod and Secret or volume | the thief is that person, and can answer their questions |
 
 ## Packaging and build order
 
@@ -208,14 +184,12 @@ It is built when sign-in with GitHub or Telegram is really wanted. By 0053's sec
 | --- | --- |
 | `notify` mail and bot drivers | binary, packages, image; a Lambda zip, where the heartbeat and the expected template do not work and keys are remembered per environment only |
 | `ask` bot driver | binary, packages, image; no Lambda, because it polls and holds state; one instance |
-| `account` collector | binary, packages, image; one instance for one account |
 | core, `login` | libraries only |
 
 A driver without a row yet in the release table is used in process ([0009](0009-connectrpc-in-process.md)).
 
-1. Right after the next release, together: the `notify` and `ask` contracts and kits, the mail driver, the core and the bot drivers. Before an `ask` bot starts, the collector and whatever serves the archive can block a chat by id.
-2. The archive's contract comes into atoom; then the collector moves in, with its contract and the CI test.
-3. `login`, when it is wanted.
+1. Right after the next release, together: the `notify` and `ask` contracts and kits, the mail driver, the core and the bot drivers.
+2. `login`, when it is wanted.
 
 ## Consequences
 
@@ -229,7 +203,6 @@ A driver without a row yet in the release table is used in process ([0009](0009-
 - Whether the text of the message in a `callback_query` shows an edit made just before the press, and so whether the check of the text catches a thief who edits.
 - Which forms of text a client makes clickable, and so how good the `content` check is.
 - What each sign-in provider states about a verified e-mail: to be read at the source when `login` is built.
-- That the account library makes no call outside the list on its own.
 - Of what is built, the mail and bot drivers are tested against servers written for the tests only, not against real ones. Nothing else is measured.
 
 ## A tap in a chat as a weak sign-in
@@ -255,10 +228,9 @@ What follows is proposed:
 
 | Road | Why not |
 | --- | --- |
-| One library for each company (all of Telegram, all of Google) | sending, asking, reading an archive and sign-in have different rights and risks; a consumer of one would link and hold the others |
+| One library for each company (all of Telegram, all of Google) | sending, asking and sign-in have different rights and risks; a consumer of one would link and hold the others |
 | One chat port for send and ask | every sender would get an inbound path, its state and its attacks |
 | MTProto for the bot | a larger client with its own session state; the HTTP Bot API does what is needed |
-| Collector and bot in one process | the session and the token in one memory, and a program that reads an account could send |
 | A public webhook | an address open to the internet for what polling does |
 | A free address in a call | a caller's fault becomes a message to anyone |
 | A named destination for every person | the configuration would follow every account, which is the sign-in service's data |
