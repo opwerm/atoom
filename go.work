@@ -35,6 +35,7 @@ use (
 	./key
 	./key/awskms
 	./key/conformance
+	./key/pair
 	./key/pinrelease
 	./key/pivattest
 	./key/slotplan
@@ -138,6 +139,8 @@ replace atoom.id/key/awskms v0.33.0 => ./key/awskms
 replace atoom.id/key/conformance v0.33.0 => ./key/conformance
 
 replace atoom.id/key/pinrelease v0.33.0 => ./key/pinrelease
+
+replace atoom.id/key/pair v0.33.0 => ./key/pair
 
 replace atoom.id/key/pivattest v0.33.0 => ./key/pivattest
 
