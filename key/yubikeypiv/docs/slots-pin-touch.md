@@ -58,7 +58,7 @@ A locked driver can get its PIN from a driver of another card that is already un
 - A caller that is compromised can still use a peer key that the host's `PeerKeys` still lists after it should have been revoked. The remedy is the host's: list the peer no longer. A replayed request gets a PIN sealed to a one-time key that the requesting driver has already dropped.
 - An answer carries the PIN that the releasing card took. A card with another PIN refuses it once, and the driver then stops, as below, and never sends a PIN below the floor of one attempt left.
 
-**A refused released PIN stops the release.** The driver keeps the stop in its state directory (`pin-release.refused`, `Options.StateDir`) and makes no request and tries no released PIN while it is there, after a restart too. A successful unlock on the admin socket removes it. A stop that cannot be saved ends the driver, and the driver does not start on a state directory it cannot write. With no state directory (the `check` command) the stop is kept in memory only.
+**A refused released PIN stops the release.** A released PIN that was sent to the card and got no answer counts as refused, because the card may have counted a try. The driver keeps the stop in its state directory (`pin-release.refused`, `Options.StateDir`) and makes no request and tries no released PIN while it is there, after a restart too. A successful unlock on the admin socket removes it. A stop that cannot be saved ends the driver, and the driver does not start on a state directory it cannot write. With no state directory (the `check` command) the stop is kept in memory only.
 
 **The reasons of the PIN release calls,** and `attestation`, which is of `VerifyAttestation` on the key port.
 

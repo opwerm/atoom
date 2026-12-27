@@ -578,6 +578,45 @@ func TestARefusedReleasedPINStopsTheReleaseAcrossARestart(t *testing.T) {
 }
 
 // verifies: REQ-KEYS-059
+// A card that was sent a released PIN and gave no answer may have counted the try, so the release stops as after a refusal.
+func TestAReleasedPINWithNoAnswerOfTheCardStopsTheRelease(t *testing.T) {
+	for name, loginErr := range map[string]error{"the card is gone": card.ErrCardGone, "no status word": errors.New("transmission failed")} {
+		t.Run(name, func(t *testing.T) {
+			b := newBoundary(t)
+			c := cardtest.New()
+			c.SerialNo = 11223344
+			c.PKI = b.releaser.card
+			c.LoginErr = loginErr
+			state := stateDir(t)
+			locked, res := startRun(t, c, factoryDefaults, self(), yubikeypiv.Options{Purposes: refPurposes(), Node: lockedNode, PeerKeys: b.newPeers(), StateDir: state}, false)
+			plan := b.signPlan(t, 2, b.entry(t, releaserNode, b.releaser), b.entry(t, lockedNode, locked))
+			text, sig := begin(t, locked)
+			a, err := sealPin(b.releaser, text, sig, plan)
+			if err != nil {
+				t.Fatalf("Seal: %v", err)
+			}
+			if err := finish(locked, a.GetAnswerText(), a.GetAnswerSignatureDer(), plan); err == nil {
+				t.Fatal("Finish: no error")
+			}
+			if c.LoginAttempts != 1 {
+				t.Fatalf("%d PIN attempts, want 1", c.LoginAttempts)
+			}
+			if errors.Is(loginErr, card.ErrCardGone) {
+				// The driver exits when its card is gone: the stop is saved before that.
+				select {
+				case <-res.finished:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the driver did not exit")
+				}
+			}
+			if _, err := os.Stat(filepath.Join(state, "pin-release.refused")); err != nil {
+				t.Fatalf("the stop is not in the state directory: %v", err)
+			}
+		})
+	}
+}
+
+// verifies: REQ-KEYS-059
 // A stop that cannot be saved fails closed: the driver exits non-zero, to be started again by systemd, and a driver
 // cannot start on a state directory it cannot write, so no restart forgets the stop.
 func TestAStopThatCannotBeSavedEndsTheDriver(t *testing.T) {
