@@ -25,4 +25,4 @@ The PIN is sealed with ECDH P-384 between a fresh key of the releaser and the re
 
 ## What it does not do
 
-It does not decide who may release to whom: the host does, by what it answers when the card driver asks it for a peer's key and for its leave to seal (`Allow`). It does not keep any key or PIN, and it does not talk to a card. The driver that uses it is [key/yubikeypiv](../../yubikeypiv/README.md).
+It does not decide who may release to whom: the host does, by what it answers when the card driver asks it for a peer's key and for its leave to seal (`Allow`). It does not keep any key or PIN, and it does not talk to a card. The drivers that use it are [key/yubikeypiv](../../yubikeypiv/README.md) and [key/yubikey](../../yubikey/README.md), both through the package [`key/releaser`](../../releaser/releaser.go).

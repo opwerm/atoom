@@ -9,4 +9,4 @@ The wire format of the PIN release between boards: the signed text of a request 
 | Documentation | [docs/README.md](docs/README.md) |
 | Where it came from | [provenance](../../docs/provenance.md#key-pinrelease) |
 
-What stays out: the package does not read a signed key plan or a slot map. The card driver asks its host for the peer's pin-release key through an interface (`PeerKeys`), and the host decides which peers are listed.
+What stays out: the package holds no rule of who may release to whom, which is in [`key/releaser`](../releaser/releaser.go), and it does not read a signed key plan or a slot map. The card driver asks its host for the peer's pin-release key through an interface (`PeerKeys`), and the host decides which peers are listed.

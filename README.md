@@ -65,7 +65,7 @@ The shared libraries are [common](common/README.md) (the types every port speaks
 
 A Go host binds drivers by name through the registry [driver](driver/README.md): it adds the entries of the drivers it links and one socket entry, and each binding is checked against the driver's `Capabilities` at start ([record 0037](docs/decisions/0037-driver-selection-and-registration.md)).
 
-Planned: the block `export`, the rest of the block `state`, the rest of the YubiKey driver (its card contract, the PIN release and a thin main) and more drivers (rqlite and PostgreSQL indexes). The Lambda extension zips are released since 0.15.0; one ran on real Lambda on 2026-12-25, in front of a table and a bucket ([tried on real AWS](programs/aws/README.md#tried-on-real-aws)). A program that opens keys does not run on Lambda ([record 0055](docs/decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)). The order is the [plan](docs/plan.md).
+Planned: the block `export`, the rest of the block `state`, the rest of the YubiKey driver (its card contract and a thin main) and more drivers (rqlite and PostgreSQL indexes). The Lambda extension zips are released since 0.15.0; one ran on real Lambda on 2026-12-25, in front of a table and a bucket ([tried on real AWS](programs/aws/README.md#tried-on-real-aws)). A program that opens keys does not run on Lambda ([record 0055](docs/decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)). The order is the [plan](docs/plan.md).
 
 ## Documents
 
