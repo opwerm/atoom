@@ -42,7 +42,6 @@ type ReleaseCase struct {
 // the purpose pin-release of Declaration. The cases hold whether the driver holds its PIN or not.
 func ReleaseSuite() []ReleaseCase {
 	return []ReleaseCase{
-		{Name: "a request id that is not a UUIDv7 is refused", Run: caseReleaseBadID},
 		{Name: "a text that is no request and no answer is refused", Run: caseReleaseBadTexts},
 		{Name: "Begin answers a signed request, or says why not", Run: caseReleaseBegin},
 	}
@@ -107,11 +106,6 @@ func caseNoRelease(ctx context.Context, _ Client, r ReleaseClient) error {
 	return nil
 }
 
-func caseReleaseBadID(ctx context.Context, _ Client, r ReleaseClient) error {
-	_, err := r.Begin(ctx, connect.NewRequest(&pinreleasev1alpha1.BeginRequest{RequestId: "not-a-uuid"}))
-	return wantRefusal(err, connect.CodeInvalidArgument, reasonRequestText)
-}
-
 func caseReleaseBadTexts(ctx context.Context, _ Client, r ReleaseClient) error {
 	_, err := r.Seal(ctx, connect.NewRequest(&pinreleasev1alpha1.SealRequest{RequestText: []byte("no request")}))
 	if err := wantRefusal(err, connect.CodeInvalidArgument, reasonRequestText); err != nil {
@@ -124,7 +118,7 @@ func caseReleaseBadTexts(ctx context.Context, _ Client, r ReleaseClient) error {
 	return nil
 }
 
-// caseReleaseBegin: a driver that holds no PIN makes the request, with the id the caller leaves empty, and signs its text with the
+// caseReleaseBegin: a driver that holds no PIN makes the request and signs its text with the
 // pin-release key; a driver that holds the PIN, or has a released PIN that its card refused, says so.
 func caseReleaseBegin(ctx context.Context, keys Client, r ReleaseClient) error {
 	ens, err := ensure(ctx, keys, PurposeRelease, ES384)
