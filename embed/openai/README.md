@@ -15,13 +15,14 @@ atoom-embed-openai --socket /run/atoom/embed --address http://127.0.0.1:8081 --m
 ## The model server
 
 - `-b` and `-ub` are **at least the largest text in tokens, and the same**. BGE-M3 reads up to 8,192 tokens.
-- The pooling comes from the model file (`cls` for BGE-M3). Do not set `--pooling`: a wrong one gives vectors that look fine, and only the check finds it.
+- The pooling comes from the model file (`cls` for BGE-M3, `mean` for EmbeddingGemma 2). Do not set `--pooling`: a wrong one gives vectors that look fine, and only the check finds it.
 - Leave the normalising as it is (L2). The driver makes every vector of length 1 anyway.
 - Do not switch on the logging of inputs.
+- **The licence of the model is between you and its maker**; atoom ships no model. EmbeddingGemma 2 has the licence Apache 2.0, and its page also asks every user to follow Google's [prohibited use policy](https://ai.google.dev/gemma/prohibited_use_policy).
 
 ## The card of a model
 
-A card says what makes the space of a model: name, revision, pooling, dimensions, the normalising (`l2`), the prefix of a question and of a document. It also holds the fixed texts the server is checked with, their vectors from the model's reference library, and the least similarity. The driver has the card **`bge-m3`** (BAAI/bge-m3, `cls`, 1,024 numbers, no prefixes, similarity 0.99, four texts). `--card-file` replaces it:
+A card says what makes the space of a model: name, revision, pooling, dimensions, the normalising (`l2`), the prefix of a question and of a document. It also holds the fixed texts the server is checked with, their vectors from the model's reference library, and the least similarity. The driver has the card **`bge-m3`** (BAAI/bge-m3, `cls`, 1,024 numbers, no prefixes, similarity 0.99, four texts), and it is the default. **`embeddinggemma-2`** (google/embeddinggemma-2, `mean`, 768 numbers, a prefix for a question and one for a document, similarity 0.997, five texts) is the other: `--card embeddinggemma-2`. Vectors of the two cannot be compared, so a host that changes the model embeds everything again. `--card-file` replaces both:
 
 ```json
 {
@@ -43,7 +44,7 @@ A text over `--text-bytes` is `bound` in its item. With `--text-tokens` the driv
 
 ## The space and the build
 
-The space of BGE-M3 is `emb1-422cca3c22f51157`, in every release. `--model-version`, `--engine-version`, `--engine-name`, `--model` and `--server-batch` change the `build`, never the space.
+The space of BGE-M3 is `emb1-422cca3c22f51157` and the one of EmbeddingGemma 2 is `emb1-f40c088f5d35eab6`, in every release. `--model-version`, `--engine-version`, `--engine-name`, `--model` and `--server-batch` change the `build`, never the space.
 
 ## When the server fails
 
@@ -70,7 +71,7 @@ When the texts of the check are the ones refused `bound`, the check fails and th
 | `--service` | required | where the model runs, as every answer says |
 | `--region` | none | for `hosted`: a region that may process the texts (repeatable) |
 | `--token-file` | none | a bearer token, read at each call |
-| `--card`, `--card-file` | `bge-m3`, none | the card of the model; one of the two |
+| `--card`, `--card-file` | `bge-m3`, none | the card of the model: `bge-m3`, `embeddinggemma-2` or a file |
 | `--server-batch` | 4 | texts in one request to the server |
 | `--texts` | 64 | texts in one call |
 | `--text-bytes` | 32 KiB | bytes of one text |
@@ -101,6 +102,14 @@ The socket flags (`--allow-uid`, `--socket-gid`, `--socket-mode`) are those of [
 | the same, `--server-batch` 64 | the question waited for all the documents, 24 s |
 
 From the measurement of the threshold on the same day: Q4_K_M (0.968 to 0.984) and Q2_K fail the check of this card.
+
+2026-12-27, **EmbeddingGemma 2**, the same kind of machine, its card and `--text-tokens 1536`:
+
+| What | Result |
+| --- | --- |
+| cosine to the reference vectors | Q8_0 0.9993 to 0.9999, BF16 0.99999 or more: `checked` |
+| Q4_K_M (0.985 to 0.995), Q4_0, Q2_K; Q8_0 with `--pooling cls` or `last` | below 0.997; Q4_K_M and `cls` were tried with the driver: `failed`, every call `denied` |
+| the conformance kit with Q8_0 | all cases that apply pass (12; 2 do not apply) |
 
 2026-12-27, **the model server on the GPU of an NVIDIA Jetson Orin**, llama.cpp build 13681, Q8_0, the flags above with `-ngl 99` and without the prompt cache. The driver ran on another machine, x86-64, and reached the server over a network: about 8 ms of each time below is the way there and back.
 

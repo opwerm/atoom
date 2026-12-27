@@ -17,6 +17,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - **`policy`: a program can bring its own schema** (Go and Rust, [record 0086](docs/decisions/0086-a-program-brings-its-own-list-of-fields-to-the-policy-loader.md)): with `Options.Schema` the file holds policies only, and a policy that reads or tests a field that the program does not provide is refused when it loads. Before, a `forbid` on such a field loaded and forbade nothing. `ParseRules` and `CompileWith` (`Bundle::parse_rules`, `Set::compile_with`) do the same without the loader. `Decision.Answer` tells *forbidden*, *nothing said* and *allowed* apart, and `Loader.Behind` says since when an older set is in force, for an alert. In Rust `Fault::rule` is now a `Cow<str>`, because it can name a field.
 - **`policy`: [names for the callers](policy/docs/names.md)**, a proposal for how policies name a person, an agent that works for a person, and a program.
 - **`store/rules`**: the checks of a request that every Go driver of the item port applies in the same way.
+- **`embed/openai`: the card of EmbeddingGemma 2**, beside the one of BGE-M3 ([its page](embed/openai/README.md#the-card-of-a-model)): `--card embeddinggemma-2`, vectors of 768 numbers. BGE-M3 stays the default.
 
 ### Changed
 

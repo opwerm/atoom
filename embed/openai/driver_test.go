@@ -37,7 +37,10 @@ import (
 
 // The name of the space of BGE-M3. Hosts keep it beside their vectors and would have to embed everything again if it changed:
 // NO RELEASE MAY CHANGE IT. A change of the card that makes this test fail is a new card, not an edit of this one.
-const bgeM3Space = "emb1-422cca3c22f51157"
+const (
+	bgeM3Space  = "emb1-422cca3c22f51157"
+	gemma2Space = "emb1-f40c088f5d35eab6"
+)
 
 // cardOf is a card file whose reference vectors are the stand-in's, so that a stand-in passes the check.
 func cardOf(t *testing.T, change func(map[string]any)) string {
@@ -200,8 +203,19 @@ func TestTheBuiltInCard(t *testing.T) {
 	if caps.GetEngine().GetModel() != "stand-model" {
 		t.Errorf("%v", caps.GetEngine())
 	}
-	if got := openai.Cards(); !slices.Equal(got, []string{"bge-m3"}) {
+	if got := openai.Cards(); !slices.Equal(got, []string{"bge-m3", "embeddinggemma-2"}) {
 		t.Errorf("cards %v", got)
+	}
+}
+
+// The second built-in card: its space is fixed too, and its two prefixes are the ones that its maker names for a search.
+func TestTheCardOfEmbeddingGemma2(t *testing.T) {
+	s := newStand(t, 0)
+	o := options(s.url, "")
+	o.Card = "embeddinggemma-2"
+	_, c := driver(t, o)
+	if caps := capabilities(t, c); caps.GetSpace() != gemma2Space || caps.GetDimensions() != 768 {
+		t.Errorf("the space of EmbeddingGemma 2 is %s of %d and was %s: no release may change it", caps.GetSpace(), caps.GetDimensions(), gemma2Space)
 	}
 }
 
