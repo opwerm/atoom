@@ -8,7 +8,7 @@ How the repository is laid out, what each kind of directory is, and the rules th
 | --- | --- | --- |
 | **Port** | a Protobuf contract, its generated ConnectRPC stubs (Go, Rust), its documentation and a conformance kit | [0002](decisions/0002-ports-and-drivers-over-connectrpc.md) |
 | **Driver** | one implementation of one port: a library plus a thin main that serves it on a socket (the AWS drivers have no main of their own) | [0002](decisions/0002-ports-and-drivers-over-connectrpc.md), [0010](decisions/0010-distribution-per-driver-and-lambda.md) |
-| **Program** | one executable over several drivers, with a configuration file that says which instances run: [`atoom-aws`](../programs/aws/README.md) | [0072](decisions/0072-the-aws-drivers-are-one-program.md) |
+| **Program** | one executable over several drivers, with a configuration file that says which instances run: [`atoom-aws`](../programs/aws/README.md). Or a command that a person starts: [`atoom-unseal`](../programs/unseal/README.md) | [0072](decisions/0072-the-aws-drivers-are-one-program.md) |
 | **Registry** | a Go library in which a host binds drivers by name: the host builds it, adds the entries of the drivers it links and one socket entry, and each binding is checked against the driver's `Capabilities` at start: [`driver`](../driver/README.md) | [0037](decisions/0037-driver-selection-and-registration.md) |
 | **Block** | a contract built from other ports and blocks, with no backend code, a kit, and rules supplied by its host | [0008](decisions/0008-blocks.md) |
 | **Kit** | the tests of a port or a block, run through its ConnectRPC endpoint in any language | [0002](decisions/0002-ports-and-drivers-over-connectrpc.md), [0014](decisions/0014-what-atoom-proves.md) |
@@ -69,7 +69,7 @@ atoom/
   sentence/              what notify and ask share: typed templates, their checks, limits and the key memory (not a port)
   driver/                the registry: a host binds drivers by name, in process or over a socket, checked at start (record 0037)
   strictjson/            the strict JSON reader of a config document, with no engine: shared by policy, the state block and the key port's declaration of purposes (records 0052, 0058)
-  programs/              programs, one directory each: aws/ (atoom-aws, record 0072)
+  programs/              programs, one directory each: aws/ (atoom-aws, record 0072), unseal/ (atoom-unseal, record 0081)
   blocks/                blocks, one directory each
     seal/                the seal block: proto, stubs, the Go implementation, README, docs/, the kit (package conformance)
     token/               the token block: the same, with Rust stubs (a crate beside the Go module) and a thin main, cmd/token

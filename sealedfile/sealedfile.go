@@ -226,6 +226,23 @@ func (o opener) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
 	return nil, age.ErrIncorrectIdentity
 }
 
+// ForAge is an identity for a plain age program, or for a plugin of it: it takes the id from the header that it is asked about. NOTHING COMPARES THAT ID with the
+// file that was meant, and the plain bytes have the first and the last line around the content; Open and OpenStream do both.
+func ForAge(ctx context.Context, i Identity) age.Identity { return forAge{ctx, i} }
+
+type forAge struct {
+	ctx context.Context
+	i   Identity
+}
+
+func (f forAge) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
+	h, err := readStanzas(stanzas)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", age.ErrIncorrectIdentity, err)
+	}
+	return opener{f.ctx, h.ID, f.i}.Unwrap(stanzas)
+}
+
 // Header is what everybody can read in a header without a key.
 type Header struct {
 	ID string
@@ -241,13 +258,17 @@ type Held struct {
 
 // ReadHeader reads the header of a file, or a newer one, without a key. Nothing in it is proven before a key has opened it.
 func ReadHeader(header []byte) (Header, error) {
-	var h Header
 	var seen look
 	if _, err := age.DecryptHeader(header, &seen); !seen.asked {
-		return h, fmt.Errorf("%w: %w", ErrForm, err)
+		return Header{}, fmt.Errorf("%w: %w", ErrForm, err)
 	}
+	return readStanzas(seen.stanzas)
+}
+
+func readStanzas(stanzas []*age.Stanza) (Header, error) {
+	var h Header
 	ids := 0
-	for _, s := range seen.stanzas {
+	for _, s := range stanzas {
 		if s.Type != kindFile {
 			h.Recipients = append(h.Recipients, Held{Kind: s.Type, Args: s.Args})
 			continue

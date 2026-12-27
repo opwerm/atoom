@@ -59,6 +59,10 @@ nfpm_config() { # id arch -> stdout
    UNIX socket and does nothing else; how it is run is the business of its
    consumer, so the package ships no unit, makes no user and keeps no state."
     if [ "$(kind_of "$id")" = program ]; then
+        about=" The program $bin, a command that a person starts. The package
+   ships no unit, makes no user and keeps no state."
+    fi
+    if has_unit "$id"; then
         about=" One program, $bin, over several drivers: one process for each instance of the
    template unit $bin@.service, which reads /etc/atoom/$id/NAME.json. The package
    enables and starts nothing and puts no settings file in place."
@@ -105,7 +109,7 @@ contents:
       mode: 0644
 YAML
     # A program's unit (installed disabled), its empty settings directory and its examples.
-    if [ "$(kind_of "$id")" = program ]; then
+    if has_unit "$id"; then
         cat <<YAML
   - src: $dir/systemd/$bin@.service
     dst: /usr/lib/systemd/system/$bin@.service
@@ -135,7 +139,7 @@ YAML
       mode: 0644
 YAML
     fi
-    if [ "$(kind_of "$id")" = program ]; then
+    if has_unit "$id"; then
         cat <<YAML
 scripts:
   postinstall: $dir/packaging/postinstall.sh

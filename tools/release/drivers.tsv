@@ -43,3 +43,4 @@ notify-telegram	go	notify/telegram	./cmd/telegram	portable	linux,darwin	extensio
 ask-telegram	go	ask/telegram	./cmd/telegram	portable	linux,darwin	-	-	-	-	-	The Telegram bot driver of the ask port: a question with fixed answers as buttons of a bot, served on a UNIX socket
 block-token	go	blocks/token	./cmd/token	portable	linux,darwin	-	-	-	-	-	The token block: compact JWS signed by purpose through the seal block, its key set and verification, served on a UNIX socket
 block-state	rust	blocks/state	atoom-blocks-state:block-state	portable	linux	-	-	-	-	-	The state block: items of declared kinds over store drivers, config and secrets over source drivers, served on a UNIX socket
+unseal	go	programs/unseal	./cmd/unseal	portable	linux	-	-	-	-	-	Opens sealed files with a recovery key alone, for a rehearsal or a restore, and is the plugin with which age opens a pair

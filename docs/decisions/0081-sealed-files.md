@@ -1,6 +1,6 @@
 # 0081. Sealed files
 
-Status: accepted, 2026-12-27 (the owner's decision). Built so far: the pair ([key/pair](../../key/pair/README.md), Go and Rust) and the library that writes and reads the files ([sealedfile](../../sealedfile/README.md), Go), both not released. It is about a form of a file and a library that reads and writes it. It adds nothing to a contract.
+Status: accepted, 2026-12-27 (the owner's decision). Built so far: the pair ([key/pair](../../key/pair/README.md), Go and Rust) and the library that writes and reads the files ([sealedfile](../../sealedfile/README.md), Go), and the program for the rehearsal, which is also the plugin of age ([atoom-unseal](../../programs/unseal/README.md)); nothing is released. It is about a form of a file and a library that reads and writes it. It adds nothing to a contract.
 
 ## Context
 
@@ -219,4 +219,4 @@ It does not keep a catalogue, choose names, talk to a store or delete. Those sta
 - **The key of an age file has 128 bits.** That is the form's choice. The rest of atoom uses 256. ML-KEM-1024 and P-384 do not raise it: the reason for this pair is that cards hold P-384, not more bits. It is accepted with the form.
 - **What the key service offers for `pair`:** the call is not designed. Its limits, its rights and its log are the service's.
 - **A range without reading the last piece first.** It would save one request for a file that is read once. The age library always reads it, so this needs our own code that opens pieces. The host would then rely on the size it wrote down. Not at first; it is measured with a real store.
-- Not tried yet: a range from one stream, a program in Rust, files of several GB, a real store in the cloud, a half on a real card, and the speed on a small board.
+- Not tried yet: a program in Rust, a real store in the cloud, a half on a real card, and the speed on a small board.

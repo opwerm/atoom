@@ -43,7 +43,7 @@ dist=$root/dist/release
 [ -d "$dist" ] || { echo "smoke: no dist/release: run release-build and release-packages first" >&2; exit 1; }
 ids=$(driver_ids | tr '\n' ' ')
 # The package of each id, in the same order: atoom-driver-<id> for a driver, atoom-<id> for a block or a program (drivers.sh, package_name).
-programs=$(ids_of_kind program | tr '\n' ' ')
+programs=$(for i in $(ids_of_kind program); do ! has_unit "$i" || printf '%s ' "$i"; done) # those with a unit; the others are like a driver
 pkgs=""
 for id in $ids; do pkgs="$pkgs $(package_name "$id")"; done
 

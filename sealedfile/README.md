@@ -47,4 +47,8 @@ _, err = io.Copy(tmp, s)  // give tmp its name only when this ended without an e
 
 What stays with the host: the names, the catalogue, the store, the deletion, and which headers belong to which id.
 
-**Not built yet:** the plugin for the `age` program that opens a `pair`, and the small program for a rehearsal. **Not tried yet:** files of several GB, a store in the cloud, a half on a real card, and the speed on a small board.
+[`atoom-unseal`](../programs/unseal/README.md) opens the files at a rehearsal or a restore with a recovery key alone, and is the plugin with which `age` opens a `pair`.
+
+**Tried on a PC on 2026-12-27:** one file of 6 GB. `atoom-unseal` opened it to a file with 10 MB of memory, and a range of 100 MiB from behind its first 5 GB took 0.2 s from a disk.
+
+**Not tried yet:** a store in the cloud, a half on a real card, and the speed on a small board.
