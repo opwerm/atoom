@@ -42,6 +42,7 @@ type Caller struct {
 // its claims (socket/satoken); for a SPIFFE workload certificate, the parts of its ID (socket/spiffe).
 type Workload struct {
 	Issuer            string // the token's iss, equal to the configured issuer; "spiffe://<trust-domain>" for a certificate
+	Host              string // the <name> of a machine's certificate, spiffe://<trust-domain>/host/<name>; empty for a workload
 	Cluster           string // the <cluster> of a certificate's ID (record 0047), the one cluster its verifier admits; empty for a token
 	Namespace         string // kubernetes.io.namespace
 	ServiceAccount    string // kubernetes.io.serviceaccount.name
@@ -53,8 +54,13 @@ type Workload struct {
 
 // String is "sa:<namespace>/<name>": the name for a log, and for a host that keys its rules by it. It has no cluster: the listener's
 // authenticator admits one cluster (a token's issuer, a certificate's Verifier.Cluster), so the name is not ambiguous on it. A rule that
-// must name the cluster reads Cluster.
-func (w Workload) String() string { return "sa:" + w.Namespace + "/" + w.ServiceAccount }
+// must name the cluster reads Cluster. A machine is "host:<name>".
+func (w Workload) String() string {
+	if w.Host != "" {
+		return "host:" + w.Host
+	}
+	return "sa:" + w.Namespace + "/" + w.ServiceAccount
+}
 
 type callerKey struct{}
 

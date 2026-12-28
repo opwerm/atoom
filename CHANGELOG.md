@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Added
+
+- **`socket/spiffe` reads the certificate of a machine**, `spiffe://<trust-domain>/host/<name>`, when the host says so (`Options.Forms`; the default stays the Kubernetes form alone). `socket.Workload` has `Host`, and its name is then `host:<name>` ([record 0089](docs/decisions/0089-a-log-of-files-that-never-change-is-copied-in-order.md)).
+
 ## v0.36.0 - 2026-12-28
 
 One version for the whole repository: every library is tagged 0.36.0, changed or not.

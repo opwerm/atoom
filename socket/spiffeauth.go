@@ -14,6 +14,8 @@ import (
 // cluster, the namespace and the ServiceAccount, and the issuer "spiffe://<trust-domain>"; it has no pod, node or token id. Its String
 // stays "sa:<namespace>/<sa>", with no cluster: a verifier admits one cluster, so the name is not ambiguous on its listener. A refusal is the verifier's fixed word ("missing", "signature", ...),
 // answered unauthenticated with the reason "token", as for a token. A host switches between tokens and certificates by configuration.
+// A verifier that accepts machines ([spiffe.FormHost]) gives a Workload with Host, spiffe://<trust-domain>/host/<name>, and no
+// cluster, namespace or ServiceAccount; its String is "host:<name>".
 func SPIFFEAuthenticator(v *spiffe.Verifier) Authenticator { return spiffeAuth{v: v} }
 
 type spiffeAuth struct{ v *spiffe.Verifier }
@@ -23,7 +25,7 @@ func (a spiffeAuth) Authenticate(_ context.Context, _ http.Header, st *tls.Conne
 	if err != nil {
 		return Workload{}, err
 	}
-	return Workload{Issuer: "spiffe://" + id.TrustDomain, Cluster: id.Cluster, Namespace: id.Namespace, ServiceAccount: id.ServiceAccount}, nil
+	return Workload{Issuer: "spiffe://" + id.TrustDomain, Host: id.Host, Cluster: id.Cluster, Namespace: id.Namespace, ServiceAccount: id.ServiceAccount}, nil
 }
 
 // RequestsClientCertificate makes ServeTLS ask the client for a certificate.
