@@ -263,7 +263,7 @@ func TestTheNamesPage(t *testing.T) {
 		}
 		return d.Answer
 	}
-	agent := types.RecordMap{"client": types.String("agent")}
+	agent := types.RecordMap{"agent": types.String("agent")}
 	if ask("change", nil) != Allowed || ask("read", agent) != Allowed || ask("change", agent) != Forbidden {
 		t.Fatal("the example does not do what the page says")
 	}
