@@ -26,31 +26,36 @@ It needs the generated client of the seal contract. A library may not require a 
 **One sealed value for each key**, in a file of its own. The octets are those of `software.Key`. The file is not secret and may lie beside the program's settings:
 
 ```json
-{"version": 1, "algorithm": "ROOT", "purpose": "keys", "scope": "",
+{"version": 1, "algorithm": "ROOT", "purpose": "keys", "scope": "site-1.root",
  "address": ["atoom.key.sealed.v1", "site-1", "root", "ROOT"],
  "envelope": "<base64>"}
 ```
 
 `purpose` and `scope` are those of the service's seal block. `address` is the context that the value is bound to: the form, the installation, the name of the key, its algorithm. The program sends what the file holds, so that a later layout does not break an old file. Before it sends, it checks that the installation, the name and the algorithm are the ones it expects.
 
+**Each key has a scope of its own.** A service may decide by the caller and the scope alone, and bind the address to the value without judging it. A scope of its own is also a data key of its own, so a job that may open its root cannot open the keys of the server. A scope is 1 to 128 of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`, so a name in parts is joined with a dot. It never changes afterwards: the sealed value is bound to it.
+
 **The settings of the program** hold what must not lie with the sealed value:
 
 ```json
 {"installation": "site-1",
- "service": {"address": "seal.example:8443", "caFile": "/etc/example/ca.pem", "tokenFile": "/var/run/token", "audience": "seal.example"},
- "keys": {"root": {"file": "root.sealed.json", "keyId": "…", "rootVersion": 1}},
+ "service": {"address": "seal.example:8443", "caFile": "/etc/example/ca.pem", "tokenFile": "/var/run/token",
+             "audience": "seal.example", "purpose": "keys", "maxRequestBytes": 65536},
+ "keys": {"root": {"file": "root.sealed.json", "scope": "site-1.root", "keyId": "…", "rootVersion": 1}},
  "maxWait": "0s"}
 ```
 
 - **`keyId`, and `rootVersion` for a root, are pinned here.** Whoever may seal at the same address can put another key in the file, or an older one. The driver refuses it. Whoever can change the file and the settings together is not noticed.
 - **The token** is read from its file again for each try. Its **audience** is this service only, and it lives an hour at most. The audience is set where the token is made and checked by the service. When the settings name it too, the program does not send a token that lacks it, so that a wrong mount never gives the service a token of something else.
-- **The connection** is [`socket.DialTLS`](../../socket/dialtls.go): TLS 1.3, the server checked against the CA file (read again while the program runs), and no switch that skips the check. It takes a workload certificate in place of a token as well.
+- **The connection** is [`socket.DialTLS`](../../socket/dialtls.go): TLS 1.3, the server checked against the CA file (read again while the program runs), and no switch that skips the check. It takes a workload certificate in place of a token as well, where the service takes one.
+- **The request has a largest size**, `maxRequestBytes`, 64 KiB unless the settings say more. The library adds up the size when the settings are read and stops with a clear message when it is over. Without this a set that is too large would wait without end: a Connect server answers a message over its limit with `resource_exhausted` before its own code runs, and that code means "later" in section 4.
+- **Purpose, scope and audience are in the settings and the file, never in code.**
 
 ### 3. A subset of the keys, and one right for each
 
 A process opens **the keys of its own declaration and no other**. An installation has several processes with several declarations. A job that needs one root declares that root alone and opens that alone. The driver's rule stays: every declared purpose needs its key.
 
-**The right to open is given for each key, by the service.** The contract already allows it: `Open` takes up to 64 items, and the block asks its host's rules for **every item**, with the caller, the purpose, the scope and the address. So the service's rules say who may open the key of which name of which installation. Three rights are apart: a server opens, the job that only makes pairs opens its root, and the person who makes and changes keys seals. **Rights for each key need an identity for each process:** a server and a job that share one have the same rights.
+**The right to open is given for each key, by the service.** The contract already allows it: `Open` takes up to 64 items, and the block asks its host's rules for **every item**, with the caller, the purpose, the scope and the address. With a scope for each key, the service's rules say who may open which key. Three rights are apart: a server opens, the job that only makes pairs opens its root, and the person who makes and changes keys seals. **Rights for each key need an identity for each process:** a server and a job that share one have the same rights.
 
 **One call for all the keys of a start.** `Open` is all or none: a right that is missing for one key refuses the whole call. That is what a start wants, since a program with half its keys does not serve. The refusal does not say which item failed, so the program's log names all the keys it asked for. More than 64 keys for one process is refused when the settings are read.
 
@@ -64,9 +69,9 @@ A process opens **the keys of its own declaration and no other**. An installatio
 | `permission_denied`: the value does not open (`open`) or the right is missing (`rule`) | stops |
 | any other refusal (`invalid_argument`, `failed_precondition`, `unimplemented`, …) | stops |
 | the value opens and is not the expected key: `key_id`, root version, algorithm, form | stops |
-| a settings file, sealed file or CA file that cannot be read at the start | stops |
+| a settings file, sealed file or CA file that cannot be read at the start; a request over the largest size | stops |
 
-- **A service that cannot record a call must refuse it with `unavailable`**, so that the program waits and does not stop. This is a duty of the service.
+- **A service that cannot record a call must refuse it with `unavailable`**, so that the program waits and does not stop. The same answer comes while the service starts and while its rules, its list of callers or the keys that prove a token are not loaded: never `permission_denied`, which stops the start. These are duties of the service.
 - **A server waits without end.** After a power cut a start can take hours, until a person unlocks a machine. The tries are 1 second apart at first, then twice as far, up to 30 seconds, with jitter. Each try has 30 seconds.
 - **A job sets `maxWait`**, the longest wait, and then ends with status 1. It is shorter than the time that the job may take: 5 minutes for a job that runs each hour. `0` is no end. A stop signal ends a wait in both.
 - **The log** says the first failure at once, again when the code or the reason changes, and otherwise every 5 minutes: since when it waits, how many tries, the code and the reason. It never holds a message of the other side, a token or a path of a secret. One line says that the keys are open and how long it took.
@@ -83,7 +88,9 @@ software seal-root-version --settings FILE --purpose NAME                  --out
 
 - **`seal-key`** makes the key, seals it, writes the file and prints the **public half** (SPKI in PEM) and the `key_id`. A root has no public half: it prints the `key_id` and root version 1. **It never prints or writes the secret.** It needs the right to seal and no right to open.
 - **`seal-root-version`** opens the root that the settings name, checks it, adds a version, seals the set and prints the new root version. It needs both rights, so it is run by the person who keeps the keys, never by a running program.
-- **A file is never replaced** (`--out` must not exist). The old one is the way back.
+- **A file is never replaced** (`--out` must not exist). The old one is the way back. `--out -` prints the sealed value, which is no secret.
+- **Both run at a workstation or as a job,** with an identity that may seal. A service may know only the token of a workload at first: then both run as a job with an identity of its own, and the sealed value is taken from its log.
+- **The first `Seal` of a scope makes its data key,** when the rules allow that identity to; `Open` never makes one.
 - Both harden the process first, as every command of the main does.
 
 | Change | Order |
@@ -121,7 +128,7 @@ Where the two sides must be apart by force, the root does not come to the progra
 1. Make new sealed keys beside the old files, which stay in use.
 2. Register the new public halves beside the old ones. For a wrapping key, add the new recipient and `Rewrap`, or start with a new store (section 5).
 3. Switch the settings from the state directory to the sealed keys, and restart. A driver takes one source, never both. A new root cannot open the old blobs, so the pairs are made new (0083, section 4).
-4. When the way back is no longer needed, delete the files and remove the old public halves. Take out of the recipients the old wrapping key.
+4. Wait until a backup of the service holds the new data keys: after a restore of an older backup, nothing that was sealed under them opens. Then, when the way back is no longer needed, delete the files and remove the old public halves. Take out of the recipients the old wrapping key.
 
 ## Numbers for the service
 
@@ -139,19 +146,21 @@ Where the two sides must be apart by force, the root does not come to the progra
 | root set, 10 versions | 395 | 429 |
 | root set, 1000 versions (the most) | 36035 | 36069 |
 
-A request also carries the address of each item, under 200 octets with names of ordinary length. A usual start is a few kilobytes each way. The largest possible one, 64 roots of 1000 versions, is about 2.3 MB.
+A request also carries the address of each item, under 200 octets with names of ordinary length. A usual start is a few kilobytes each way. The largest possible one, 64 roots of 1000 versions, is about 2.3 MB. One root of 1000 versions fits in the default of 64 KiB.
 
 ## Consequences
 
 - A host in Go gets this by one call, and any other host by running the program. Nobody writes the waiting and the checks again.
 - **The service is needed at every start.** A program that runs needs it no more. A service that is away stops new copies and restarts, not the running ones.
 - A service whose seal block holds these keys must not need them itself, or each waits for the other (0083).
+- **Whoever can open a backup of the service's data keys** and has the sealed files can open the keys. A recovery key of the service is such a way.
+- **A restore of the service from an older backup loses the data keys made since.** What was sealed under them never opens again, so the old way stays until a backup holds the new ones (section 8).
 - A stop on a refusal means that a supervisor starts the program again, and it asks again. The supervisor's own delay bounds the calls, and the refusal stays in the log.
 - 0083 said "the software root" for this. A root that lies sealed and comes from the host is a **sealed root**: it needs no `LabRoot`, and it is not a lab root.
 
 ## Open
 
-- [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) allows a software root on a production host when its key set is sealed **to hardware**. Whether a seal by a service whose own key is in hardware counts, or whether it needs a change of 0049, is the owner's decision.
+- [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) allows a software root on a production host when its key set is sealed **to hardware**. Whether a seal by a service whose own key is in hardware counts, or whether it needs a change of 0049, is the owner's decision. A rule would have to ask for the hardware and not for the service: the same service can run with a wrapping key in software, on a test host.
 
 ## To be tried
 
@@ -161,7 +170,7 @@ A request also carries the address of each item, under 200 octets with names of 
 - A new root version in the order of section 5, and in the wrong order.
 - The move of section 8 on a test host, and the way back.
 - The audience check: it needs `socket.DialTLS` to let its caller check the token it sends.
-- The largest request against the limits of the service's listener.
+- A request just under and just over the largest size, against the limit of the service's listener.
 
 ## Roads not taken
 
