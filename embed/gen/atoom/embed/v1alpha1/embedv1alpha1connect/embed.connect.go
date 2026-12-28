@@ -1,12 +1,13 @@
-// The embed port: texts go in, a vector for each comes out, for a search by meaning (record 0078). The rules a host and a driver
-// need are in embed/docs/embed-port.md.
+// The embed port: texts go in, a vector for each comes out, for a search by meaning (record 0078). A driver may also take a picture
+// into the same space (record 0088). The rules a host and a driver need are in embed/docs/embed-port.md.
 //
 // The driver holds the model, the prefixes of a role and the checks; the host owns the vectors, the cutting of long texts, the
 // queue and the search. A driver keeps nothing between calls.
 //
-// One text can be refused in its Item while the others have vectors: bound, broken, declined, unfit or killed. A call that fails
-// as a whole is a Connect error with the atoom.common.v1alpha1.Refusal detail. Neither holds a byte of a text, of a vector or of a
-// server's message. When the driver sent a request to the model, the error also has an Attempt detail.
+// One text can be refused in its Item while the others have vectors: bound, broken, declined, unfit or killed. So can a picture, in
+// the one Item of its call. A call that fails as a whole is a Connect error with the atoom.common.v1alpha1.Refusal detail.
+// Neither holds a byte of a text, of a picture, of a vector or of a server's message. When the driver sent a request to the model,
+// the error also has an Attempt detail.
 //
 //   reason    code                 meaning
 //   bound     failed_precondition  over a limit of a whole call: nothing is done
@@ -61,6 +62,9 @@ const (
 	EmbedServiceCapabilitiesProcedure = "/atoom.embed.v1alpha1.EmbedService/Capabilities"
 	// EmbedServiceEmbedProcedure is the fully-qualified name of the EmbedService's Embed RPC.
 	EmbedServiceEmbedProcedure = "/atoom.embed.v1alpha1.EmbedService/Embed"
+	// EmbedServiceEmbedPictureProcedure is the fully-qualified name of the EmbedService's EmbedPicture
+	// RPC.
+	EmbedServiceEmbedPictureProcedure = "/atoom.embed.v1alpha1.EmbedService/EmbedPicture"
 )
 
 // EmbedServiceClient is a client for the atoom.embed.v1alpha1.EmbedService service.
@@ -69,6 +73,9 @@ type EmbedServiceClient interface {
 	Capabilities(context.Context, *connect.Request[v1alpha1.CapabilitiesRequest]) (*connect.Response[v1alpha1.CapabilitiesResponse], error)
 	// Embed gives one item for each text, in the order of the request.
 	Embed(context.Context, *connect.Request[v1alpha1.EmbedRequest]) (*connect.Response[v1alpha1.EmbedResponse], error)
+	// EmbedPicture gives one item for one picture, in the space of the texts. The first message is the source, the next ones the bytes
+	// of the picture. It takes a place of concurrency, as a document does. A driver that takes no pictures answers unimplemented.
+	EmbedPicture(context.Context) *connect.ClientStreamForClient[v1alpha1.EmbedPictureRequest, v1alpha1.EmbedPictureResponse]
 }
 
 // NewEmbedServiceClient constructs a client for the atoom.embed.v1alpha1.EmbedService service. By
@@ -94,6 +101,12 @@ func NewEmbedServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(embedServiceMethods.ByName("Embed")),
 			connect.WithClientOptions(opts...),
 		),
+		embedPicture: connect.NewClient[v1alpha1.EmbedPictureRequest, v1alpha1.EmbedPictureResponse](
+			httpClient,
+			baseURL+EmbedServiceEmbedPictureProcedure,
+			connect.WithSchema(embedServiceMethods.ByName("EmbedPicture")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -101,6 +114,7 @@ func NewEmbedServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 type embedServiceClient struct {
 	capabilities *connect.Client[v1alpha1.CapabilitiesRequest, v1alpha1.CapabilitiesResponse]
 	embed        *connect.Client[v1alpha1.EmbedRequest, v1alpha1.EmbedResponse]
+	embedPicture *connect.Client[v1alpha1.EmbedPictureRequest, v1alpha1.EmbedPictureResponse]
 }
 
 // Capabilities calls atoom.embed.v1alpha1.EmbedService.Capabilities.
@@ -113,12 +127,20 @@ func (c *embedServiceClient) Embed(ctx context.Context, req *connect.Request[v1a
 	return c.embed.CallUnary(ctx, req)
 }
 
+// EmbedPicture calls atoom.embed.v1alpha1.EmbedService.EmbedPicture.
+func (c *embedServiceClient) EmbedPicture(ctx context.Context) *connect.ClientStreamForClient[v1alpha1.EmbedPictureRequest, v1alpha1.EmbedPictureResponse] {
+	return c.embedPicture.CallClientStream(ctx)
+}
+
 // EmbedServiceHandler is an implementation of the atoom.embed.v1alpha1.EmbedService service.
 type EmbedServiceHandler interface {
 	// Capabilities says what the driver takes, which model it asks, which space its vectors are in and where the texts go.
 	Capabilities(context.Context, *connect.Request[v1alpha1.CapabilitiesRequest]) (*connect.Response[v1alpha1.CapabilitiesResponse], error)
 	// Embed gives one item for each text, in the order of the request.
 	Embed(context.Context, *connect.Request[v1alpha1.EmbedRequest]) (*connect.Response[v1alpha1.EmbedResponse], error)
+	// EmbedPicture gives one item for one picture, in the space of the texts. The first message is the source, the next ones the bytes
+	// of the picture. It takes a place of concurrency, as a document does. A driver that takes no pictures answers unimplemented.
+	EmbedPicture(context.Context, *connect.ClientStream[v1alpha1.EmbedPictureRequest]) (*connect.Response[v1alpha1.EmbedPictureResponse], error)
 }
 
 // NewEmbedServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -140,12 +162,20 @@ func NewEmbedServiceHandler(svc EmbedServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(embedServiceMethods.ByName("Embed")),
 		connect.WithHandlerOptions(opts...),
 	)
+	embedServiceEmbedPictureHandler := connect.NewClientStreamHandler(
+		EmbedServiceEmbedPictureProcedure,
+		svc.EmbedPicture,
+		connect.WithSchema(embedServiceMethods.ByName("EmbedPicture")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/atoom.embed.v1alpha1.EmbedService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case EmbedServiceCapabilitiesProcedure:
 			embedServiceCapabilitiesHandler.ServeHTTP(w, r)
 		case EmbedServiceEmbedProcedure:
 			embedServiceEmbedHandler.ServeHTTP(w, r)
+		case EmbedServiceEmbedPictureProcedure:
+			embedServiceEmbedPictureHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -161,4 +191,8 @@ func (UnimplementedEmbedServiceHandler) Capabilities(context.Context, *connect.R
 
 func (UnimplementedEmbedServiceHandler) Embed(context.Context, *connect.Request[v1alpha1.EmbedRequest]) (*connect.Response[v1alpha1.EmbedResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.embed.v1alpha1.EmbedService.Embed is not implemented"))
+}
+
+func (UnimplementedEmbedServiceHandler) EmbedPicture(context.Context, *connect.ClientStream[v1alpha1.EmbedPictureRequest]) (*connect.Response[v1alpha1.EmbedPictureResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.embed.v1alpha1.EmbedService.EmbedPicture is not implemented"))
 }

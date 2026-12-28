@@ -82,6 +82,20 @@ func itemReason(reason string) string {
 // outward is the error of the gate as the contract says it: with the field of the request, and the Attempt in the detail of this
 // port. A call that the caller gave up stays as it is.
 func outward(err error) error {
+	var field string
+	if cerr := (*connect.Error)(nil); errors.As(err, &cerr) {
+		field, _ = refusal.FieldPath(cerr)
+	}
+	// The gate's other fields are of the task it was given here, not of the request.
+	if field != "allowed_reach" && field != "allowed_regions" {
+		field = ""
+	}
+	return withField(err, field)
+}
+
+// withField is the refusal err with field as the request's, and the Attempt in the detail of this port. An error with no reason
+// stays as it is.
+func withField(err error, field string) error {
 	var cerr *connect.Error
 	if !errors.As(err, &cerr) {
 		return refuse(connect.CodeAborted, ReasonKilled, "")
@@ -89,11 +103,6 @@ func outward(err error) error {
 	reason, ok := refusal.Reason(cerr)
 	if !ok {
 		return cerr
-	}
-	field, _ := refusal.FieldPath(cerr)
-	// The gate's other fields are of the task it was given here, not of the request.
-	if field != "allowed_reach" && field != "allowed_regions" {
-		field = ""
 	}
 	out := refuse(cerr.Code(), reason, field)
 	if a, ok := model.AttemptOf(err); ok {

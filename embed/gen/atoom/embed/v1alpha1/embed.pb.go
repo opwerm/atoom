@@ -1,12 +1,13 @@
-// The embed port: texts go in, a vector for each comes out, for a search by meaning (record 0078). The rules a host and a driver
-// need are in embed/docs/embed-port.md.
+// The embed port: texts go in, a vector for each comes out, for a search by meaning (record 0078). A driver may also take a picture
+// into the same space (record 0088). The rules a host and a driver need are in embed/docs/embed-port.md.
 //
 // The driver holds the model, the prefixes of a role and the checks; the host owns the vectors, the cutting of long texts, the
 // queue and the search. A driver keeps nothing between calls.
 //
-// One text can be refused in its Item while the others have vectors: bound, broken, declined, unfit or killed. A call that fails
-// as a whole is a Connect error with the atoom.common.v1alpha1.Refusal detail. Neither holds a byte of a text, of a vector or of a
-// server's message. When the driver sent a request to the model, the error also has an Attempt detail.
+// One text can be refused in its Item while the others have vectors: bound, broken, declined, unfit or killed. So can a picture, in
+// the one Item of its call. A call that fails as a whole is a Connect error with the atoom.common.v1alpha1.Refusal detail.
+// Neither holds a byte of a text, of a picture, of a vector or of a server's message. When the driver sent a request to the model,
+// the error also has an Attempt detail.
 //
 //   reason    code                 meaning
 //   bound     failed_precondition  over a limit of a whole call: nothing is done
@@ -243,13 +244,18 @@ type CapabilitiesResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Engine *Engine                `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"` // what does the work
 	// Changes with all that changes the space, and with the server, its version, the quantisation and the driver's own rules.
-	Build         string     `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
-	Space         string     `protobuf:"bytes,3,opt,name=space,proto3" json:"space,omitempty"`            // which vectors may be compared, such as "emb1-" and 16 hex digits
-	Dimensions    uint32     `protobuf:"varint,4,opt,name=dimensions,proto3" json:"dimensions,omitempty"` // the length of every vector
-	SpaceCheck    SpaceCheck `protobuf:"varint,5,opt,name=space_check,json=spaceCheck,proto3,enum=atoom.embed.v1alpha1.SpaceCheck" json:"space_check,omitempty"`
-	Limits        *Limits    `protobuf:"bytes,6,opt,name=limits,proto3" json:"limits,omitempty"`
-	Data          *DataFlow  `protobuf:"bytes,7,opt,name=data,proto3" json:"data,omitempty"`   // where the texts go
-	Price         *Price     `protobuf:"bytes,8,opt,name=price,proto3" json:"price,omitempty"` // unset: not known, or no charge
+	Build      string     `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
+	Space      string     `protobuf:"bytes,3,opt,name=space,proto3" json:"space,omitempty"`            // which vectors may be compared, such as "emb1-" and 16 hex digits
+	Dimensions uint32     `protobuf:"varint,4,opt,name=dimensions,proto3" json:"dimensions,omitempty"` // the length of every vector
+	SpaceCheck SpaceCheck `protobuf:"varint,5,opt,name=space_check,json=spaceCheck,proto3,enum=atoom.embed.v1alpha1.SpaceCheck" json:"space_check,omitempty"`
+	Limits     *Limits    `protobuf:"bytes,6,opt,name=limits,proto3" json:"limits,omitempty"`
+	Data       *DataFlow  `protobuf:"bytes,7,opt,name=data,proto3" json:"data,omitempty"`   // where the texts go
+	Price      *Price     `protobuf:"bytes,8,opt,name=price,proto3" json:"price,omitempty"` // unset: not known, or no charge
+	// The media types of the pictures the driver takes; empty: it takes none, and picture_check is unspecified.
+	PictureTypes []string `protobuf:"bytes,9,rep,name=picture_types,json=pictureTypes,proto3" json:"picture_types,omitempty"`
+	// Whether the server was compared with the reference pictures of its space. A failed check denies pictures only; a failed
+	// space_check denies texts and pictures.
+	PictureCheck  SpaceCheck `protobuf:"varint,10,opt,name=picture_check,json=pictureCheck,proto3,enum=atoom.embed.v1alpha1.SpaceCheck" json:"picture_check,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -338,6 +344,20 @@ func (x *CapabilitiesResponse) GetPrice() *Price {
 		return x.Price
 	}
 	return nil
+}
+
+func (x *CapabilitiesResponse) GetPictureTypes() []string {
+	if x != nil {
+		return x.PictureTypes
+	}
+	return nil
+}
+
+func (x *CapabilitiesResponse) GetPictureCheck() SpaceCheck {
+	if x != nil {
+		return x.PictureCheck
+	}
+	return SpaceCheck_SPACE_CHECK_UNSPECIFIED
 }
 
 // DataFlow says where the input goes, as the driver's settings state it.
@@ -480,8 +500,12 @@ type Limits struct {
 	WallMs              uint64                 `protobuf:"varint,5,opt,name=wall_ms,json=wallMs,proto3" json:"wall_ms,omitempty"`                                        // the longest one call may take
 	Concurrency         uint32                 `protobuf:"varint,6,opt,name=concurrency,proto3" json:"concurrency,omitempty"`                                            // calls with documents at once
 	QuestionConcurrency uint32                 `protobuf:"varint,7,opt,name=question_concurrency,json=questionConcurrency,proto3" json:"question_concurrency,omitempty"` // calls with questions at once
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Of a picture; 0 where the driver takes none.
+	PictureBytes   uint64 `protobuf:"varint,8,opt,name=picture_bytes,json=pictureBytes,proto3" json:"picture_bytes,omitempty"`          // one picture as the host sends it
+	PicturePixels  uint64 `protobuf:"varint,9,opt,name=picture_pixels,json=picturePixels,proto3" json:"picture_pixels,omitempty"`       // width times height of one picture as the host sends it
+	SendPixelsSide uint32 `protobuf:"varint,10,opt,name=send_pixels_side,json=sendPixelsSide,proto3" json:"send_pixels_side,omitempty"` // the longer side a picture is shrunk to before it leaves the driver
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Limits) Reset() {
@@ -559,6 +583,27 @@ func (x *Limits) GetConcurrency() uint32 {
 func (x *Limits) GetQuestionConcurrency() uint32 {
 	if x != nil {
 		return x.QuestionConcurrency
+	}
+	return 0
+}
+
+func (x *Limits) GetPictureBytes() uint64 {
+	if x != nil {
+		return x.PictureBytes
+	}
+	return 0
+}
+
+func (x *Limits) GetPicturePixels() uint64 {
+	if x != nil {
+		return x.PicturePixels
+	}
+	return 0
+}
+
+func (x *Limits) GetSendPixelsSide() uint32 {
+	if x != nil {
+		return x.SendPixelsSide
 	}
 	return 0
 }
@@ -778,7 +823,322 @@ func (x *EmbedResponse) GetUsage() *Usage {
 	return nil
 }
 
-// Item is the vector of one text, or why it has none.
+type EmbedPictureRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Content:
+	//
+	//	*EmbedPictureRequest_Source
+	//	*EmbedPictureRequest_Chunk
+	Content       isEmbedPictureRequest_Content `protobuf_oneof:"content"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmbedPictureRequest) Reset() {
+	*x = EmbedPictureRequest{}
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmbedPictureRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmbedPictureRequest) ProtoMessage() {}
+
+func (x *EmbedPictureRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmbedPictureRequest.ProtoReflect.Descriptor instead.
+func (*EmbedPictureRequest) Descriptor() ([]byte, []int) {
+	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *EmbedPictureRequest) GetContent() isEmbedPictureRequest_Content {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *EmbedPictureRequest) GetSource() *Source {
+	if x != nil {
+		if x, ok := x.Content.(*EmbedPictureRequest_Source); ok {
+			return x.Source
+		}
+	}
+	return nil
+}
+
+func (x *EmbedPictureRequest) GetChunk() []byte {
+	if x != nil {
+		if x, ok := x.Content.(*EmbedPictureRequest_Chunk); ok {
+			return x.Chunk
+		}
+	}
+	return nil
+}
+
+type isEmbedPictureRequest_Content interface {
+	isEmbedPictureRequest_Content()
+}
+
+type EmbedPictureRequest_Source struct {
+	Source *Source `protobuf:"bytes,1,opt,name=source,proto3,oneof"` // the first message, once
+}
+
+type EmbedPictureRequest_Chunk struct {
+	Chunk []byte `protobuf:"bytes,2,opt,name=chunk,proto3,oneof"` // the bytes of the picture, in order; a message stays below 4 MiB
+}
+
+func (*EmbedPictureRequest_Source) isEmbedPictureRequest_Content() {}
+
+func (*EmbedPictureRequest_Chunk) isEmbedPictureRequest_Content() {}
+
+// Source says what the bytes are and what the call may do. It holds no name and no path.
+type Source struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Size      uint64                 `protobuf:"varint,1,opt,name=size,proto3" json:"size,omitempty"`                           // the length of the picture; a stream of another length is schema
+	MediaType string                 `protobuf:"bytes,2,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"` // one of picture_types, what the host believes it is; the driver checks the bytes
+	// Required: the widest reach the host allows for this picture. A driver with a wider reach refuses with reach and sends
+	// nothing.
+	AllowedReach Reach `protobuf:"varint,3,opt,name=allowed_reach,json=allowedReach,proto3,enum=atoom.embed.v1alpha1.Reach" json:"allowed_reach,omitempty"`
+	// Not empty: a hosted driver refuses with reach unless every region it states is in this list.
+	AllowedRegions []string `protobuf:"bytes,4,rep,name=allowed_regions,json=allowedRegions,proto3" json:"allowed_regions,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *Source) Reset() {
+	*x = Source{}
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Source) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Source) ProtoMessage() {}
+
+func (x *Source) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Source.ProtoReflect.Descriptor instead.
+func (*Source) Descriptor() ([]byte, []int) {
+	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *Source) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *Source) GetMediaType() string {
+	if x != nil {
+		return x.MediaType
+	}
+	return ""
+}
+
+func (x *Source) GetAllowedReach() Reach {
+	if x != nil {
+		return x.AllowedReach
+	}
+	return Reach_REACH_UNSPECIFIED
+}
+
+func (x *Source) GetAllowedRegions() []string {
+	if x != nil {
+		return x.AllowedRegions
+	}
+	return nil
+}
+
+type EmbedPictureResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Item          *Item                  `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
+	Space         string                 `protobuf:"bytes,2,opt,name=space,proto3" json:"space,omitempty"` // the space of the texts
+	Dimensions    uint32                 `protobuf:"varint,3,opt,name=dimensions,proto3" json:"dimensions,omitempty"`
+	Engine        *Engine                `protobuf:"bytes,4,opt,name=engine,proto3" json:"engine,omitempty"`
+	Build         string                 `protobuf:"bytes,5,opt,name=build,proto3" json:"build,omitempty"`
+	Usage         *Usage                 `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`   // of every request of this call together
+	Shrunk        *Shrunk                `protobuf:"bytes,7,opt,name=shrunk,proto3" json:"shrunk,omitempty"` // unset: the picture was sent in the size it came in
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmbedPictureResponse) Reset() {
+	*x = EmbedPictureResponse{}
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmbedPictureResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmbedPictureResponse) ProtoMessage() {}
+
+func (x *EmbedPictureResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmbedPictureResponse.ProtoReflect.Descriptor instead.
+func (*EmbedPictureResponse) Descriptor() ([]byte, []int) {
+	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *EmbedPictureResponse) GetItem() *Item {
+	if x != nil {
+		return x.Item
+	}
+	return nil
+}
+
+func (x *EmbedPictureResponse) GetSpace() string {
+	if x != nil {
+		return x.Space
+	}
+	return ""
+}
+
+func (x *EmbedPictureResponse) GetDimensions() uint32 {
+	if x != nil {
+		return x.Dimensions
+	}
+	return 0
+}
+
+func (x *EmbedPictureResponse) GetEngine() *Engine {
+	if x != nil {
+		return x.Engine
+	}
+	return nil
+}
+
+func (x *EmbedPictureResponse) GetBuild() string {
+	if x != nil {
+		return x.Build
+	}
+	return ""
+}
+
+func (x *EmbedPictureResponse) GetUsage() *Usage {
+	if x != nil {
+		return x.Usage
+	}
+	return nil
+}
+
+func (x *EmbedPictureResponse) GetShrunk() *Shrunk {
+	if x != nil {
+		return x.Shrunk
+	}
+	return nil
+}
+
+// Shrunk says that the picture was made smaller.
+type Shrunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Width         uint32                 `protobuf:"varint,1,opt,name=width,proto3" json:"width,omitempty"` // as the host sent it, turned upright
+	Height        uint32                 `protobuf:"varint,2,opt,name=height,proto3" json:"height,omitempty"`
+	SentWidth     uint32                 `protobuf:"varint,3,opt,name=sent_width,json=sentWidth,proto3" json:"sent_width,omitempty"` // as the model got it
+	SentHeight    uint32                 `protobuf:"varint,4,opt,name=sent_height,json=sentHeight,proto3" json:"sent_height,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Shrunk) Reset() {
+	*x = Shrunk{}
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Shrunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Shrunk) ProtoMessage() {}
+
+func (x *Shrunk) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Shrunk.ProtoReflect.Descriptor instead.
+func (*Shrunk) Descriptor() ([]byte, []int) {
+	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *Shrunk) GetWidth() uint32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *Shrunk) GetHeight() uint32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+func (x *Shrunk) GetSentWidth() uint32 {
+	if x != nil {
+		return x.SentWidth
+	}
+	return 0
+}
+
+func (x *Shrunk) GetSentHeight() uint32 {
+	if x != nil {
+		return x.SentHeight
+	}
+	return 0
+}
+
+// Item is the vector of one text or picture, or why it has none.
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Result:
@@ -792,7 +1152,7 @@ type Item struct {
 
 func (x *Item) Reset() {
 	*x = Item{}
-	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[8]
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -804,7 +1164,7 @@ func (x *Item) String() string {
 func (*Item) ProtoMessage() {}
 
 func (x *Item) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[8]
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -817,7 +1177,7 @@ func (x *Item) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Item.ProtoReflect.Descriptor instead.
 func (*Item) Descriptor() ([]byte, []int) {
-	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{8}
+	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Item) GetResult() isItem_Result {
@@ -854,7 +1214,8 @@ type Item_Vector struct {
 }
 
 type Item_Refused struct {
-	// bound (too long: never cut or split), broken (empty), declined, unfit (no usable vector) or killed.
+	// bound (too long or too large: never cut or split), broken (empty, no picture or a very small one), declined, unfit (no
+	// usable vector) or killed.
 	Refused string `protobuf:"bytes,2,opt,name=refused,proto3,oneof"`
 }
 
@@ -872,7 +1233,7 @@ type Vector struct {
 
 func (x *Vector) Reset() {
 	*x = Vector{}
-	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[9]
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -884,7 +1245,7 @@ func (x *Vector) String() string {
 func (*Vector) ProtoMessage() {}
 
 func (x *Vector) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[9]
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -897,7 +1258,7 @@ func (x *Vector) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Vector.ProtoReflect.Descriptor instead.
 func (*Vector) Descriptor() ([]byte, []int) {
-	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{9}
+	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Vector) GetValues() []float32 {
@@ -921,7 +1282,7 @@ type Usage struct {
 
 func (x *Usage) Reset() {
 	*x = Usage{}
-	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[10]
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -933,7 +1294,7 @@ func (x *Usage) String() string {
 func (*Usage) ProtoMessage() {}
 
 func (x *Usage) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[10]
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -946,7 +1307,7 @@ func (x *Usage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Usage.ProtoReflect.Descriptor instead.
 func (*Usage) Descriptor() ([]byte, []int) {
-	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{10}
+	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Usage) GetInputTokens() uint64 {
@@ -998,7 +1359,7 @@ type Attempt struct {
 
 func (x *Attempt) Reset() {
 	*x = Attempt{}
-	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[11]
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1010,7 +1371,7 @@ func (x *Attempt) String() string {
 func (*Attempt) ProtoMessage() {}
 
 func (x *Attempt) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[11]
+	mi := &file_atoom_embed_v1alpha1_embed_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1023,7 +1384,7 @@ func (x *Attempt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Attempt.ProtoReflect.Descriptor instead.
 func (*Attempt) Descriptor() ([]byte, []int) {
-	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{11}
+	return file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Attempt) GetEngine() *Engine {
@@ -1059,7 +1420,7 @@ var File_atoom_embed_v1alpha1_embed_proto protoreflect.FileDescriptor
 const file_atoom_embed_v1alpha1_embed_proto_rawDesc = "" +
 	"\n" +
 	" atoom/embed/v1alpha1/embed.proto\x12\x14atoom.embed.v1alpha1\"\x15\n" +
-	"\x13CapabilitiesRequest\"\xf8\x02\n" +
+	"\x13CapabilitiesRequest\"\xe4\x03\n" +
 	"\x14CapabilitiesResponse\x124\n" +
 	"\x06engine\x18\x01 \x01(\v2\x1c.atoom.embed.v1alpha1.EngineR\x06engine\x12\x14\n" +
 	"\x05build\x18\x02 \x01(\tR\x05build\x12\x14\n" +
@@ -1071,7 +1432,10 @@ const file_atoom_embed_v1alpha1_embed_proto_rawDesc = "" +
 	"spaceCheck\x124\n" +
 	"\x06limits\x18\x06 \x01(\v2\x1c.atoom.embed.v1alpha1.LimitsR\x06limits\x122\n" +
 	"\x04data\x18\a \x01(\v2\x1e.atoom.embed.v1alpha1.DataFlowR\x04data\x121\n" +
-	"\x05price\x18\b \x01(\v2\x1b.atoom.embed.v1alpha1.PriceR\x05price\"y\n" +
+	"\x05price\x18\b \x01(\v2\x1b.atoom.embed.v1alpha1.PriceR\x05price\x12#\n" +
+	"\rpicture_types\x18\t \x03(\tR\fpictureTypes\x12E\n" +
+	"\rpicture_check\x18\n" +
+	" \x01(\x0e2 .atoom.embed.v1alpha1.SpaceCheckR\fpictureCheck\"y\n" +
 	"\bDataFlow\x121\n" +
 	"\x05reach\x18\x01 \x01(\x0e2\x1b.atoom.embed.v1alpha1.ReachR\x05reach\x12 \n" +
 	"\vdestination\x18\x02 \x01(\tR\vdestination\x12\x18\n" +
@@ -1080,7 +1444,7 @@ const file_atoom_embed_v1alpha1_embed_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x14\n" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12\x18\n" +
-	"\aservice\x18\x04 \x01(\tR\aserviceJ\x04\b\x05\x10\x06J\x04\b\x06\x10\a\"\xeb\x01\n" +
+	"\aservice\x18\x04 \x01(\tR\aserviceJ\x04\b\x05\x10\x06J\x04\b\x06\x10\a\"\xe1\x02\n" +
 	"\x06Limits\x12\x14\n" +
 	"\x05texts\x18\x01 \x01(\rR\x05texts\x12\x1d\n" +
 	"\n" +
@@ -1091,7 +1455,11 @@ const file_atoom_embed_v1alpha1_embed_proto_rawDesc = "" +
 	"call_bytes\x18\x04 \x01(\x04R\tcallBytes\x12\x17\n" +
 	"\awall_ms\x18\x05 \x01(\x04R\x06wallMs\x12 \n" +
 	"\vconcurrency\x18\x06 \x01(\rR\vconcurrency\x121\n" +
-	"\x14question_concurrency\x18\a \x01(\rR\x13questionConcurrency\"\x97\x01\n" +
+	"\x14question_concurrency\x18\a \x01(\rR\x13questionConcurrency\x12#\n" +
+	"\rpicture_bytes\x18\b \x01(\x04R\fpictureBytes\x12%\n" +
+	"\x0epicture_pixels\x18\t \x01(\x04R\rpicturePixels\x12(\n" +
+	"\x10send_pixels_side\x18\n" +
+	" \x01(\rR\x0esendPixelsSide\"\x97\x01\n" +
 	"\x05Price\x12\x1a\n" +
 	"\bcurrency\x18\x01 \x01(\tR\bcurrency\x127\n" +
 	"\x18input_per_million_micros\x18\x02 \x01(\x04R\x15inputPerMillionMicros\x129\n" +
@@ -1109,7 +1477,34 @@ const file_atoom_embed_v1alpha1_embed_proto_rawDesc = "" +
 	"dimensions\x124\n" +
 	"\x06engine\x18\x04 \x01(\v2\x1c.atoom.embed.v1alpha1.EngineR\x06engine\x12\x14\n" +
 	"\x05build\x18\x05 \x01(\tR\x05build\x121\n" +
-	"\x05usage\x18\x06 \x01(\v2\x1b.atoom.embed.v1alpha1.UsageR\x05usage\"d\n" +
+	"\x05usage\x18\x06 \x01(\v2\x1b.atoom.embed.v1alpha1.UsageR\x05usage\"p\n" +
+	"\x13EmbedPictureRequest\x126\n" +
+	"\x06source\x18\x01 \x01(\v2\x1c.atoom.embed.v1alpha1.SourceH\x00R\x06source\x12\x16\n" +
+	"\x05chunk\x18\x02 \x01(\fH\x00R\x05chunkB\t\n" +
+	"\acontent\"\xa6\x01\n" +
+	"\x06Source\x12\x12\n" +
+	"\x04size\x18\x01 \x01(\x04R\x04size\x12\x1d\n" +
+	"\n" +
+	"media_type\x18\x02 \x01(\tR\tmediaType\x12@\n" +
+	"\rallowed_reach\x18\x03 \x01(\x0e2\x1b.atoom.embed.v1alpha1.ReachR\fallowedReach\x12'\n" +
+	"\x0fallowed_regions\x18\x04 \x03(\tR\x0eallowedRegions\"\xb1\x02\n" +
+	"\x14EmbedPictureResponse\x12.\n" +
+	"\x04item\x18\x01 \x01(\v2\x1a.atoom.embed.v1alpha1.ItemR\x04item\x12\x14\n" +
+	"\x05space\x18\x02 \x01(\tR\x05space\x12\x1e\n" +
+	"\n" +
+	"dimensions\x18\x03 \x01(\rR\n" +
+	"dimensions\x124\n" +
+	"\x06engine\x18\x04 \x01(\v2\x1c.atoom.embed.v1alpha1.EngineR\x06engine\x12\x14\n" +
+	"\x05build\x18\x05 \x01(\tR\x05build\x121\n" +
+	"\x05usage\x18\x06 \x01(\v2\x1b.atoom.embed.v1alpha1.UsageR\x05usage\x124\n" +
+	"\x06shrunk\x18\a \x01(\v2\x1c.atoom.embed.v1alpha1.ShrunkR\x06shrunk\"v\n" +
+	"\x06Shrunk\x12\x14\n" +
+	"\x05width\x18\x01 \x01(\rR\x05width\x12\x16\n" +
+	"\x06height\x18\x02 \x01(\rR\x06height\x12\x1d\n" +
+	"\n" +
+	"sent_width\x18\x03 \x01(\rR\tsentWidth\x12\x1f\n" +
+	"\vsent_height\x18\x04 \x01(\rR\n" +
+	"sentHeight\"d\n" +
 	"\x04Item\x126\n" +
 	"\x06vector\x18\x01 \x01(\v2\x1c.atoom.embed.v1alpha1.VectorH\x00R\x06vector\x12\x1a\n" +
 	"\arefused\x18\x02 \x01(\tH\x00R\arefusedB\b\n" +
@@ -1147,10 +1542,11 @@ const file_atoom_embed_v1alpha1_embed_proto_rawDesc = "" +
 	"\x04Role\x12\x14\n" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rROLE_QUESTION\x10\x01\x12\x11\n" +
-	"\rROLE_DOCUMENT\x10\x022\xc7\x01\n" +
+	"\rROLE_DOCUMENT\x10\x022\xb0\x02\n" +
 	"\fEmbedService\x12e\n" +
 	"\fCapabilities\x12).atoom.embed.v1alpha1.CapabilitiesRequest\x1a*.atoom.embed.v1alpha1.CapabilitiesResponse\x12P\n" +
-	"\x05Embed\x12\".atoom.embed.v1alpha1.EmbedRequest\x1a#.atoom.embed.v1alpha1.EmbedResponseB\xcf\x01\n" +
+	"\x05Embed\x12\".atoom.embed.v1alpha1.EmbedRequest\x1a#.atoom.embed.v1alpha1.EmbedResponse\x12g\n" +
+	"\fEmbedPicture\x12).atoom.embed.v1alpha1.EmbedPictureRequest\x1a*.atoom.embed.v1alpha1.EmbedPictureResponse(\x01B\xcf\x01\n" +
 	"\x18com.atoom.embed.v1alpha1B\n" +
 	"EmbedProtoP\x01Z5atoom.id/embed/gen/atoom/embed/v1alpha1;embedv1alpha1\xa2\x02\x03AEX\xaa\x02\x14Atoom.Embed.V1alpha1\xca\x02\x14Atoom\\Embed\\V1alpha1\xe2\x02 Atoom\\Embed\\V1alpha1\\GPBMetadata\xea\x02\x16Atoom::Embed::V1alpha1b\x06proto3"
 
@@ -1167,7 +1563,7 @@ func file_atoom_embed_v1alpha1_embed_proto_rawDescGZIP() []byte {
 }
 
 var file_atoom_embed_v1alpha1_embed_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_atoom_embed_v1alpha1_embed_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_atoom_embed_v1alpha1_embed_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_atoom_embed_v1alpha1_embed_proto_goTypes = []any{
 	(SpaceCheck)(0),              // 0: atoom.embed.v1alpha1.SpaceCheck
 	(Reach)(0),                   // 1: atoom.embed.v1alpha1.Reach
@@ -1180,10 +1576,14 @@ var file_atoom_embed_v1alpha1_embed_proto_goTypes = []any{
 	(*Price)(nil),                // 8: atoom.embed.v1alpha1.Price
 	(*EmbedRequest)(nil),         // 9: atoom.embed.v1alpha1.EmbedRequest
 	(*EmbedResponse)(nil),        // 10: atoom.embed.v1alpha1.EmbedResponse
-	(*Item)(nil),                 // 11: atoom.embed.v1alpha1.Item
-	(*Vector)(nil),               // 12: atoom.embed.v1alpha1.Vector
-	(*Usage)(nil),                // 13: atoom.embed.v1alpha1.Usage
-	(*Attempt)(nil),              // 14: atoom.embed.v1alpha1.Attempt
+	(*EmbedPictureRequest)(nil),  // 11: atoom.embed.v1alpha1.EmbedPictureRequest
+	(*Source)(nil),               // 12: atoom.embed.v1alpha1.Source
+	(*EmbedPictureResponse)(nil), // 13: atoom.embed.v1alpha1.EmbedPictureResponse
+	(*Shrunk)(nil),               // 14: atoom.embed.v1alpha1.Shrunk
+	(*Item)(nil),                 // 15: atoom.embed.v1alpha1.Item
+	(*Vector)(nil),               // 16: atoom.embed.v1alpha1.Vector
+	(*Usage)(nil),                // 17: atoom.embed.v1alpha1.Usage
+	(*Attempt)(nil),              // 18: atoom.embed.v1alpha1.Attempt
 }
 var file_atoom_embed_v1alpha1_embed_proto_depIdxs = []int32{
 	6,  // 0: atoom.embed.v1alpha1.CapabilitiesResponse.engine:type_name -> atoom.embed.v1alpha1.Engine
@@ -1191,24 +1591,33 @@ var file_atoom_embed_v1alpha1_embed_proto_depIdxs = []int32{
 	7,  // 2: atoom.embed.v1alpha1.CapabilitiesResponse.limits:type_name -> atoom.embed.v1alpha1.Limits
 	5,  // 3: atoom.embed.v1alpha1.CapabilitiesResponse.data:type_name -> atoom.embed.v1alpha1.DataFlow
 	8,  // 4: atoom.embed.v1alpha1.CapabilitiesResponse.price:type_name -> atoom.embed.v1alpha1.Price
-	1,  // 5: atoom.embed.v1alpha1.DataFlow.reach:type_name -> atoom.embed.v1alpha1.Reach
-	2,  // 6: atoom.embed.v1alpha1.EmbedRequest.role:type_name -> atoom.embed.v1alpha1.Role
-	1,  // 7: atoom.embed.v1alpha1.EmbedRequest.allowed_reach:type_name -> atoom.embed.v1alpha1.Reach
-	11, // 8: atoom.embed.v1alpha1.EmbedResponse.items:type_name -> atoom.embed.v1alpha1.Item
-	6,  // 9: atoom.embed.v1alpha1.EmbedResponse.engine:type_name -> atoom.embed.v1alpha1.Engine
-	13, // 10: atoom.embed.v1alpha1.EmbedResponse.usage:type_name -> atoom.embed.v1alpha1.Usage
-	12, // 11: atoom.embed.v1alpha1.Item.vector:type_name -> atoom.embed.v1alpha1.Vector
-	6,  // 12: atoom.embed.v1alpha1.Attempt.engine:type_name -> atoom.embed.v1alpha1.Engine
-	13, // 13: atoom.embed.v1alpha1.Attempt.usage:type_name -> atoom.embed.v1alpha1.Usage
-	3,  // 14: atoom.embed.v1alpha1.EmbedService.Capabilities:input_type -> atoom.embed.v1alpha1.CapabilitiesRequest
-	9,  // 15: atoom.embed.v1alpha1.EmbedService.Embed:input_type -> atoom.embed.v1alpha1.EmbedRequest
-	4,  // 16: atoom.embed.v1alpha1.EmbedService.Capabilities:output_type -> atoom.embed.v1alpha1.CapabilitiesResponse
-	10, // 17: atoom.embed.v1alpha1.EmbedService.Embed:output_type -> atoom.embed.v1alpha1.EmbedResponse
-	16, // [16:18] is the sub-list for method output_type
-	14, // [14:16] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	0,  // 5: atoom.embed.v1alpha1.CapabilitiesResponse.picture_check:type_name -> atoom.embed.v1alpha1.SpaceCheck
+	1,  // 6: atoom.embed.v1alpha1.DataFlow.reach:type_name -> atoom.embed.v1alpha1.Reach
+	2,  // 7: atoom.embed.v1alpha1.EmbedRequest.role:type_name -> atoom.embed.v1alpha1.Role
+	1,  // 8: atoom.embed.v1alpha1.EmbedRequest.allowed_reach:type_name -> atoom.embed.v1alpha1.Reach
+	15, // 9: atoom.embed.v1alpha1.EmbedResponse.items:type_name -> atoom.embed.v1alpha1.Item
+	6,  // 10: atoom.embed.v1alpha1.EmbedResponse.engine:type_name -> atoom.embed.v1alpha1.Engine
+	17, // 11: atoom.embed.v1alpha1.EmbedResponse.usage:type_name -> atoom.embed.v1alpha1.Usage
+	12, // 12: atoom.embed.v1alpha1.EmbedPictureRequest.source:type_name -> atoom.embed.v1alpha1.Source
+	1,  // 13: atoom.embed.v1alpha1.Source.allowed_reach:type_name -> atoom.embed.v1alpha1.Reach
+	15, // 14: atoom.embed.v1alpha1.EmbedPictureResponse.item:type_name -> atoom.embed.v1alpha1.Item
+	6,  // 15: atoom.embed.v1alpha1.EmbedPictureResponse.engine:type_name -> atoom.embed.v1alpha1.Engine
+	17, // 16: atoom.embed.v1alpha1.EmbedPictureResponse.usage:type_name -> atoom.embed.v1alpha1.Usage
+	14, // 17: atoom.embed.v1alpha1.EmbedPictureResponse.shrunk:type_name -> atoom.embed.v1alpha1.Shrunk
+	16, // 18: atoom.embed.v1alpha1.Item.vector:type_name -> atoom.embed.v1alpha1.Vector
+	6,  // 19: atoom.embed.v1alpha1.Attempt.engine:type_name -> atoom.embed.v1alpha1.Engine
+	17, // 20: atoom.embed.v1alpha1.Attempt.usage:type_name -> atoom.embed.v1alpha1.Usage
+	3,  // 21: atoom.embed.v1alpha1.EmbedService.Capabilities:input_type -> atoom.embed.v1alpha1.CapabilitiesRequest
+	9,  // 22: atoom.embed.v1alpha1.EmbedService.Embed:input_type -> atoom.embed.v1alpha1.EmbedRequest
+	11, // 23: atoom.embed.v1alpha1.EmbedService.EmbedPicture:input_type -> atoom.embed.v1alpha1.EmbedPictureRequest
+	4,  // 24: atoom.embed.v1alpha1.EmbedService.Capabilities:output_type -> atoom.embed.v1alpha1.CapabilitiesResponse
+	10, // 25: atoom.embed.v1alpha1.EmbedService.Embed:output_type -> atoom.embed.v1alpha1.EmbedResponse
+	13, // 26: atoom.embed.v1alpha1.EmbedService.EmbedPicture:output_type -> atoom.embed.v1alpha1.EmbedPictureResponse
+	24, // [24:27] is the sub-list for method output_type
+	21, // [21:24] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_atoom_embed_v1alpha1_embed_proto_init() }
@@ -1217,18 +1626,22 @@ func file_atoom_embed_v1alpha1_embed_proto_init() {
 		return
 	}
 	file_atoom_embed_v1alpha1_embed_proto_msgTypes[8].OneofWrappers = []any{
+		(*EmbedPictureRequest_Source)(nil),
+		(*EmbedPictureRequest_Chunk)(nil),
+	}
+	file_atoom_embed_v1alpha1_embed_proto_msgTypes[12].OneofWrappers = []any{
 		(*Item_Vector)(nil),
 		(*Item_Refused)(nil),
 	}
-	file_atoom_embed_v1alpha1_embed_proto_msgTypes[10].OneofWrappers = []any{}
-	file_atoom_embed_v1alpha1_embed_proto_msgTypes[11].OneofWrappers = []any{}
+	file_atoom_embed_v1alpha1_embed_proto_msgTypes[14].OneofWrappers = []any{}
+	file_atoom_embed_v1alpha1_embed_proto_msgTypes[15].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_embed_v1alpha1_embed_proto_rawDesc), len(file_atoom_embed_v1alpha1_embed_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   12,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

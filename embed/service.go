@@ -18,6 +18,7 @@ import (
 	embedv1alpha1 "atoom.id/embed/gen/atoom/embed/v1alpha1"
 	"atoom.id/embed/gen/atoom/embed/v1alpha1/embedv1alpha1connect"
 	"atoom.id/model"
+	"atoom.id/model/picture"
 )
 
 // The most a driver may be started with: a request and an answer each stay below one message of [model.ReadMaxBytes] on the binary
@@ -60,6 +61,9 @@ type TokenCounter interface {
 type Output struct {
 	Items []Embedding
 	Usage model.Usage // of every request together; the service sets the cost
+	// Restarted says that the server was found started again while the backend asked it: the one that passed the checks may be
+	// gone, and they run again.
+	Restarted bool
 }
 
 // Embedding is what the server gave for one text: its vector as it came, or a reason why it has none.
@@ -91,6 +95,11 @@ type Config struct {
 	// Similarity is the least cosine of the check, below 1: the cosine of a vector with itself comes out a little under 1. 0 is
 	// [DefaultSimilarity].
 	Similarity float64
+	// PictureReference are the pictures the server is checked with; none: the picture check stays unchecked. Only for a
+	// [PictureBackend].
+	PictureReference []PictureReference
+	// PictureSimilarity is the least cosine of that check, below 1; 0 is [DefaultSimilarity].
+	PictureSimilarity float64
 	// CheckEvery is how long a passed check is good: the next call after it checks again. 0 is [DefaultCheckEvery].
 	CheckEvery time.Duration
 	// Logger gets a line when a check fails or cannot run. Never a text or a vector. Nil is slog.Default().
@@ -104,8 +113,45 @@ type Service struct {
 	space                string
 	build                string
 	documents, questions *model.Gate
-	state                spaceState
-	checking             chan struct{} // lets one call at a time run the check
+	texts, pictures      *checked
+	seeing               PictureBackend // nil: the driver takes no pictures
+}
+
+// checked is the check of one kind of input against its reference vectors.
+type checked struct {
+	state      spaceState
+	turn       chan struct{} // lets one call at a time run the check
+	want       [][]float32   // the reference vectors, of length 1
+	similarity float64
+	// ask sends the reference inputs, in the order of want.
+	ask func(context.Context, *tally) (Output, string)
+	// The lines of the log: the check could not run, it failed, and a wrong length with nothing to check again with.
+	cannot, denied, once string
+}
+
+func newChecked(similarity float64) *checked {
+	return &checked{turn: make(chan struct{}, 1), similarity: similarity}
+}
+
+// textCheck is the check of the reference texts.
+func (s *Service) textCheck() *checked {
+	c := newChecked(s.c.Similarity)
+	c.cannot = "embed: the space check could not run"
+	c.denied = "embed: the server is not the model of this space: calls are denied"
+	c.once = "embed: the server is not the model of this space: only this call is denied"
+	texts := make([]string, len(s.c.Reference))
+	for i, r := range s.c.Reference {
+		texts[i] = r.Text
+		c.want = append(c.want, r.Vector)
+	}
+	c.ask = func(ctx context.Context, call *tally) (Output, string) { return call.embed(ctx, texts) }
+	return c
+}
+
+// lost says that the server may be another one now: both checks run again.
+func (s *Service) lost() {
+	s.texts.state.lost()
+	s.pictures.state.lost()
 }
 
 var _ embedv1alpha1connect.EmbedServiceHandler = (*Service)(nil)
@@ -132,6 +178,7 @@ func New(c Config) (*Service, error) {
 	c.Data.Regions = slices.Clone(c.Data.Regions)
 	l, m := c.Limits, c.Model
 	_, counts := c.Backend.(TokenCounter)
+	seeing, takes := c.Backend.(PictureBackend)
 	switch {
 	case c.Backend == nil:
 		return nil, errors.New("embed: no backend")
@@ -160,21 +207,30 @@ func New(c Config) (*Service, error) {
 		}
 		c.Reference[i].Vector = v
 	}
-	s := &Service{c: c, space: SpaceName(m), checking: make(chan struct{}, 1)}
-	s.build = c.Build + "/" + s.space
-	s.state.now, s.state.every = time.Now, c.CheckEvery
-	// The gate of a model call holds the reach, the places and the wall time. It needs limits of a task that this port has not.
-	gate := func(places uint32) (*model.Gate, error) {
-		return model.NewGate(model.GateConfig{
-			Reach: c.Data.Reach, Regions: c.Data.Regions,
-			Limits: model.Limits{TextBytes: 1, OutputTokens: 1, AnswerBytes: 1, WallMs: l.GetWallMs(), Concurrency: places},
-		})
-	}
-	var err error
-	if s.documents, err = gate(l.GetConcurrency()); err != nil {
+	if err := c.pictureSetup(takes); err != nil {
 		return nil, err
 	}
-	if s.questions, err = gate(l.GetQuestionConcurrency()); err != nil {
+	s := &Service{c: c, space: SpaceName(m), seeing: seeing}
+	s.build = c.Build + "/" + s.space
+	s.texts, s.pictures = s.textCheck(), s.pictureCheck()
+	for _, k := range []*checked{s.texts, s.pictures} {
+		k.state.now, k.state.every = time.Now, c.CheckEvery
+	}
+	// The gate of a model call holds the reach, the places and the wall time. It needs limits of a task that this port has not.
+	// Pictures take the places of the documents, so they pass the same gate.
+	gate := func(places uint32, pictures bool) (*model.Gate, error) {
+		limits := model.Limits{TextBytes: 1, OutputTokens: 1, AnswerBytes: 1, WallMs: l.GetWallMs(), Concurrency: places}
+		if pictures {
+			limits.Pictures, limits.PictureBytes, limits.PicturePixels = 1, l.GetPictureBytes(), l.GetPicturePixels()
+			limits.SendPixelsSide = l.GetSendPixelsSide()
+		}
+		return model.NewGate(model.GateConfig{Reach: c.Data.Reach, Regions: c.Data.Regions, Pictures: pictures, Limits: limits})
+	}
+	var err error
+	if s.documents, err = gate(l.GetConcurrency(), takes); err != nil {
+		return nil, err
+	}
+	if s.questions, err = gate(l.GetQuestionConcurrency(), false); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -185,6 +241,7 @@ func New(c Config) (*Service, error) {
 func NewHandler(svc embedv1alpha1connect.EmbedServiceHandler, upload model.Upload, opts ...connect.HandlerOption) (string, http.Handler) {
 	options := append([]connect.HandlerOption{connect.WithReadMaxBytes(model.ReadMaxBytes)}, opts...)
 	path, h := embedv1alpha1connect.NewEmbedServiceHandler(svc, codec.HandlerOptions(options...)...)
+	h = model.LimitUpload(upload, embedv1alpha1connect.EmbedServiceEmbedPictureProcedure, h)
 	return path, model.LimitUpload(upload, embedv1alpha1connect.EmbedServiceEmbedProcedure, h)
 }
 
@@ -193,14 +250,18 @@ func (s *Service) Handler() (string, http.Handler) { return NewHandler(s, model.
 
 // Capabilities says what the driver takes.
 func (s *Service) Capabilities(context.Context, *connect.Request[embedv1alpha1.CapabilitiesRequest]) (*connect.Response[embedv1alpha1.CapabilitiesResponse], error) {
-	return connect.NewResponse(&embedv1alpha1.CapabilitiesResponse{
+	res := &embedv1alpha1.CapabilitiesResponse{
 		Engine: engineProto(s.c.Engine), Build: s.build, Space: s.space, Dimensions: s.c.Model.Dimensions,
-		SpaceCheck: s.state.spaceCheck(), Limits: proto.CloneOf(s.c.Limits),
+		SpaceCheck: s.texts.state.spaceCheck(), Limits: proto.CloneOf(s.c.Limits),
 		Data: &embedv1alpha1.DataFlow{
 			Reach: embedv1alpha1.Reach(s.c.Data.Reach), Destination: s.c.Data.Destination, Regions: slices.Clone(s.c.Data.Regions), //nolint:gosec // 1 to 3
 		},
 		Price: priceProto(s.c.Price),
-	}), nil
+	}
+	if s.seeing != nil {
+		res.PictureTypes, res.PictureCheck = picture.Types(), s.pictures.state.spaceCheck()
+	}
+	return connect.NewResponse(res), nil
 }
 
 // noChunks is the stream of a call that is one message.
@@ -270,9 +331,9 @@ func (s *Service) answer(ctx context.Context, prefix string, texts []string) (*e
 		}
 	}
 	call := &tally{s: s}
-	since := s.state.awayCount()
+	since := s.texts.state.awayCount()
 	if len(send) > 0 {
-		if reason := s.check(ctx, call); reason != "" {
+		if reason := s.check(ctx, call, s.texts); reason != "" {
 			return nil, call.refusal(reason)
 		}
 	}
@@ -282,8 +343,8 @@ func (s *Service) answer(ctx context.Context, prefix string, texts []string) (*e
 	}
 	// The server was lost or found wrong while this call was at work: its vectors may be another model's. One more check, no loop.
 	// After a failed check this denies a call with nothing to send too.
-	if reason == "" && s.state.doubtful(since) {
-		reason = s.check(ctx, call)
+	if reason == "" && s.texts.state.doubtful(since) {
+		reason = s.check(ctx, call, s.texts)
 	}
 	if reason != "" {
 		return nil, call.refusal(reason)
@@ -345,32 +406,42 @@ func (s *Service) ask(ctx context.Context, call *tally, items []*embedv1alpha1.I
 		return reason
 	}
 	if len(out.Items) != len(send) {
-		s.state.lost()
+		s.lost()
 		return ReasonKilled
 	}
 	for k, e := range out.Items {
-		switch {
-		case e.Refused != "":
-			items[at[k]] = refused(itemReason(e.Refused))
-		case len(e.Vector) == 0:
-			items[at[k]] = refused(ReasonKilled)
-		case len(e.Vector) != int(s.c.Model.Dimensions):
-			// Another length is another model, not a bad text.
-			s.wrongModel(ctx, "dimensions")
-			return ReasonDenied
-		default:
-			v, ok := unit(e.Vector)
-			if !ok {
-				items[at[k]] = refused(ReasonUnfit)
-				continue
-			}
-			items[at[k]] = &embedv1alpha1.Item{Result: &embedv1alpha1.Item_Vector{Vector: &embedv1alpha1.Vector{Values: v}}}
+		item, reason := s.item(ctx, s.texts, e)
+		if reason != "" {
+			return reason
 		}
-		if items[at[k]].GetRefused() == ReasonKilled {
-			s.state.lost()
-		}
+		items[at[k]] = item
 	}
 	return ""
+}
+
+// item is what one input got. It returns the reason why the call failed, or "". of is the check of the input's kind.
+func (s *Service) item(ctx context.Context, of *checked, e Embedding) (*embedv1alpha1.Item, string) {
+	var item *embedv1alpha1.Item
+	switch {
+	case e.Refused != "":
+		item = refused(itemReason(e.Refused))
+	case len(e.Vector) == 0:
+		item = refused(ReasonKilled)
+	case len(e.Vector) != int(s.c.Model.Dimensions):
+		// Another length is another model, not a bad input.
+		s.wrongModel(ctx, of, "dimensions")
+		return nil, ReasonDenied
+	default:
+		v, ok := unit(e.Vector)
+		if !ok {
+			return refused(ReasonUnfit), ""
+		}
+		item = &embedv1alpha1.Item{Result: &embedv1alpha1.Item_Vector{Vector: &embedv1alpha1.Vector{Values: v}}}
+	}
+	if item.GetRefused() == ReasonKilled {
+		s.lost()
+	}
+	return item, ""
 }
 
 // unit makes the length of a vector 1. False: a value that is no finite number, or all zero.
@@ -392,69 +463,65 @@ func unit(v []float32) ([]float32, bool) {
 
 // check compares the server with the reference vectors, unless a pass is still good. It returns "" or the reason why the call
 // failed. After a failed check the reason is denied until one passes: waiting repairs nothing.
-func (s *Service) check(ctx context.Context, call *tally) string {
-	if len(s.c.Reference) == 0 || s.state.good() {
+func (s *Service) check(ctx context.Context, call *tally, of *checked) string {
+	if len(of.want) == 0 || of.state.good() {
 		return ""
 	}
 	select {
-	case s.checking <- struct{}{}:
-		defer func() { <-s.checking }()
+	case of.turn <- struct{}{}:
+		defer func() { <-of.turn }()
 	case <-ctx.Done():
 		return ReasonEngine
 	}
-	if s.state.good() { // another call ran it while this one waited
+	if of.state.good() { // another call ran it while this one waited
 		return ""
 	}
-	start := s.state.start()
-	texts := make([]string, len(s.c.Reference))
-	for i, r := range s.c.Reference {
-		texts[i] = r.Text
-	}
+	start := of.state.start()
 	var why string
-	out, reason := call.embed(ctx, texts)
+	out, reason := of.ask(ctx, call)
 	switch reason {
 	case "":
-		why, reason = s.compare(out.Items)
+		why, reason = s.compare(of, out.Items)
 	case ReasonBound, ReasonDeclined, ReasonUnfit:
-		// The texts are fixed and good: a server that will not take them is not set up for the model.
-		why = "the reference texts were refused: " + reason
+		// The references are fixed and good: a server that will not take them is not set up for the model.
+		why = "the references were refused: " + reason
 	case ReasonSlow:
-		reason = ReasonEngine // no text of the call is to blame
+		reason = ReasonEngine // nothing of the call is to blame
 	}
 	switch {
 	case why != "":
-		s.wrongModel(ctx, why)
+		s.wrongModel(ctx, of, why)
 		return ReasonDenied
 	case reason != "": // the check could not run
-		s.say(ctx, slog.LevelWarn, "embed: the space check could not run", slog.String("reason", reason))
-		if s.state.isFailed() {
+		s.say(ctx, of, slog.LevelWarn, of.cannot, slog.String("reason", reason))
+		if of.state.isFailed() {
 			return ReasonDenied
 		}
 		return reason
 	}
-	if !s.state.pass(start) {
+	if !of.state.pass(start) {
 		return ReasonDenied
 	}
 	return ""
 }
 
 // compare says why the check failed, or the reason why it could not be judged, or neither.
-func (s *Service) compare(got []Embedding) (why, reason string) {
-	if len(got) != len(s.c.Reference) {
-		s.state.lost()
+func (s *Service) compare(of *checked, got []Embedding) (why, reason string) {
+	if len(got) != len(of.want) {
+		s.lost()
 		return "", ReasonKilled
 	}
 	for i, e := range got {
 		if e.Refused == ReasonKilled || e.Refused == "" && len(e.Vector) == 0 {
-			s.state.lost()
+			s.lost()
 			reason = ReasonKilled
-			continue // another text may still show a wrong model
+			continue // another reference may still show a wrong model
 		}
-		want := s.c.Reference[i].Vector
+		want := of.want[i]
 		v, ok := unit(e.Vector)
 		switch {
 		case e.Refused != "":
-			return "a reference text was refused", ""
+			return "a reference was refused", ""
 		case len(e.Vector) != len(want):
 			return "dimensions", ""
 		case !ok:
@@ -464,28 +531,31 @@ func (s *Service) compare(got []Embedding) (why, reason string) {
 		for k := range v {
 			cosine += float64(v[k]) * float64(want[k])
 		}
-		if cosine < s.c.Similarity {
+		if cosine < of.similarity {
 			return "similarity", ""
 		}
 	}
 	return "", reason
 }
 
-// wrongModel marks the space as failed, when there is something to check it again with.
-func (s *Service) wrongModel(ctx context.Context, why string) {
-	if len(s.c.Reference) == 0 {
-		s.c.Logger.LogAttrs(ctx, slog.LevelError, "embed: the server is not the model of this space: only this call is denied",
-			slog.String("space", s.space), slog.String("failed", why))
+// wrongModel marks a check as failed, when there is something to check it again with. A wrong answer to a picture makes the
+// texts run their check again.
+func (s *Service) wrongModel(ctx context.Context, of *checked, why string) {
+	if of != s.texts {
+		s.texts.state.lost()
+	}
+	if len(of.want) == 0 {
+		s.c.Logger.LogAttrs(ctx, slog.LevelError, of.once, slog.String("space", s.space), slog.String("failed", why))
 		return
 	}
-	s.state.fail()
-	s.say(ctx, slog.LevelError, "embed: the server is not the model of this space: calls are denied", slog.String("failed", why))
+	of.state.fail()
+	s.say(ctx, of, slog.LevelError, of.denied, slog.String("failed", why))
 }
 
 // say logs a line about the check when it differs from the last one, so that a server that stays away or wrong does not fill the log.
 // The value is a word of this package, never one of the server.
-func (s *Service) say(ctx context.Context, level slog.Level, msg string, a slog.Attr) {
-	if s.state.news(msg + a.Value.String()) {
+func (s *Service) say(ctx context.Context, of *checked, level slog.Level, msg string, a slog.Attr) {
+	if of.state.news(msg + a.Value.String()) {
 		s.c.Logger.LogAttrs(ctx, level, msg, slog.String("space", s.space), a)
 	}
 }
@@ -534,9 +604,17 @@ func (t *tally) embed(ctx context.Context, texts []string) (Output, string) {
 	if err != nil {
 		return Output{}, t.failed(ctx, err)
 	}
+	t.answered(out)
+	return out, ""
+}
+
+// answered notes what an answer of the backend cost and says about the server.
+func (t *tally) answered(out Output) {
 	t.sent = true
 	t.add(out.Usage)
-	return out, ""
+	if out.Restarted {
+		t.s.lost()
+	}
 }
 
 // failed sorts an error of the backend and notes what it says about the server.
@@ -544,7 +622,7 @@ func (t *tally) failed(ctx context.Context, err error) string {
 	reason := t.sort(ctx, err)
 	// Down, broken or hung: whatever answers next may be another server.
 	if reason == ReasonEngine || reason == ReasonKilled || reason == ReasonSlow {
-		t.s.state.lost()
+		t.s.lost()
 	}
 	return reason
 }
