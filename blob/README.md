@@ -8,6 +8,7 @@ The blob port: a store of named objects with a write-once create and a condition
 | Conformance kit | the binary below runs against any driver | crate [`atoom-blob-conformance`](conformance/README.md), binary `blob-conformance --socket PATH [--read-only --present PATH --bytes FILE]` |
 | Drivers | [`blob/s3`](s3/README.md) (an S3 bucket, in process or on a socket) | [`atoom-blob-fs`](fs/README.md) (a local directory), [`atoom-blob-fsreadonly`](fsreadonly/README.md) (the same directory, read only); both are built on the shared library [`atoom-blob-fsdir`](fsdir/README.md) |
 | A receiver from other machines | [`blob/receiver`](receiver/README.md) (module `atoom.id/blob/receiver`, program `atoom-blob-receiver`): `Create` only, over TLS, a folder for each machine | |
+| A library that copies a log | [`blob/copies`](copies/README.md) (module `atoom.id/blob/copies`): in order between stores, with the words `home` and `outside` | |
 
 The contract is [proto/atoom/blob/v1alpha1/blob.proto](proto/atoom/blob/v1alpha1/blob.proto). Its rules in prose are in [docs/blob-port.md](docs/blob-port.md). Where the code came from is in [provenance](../docs/provenance.md#blob).
 

@@ -9,6 +9,7 @@ use (
 	./ask/conformance
 	./ask/telegram
 	./blob
+	./blob/copies
 	./blob/receiver
 	./blob/s3
 	./blocks/seal
@@ -92,6 +93,8 @@ replace atoom.id/ask/conformance v0.36.0 => ./ask/conformance
 replace atoom.id/ask/telegram v0.36.0 => ./ask/telegram
 
 replace atoom.id/blob v0.36.0 => ./blob
+
+replace atoom.id/blob/copies v0.36.0 => ./blob/copies
 
 replace atoom.id/blob/receiver v0.36.0 => ./blob/receiver
 

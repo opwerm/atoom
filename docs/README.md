@@ -70,9 +70,11 @@ Each driver has a README and a docs folder.
 | source | credential | [README](../source/credential/README.md) | [docs](../source/credential/docs/) |
 | source | appconfig | [README](../source/appconfig/README.md) | [docs](../source/appconfig/docs/) |
 | source | ssm | [README](../source/ssm/README.md) | [docs](../source/ssm/docs/) |
+| blob | copies | [README](../blob/copies/README.md) | |
 | blob | fs | [README](../blob/fs/README.md) | [docs](../blob/fs/docs/) |
 | blob | fsdir | [README](../blob/fsdir/README.md) | [docs](../blob/fsdir/docs/) |
 | blob | fsreadonly | [README](../blob/fsreadonly/README.md) | [docs](../blob/fsreadonly/docs/) |
+| blob | receiver | [README](../blob/receiver/README.md) | |
 | blob | s3 | [README](../blob/s3/README.md) | [docs](../blob/s3/docs/) |
 | transport | spool | [README](../transport/spool/README.md) | [docs](../transport/spool/docs/) |
 | transport | nats | [README](../transport/nats/README.md) | [docs](../transport/nats/docs/) |

@@ -5,6 +5,9 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
+	atoom.id/blob v0.36.0
+	atoom.id/blob/copies v0.36.0
+	atoom.id/blob/receiver v0.36.0
 	atoom.id/blocks/seal v0.36.0
 	atoom.id/blocks/token v0.36.0
 	atoom.id/common v0.36.0
