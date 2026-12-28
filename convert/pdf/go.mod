@@ -5,10 +5,10 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.34.0
-	atoom.id/convert v0.34.0
-	atoom.id/convert/conformance v0.34.0
-	atoom.id/socket v0.34.0
+	atoom.id/common v0.35.0
+	atoom.id/convert v0.35.0
+	atoom.id/convert/conformance v0.35.0
+	atoom.id/socket v0.35.0
 	connectrpc.com/connect v1.21.1
 	github.com/klippa-app/go-pdfium v1.22.0
 	github.com/tetratelabs/wazero v1.12.0

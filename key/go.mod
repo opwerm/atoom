@@ -5,9 +5,9 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.34.0
-	atoom.id/key/pinrelease v0.34.0
-	atoom.id/strictjson v0.34.0
+	atoom.id/common v0.35.0
+	atoom.id/key/pinrelease v0.35.0
+	atoom.id/strictjson v0.35.0
 	connectrpc.com/connect v1.21.1
 	google.golang.org/protobuf v1.36.12
 )
