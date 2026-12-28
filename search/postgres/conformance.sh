@@ -62,8 +62,8 @@ if [ -z "${ATOOM_PGVECTOR_DSN:-}" ] && command -v docker >/dev/null 2>&1 && dock
         sleep $((try * 10))
     done
     vector=$(docker run --detach --env POSTGRES_PASSWORD=local --publish 127.0.0.1::5432 "$vector_image")
-    export ATOOM_PGVECTOR_DSN="postgres://postgres:local@$(docker port "$vector" 5432/tcp | head -n 1)/postgres?sslmode=disable"
-    export ATOOM_REQUIRE_PGVECTOR=1
+    at=$(docker port "$vector" 5432/tcp | head -n 1)
+    export ATOOM_PGVECTOR_DSN="postgres://postgres:local@$at/postgres?sslmode=disable" ATOOM_REQUIRE_PGVECTOR=1
     for _ in $(seq 1 600); do
         docker exec "$vector" pg_isready --quiet --host 127.0.0.1 && break
         sleep 0.1
