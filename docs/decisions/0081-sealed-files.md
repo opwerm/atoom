@@ -219,5 +219,6 @@ It does not keep a catalogue, choose names, talk to a store or delete. Those sta
 - **The key of an age file has 128 bits.** That is the form's choice. The rest of atoom uses 256. ML-KEM-1024 and P-384 do not raise it: the reason for this pair is that cards hold P-384, not more bits. It is accepted with the form.
 - **What the key service offers for `pair`:** the call is not designed. Its limits, its rights and its log are the service's.
 - **A range without reading the last piece first.** It would save one request for a file that is read once. The age library always reads it, so this needs our own code that opens pieces. The host would then rely on the size it wrote down. Not at first; it is measured with a real store.
-- Not tried yet: a Rust program that reads a whole sealed file, a real store in the cloud, and a recovery key whose card asks for a touch.
+- Not tried yet: a Rust program that reads a whole sealed file, and a real store in the cloud.
+- Tried on 2026-12-28: a recovery key in a real card that asks for the PIN and a touch, with the key on paper beside it ([the result](../../programs/unseal/README.md#on-a-small-board-with-a-real-card)).
 - Tried on 2026-12-27: files with a half on a real card, on a small arm64 board. One takes 147 ms, nearly all of it in the card; 128 MiB, sealed and opened at the same time, take 1.6 s ([the numbers](../../programs/unseal/README.md#on-a-small-board-with-a-real-card)).

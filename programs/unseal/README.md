@@ -103,4 +103,4 @@ Measured on 2026-12-27 by `TestRealCardOpens`, in the hardware run that is start
 - 128 MiB, sealed and opened at the same time in memory, took 1.6 s (81 MiB/s).
 - The key of this test asked for no touch, and the test gave the program its card and its key.
 
-**Not tried yet:** the calls with `--card` and `--paper` on a real card, with a touch for each file. They ran with a simulated card. `age` was the real program.
+**Tried on 2026-12-28 with `--card` and `--paper`,** a YubiKey of firmware 5.8.0 and the same kind of board: with the card, the PIN, the paper and a touch for each file, two files opened, with the SHA-256 of the originals, and each was written only after its touch. Without the touch the program ended with status 1, said "touch", and left no file.
