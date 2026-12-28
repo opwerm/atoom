@@ -1,6 +1,6 @@
 # 0091. Office files are read with a reader of our own
 
-Status: proposed, 2026-12-28. Built, not released. It adds the driver `convert/office` to [0068](0068-convert-is-a-port.md), with the walls of [its isolation](0068-convert-is-a-port.md#isolation-of-a-driver-that-reads-hostile-files).
+Status: accepted, 2026-12-28 (the owner's decision). Built, in 0.37.0. It adds the driver `convert/office` to [0068](0068-convert-is-a-port.md), with the walls of [its isolation](0068-convert-is-a-port.md#isolation-of-a-driver-that-reads-hostile-files).
 
 ## Context
 

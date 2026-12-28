@@ -1,6 +1,6 @@
 # 0049. Keys that never leave a store, and the rules for processes that hold opened keys
 
-Status: accepted, 2026-12-16 (owner decision). Adds to [0048](0048-a-root-layer-encrypt-and-decrypt-with-an-encryption-context.md), which lets a process hold working keys in memory. This record says which keys may never be held that way, and what a process that holds any key must do. Amended by [0085](0085-one-program-for-every-installation-shape.md) (a refused step on AWS Lambda).
+Status: accepted, 2026-12-16 (owner decision). Adds to [0048](0048-a-root-layer-encrypt-and-decrypt-with-an-encryption-context.md), which lets a process hold working keys in memory. This record says which keys may never be held that way, and what a process that holds any key must do. Amended by [0085](0085-one-program-for-every-installation-shape.md) (a refused step on AWS Lambda) and by [0092](0092-a-program-opens-its-sealed-keys-once-at-its-start.md#a-seal-by-a-service) (a seal by a key service).
 
 ## Context
 
@@ -32,7 +32,7 @@ The rule is not a default.
 
 These are deployment rules. Drivers know no deployment shapes ([record 0021](0021-drivers-know-no-deployment-shapes.md)), so no driver refuses them by name.
 
-- **The software root (driver (b) of record 0048)** runs only on development and lab hosts, unless its key set is sealed to hardware (a TPM or a card). It never runs on a host that issues production tokens with an unsealed key set.
+- **The software root (driver (b) of record 0048)** runs only on development and lab hosts, unless its key set is sealed to hardware (a TPM or a card), or by a key service whose own wrapping key is in such hardware ([0092](0092-a-program-opens-its-sealed-keys-once-at-its-start.md#a-seal-by-a-service)). It never runs on a host that issues production tokens with an unsealed key set.
 - **Soft+card (driver (c)) is not used on tier-0 hosts.** Tier-0 uses card-direct (driver (d)).
 
 **Who enforces them:**

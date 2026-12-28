@@ -1,6 +1,6 @@
 # 0089. A log of files that never change is copied in order
 
-Status: proposed, 2026-12-28. Built, not released: [`blob/copies`](../../blob/copies/README.md), [`blob/receiver`](../../blob/receiver/README.md) and the machine's form in `socket/spiffe`. It adds to the file port, [0025](0025-generic-blob-transport-and-index.md), and does not change its calls.
+Status: accepted, 2026-12-28 (the owner's decision). Built, in 0.37.0: [`blob/copies`](../../blob/copies/README.md), [`blob/receiver`](../../blob/receiver/README.md) and the machine's form in `socket/spiffe`. It adds to the file port, [0025](0025-generic-blob-transport-and-index.md), and does not change its calls.
 
 ## Context
 

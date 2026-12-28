@@ -1,6 +1,6 @@
 # 0088. A picture is an input of embed
 
-Status: proposed, 2026-12-28. It fills the place that [0078](0078-embed-and-rerank-are-two-ports.md) left open for "another input later". Built, not released: [`embed/openai`](../../embed/openai/README.md#pictures).
+Status: accepted, 2026-12-28 (the owner's decision). It fills the place that [0078](0078-embed-and-rerank-are-two-ports.md) left open for "another input later". Built, in 0.37.0: [`embed/openai`](../../embed/openai/README.md#pictures).
 
 ## Context
 
