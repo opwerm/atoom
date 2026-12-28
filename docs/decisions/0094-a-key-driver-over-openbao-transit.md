@@ -23,7 +23,7 @@ Measured against OpenBao 2.7.4 in dev mode:
 
 A parameter that the server does not know is ignored with a warning, not refused.
 
-The port fits. What is missing is one algorithm, which a driver may not serve (`Capabilities` says which it does), and one optional call, for which [record 0048](0048-a-root-layer-and-the-rest-under-it.md) names the default.
+The port fits. What is missing is one algorithm, which a driver may not serve (`Capabilities` says which it does), and one optional call, for which [record 0048](0048-a-root-layer-encrypt-and-decrypt-with-an-encryption-context.md) names the default.
 
 ## Decision
 
@@ -32,7 +32,7 @@ The port fits. What is missing is one algorithm, which a driver may not serve (`
 3. **The driver never makes, changes or deletes a key.** It checks type and that the key is neither exportable nor open to a plaintext backup, and refuses otherwise. Its policy needs `read` on the keys and `update` on the operations, and no `create`.
 4. **No OpenBao library.** The driver calls the HTTP API with the standard library. It needs five calls and a login. The official Go module (`github.com/openbao/openbao/api/v2`) brings about a dozen direct requirements (retries, HCL, JOSE among them) into the module graph of every consumer.
 5. **A signing version is pinned for the run** of the process; a root encrypts under the latest version. `key_id` is `<mount>/<key>:v<N>#<hex SHA-256 of the SubjectPublicKeyInfo>` for a signing key and `<mount>/<key>` for a root, whose blobs name the version themselves.
-6. **The associated data is a stored form**: the five context members in the port's order, each name and value with a 32-bit big-endian length before it. It does not change ([record 0079](0079-the-key-contract-does-not-break.md)).
+6. **The associated data is a stored form**: the five context members in the port's order, each name and value with a 32-bit big-endian length before it. It does not change ([record 0079](0079-the-key-and-seal-contracts-do-not-break.md)).
 7. **Fail closed** where Transit does not: an answer that warns of an ignored parameter is refused, a digest of the wrong length is refused before the call, and a signature is verified against the pinned public key before it is answered.
 
 ## Consequences
