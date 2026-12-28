@@ -58,23 +58,45 @@ func service(t *testing.T, c embed.Config) *embed.Service {
 }
 
 const (
-	reachCase  = "a_wider_reach_than_allowed_is_refused"
-	failedCase = "a_failed_space_check_denies_every_call"
+	reachCase         = "a_wider_reach_than_allowed_is_refused"
+	failedCase        = "a_failed_space_check_denies_every_call"
+	pictureReachCase  = "a_wider_reach_than_allowed_is_refused_for_a_picture"
+	failedPictureCase = "a_failed_picture_check_denies_pictures_only"
 )
+
+// pictureCases are the cases of pictures, the last of the suite.
+func pictureCases() []string {
+	all := conformance.Cases()
+	return all[slices.Index(all, failedCase)+1:]
+}
+
+// without are names without the ones in skip.
+func without(names []string, skip ...string) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(skip, n) })
+}
 
 // The test driver holds to every case, as it can be started.
 func TestThePlainDriverPasses(t *testing.T) {
-	allButDenial := slices.DeleteFunc(conformance.Cases()[1:], func(n string) bool { return n == failedCase })
+	allButDenial := without(conformance.Cases()[1:], failedCase)
+	machine := []string{reachCase, failedCase, pictureReachCase, failedPictureCase}
+	beyond := []string{failedCase, failedPictureCase}
 	for name, tc := range map[string]struct {
 		o       plain.Options
 		failed  bool
 		skipped []string
 	}{
-		"machine":        {plain.Options{}, false, []string{reachCase, failedCase}},
-		"network":        {plain.Options{Reach: embedv1alpha1.Reach_REACH_NETWORK}, false, []string{failedCase}},
-		"hosted":         {plain.Options{Reach: embedv1alpha1.Reach_REACH_HOSTED}, false, []string{failedCase}},
-		"unchecked":      {plain.Options{Check: plain.CheckNone}, false, []string{reachCase, failedCase}},
+		"machine":        {plain.Options{}, false, machine},
+		"network":        {plain.Options{Reach: embedv1alpha1.Reach_REACH_NETWORK}, false, beyond},
+		"hosted":         {plain.Options{Reach: embedv1alpha1.Reach_REACH_HOSTED}, false, beyond},
+		"unchecked":      {plain.Options{Check: plain.CheckNone, PictureCheck: plain.CheckNone}, false, machine},
 		"a failed check": {plain.Options{Check: plain.CheckWrong}, true, allButDenial},
+		"a failed picture check": {
+			plain.Options{PictureCheck: plain.CheckWrong}, false,
+			append([]string{reachCase, failedCase}, without(pictureCases(), failedPictureCase)...),
+		},
+		"no pictures": {
+			plain.Options{NoPictures: true}, false, append([]string{reachCase, failedCase}, pictureCases()...),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.o.Delay = delay
@@ -84,6 +106,7 @@ func TestThePlainDriverPasses(t *testing.T) {
 			}
 			o := options()
 			o.FailedCheck = tc.failed
+			o.FailedPictureCheck = tc.o.PictureCheck == plain.CheckWrong
 			failed, skipped := run(t, name, service(t, c), o)
 			if len(failed) != 0 {
 				t.Errorf("failed: %q", failed)
@@ -107,6 +130,7 @@ type wrong struct {
 	right *embed.Service
 	embed func(context.Context, *request, call) (*response, error)
 	caps  func(*embedv1alpha1.CapabilitiesResponse)
+	blind bool // EmbedPicture is unimplemented, whatever Capabilities say
 }
 
 func (w wrong) Capabilities(ctx context.Context, r *connect.Request[embedv1alpha1.CapabilitiesRequest]) (*connect.Response[embedv1alpha1.CapabilitiesResponse], error) {
@@ -115,6 +139,13 @@ func (w wrong) Capabilities(ctx context.Context, r *connect.Request[embedv1alpha
 		w.caps(res.Msg)
 	}
 	return res, err
+}
+
+func (w wrong) EmbedPicture(ctx context.Context, s *connect.ClientStream[embedv1alpha1.EmbedPictureRequest]) (*connect.Response[embedv1alpha1.EmbedPictureResponse], error) {
+	if w.blind {
+		return w.UnimplementedEmbedServiceHandler.EmbedPicture(ctx, s)
+	}
+	return w.right.EmbedPicture(ctx, s)
 }
 
 func (w wrong) Embed(ctx context.Context, r *request) (*response, error) {
@@ -243,7 +274,18 @@ func TestTheKitCatchesWrongDrivers(t *testing.T) {
 		config func(*embed.Config)
 		o      plain.Options
 		failed string
+		blind  bool
 	}{
+		"pictures are said and not taken": {blind: true, failed: "a_picture_has_a_vector_of_the_form"},
+		"no picture_check": {
+			caps: func(c *embedv1alpha1.CapabilitiesResponse) { c.PictureCheck = 0 }, failed: "capabilities_are_set",
+		},
+		"no limits of pictures": {
+			caps: func(c *embedv1alpha1.CapabilitiesResponse) { c.Limits.PictureBytes = 0 }, failed: "capabilities_are_set",
+		},
+		"a failed picture check in a run that expects none": {
+			o: plain.Options{PictureCheck: plain.CheckWrong}, failed: "capabilities_are_set",
+		},
 		"an answer with no build": {
 			embed: answered(func(r *embedv1alpha1.EmbedResponse) { r.Build = "" }), failed: "vectors_have_the_form",
 		},
@@ -442,7 +484,7 @@ func TestTheKitCatchesWrongDrivers(t *testing.T) {
 			o := options()
 			// A run that expects the check to fail is one whose stand-in is about the denial.
 			o.FailedCheck = tc.failed == failedCase
-			failed, _ := run(t, name, wrong{right: service(t, c), embed: tc.embed, caps: tc.caps}, o)
+			failed, _ := run(t, name, wrong{right: service(t, c), embed: tc.embed, caps: tc.caps, blind: tc.blind}, o)
 			if !slices.Contains(failed, tc.failed) {
 				t.Errorf("failed cases %q, want %s among them", failed, tc.failed)
 			}

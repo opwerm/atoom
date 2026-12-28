@@ -2,7 +2,7 @@
 
 The driver of the [embed port](../docs/embed-port.md) for a model server with the OpenAI shape, such as the llama.cpp server, at home ([record 0078](../../docs/decisions/0078-embed-and-rerank-are-two-ports.md)). The library is `atoom.id/embed/openai`, the program `atoom-embed-openai`.
 
-It asks one server. The texts go to the address of its settings and nowhere else: no redirect is followed and no proxy is taken from the environment. No text, no vector and no message of the server is logged or put into an error.
+It asks one server. The texts and pictures go to the address of its settings and nowhere else: no redirect is followed and no proxy is taken from the environment. No text, no picture, no vector and no message of the server is logged or put into an error.
 
 ```sh
 llama-server -m bge-m3-q8_0.gguf --embeddings -np 8 --kv-unified -c 8192 -b 1536 -ub 1536 -t 8 \
@@ -20,6 +20,26 @@ atoom-embed-openai --socket /run/atoom/embed --address http://127.0.0.1:8081 --m
 - Do not switch on the logging of inputs.
 - **The licence of the model is between you and its maker**; atoom ships no model. EmbeddingGemma 2 has the licence Apache 2.0, and its page also asks every user to follow Google's [prohibited use policy](https://ai.google.dev/gemma/prohibited_use_policy).
 
+## Pictures
+
+Off unless you set `--pictures llama.cpp`. The driver then takes a picture into the space of the texts ([the port](../docs/embed-port.md#pictures), [record 0088](../../docs/decisions/0088-a-picture-is-an-input-of-embed.md)). The OpenAI shape has no picture for embeddings, so the driver asks llama.cpp in its own form: `GET /props` and `POST /embeddings`, at the root of the server.
+
+```sh
+llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-embeddinggemma-2-Q8_0.gguf --embeddings \
+  --image-min-tokens 280 --image-max-tokens 280 -c 4096 -b 2048 -ub 2048 -np 1 --host 127.0.0.1 --port 8081
+
+atoom-embed-openai --socket /run/atoom/embed --address http://127.0.0.1:8081 --model embeddinggemma-2 --model-version q8_0 \
+  --engine-name llama.cpp --engine-version b13721 --service local --reach machine --card embeddinggemma-2 \
+  --pictures llama.cpp --picture-tokens 280
+```
+
+- `--picture-tokens` is required: what you started the server with. The driver cannot see it. It is part of the `build`, and so is `--send-pixels-side`.
+- `-ub` is at least the tokens of a picture.
+- Before the first picture the driver asks `/props`. A server that reads no pictures (no `--mmproj`) is `denied` for pictures.
+- `/props` names a marker, the text that stands for a picture. It is new at each start of the server. The driver reads it again after a failure, and sends the picture once more only if the marker changed.
+- A picture the server cannot take is refused `killed` in its item, only after the server still gave the vector of the text "a". Else the call fails.
+- The server counts no tokens of a picture: `usage` has none.
+
 ## The card of a model
 
 A card says what makes the space of a model: name, revision, pooling, dimensions, the normalising (`l2`), the prefix of a question and of a document. It also holds the fixed texts the server is checked with, their vectors from the model's reference library, and the least similarity. The driver has the card **`bge-m3`** (BAAI/bge-m3, `cls`, 1,024 numbers, no prefixes, similarity 0.99, four texts), and it is the default. **`embeddinggemma-2`** (google/embeddinggemma-2, `mean`, 768 numbers, a prefix for a question and one for a document, similarity 0.997, five texts) is the other: `--card embeddinggemma-2`. Vectors of the two cannot be compared, so a host that changes the model embeds everything again. `--card-file` replaces both:
@@ -33,6 +53,15 @@ A card says what makes the space of a model: name, revision, pooling, dimensions
 ```
 
 The file is read at start, is at most 4 MiB and is read strictly: a member twice, or a name that is not exactly one of these (the case counts), is refused. `similarity` is optional (0.99), above 0 and below 1: the cosine of a vector with itself comes out a little under 1. With no `reference` the space stays `unchecked`, and only a wrong number of dimensions is found.
+
+A card may also hold reference pictures, for a driver with `--pictures`:
+
+```json
+"pictures": [{"name": "cup", "media_type": "image/png", "data": "<base64 of the file>", "vector": "<as above>"}],
+"picture_similarity": 0.99
+```
+
+A picture is sent as the card has it, so keep it small: the whole card is at most 4 MiB. `picture_similarity` is optional (0.99). **The built-in cards have no pictures yet**, so their `picture_check` is `unchecked`.
 
 ## The check
 
@@ -80,6 +109,11 @@ When the texts of the check are the ones refused `bound`, the check fails and th
 | `--wall` | 5 min | the longest one call may take |
 | `--concurrency`, `--question-concurrency` | 1, 2 | calls with documents and with questions at once |
 | `--check-every` | 10 min | how long a passed check is good |
+| `--pictures` | none | take pictures too; the only value is `llama.cpp` |
+| `--picture-tokens` | none | required with `--pictures`: the tokens the server gives a picture |
+| `--picture-bytes` | 32 MiB | bytes of one picture |
+| `--picture-pixels` | 52,000,000 | width times height of one picture |
+| `--send-pixels-side` | 1,024 | the longer side a picture is shrunk to before it is sent |
 | `--price-currency`, `--price-input-micros`, `--price-output-micros` | none | the price, per million tokens |
 | `--allow-memory-read-by-same-user` | off | on AWS Lambda only: start although Lambda does not let a process close its memory, so that every extension of the function can read it ([packages](../../docs/packages.md#a-program-whose-memory-lambda-leaves-open)) |
 
@@ -131,4 +165,14 @@ One question, alone and while 64 documents (13,523 tokens, so not the documents 
 
 A larger batch than the default gains nothing here, and questions wait longer.
 
-**Not measured:** the driver itself on ARM, vLLM or another server, texts near 8,192 tokens against the reference, other work on the same GPU, a run of many hours, the quality of the search.
+2026-12-28, **pictures**: x86-64 CPU only, llama.cpp b13721, 4 threads, a busy machine. EmbeddingGemma 2 Q8_0 with its `mmproj` Q8_0, 280 tokens for a picture, `--send-pixels-side` 1024.
+
+| What | Result |
+| --- | --- |
+| one picture | 4.3 to 4.6 s; 6.3 s for a JPEG of 10,109 by 4,542 pixels, which is decoded and shrunk first |
+| nine public pictures, a question for each | the right picture is first for 9 of 9; twice by a small margin (0.719 against 0.707, 0.741 against 0.723) |
+| the same picture twice | cosine 1.000000 |
+| the conformance kit | all cases that apply pass |
+| the server started without `--mmproj` | every picture `denied`, within 2 s; texts work |
+
+**Not measured:** pictures on a GPU or on ARM, the driver itself on ARM, vLLM or another server, texts near 8,192 tokens against the reference, other work on the same GPU, a run of many hours, the quality of the search.

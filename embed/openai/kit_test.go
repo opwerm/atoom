@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -34,8 +35,25 @@ func check(t *testing.T, results []conformance.Result, maySkip ...string) {
 	}
 }
 
-// Skips of a driver of the machine whose check passes.
-var machine = []string{"a_wider_reach_than_allowed_is_refused", "a_failed_space_check_denies_every_call"}
+// Skips of a driver of the machine that takes pictures, whose checks pass.
+var seeingMachine = []string{
+	"a_wider_reach_than_allowed_is_refused", "a_failed_space_check_denies_every_call",
+	"a_wider_reach_than_allowed_is_refused_for_a_picture", "a_failed_picture_check_denies_pictures_only",
+}
+
+// Skips of a driver of the machine that takes none: the cases of pictures too.
+var machine = append(slices.Clone(seeingMachine),
+	conformance.Cases()[slices.Index(conformance.Cases(), "a_picture_has_a_vector_of_the_form"):]...)
+
+// The kit against the driver with pictures, over a stand-in that reads them.
+func TestKitWithPictures(t *testing.T) {
+	s := newStand(t, 20*time.Millisecond)
+	_, c := driver(t, seeingOptions(s.url, cardOf(t, pictured)))
+	check(t, conformance.Run(t.Context(), c, conformance.Options{CallTimeout: 20 * time.Second}), seeingMachine...)
+	if m := s.stand.Malformed(); len(m) != 0 {
+		t.Errorf("the stand-in could not read: %v", m)
+	}
+}
 
 // The kit against the driver in this process, with a limit of tokens and without one.
 func TestKitInProcess(t *testing.T) {
@@ -99,8 +117,8 @@ func TestKit(t *testing.T) {
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	cmd := exec.Command(bin, "serve", "--socket", sock, "--address", "unix:"+server, "--model", "stand-model", //nolint:gosec // the program just built
-		"--engine-version", "1", "--service", "test", "--reach", "machine", "--card-file", cardOf(t, nil), "--text-tokens", "512",
-		"--server-batch", "3")
+		"--engine-version", "1", "--service", "test", "--reach", "machine", "--card-file", cardOf(t, pictured), "--text-tokens", "512",
+		"--server-batch", "3", "--pictures", "llama.cpp", "--picture-tokens", "280")
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -119,7 +137,7 @@ func TestKit(t *testing.T) {
 			t.Fatal("the socket did not appear")
 		}
 	}
-	check(t, conformance.Run(t.Context(), conformance.Dial(sock), conformance.Options{CallTimeout: 20 * time.Second}), machine...)
+	check(t, conformance.Run(t.Context(), conformance.Dial(sock), conformance.Options{CallTimeout: 20 * time.Second}), seeingMachine...)
 	if m := s.stand.Malformed(); len(m) != 0 {
 		t.Errorf("the stand-in could not read: %v", m)
 	}

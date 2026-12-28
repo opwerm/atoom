@@ -3,6 +3,7 @@
 //
 //	openai [serve] --socket PATH --address URL --model NAME --engine-version V --service NAME --reach machine|network|hosted
 //	              [--card NAME | --card-file FILE] [--region NAME]... [--token-file FILE]
+//	              [--pictures llama.cpp --picture-tokens N]
 //	              [limits, price and engine flags]
 //	              [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
 //	              [--allow-memory-read-by-same-user]
@@ -113,6 +114,11 @@ func settings(args []string, accepts *nodump.Options, stderr io.Writer) (openai.
 	concurrency := fs.Uint("concurrency", uint(l.Concurrency), "calls with documents at once")
 	questions := fs.Uint("question-concurrency", uint(l.QuestionConcurrency), "calls with questions at once")
 	fs.DurationVar(&o.CheckEvery, "check-every", embed.DefaultCheckEvery, "how long a passed check of the space is good")
+	fs.StringVar(&o.Pictures, "pictures", "", "take pictures too: the server's form of them, "+openai.PicturesLlamaCpp+"; empty takes none")
+	pictureTokens := fs.Uint("picture-tokens", 0, "the tokens the server gives a picture, as it was started (required with --pictures)")
+	pictureBytes := fs.Uint64("picture-bytes", embed.DefaultPictureBytes, "bytes of one picture")
+	picturePixels := fs.Uint64("picture-pixels", embed.DefaultPicturePixels, "width times height of one picture")
+	side := fs.Uint("send-pixels-side", embed.DefaultPictureSide, "the longer side a picture is shrunk to before it is sent")
 
 	currency := fs.String("price-currency", "", "the currency of the price, such as EUR; empty is no price")
 	in := fs.Uint64("price-input-micros", 0, "millionths of the currency for a million input tokens")
@@ -124,7 +130,8 @@ func settings(args []string, accepts *nodump.Options, stderr io.Writer) (openai.
 	switch {
 	case *socket == "" || c.Address == "" || fs.NArg() != 0:
 		return o, atoomsocket.Config{}, fmt.Errorf("--socket and --address are required, and there are no arguments")
-	case *batch == 0 || *batch > embed.MaxTexts || max(*texts, *textTokens, *concurrency, *questions) > 1<<30 || *wall < time.Millisecond:
+	case *batch == 0 || *batch > embed.MaxTexts || max(*texts, *textTokens, *concurrency, *questions, *pictureTokens, *side) > 1<<30 ||
+		*wall < time.Millisecond || *pictureBytes == 0 || *picturePixels == 0 || *side == 0:
 		return o, atoomsocket.Config{}, fmt.Errorf("a limit is out of bounds")
 	case *currency == "" && (*in != 0 || *out != 0):
 		return o, atoomsocket.Config{}, fmt.Errorf("a price needs --price-currency")
@@ -136,6 +143,9 @@ func settings(args []string, accepts *nodump.Options, stderr io.Writer) (openai.
 	l.Texts, l.TextBytes, l.TextTokens, l.CallBytes = uint32(*texts), *textBytes, uint32(*textTokens), *callBytes //nolint:gosec // bounded above
 	l.Concurrency, l.QuestionConcurrency = uint32(*concurrency), uint32(*questions)                               //nolint:gosec // bounded above
 	l.WallMs = uint64(*wall / time.Millisecond)
+	// The port clears these for a driver that takes no pictures.
+	l.PictureBytes, l.PicturePixels, l.SendPixelsSide = *pictureBytes, *picturePixels, uint32(*side) //nolint:gosec // bounded above
+	o.PictureTokens = uint32(*pictureTokens)                                                         //nolint:gosec // bounded above
 	o.Limits = l
 	if *currency != "" {
 		c.Price = &model.Price{Currency: *currency, InputPerMillionMicros: *in, OutputPerMillionMicros: *out}

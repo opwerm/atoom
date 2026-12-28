@@ -35,6 +35,9 @@ var cases = []testCase{
 	{failedCase, deniedAfterFailure},
 }
 
+// allCases are the cases of texts, then those of pictures.
+func allCases() []testCase { return slices.Concat(cases, pictureCases) }
+
 const (
 	question = embedv1alpha1.Role_ROLE_QUESTION
 	document = embedv1alpha1.Role_ROLE_DOCUMENT
@@ -158,13 +161,41 @@ func capabilities(r *run) {
 	l := c.GetLimits()
 	if l.GetTexts() == 0 || l.GetTextBytes() == 0 || l.GetCallBytes() == 0 || l.GetWallMs() == 0 || l.GetConcurrency() == 0 ||
 		l.GetQuestionConcurrency() == 0 {
-		r.errorf("limits %v: each but text_tokens is set", l)
+		r.errorf("limits %v: each of texts but text_tokens is set", l)
 	}
+	pictureCapabilities(r)
 	switch check := c.GetSpaceCheck(); {
 	case check == embedv1alpha1.SpaceCheck_SPACE_CHECK_UNSPECIFIED:
 		r.errorf("no space_check")
 	case check == embedv1alpha1.SpaceCheck_SPACE_CHECK_FAILED && !r.o.FailedCheck:
 		r.errorf("the space check failed: the server is not the model of %s", c.GetSpace())
+	}
+}
+
+// pictureCapabilities holds what a driver says of pictures: all of it, or nothing.
+func pictureCapabilities(r *run) {
+	c, l := r.caps, r.caps.GetLimits()
+	check := c.GetPictureCheck()
+	if len(c.GetPictureTypes()) == 0 {
+		if l.GetPictureBytes() != 0 || l.GetPicturePixels() != 0 || l.GetSendPixelsSide() != 0 ||
+			check != embedv1alpha1.SpaceCheck_SPACE_CHECK_UNSPECIFIED {
+			r.errorf("no picture_types, yet limits of pictures %v or a picture_check %v", l, check)
+		}
+		return
+	}
+	for _, t := range c.GetPictureTypes() {
+		if t != mediaPNG && t != mediaJPEG {
+			r.errorf("a picture type %q that the port does not take", t)
+		}
+	}
+	if l.GetPictureBytes() == 0 || l.GetPicturePixels() == 0 || l.GetSendPixelsSide() == 0 {
+		r.errorf("limits %v: picture_bytes, picture_pixels and send_pixels_side are set", l)
+	}
+	switch {
+	case check == embedv1alpha1.SpaceCheck_SPACE_CHECK_UNSPECIFIED:
+		r.errorf("no picture_check")
+	case check == embedv1alpha1.SpaceCheck_SPACE_CHECK_FAILED && !r.o.FailedPictureCheck:
+		r.errorf("the picture check failed: the server reads no pictures of %s", c.GetSpace())
 	}
 }
 
@@ -508,6 +539,10 @@ func deniedAfterFailure(r *run) {
 				r.errorf("a denial after a failed check has no attempt")
 			}
 		}
+	}
+	// A failed check of the texts denies pictures too.
+	if len(r.caps.GetPictureTypes()) > 0 {
+		_ = r.deniedPicture(drawn(64, 48, mediaPNG))
 	}
 	if after, err := r.capabilities(); err != nil || after.GetSpaceCheck() != embedv1alpha1.SpaceCheck_SPACE_CHECK_FAILED {
 		r.errorf("space_check does not stay failed: %v", err)
