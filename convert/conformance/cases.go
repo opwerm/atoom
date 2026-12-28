@@ -70,10 +70,17 @@ func (r *run) words() []string {
 	return words
 }
 
-// repeated is a text of about n bytes, of words with a character of two bytes.
-func repeated(n int) string {
-	const unit = "abé "
-	return strings.Repeat(unit, n/len(unit)+1)
+// long is a text of n bytes or a few more, of words with a character of two bytes and sep between them. No two words are the same:
+// a driver that asks a model may take text that only repeats itself for a model that got stuck, and leave it out.
+func long(n int, sep string) string {
+	var b strings.Builder
+	for i := 0; b.Len() < n; i++ {
+		if i > 0 {
+			b.WriteString(sep)
+		}
+		fmt.Fprintf(&b, "abé%d", i)
+	}
+	return b.String()
 }
 
 // pageText is about the most text the kit puts on one page of a long file: more than a real page holds, and no more than a driver
@@ -93,7 +100,7 @@ func (r *run) spread(n int) []string {
 	}
 	texts := make([]string, parts)
 	for i := range texts {
-		texts[i] = repeated(n / parts)
+		texts[i] = long(n/parts+1, " ")
 	}
 	return texts
 }
@@ -529,7 +536,7 @@ func largeAnswer(r *run) {
 	texts := make([]string, parts)
 	for i := range texts {
 		// Somewhat more than 4 MiB in all, with no space at an end for an engine to drop.
-		texts[i] = strings.Repeat("abé-", (4<<20+16<<10)/parts/5+1)
+		texts[i] = long((4<<20+16<<10)/parts+1, "-")
 	}
 	data := r.file(texts...).Data
 	if uint64(len(data)) > l.GetInputBytes() {
