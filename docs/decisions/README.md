@@ -95,6 +95,8 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0087](0087-an-answer-that-only-repeats-itself-is-ended.md) | An answer that only repeats itself is ended early: the client reads it in pieces and hangs up, the good start is kept, and a scan says `text_unread` | 2026-12-28 |
 | [0088](0088-a-picture-is-an-input-of-embed.md) | A picture is an input of `embed`: a call of its own that streams one picture, vectors in the space of the texts, and a check of its own (proposed) | 2026-12-28 |
 | [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md) | A log of files that never change is copied in order: a library over the file port with three words for how safe a file is, and a receiver that lets a machine only add (proposed; built, not released) | 2026-12-28 |
+| [0090](0090-vectors-beside-the-word-search-in-postgresql.md) | Vectors beside the word search, in PostgreSQL: a small port in the search's own package, under the same grant and filters, exact by default (proposed; built, not released) | 2026-12-28 |
+| [0091](0091-office-files-are-read-with-a-reader-of-our-own.md) | Office files are read with a reader of our own: zip and XML from Go's standard library, one child for each file, and a mark for what is not read (proposed; built, not released) | 2026-12-28 |
 
 0039 is not used.
 
