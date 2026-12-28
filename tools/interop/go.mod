@@ -14,6 +14,7 @@ require (
 	atoom.id/driver v0.36.0
 	atoom.id/key v0.36.0
 	atoom.id/key/awskms v0.36.0
+	atoom.id/key/sealed v0.36.0
 	atoom.id/key/software v0.36.0
 	atoom.id/key/yubikey v0.36.0
 	atoom.id/key/yubikeypiv v0.36.0
@@ -23,4 +24,5 @@ require (
 	atoom.id/store/memory v0.36.0
 	atoom.id/store/postgres v0.36.0
 	connectrpc.com/connect v1.21.1
+	google.golang.org/protobuf v1.36.12
 )

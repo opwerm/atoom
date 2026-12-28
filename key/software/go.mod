@@ -9,10 +9,16 @@ require (
 	atoom.id/driver v0.36.0
 	atoom.id/key v0.36.0
 	atoom.id/key/conformance v0.36.0
+	atoom.id/key/sealed v0.36.0
 	atoom.id/socket v0.36.0
 	connectrpc.com/connect v1.21.1
 	golang.org/x/sys v0.43.0 // indirect
 	google.golang.org/protobuf v1.36.12
 )
 
-require atoom.id/strictjson v0.36.0 // indirect
+require (
+	atoom.id/blocks/seal v0.36.0 // indirect
+	atoom.id/store v0.36.0 // indirect
+	atoom.id/strictjson v0.36.0 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.7 // indirect
+)

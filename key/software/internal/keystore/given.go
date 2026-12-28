@@ -93,6 +93,33 @@ func expected(g Given, id string, version uint32) string {
 	return ""
 }
 
+// Identify is the key_id of the octets of a key of the algorithm, and the newest version of a root key set.
+func Identify(algorithm string, octets []byte) (string, uint32, error) {
+	switch algorithm {
+	case ROOT:
+		r, p := parseRoot(octets)
+		if p != "" {
+			return "", 0, &ProblemsError{Problems: []string{"root key set: " + p}}
+		}
+		for _, k := range r.versions {
+			clear(k)
+		}
+		return r.keyID, uint32(len(r.versions)), nil //nolint:gosec // at most MaxRootVersions
+	case ES384, ES256, RS256, ECDHP384:
+	default:
+		return "", 0, ErrAlgorithm
+	}
+	k, p, _ := parseKey(octets, algorithm)
+	if p != "" {
+		return "", 0, &ProblemsError{Problems: []string{"key: " + p}}
+	}
+	spki, err := marshalPublic(k)
+	if err != nil {
+		return "", 0, fmt.Errorf("keystore: marshal: %w", err)
+	}
+	return keyid.Software(spki), 0, nil
+}
+
 // Generate makes a new key of an algorithm for a host that keeps it itself, with a root key set at its version 1.
 func Generate(algorithm string) (Given, error) {
 	switch algorithm {
