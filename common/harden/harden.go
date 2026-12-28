@@ -134,7 +134,8 @@ func (e *StepError) Unwrap() error { return e.Err }
 var debugPaths = []string{"/debug/pprof/", "/debug/vars"}
 
 // CheckNoDebug returns an error when h would serve /debug/pprof/ or /debug/vars, and nil when it would not. A host calls it for the
-// handler of each of its own listeners; Process calls it for http.DefaultServeMux.
+// handler of each of its own listeners. A listener that serves /debug/vars is refused, also when it is expvar that registered it:
+// only Process takes that one endpoint off the default mux (the package comment says how).
 //
 // A *http.ServeMux is asked which pattern routes the path: a pattern other than "" and "/" is a handler for a debug endpoint (or for
 // a tree that holds it), and is refused. Any other handler, and a mux that has a catch-all "/", is asked with a GET of the path
