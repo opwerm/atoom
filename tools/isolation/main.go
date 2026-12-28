@@ -3,7 +3,8 @@
 //	go run ./tools/isolation [-root .] [-shared tools/isolation/shared.txt] [-not-test-support tools/isolation/not-test-support.txt]
 //
 // A library may require atoom libraries only as the rules allow: the common types, its own port, its port's conformance kit and the
-// libraries listed in the shared file; a block and a library around an engine (policy) may also require the ports. A port requires nothing outside the ConnectRPC and Protobuf runtimes. A committed go.mod never
+// libraries listed in the shared file; a block and a library around an engine (policy) may also require the ports. One library may require a
+// block for its generated client alone (exception.go: key/sealed and blocks/seal), and its imports are read to hold it to that. A port requires nothing outside the ConnectRPC and Protobuf runtimes. A committed go.mod never
 // replaces an atoom module. Every go.mod is listed in go.work, and every Cargo.toml is a member of the workspace. The rules run over
 // the Go modules (from go.work and go.mod) and the Rust crates (from `cargo metadata`).
 //
@@ -75,6 +76,11 @@ func main() {
 	problems = append(problems, rustProblems...)
 	libs := append(goLibs, rustLibs...)
 	problems = append(problems, checkAll(libs, s)...)
+	exceptionProblems, err := checkClientExceptions(abs, clientExceptions)
+	if err != nil {
+		fatal(err)
+	}
+	problems = append(problems, exceptionProblems...)
 	supportProblems, pkgs, err := checkTestSupport(abs, exceptions)
 	if err != nil {
 		fatal(err)

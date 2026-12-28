@@ -43,6 +43,7 @@ use (
 	./key/pair
 	./key/pinrelease
 	./key/pivattest
+	./key/sealed
 	./key/slotplan
 	./key/software
 	./key/usbccid
@@ -164,6 +165,8 @@ replace atoom.id/key/pair v0.36.0 => ./key/pair
 replace atoom.id/key/pinrelease v0.36.0 => ./key/pinrelease
 
 replace atoom.id/key/pivattest v0.36.0 => ./key/pivattest
+
+replace atoom.id/key/sealed v0.36.0 => ./key/sealed
 
 replace atoom.id/key/slotplan v0.36.0 => ./key/slotplan
 
