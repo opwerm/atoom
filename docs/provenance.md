@@ -444,6 +444,10 @@ What stayed in sluis: the wrapper `main` and exporter@, the actor that calls the
 
 New code written for atoom (record [0068](decisions/0068-convert-is-a-port.md)). The rules a driver follows for a file (the stream, the limits, the text) come from the record, which describes a helper that the first consumer built; no code of it is here.
 
+## convert/office and convert/confine
+
+New code written for atoom (record [0091](decisions/0091-office-files-are-read-with-a-reader-of-our-own.md)). The reader follows the published formats, Office Open XML (ECMA-376) and OpenDocument (OASIS); no code of an Office library is in it, and the test files are made by the tests. The gate of the files is [`convert`](#convert)'s. `convert/confine` was moved out of `convert/pdf`.
+
 ## convert/scan-openai
 
 New code written for atoom (record [0071](decisions/0071-ai-is-a-port-for-each-task.md), section 4). The gate of the files is [`convert`](#convert)'s; the gate of the call, the pictures and the client are [`model`](#model). The built-in instruction text comes from the record.

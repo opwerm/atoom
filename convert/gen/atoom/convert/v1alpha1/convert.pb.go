@@ -1509,9 +1509,13 @@ func (*Piece_Section) isPiece_Place() {}
 
 // Section is a numbered part of a file that is not a page.
 type Section struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Unit          string                 `protobuf:"bytes,1,opt,name=unit,proto3" json:"unit,omitempty"`      // "sheet", "slide"
-	Number        uint32                 `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"` // from 1
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What kind of part: "sheet" and "slide"; in a text document "body", "header" and "footer"; and "notes" (footnotes and endnotes,
+	// or the speaker's notes of a slide) and "comments", whose number is that of the slide or sheet they belong to, 1 in a text
+	// document. A host takes a unit it does not know for text of the file.
+	Unit          string `protobuf:"bytes,1,opt,name=unit,proto3" json:"unit,omitempty"`
+	Number        uint32 `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"` // from 1
+	Hidden        bool   `protobuf:"varint,3,opt,name=hidden,proto3" json:"hidden,omitempty"` // the part is hidden in the file, such as a hidden sheet or slide
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1558,6 +1562,13 @@ func (x *Section) GetNumber() uint32 {
 		return x.Number
 	}
 	return 0
+}
+
+func (x *Section) GetHidden() bool {
+	if x != nil {
+		return x.Hidden
+	}
+	return false
 }
 
 // Extent says how much there was and how much was read. A value of 0 means not known or not of this kind.
@@ -1779,10 +1790,11 @@ const file_atoom_convert_v1alpha1_convert_proto_rawDesc = "" +
 	"confidence\x18\x06 \x01(\x01H\x01R\n" +
 	"confidence\x88\x01\x01B\a\n" +
 	"\x05placeB\r\n" +
-	"\v_confidenceJ\x04\b\x03\x10\x04J\x04\b\a\x10\bR\x04timeR\tno_speech\"5\n" +
+	"\v_confidenceJ\x04\b\x03\x10\x04J\x04\b\a\x10\bR\x04timeR\tno_speech\"M\n" +
 	"\aSection\x12\x12\n" +
 	"\x04unit\x18\x01 \x01(\tR\x04unit\x12\x16\n" +
-	"\x06number\x18\x02 \x01(\rR\x06number\"\xfc\x01\n" +
+	"\x06number\x18\x02 \x01(\rR\x06number\x12\x16\n" +
+	"\x06hidden\x18\x03 \x01(\bR\x06hidden\"\xfc\x01\n" +
 	"\x06Extent\x12\x1f\n" +
 	"\vpages_total\x18\x01 \x01(\rR\n" +
 	"pagesTotal\x12\x1d\n" +

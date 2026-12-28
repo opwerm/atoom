@@ -1,0 +1,16 @@
+module atoom.id/convert/office
+
+go 1.27.0
+
+toolchain go1.27.5
+
+require (
+	atoom.id/common v0.36.0
+	atoom.id/convert v0.36.0
+	atoom.id/convert/confine v0.36.0
+	atoom.id/convert/conformance v0.36.0
+	atoom.id/socket v0.36.0
+	connectrpc.com/connect v1.21.1
+	golang.org/x/sys v0.50.0
+	google.golang.org/protobuf v1.36.12
+)
