@@ -97,6 +97,7 @@ contains "fixture/software requires fixture at the new version" "$sw" "atoom.id/
 contains "fixture/software requires common at the new version" "$sw" "atoom.id/common v${rv}"
 lacks "fixture/software has no replace" "$sw" "replace"
 lacks "fixture has no replace" "$(cat "$repo/fixture/go.mod")" "replace"
+lacks "no module below tools requires a sibling at an old version" "$(grep -h 'atoom.id/.* v' "$repo"/tools/go.mod "$repo"/tools/*/go.mod | grep -v " v${rv}$" | sed 's/^/old: /')" "old: "
 gw=$(cat "$repo/go.work")
 contains "go.work replaces fixture at the new version" "$gw" "atoom.id/fixture v${rv} => ./fixture"
 contains "go.work replaces fixture/software at the new version" "$gw" "atoom.id/fixture/software v${rv} => ./fixture/software"
