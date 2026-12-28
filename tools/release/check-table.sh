@@ -2,7 +2,7 @@
 # Holds tools/release/drivers.tsv to the tree (`just release-check-table`, part of `just check`): every row names a real thin main with a
 # README; the id of a driver is its directory with its slashes turned into dashes, and the id of a block (blocks/<name>) is block-<name>,
 # so that a block's names are atoom-block-<name> (docs/packages.md); the id of a program (programs/<name>, record 0072) is <name>; the
-# lambda column is extension (a portable driver or program) or -; and every thin main of the tree is either a row or one of the exceptions
+# lambda column is extension (a portable driver or program) or -; no released Go program links golang.org/x/net/trace; and every thin main of the tree is either a row or one of the exceptions
 # below, so that a new driver, block or program cannot be left out of the release by forgetting the table. ATOOM_RELEASE_TABLE checks
 # another table against the tree, for the tests (tools/release/test-candidate.sh).
 #
@@ -38,6 +38,14 @@ for id in $(ATOOM_DRIVERS='' driver_ids); do
         go)
             [ -f "$dir/go.mod" ] || bad "$id: $dir/go.mod does not exist"
             [ -f "$dir/$target/main.go" ] || bad "$id: the main package $dir/$target has no main.go"
+            # What the release links, with the tags it is built with (go_tags): no debug page of golang.org/x/net/trace.
+            if [ -f "$dir/$target/main.go" ]; then
+                if ! linked=$(cd "$dir" && GOOS=linux CGO_ENABLED=1 go list -tags "$(go_tags "$build")" -deps "$target"); then
+                    bad "$id: go list of $dir/$target failed"
+                elif grep -qx 'golang.org/x/net/trace' <<<"$linked"; then
+                    bad "$id: the released program links golang.org/x/net/trace, which registers /debug/requests and /debug/events (is the tag grpcnotrace gone from go_tags?)"
+                fi
+            fi
             ;;
         rust)
             pkg=${target%%:*}

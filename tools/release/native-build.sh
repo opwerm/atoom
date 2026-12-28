@@ -47,7 +47,7 @@ for id in $(driver_ids); do
     case "$build" in native:*) tags=${build#native:} ;; *) continue ;; esac
     bin=$(binary_name "$id")
     echo "native-build: $id (tags: $tags, $goarch)"
-    (cd "$dir" && go build -trimpath -tags "$tags" -ldflags "-s -w -X main.version=$version" -o "/src/$out/$bin" "$target")
+    (cd "$dir" && go build -trimpath -tags "$(go_tags "$build")" -ldflags "-s -w -X main.version=$version" -o "/src/$out/$bin" "$target")
     f=$out/$bin
     [ -s "$f" ] || { echo "native-build: $f is missing" >&2; exit 1; }
     readelf -h "$f" | grep -qE "Machine:.*(X86-64|AArch64)" || { echo "native-build: $f is not an ELF of $goarch" >&2; exit 1; }
