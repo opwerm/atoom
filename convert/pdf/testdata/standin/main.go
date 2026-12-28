@@ -23,6 +23,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"atoom.id/convert/confine"
 	"atoom.id/convert/pdf"
 	"atoom.id/convert/pdf/internal/child"
 	"atoom.id/convert/pdf/internal/wire"
@@ -183,7 +184,7 @@ func run(args []string) int {
 		return status
 	}
 	cfg, err := child.Parse(args[1:])
-	if err != nil || child.Confine(cfg.Bounds) != nil {
+	if err != nil || confine.Confine(cfg.Bounds) != nil {
 		return wire.ExitSetup
 	}
 	ready := func() { _ = wire.Write(os.Stdout, wire.Record{Kind: wire.Ready}) }
@@ -400,7 +401,7 @@ func run(args []string) int {
 	case "look":
 		// What a child that is taken over could do, once it has confined itself.
 		// The words after the mode: a UNIX socket to connect to, a UDP address to send to and a file to change the mode of.
-		if _, err := child.Lock(cfg.Cache); err != nil || len(words) < 4 {
+		if _, err := confine.Lock(cfg.Cache); err != nil || len(words) < 4 {
 			return wire.ExitSetup
 		}
 		header()

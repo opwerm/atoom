@@ -161,7 +161,7 @@ WebAssembly is the first wall: a fault in PDFium reads and writes only the memor
 
 ### The seccomp filter
 
-It is a **deny list**, a few dozen calls in a small BPF program of our own (`internal/child/seccomp_linux.go`):
+It is a **deny list**, a few dozen calls in a small BPF program of our own ([`../confine/seccomp_linux.go`](../confine/README.md)):
 
 - no new process (`fork`, `vfork`, `clone` without a thread, `clone3` answers "not there"), no program (`execve`), no way out of the process group (`setsid`, `setpgid`);
 - no socket of any kind (`socket`, `connect`, `bind`, `sendto`, `sendmsg`, `io_uring`, ...), so no UDP and no UNIX socket;

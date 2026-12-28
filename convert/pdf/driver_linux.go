@@ -15,16 +15,14 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
-	"unsafe"
 
 	"connectrpc.com/connect"
-	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
 	"atoom.id/convert"
+	"atoom.id/convert/confine"
 	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
 	"atoom.id/convert/gen/atoom/convert/v1alpha1/convertv1alpha1connect"
-	"atoom.id/convert/pdf/internal/wire"
 )
 
 // Driver is the PDF driver. It keeps nothing of a file after its call.
@@ -35,7 +33,7 @@ type Driver struct {
 
 	// confined is how the self-test's child confined itself at start (wire.Ready).
 	confined uint32
-	// orphans says that the kernel lets no process ask for a signal at the death of its parent: see deathSignal.
+	// orphans says that the kernel lets no process ask for a signal at the death of its parent: see confine.DeathSignal.
 	orphans bool
 
 	mu  sync.Mutex // guards what is below; it is held for no work
@@ -61,7 +59,7 @@ func New(ctx context.Context, opts Options) (*Driver, error) {
 	if opts.Scratch, err = filepath.Abs(opts.Scratch); err != nil {
 		return nil, fmt.Errorf("pdf: the scratch: %w", err)
 	}
-	d := &Driver{opts: opts, gate: gate, orphans: opts.AllowReadableChild && !deathSignal()}
+	d := &Driver{opts: opts, gate: gate, orphans: opts.AllowReadableChild && !confine.DeathSignal()}
 	sweep(opts.Scratch)
 	if d.dir, err = d.build(ctx); err != nil {
 		return nil, err
@@ -88,16 +86,9 @@ func New(ctx context.Context, opts Options) (*Driver, error) {
 	return d, nil
 }
 
-// deathSignal says whether a process may ask for a signal at the death of its parent. AWS Lambda refuses every prctl, and a child that is
-// started with the signal then does not start at all.
-func deathSignal() bool {
-	var now int32
-	return !errors.Is(unix.Prctl(unix.PR_GET_PDEATHSIG, uintptr(unsafe.Pointer(&now)), 0, 0, 0), unix.EPERM) //nolint:gosec // the call's argument
-}
-
 // Confinement reports how the children confine themselves, beyond their limits and WebAssembly: it depends on the host.
 func (d *Driver) Confinement() (landlock, seccomp bool) {
-	return d.confined&wire.Landlock != 0, d.confined&wire.Seccomp != 0
+	return d.confined&confine.WallLandlock != 0, d.confined&confine.WallSeccomp != 0
 }
 
 // Close removes the driver's directory.
@@ -115,7 +106,7 @@ func (d *Driver) Close() error {
 
 // selfTest reads the self-test file as any file is read.
 func (d *Driver) selfTest(ctx context.Context) (outcome, error) {
-	file, err := memoryFile()
+	file, err := confine.MemoryFile("pdf")
 	if err != nil {
 		return outcome{}, errEngine
 	}
@@ -197,15 +188,6 @@ func (d *Driver) fallSick() {
 	d.sick = true
 }
 
-// memoryFile is a file with no name that lies in memory: nothing is left of it, and no other process finds it by a path.
-func memoryFile() (*os.File, error) {
-	fd, err := unix.MemfdCreate("pdf", unix.MFD_CLOEXEC)
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), "pdf"), nil
-}
-
 // Handler returns the path and the handler of the service, for a server or socket.InProcess.
 func (d *Driver) Handler() (string, http.Handler) {
 	return convert.NewHandler(d, convert.Upload{})
@@ -238,7 +220,7 @@ func (d *Driver) engine() *convertv1alpha1.Engine {
 // Convert takes one file.
 func (d *Driver) Convert(ctx context.Context, stream *connect.ClientStream[convertv1alpha1.ConvertRequest]) (*connect.Response[convertv1alpha1.ConvertResponse], error) {
 	res, err := d.gate.Do(ctx, stream, func(src *convertv1alpha1.Source) (convert.Job, error) {
-		f, err := memoryFile()
+		f, err := confine.MemoryFile("pdf")
 		if err != nil {
 			return nil, err
 		}
@@ -253,7 +235,7 @@ func (d *Driver) Convert(ctx context.Context, stream *connect.ClientStream[conve
 // Draw takes one file and draws pages of it.
 func (d *Driver) Draw(ctx context.Context, stream *connect.ClientStream[convertv1alpha1.DrawRequest]) (*connect.Response[convertv1alpha1.DrawResponse], error) {
 	res, err := d.gate.Draw(ctx, stream, func(asked *convertv1alpha1.DrawSource) (convert.DrawJob, error) {
-		f, err := memoryFile()
+		f, err := confine.MemoryFile("pdf")
 		if err != nil {
 			return nil, err
 		}

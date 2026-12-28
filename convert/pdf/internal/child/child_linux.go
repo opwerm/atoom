@@ -32,6 +32,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"atoom.id/convert"
+	"atoom.id/convert/confine"
 	"atoom.id/convert/pdf/internal/wire"
 )
 
@@ -40,13 +41,13 @@ const FileFD = 3
 
 // Config is what the driver tells a child, as arguments: its environment is empty.
 type Config struct {
-	Cache      string // the directory of the compiled PDFium
-	ModuleMax  uint64 // the most memory of the WebAssembly module, in bytes
-	Bounds     Bounds // the limits of the process
-	Pages      uint64 // the pages that are read; 0 is all
-	TextBytes  uint64 // the text that is kept: reading stops once it is passed
-	OutputByte uint64 // the most bytes of text the child writes
-	Walls      uint64 // the walls (wire.Landlock, wire.Seccomp) without which the child does not read the file
+	Cache      string         // the directory of the compiled PDFium
+	ModuleMax  uint64         // the most memory of the WebAssembly module, in bytes
+	Bounds     confine.Bounds // the limits of the process
+	Pages      uint64         // the pages that are read; 0 is all
+	TextBytes  uint64         // the text that is kept: reading stops once it is passed
+	OutputByte uint64         // the most bytes of text the child writes
+	Walls      uint64         // the walls (confine.WallLandlock, confine.WallSeccomp) without which the child does not read the file
 	// Wall is the wall time that the driver gives the child: the reading of annotations, and then the marking of pages, take a share
 	// of it. 0 is none.
 	Wall time.Duration
@@ -143,10 +144,10 @@ func Run(args []string) int {
 	if err != nil {
 		return setup("arguments", err)
 	}
-	if err := Confine(c.Bounds); err != nil {
+	if err := confine.Confine(c.Bounds); err != nil {
 		return setup("limits", err)
 	}
-	confined, err := Lock(c.Cache)
+	confined, err := confine.Lock(c.Cache)
 	if err != nil {
 		return setup("Landlock", err)
 	}

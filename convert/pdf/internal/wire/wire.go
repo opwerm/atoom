@@ -12,7 +12,7 @@ import (
 
 // The kinds of a record.
 const (
-	// Ready comes first, before the child has looked at the file: B says how it confined itself ([Landlock], [Seccomp]). What a
+	// Ready comes first, before the child has looked at the file: B says how it confined itself (the walls of package confine). What a
 	// child says on its standard error after it is not believed.
 	Ready = 'R'
 	// Header follows once the file is open: A is the pages of the file.
@@ -66,12 +66,6 @@ const (
 	Unread               // the file holds, or may hold, text that is not read on purpose
 	MarksCut             // the marks leave pages out
 	ToLook               // drawings are still to be looked at: a child that ends before End leaves them unread
-)
-
-// The bits of a Ready record.
-const (
-	Landlock = 1 << iota
-	Seccomp
 )
 
 // The exit statuses of the child. Every other status, 1 and the 2 of the Go runtime among them, and every signal say that the

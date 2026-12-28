@@ -17,6 +17,7 @@ use (
 	./blocks/token
 	./common
 	./convert
+	./convert/confine
 	./convert/conformance
 	./convert/pdf
 	./convert/scan-openai
@@ -109,6 +110,8 @@ replace atoom.id/blocks/token v0.36.0 => ./blocks/token
 replace atoom.id/common v0.36.0 => ./common
 
 replace atoom.id/convert v0.36.0 => ./convert
+
+replace atoom.id/convert/confine v0.36.0 => ./convert/confine
 
 replace atoom.id/convert/conformance v0.36.0 => ./convert/conformance
 

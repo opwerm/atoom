@@ -7,6 +7,7 @@ toolchain go1.27.5
 require (
 	atoom.id/common v0.36.0
 	atoom.id/convert v0.36.0
+	atoom.id/convert/confine v0.36.0
 	atoom.id/convert/conformance v0.36.0
 	atoom.id/socket v0.36.0
 	connectrpc.com/connect v1.21.1
