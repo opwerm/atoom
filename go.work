@@ -39,6 +39,7 @@ use (
 	./key
 	./key/awskms
 	./key/conformance
+	./key/openbao
 	./key/pair
 	./key/pinrelease
 	./key/pivattest
@@ -155,6 +156,8 @@ replace atoom.id/key v0.36.0 => ./key
 replace atoom.id/key/awskms v0.36.0 => ./key/awskms
 
 replace atoom.id/key/conformance v0.36.0 => ./key/conformance
+
+replace atoom.id/key/openbao v0.36.0 => ./key/openbao
 
 replace atoom.id/key/pair v0.36.0 => ./key/pair
 
