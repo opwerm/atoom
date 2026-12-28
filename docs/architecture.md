@@ -73,6 +73,7 @@ atoom/
   driver/                the registry: a host binds drivers by name, in process or over a socket, checked at start (record 0037)
   strictjson/            the strict JSON reader of a config document, with no engine: shared by policy, the state block and the key port's declaration of purposes (records 0052, 0058)
   programs/              programs, one directory each: aws/ (atoom-aws, record 0072), unseal/ (atoom-unseal, record 0081)
+  otel/                  connects the OpenTelemetry libraries: for a main or a host, and no library requires it (not a port)
   blocks/                blocks, one directory each
     seal/                the seal block: proto, stubs, the Go implementation, README, docs/, the kit (package conformance)
     token/               the token block: the same, with Rust stubs (a crate beside the Go module) and a thin main, cmd/token

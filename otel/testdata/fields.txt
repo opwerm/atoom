@@ -1,0 +1,106 @@
+# The fields a log line may carry to the collector, and what each may be (fields.go). go test -update writes this file.
+field after number
+field audio_bytes number
+field bound number
+field buttons_removed number
+field bytes number
+field code word
+field cut number
+field dimensions number
+field driver_holds_pin number
+field error.type word
+field factory_defaults number
+field failed word
+field failed_at word
+field failures_in_a_row number
+field freed number
+field hold duration
+field input_tokens number
+field keys number
+field known number
+field looped number
+field ms number
+field not_after number
+field outcome word
+field output_tokens number
+field pages number
+field pause number
+field pictures number
+field procedure procedure
+field reason word
+field recipients_refused number
+field refused number
+field refused_since_last_line number
+field request_bytes number
+field requests number
+field segments number
+field sent number
+field since time
+field status number
+field texts number
+field took number
+field tries number
+field values_at_least number
+field version version
+field wait duration
+word aborted
+word absent
+word accepted
+word already_exists
+word answered
+word body
+word bound
+word broken
+word busy
+word canceled
+word cancelled
+word client
+word conflict
+word connection
+word content_filter
+word cut
+word data_loss
+word deadline_exceeded
+word declined
+word denied
+word destination
+word encrypted
+word engine
+word error
+word expired
+word failed_precondition
+word finish_reason
+word gone
+word held
+word internal
+word invalid_argument
+word killed
+word kind
+word not_found
+word not_listed
+word ok
+word other
+word out_of_range
+word permission_denied
+word pictures
+word quota
+word reach
+word read
+word refused
+word request
+word resource_exhausted
+word schema
+word server
+word size
+word slow
+word status
+word taken
+word template
+word text
+word too_late
+word unauthenticated
+word unavailable
+word unfit
+word unimplemented
+word unknown
+word unrecognized
