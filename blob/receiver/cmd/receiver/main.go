@@ -1,0 +1,126 @@
+// Command receiver is the thin main of atoom.id/blob/receiver: it takes files from other machines over TLS and lets each add only
+// (record 0089), and does nothing else.
+//
+//	receiver [serve] --root DIR --listen ADDR --tls-cert FILE --tls-key FILE --spiffe-trust-domain NAME --spiffe-bundle FILE
+//	                 [--max-bytes N]
+//	receiver version  (also --version)
+//
+// A machine is known by its certificate, spiffe://<trust-domain>/host/<name>, and writes below DIR/<name>. The server's certificate
+// and the bundle are read again when they change. The exit status is 0 on success, 1 on a failure and 2 on a usage error.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"strings"
+	"syscall"
+
+	"atoom.id/blob/receiver"
+	atoomsocket "atoom.id/socket"
+	"atoom.id/socket/spiffe"
+)
+
+// version is stamped at build time (-ldflags "-X main.version=..."); a build without it reports the module version.
+var version = ""
+
+const usage = "usage: receiver serve|version"
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	verb := ""
+	if len(args) > 0 {
+		verb = args[0]
+	}
+	switch {
+	case verb == "version" || verb == "--version":
+		_, _ = fmt.Fprintln(stdout, versionString())
+		return 0
+	case verb == "serve":
+		return serve(ctx, args[1:], stderr)
+	case strings.HasPrefix(verb, "-"):
+		// A container names flags alone.
+		return serve(ctx, args, stderr)
+	}
+	_, _ = fmt.Fprintln(stderr, usage)
+	return 2
+}
+
+func versionString() string {
+	if version != "" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
+		return bi.Main.Version
+	}
+	return "(devel)"
+}
+
+type flags struct {
+	root, listen, cert, key, trustDomain, bundle string
+	maxBytes                                     int64
+}
+
+func settings(args []string, stderr io.Writer) (flags, error) {
+	var f flags
+	fs := flag.NewFlagSet("receiver serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&f.root, "root", "", "the directory the files are kept in, of this user, mode 0750 or closer (required)")
+	fs.StringVar(&f.listen, "listen", "", "the TCP address to listen on, host:port (required)")
+	fs.StringVar(&f.cert, "tls-cert", "", "the PEM file of the server certificate, with its chain (required)")
+	fs.StringVar(&f.key, "tls-key", "", "the PEM file of its key (required)")
+	fs.StringVar(&f.trustDomain, "spiffe-trust-domain", "", "the trust domain of the machines (required)")
+	fs.StringVar(&f.bundle, "spiffe-bundle", "", "the PEM file of that trust domain's CA certificates (required)")
+	fs.Int64Var(&f.maxBytes, "max-bytes", atoomsocket.DefaultReadMaxBytes, "the most bytes of one message, a file with its path")
+	if err := fs.Parse(args); err != nil {
+		return f, err
+	}
+	switch {
+	case fs.NArg() != 0 || f.root == "" || f.listen == "" || f.cert == "" || f.key == "" || f.trustDomain == "" || f.bundle == "":
+		return f, errors.New("--root, --listen, --tls-cert, --tls-key, --spiffe-trust-domain and --spiffe-bundle are required, and there are no arguments")
+	case f.maxBytes <= 0:
+		return f, errors.New("--max-bytes is not a positive number")
+	}
+	return f, nil
+}
+
+func serve(ctx context.Context, args []string, stderr io.Writer) int {
+	f, err := settings(args, stderr)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "receiver serve:", err)
+		return 2
+	}
+	fail := func(err error) int {
+		_, _ = fmt.Fprintln(stderr, "receiver:", err)
+		return 1
+	}
+	v, err := spiffe.New(ctx, spiffe.Options{TrustDomain: f.trustDomain, Forms: spiffe.FormHost, BundleFile: f.bundle})
+	if err != nil {
+		return fail(err)
+	}
+	s, err := receiver.New(receiver.Options{Root: f.root})
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = s.Close() }()
+	path, h := s.Handler()
+	cfg := atoomsocket.TLSConfig{
+		Listen: f.listen, CertFile: f.cert, KeyFile: f.key,
+		Authenticator: atoomsocket.SPIFFEAuthenticator(v), Allow: s.Allow(), ReadMaxBytes: f.maxBytes,
+	}
+	if err := atoomsocket.ServeTLS(ctx, cfg, path, h); err != nil {
+		return fail(err)
+	}
+	return 0
+}
