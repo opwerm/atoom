@@ -9,6 +9,7 @@ set -euo pipefail
 kit=${1:?usage: conformance.sh PATH-TO-key-conformance}
 unset BAO_ADDR VAULT_ADDR BAO_TOKEN VAULT_TOKEN ATOOM_OPENBAO_ADDR ATOOM_OPENBAO_TOKEN ATOOM_OPENBAO_SEALED
 cd "$(dirname "$0")"
+# shellcheck source=tools/scripts/images.sh
 . ../../tools/scripts/images.sh
 if ! { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }; then
     if [ -n "${ATOOM_REQUIRE_OPENBAO:-}" ]; then
