@@ -1,6 +1,6 @@
 # 0091. Office files are read with a reader of our own
 
-Status: proposed. It adds the driver `convert/office` to [0068](0068-convert-is-a-port.md), with the walls of [its isolation](0068-convert-is-a-port.md#isolation-of-a-driver-that-reads-hostile-files).
+Status: proposed, 2026-12-28. Built, not released. It adds the driver `convert/office` to [0068](0068-convert-is-a-port.md), with the walls of [its isolation](0068-convert-is-a-port.md#isolation-of-a-driver-that-reads-hostile-files).
 
 ## Context
 
@@ -57,6 +57,8 @@ On one shared 32-core x86-64 machine, 28 December 2026, with made-up files, the 
 | xlsx with 200,000 cells, 1.7 MB | 16 MiB (all 2.3 MB of text) | 0.65 s | 30 MiB |
 
 The driver took 10 MiB at rest and 110 MiB at most, with those two files through the socket at `--text-bytes` 16 MiB, one at a time.
+
+**Tried with real files:** 22 public test files of [Apache Tika](https://github.com/apache/tika), written by Office, OpenOffice and others: text documents, spreadsheets and presentations, three of them with a password. All gave the text that was expected, or `encrypted`. No presentation of OpenDocument with text on its slides was among them.
 
 ## Roads not taken
 
