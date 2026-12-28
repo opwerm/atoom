@@ -8,7 +8,7 @@ default:
 
 # Everything CI runs, in one go: format and lint, build and test every library, the generated code, the dependency rules, the pinned
 # versions, licences, advisories, the breaking-change check, the conformance kits and the release rehearsal.
-check: lint test go-card gen-check check-isolation check-versions check-vocabulary check-licenses check-advisories proto-breaking conformance release-rehearsal release-check-table release-candidate-test musl-alloc-check
+check: lint test go-card gen-check check-isolation check-telemetry check-versions check-vocabulary check-licenses check-advisories proto-breaking conformance release-rehearsal release-check-table release-candidate-test musl-alloc-check
 
 # Build every library, Go and Rust.
 build: go-build rust-build
@@ -365,6 +365,32 @@ rqlite-fetch:
 # (the rehearsal proves it).
 check-isolation: rust-toolchain
     go run ./tools/isolation
+
+# No library of atoom links a telemetry SDK: a host connects its own to atoom.id/common/observe. It reads what every package that is
+# not a main links (`go list -deps`, without and with the tag atoom_card), in every module of go.work but atoom.id/otel, the module that
+# is there to connect one.
+check-telemetry:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CGO_ENABLED=1
+    failed=0
+    modules=$(just go-modules)
+    for d in $modules; do
+        [ "$d" != ./otel ] || continue
+        for tags in "" atoom_card; do
+            libraries=$(cd "$d" && go list -tags "$tags" -f '{{{{if ne .Name "main"}}{{{{.ImportPath}}{{{{end}}' ./...)
+            [ -n "$libraries" ] || continue
+            linked=$(cd "$d" && go list -tags "$tags" -deps $libraries)
+            if found=$(grep -E '^(go\.opentelemetry\.io|github\.com/prometheus)/' <<<"$linked"); then
+                echo "::error::check-telemetry: a library of $d links a telemetry module:" >&2
+                echo "$found" >&2
+                failed=1
+                break
+            fi
+        done
+    done
+    [ "$failed" -eq 0 ] || exit 1
+    echo "check-telemetry: no library links go.opentelemetry.io or github.com/prometheus"
 
 # The blob, transport and index contracts name no product (step B12, record 0025): no message, field or call of their proto files carries
 # audit's vocabulary, and no source names a retired type (tools/scripts/check-vocabulary.sh).
