@@ -48,3 +48,20 @@ The figures above were taken before a query held for a text together with the na
 **A phrase and a word since.** The table's build asked for the phrase among the places of each candidate document, once for each candidate, which took a time that grew with the square of the places of a document. It now takes the candidates once and lists the phrase among the places of their documents only. Over 100,000 documents, both builds in turns, the shortest of ten askings, load 12 to 30: median 1.1 to 1.2 ms before and 1.3 to 1.4 ms after, 95 of 100 below 9 to 10 ms before and 10 to 12 ms after. Two words did not change.
 
 A large document takes more room than before: 290 KB and not 250 KB for a mail to 1,000 people, 444 KB and not 351 KB for a text of 30 pages (12,000 words).
+
+## The best match
+
+Measured on 2026-12-28 with PostgreSQL 18 in a container on a shared computer of 32 cores under a load of 5 to 15. One run: read the times as an upper bound.
+
+**The data:** the public [Belebele](https://github.com/facebookresearch/belebele) passages in English, Dutch and Russian with their questions (903), and the same with 10,299 more passages of Wikipedia that answer none of them. A query is the words of a question without the common ones, joined by `OR`; languages en, nl and ru with word lists; each language a scope of its own. "Three" asks all three scopes at once and names no language. The place is that of the passage the question was written for, in a page of ten. The Wikipedia set was asked every ninth question here.
+
+| Texts, scopes | Order | Right text first | In the first ten | Median | 95 of 100 below |
+| --- | --- | --- | --- | --- | --- |
+| 1,464, one | newest | 3.9 % | 32.1 % | 24 ms | 27 ms |
+| 1,464, one | best match | 89.9 % | 97.6 % | 32 ms | 57 ms |
+| 1,464, three | best match | 86.5 % | 97.3 % | 34 ms | 62 ms |
+| 11,763, one | newest | 0 % | 7.9 % | 198 ms | 217 ms |
+| 11,763, one | best match | 86.1 % | 94.1 % | 265 ms | 462 ms |
+| 11,763, three | best match | 85.1 % | 94.1 % | 295 ms | 507 ms |
+
+**Most of the time is the match itself,** which both orders pay: for a question of many words and their forms PostgreSQL, which has no statistics of the contents, reads all places rather than the word index.
