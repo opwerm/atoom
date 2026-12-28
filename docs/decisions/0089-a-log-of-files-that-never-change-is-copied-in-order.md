@@ -10,16 +10,17 @@ Two things are missing in atoom: a library that copies such files and says how f
 
 ## Decision
 
-1. **A library copies files from a source to targets.** Both are the file port, so every driver of today can be a source or a target. It is a Go library that a host runs; it opens no address of its own.
-2. **Three words, never one: "written", "home" and "outside".** They say where a file is safe: on the machine that wrote it, on the disks in the house, in the store outside. The host says which targets make "home" and which make "outside". Each word has two dates: put there, and last read back and found right.
+1. **A library copies files between stores.** It is a Go library that a host runs, where it can read and write every store it copies between; it opens no address of its own. Its core reads and writes streams. The file port is the first kind of store under it, and a port for large files can be another. For a log the source is fixed. In general it is chosen for each file and each try, and a store that has a good copy can be the source for another.
+2. **Three words, never one: "written", "home" and "outside".** They say where a file is safe: where it was first written, on the disks in the house, in the store outside. The host says which stores make each word. Each word has two dates: put there, and last read back and found right. How often a copy is read back is a setting of each store, because reading from a store outside costs money.
 3. **A log is a line, and its files are copied in the order in which they were completed.** A file gets its word only when every earlier file of its line has it. So a checkpoint is never called safe before all that it covers, and the library need not know what a checkpoint is.
-4. **"It is there already" is not enough.** The library compares the SHA-256 of the bytes. Other bytes under the same name stop the line and raise an alert. They are never counted as copied and never written over.
-5. **It adds, and never deletes or replaces.** A damaged copy in a store that can be locked stays; its word is taken back and the host is told.
-6. **The library keeps no truth of its own.** How far each target has come is a small local file. When it is lost, the library lists the target, compares, and goes on.
-7. **Each target runs by itself.** A slow or missing one never holds up another. The age of the oldest file that is not yet outside is a number the host can raise an alert on.
-8. **The receiver is a program that serves the file port over the network and lets a machine only add.** A machine proves itself with its own certificate and writes below its own folder. `Put`, `Get` and `List` are refused with `rule`.
-9. **The receiver tells two cases apart that are one today.** A file that is there with the same bytes stays `taken`. The same name with other bytes is the new reason `differs`. A sender may count the first as copied, never the second.
-10. **The files are copied as they are.** The library holds no key and opens nothing. Who writes the log seals it first.
+4. **The host gives the size and the SHA-256 of a file when it is completed,** of the bytes as they are stored. The library checks the source against them before it sends, and each copy when it reads it back. So a file that went bad at the source is not copied as good, and a good copy does not get the blame.
+5. **"It is there already" is not enough.** Other bytes under the same name stop the line and raise an alert. They are never counted as copied and never written over.
+6. **It adds, and never deletes or replaces.** A damaged copy stays; its word is taken back and the host is told. That is not final: a host that may repair a store does so itself, asks the library to look at the file again, and the word comes back with a new date.
+7. **The host gives the place where the state is kept:** how far each store has come. For a log a small local file is enough. When it is lost, the library lists the store, compares, and goes on. Another host can keep the state in its database, in the transaction that records the file. A line that is finished costs nothing but its record.
+8. **Each store runs by itself.** A slow or missing one never holds up another. The age of the oldest file that is not yet outside is a number the host can raise an alert on.
+9. **The receiver is a program that takes files from another machine and lets it only add.** It serves the file port over the network. A machine proves itself with its own certificate and writes below its own folder. `Put`, `Get` and `List` are refused with `rule`. So a sender learns that a file has arrived, and no more. The library runs beside the receiver and reads its disk directly: it sets the second date. A sender that lost its state sends its files again, and is told which are there.
+10. **The receiver tells two cases apart that are one today.** A file that is there with the same bytes stays `taken`. The same name with other bytes is the new reason `differs`. A sender may count the first as copied, never the second.
+11. **The files are copied as they are.** The library holds no key and opens nothing. Who writes the log seals it first.
 
 ## Consequences
 
@@ -27,13 +28,14 @@ Two things are missing in atoom: a library that copies such files and says how f
 - One file that cannot be copied holds up its whole line. That is right for a log, and it must raise an alert.
 - What was not yet copied when a machine dies is lost. The host chooses how often it copies.
 - A copy does not show by itself that a history was changed before it was copied. That is the work of the log's own check, and of witnesses.
-- Large files, reading a part of one, and deleting are a contract of their own. It can stand on the same library, with a line for each file.
+- Large files, reading a part of one, and deleting are a contract of their own. It can stand on the same library, with a line for each file, so that one bad file holds up nothing. There a store may also answer "locked, ask again later"; a log never deletes, so it does not need that.
 
 ## To be tried before this is accepted
 
 - a real bucket with a lock of one day: a second write to the same name, and the checksum the lock asks for
 - a target that goes away in the middle, and comes back empty, or older than before
 - 100,000 small files: the time to list and compare them after the local state is lost
+- a file that goes bad at the source before it is copied, and one that goes bad in a copy
 - a machine that uses another machine's folder, or an expired certificate
 
 ## Roads not taken
