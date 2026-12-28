@@ -1,6 +1,6 @@
 # 0092. A program opens its sealed keys once, at its start
 
-Status: proposed, 2026-12-28. Design only; nothing is built. It builds way B of [0083](0083-the-root-of-an-installation-without-a-cloud-key-service.md) and the own block with a locked key of [0082](0082-encryption-that-a-host-does-not-notice.md), for a key service that speaks `atoom.seal.v1alpha1`. No contract changes.
+Status: proposed, 2026-12-28. Built, not released ([`key/sealed`](../../key/sealed/README.md), [`key/software`](../../key/software/README.md#sealed-keys-and-the-thin-main)). It builds way B of [0083](0083-the-root-of-an-installation-without-a-cloud-key-service.md) and the own block with a locked key of [0082](0082-encryption-that-a-host-does-not-notice.md), for a key service that speaks `atoom.seal.v1alpha1`. No contract changes.
 
 ## Context
 
@@ -164,13 +164,12 @@ A request also carries the address of each item, under 200 octets with names of 
 
 ## To be tried
 
-- A start with the service away, then there; the log lines and the state over an hour of waiting.
-- Each row of the table in section 4 against a real seal block, with its rules refusing one item of several.
-- A start with a wrong clock, as after a power cut: the certificate, the token.
-- A new root version in the order of section 5, and in the wrong order.
-- The move of section 8 on a test host, and the way back.
-- The audience check: it needs `socket.DialTLS` to let its caller check the token it sends.
-- A request just under and just over the largest size, against the limit of the service's listener.
+The tests of the module run every row of the table in section 4 and an hour of waiting against a stand-in service with a fake clock. [`tools/interop`](../../tools/interop) runs a real seal block on the loopback: the service away and then there, a right missing among several, the service locked, a token from the future, the limit of the listener and of the program, a new root version in both orders, and the move from readable files and the way back with the built program. Still to be tried:
+
+- A real wait of hours against a service, and the log and the state over it.
+- A certificate with a wrong clock, as after a power cut.
+- The rows of section 4 that the runs with a real block did not reach.
+- The move of section 8 on a test host, with the public halves registered, the recipients and `Rewrap`, and the wait for a backup.
 
 ## Roads not taken
 

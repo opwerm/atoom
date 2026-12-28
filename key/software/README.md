@@ -6,7 +6,7 @@ The software key driver of atoom: the [key port](../README.md) over keys held in
 | --- | --- |
 | Go module | `atoom.id/key/software` (requires the port, the common types, and the kit for its tests; no other driver) |
 | Library | package `software`: `New(Options)` (with `Options.Purposes`, the host's declaration, and `Options.LabRoot`, the lab root) returns a `Service`; `Service.Handler()` is the Connect handler to mount in-process or on a server; `Run(ctx, opts, host)` serves it on a server the host provides; `Check(dir, purposes)`, `CheckOptions(opts)`; `AddRootVersion(dir, purposes, name)` makes or rotates a lab root; `Options.Keys` with `NewKey` and `NextRootVersion`: keys that the host keeps sealed |
-| Thin main | `cmd/software`: `software serve --socket PATH --state-dir DIR --purposes FILE [--lab-root]` (a socket of mode 0600 that admits this process's uid), `software check --state-dir DIR --purposes FILE [--lab-root]`, `software root-version --state-dir DIR --purposes FILE --purpose NAME`, `software version` |
+| Thin main | `cmd/software`: `software serve --socket PATH --state-dir DIR --purposes FILE [--lab-root]` (a socket of mode 0600 that admits this process's uid), `software serve --socket PATH --settings FILE --purposes FILE`, `software check --state-dir DIR --purposes FILE [--lab-root]`, `software root-version --state-dir DIR --purposes FILE --purpose NAME`, `software seal-key` and `software seal-root-version` ([sealed keys](#sealed-keys-and-the-thin-main)), `software version` |
 | Guard flags | `--allow-uid UID` (repeatable; without it only this process's uid may call), `--allow-any-uid`, `--socket-gid GID`, `--socket-mode MODE`: the [socket guard](../../docs/socket-guard.md) |
 | Documentation | [docs/](docs/): [the software store](docs/software-store.md), [a key in a file](docs/a-key-in-a-file.md), [research](docs/research) |
 | Where it came from | [provenance](../../docs/provenance.md#key-software) |
@@ -15,7 +15,7 @@ A software key can be read by anyone who can read its volume. That is the accept
 
 ## Keys that the host keeps sealed
 
-With `Options.Keys` the driver takes the keys themselves and no directory, so no key lies readable on a disk. The host keeps each key sealed, by a key service, a card or a TPM, and opens it once at its start ([record 0082](../../docs/decisions/0082-encryption-that-a-host-does-not-notice.md), section 1; [record 0083](../../docs/decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md), way B).
+With `Options.Keys` the driver takes the keys themselves and no directory, so no key lies readable on a disk. The host keeps each key sealed, by a key service, a card or a TPM, and opens it once at its start ([record 0082](../../docs/decisions/0082-encryption-that-a-host-does-not-notice.md), section 1; [record 0083](../../docs/decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md), way B). For a key service that speaks `atoom.seal.v1alpha1`, the library [`key/sealed`](../sealed/README.md) does the call, the waiting and the checks ([record 0092](../../docs/decisions/0092-a-program-opens-its-sealed-keys-once-at-its-start.md)), and [the example](example_sealed_test.go) is such a host. `Identify(algorithm, octets)` says what opened octets are.
 
 ```go
 // Once, in a step of its own:
@@ -36,7 +36,7 @@ clear(opened)
 - **The keys are in the memory of the process** as long as it runs, and Go does not wipe them. The host hardens itself first ([`common/harden`](../../common/harden/doc.go)).
 - **A key that ever lay in a readable file is better replaced than sealed:** a copy of the file may exist.
 
-The octets are those of the files in a state directory. The thin main and the registry entry have no such option: they take their settings from a file, which is no place for an open key.
+The octets are those of the files in a state directory. The registry entry has no such option: it takes its settings from a file, which is no place for an open key. The thin main takes a file of [settings for sealed keys](#sealed-keys-and-the-thin-main), which holds no key.
 
 ## The lab root: development and lab hosts only
 
@@ -78,6 +78,23 @@ The names of the callers (the registry that says which uid is which actor), the 
 `software serve` serves the library on a UNIX socket over HTTP/1.1 and HTTP/2 without TLS, behind the [socket guard](../../docs/socket-guard.md): the socket is mode 0600 and admits the uid of the process by default; `--allow-uid UID` (repeatable) names the callers instead, `--allow-any-uid` leaves the file mode as the only guard, `--socket-gid GID` and `--socket-mode MODE` set the group and the mode, and a caller outside the set is refused with the reason `caller`. It stops cleanly on `SIGTERM`. `just conformance` runs the kit against it through the socket.
 
 **It hardens its process first** ([`common/harden`](../../common/harden/doc.go), [record 0049](../../docs/decisions/0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md)), for every command but `version`, and exits with status 1 when a step fails, so the thin main runs on Linux only and is released for Linux only. Its memory step needs `RLIMIT_MEMLOCK` unlimited (`LimitMEMLOCK=infinity` in a systemd unit, no capability needed) or `CAP_IPC_LOCK`; without either it accepts a host with no swap, which it reads from `/proc/swaps` and `/proc/meminfo`, or a cgroup v2 that cannot swap, read from `/proc/self/cgroup`, `/proc/self/mountinfo` and the cgroup's `memory.swap.*` files. A sandbox that hides those files (systemd's `ProcSubset=pid` hides the first two) leaves only the lock. When the watcher of a path without the lock finds swap, the main stops serving and exits with status 70. **On AWS Lambda it does not start,** and there is no Lambda zip of it ([record 0085](../../docs/decisions/0085-one-program-for-every-installation-shape.md)): `prctl(PR_SET_DUMPABLE, 0)` answers `EPERM` there ([`common/harden`](../../common/harden/doc.go), measured on 2026-12-25 with another program).
+
+## Sealed keys and the thin main
+
+A host in another language runs `software serve --settings FILE` in the place of `--state-dir`, with the [settings and sealed files](../sealed/README.md#the-settings-file) beside it ([record 0092](../../docs/decisions/0092-a-program-opens-its-sealed-keys-once-at-its-start.md)). `--lab-root` does not go with it: a sealed root needs none.
+
+- **The socket is there at once** and answers every call `unavailable`, reason `keys`, until the keys are open. A liveness check that restarts a waiting program gains nothing.
+- **It waits or stops** as [the table](../sealed/README.md#waiting-and-stopping) says. A refusal, or the longest wait (`maxWait`), ends it with status 1; a stop signal ends it with status 0.
+
+```sh
+software seal-key          --settings FILE --purpose NAME --algorithm ALG --out NEW.sealed.json
+software seal-root-version --settings FILE --purpose NAME                  --out NEW.sealed.json
+```
+
+- **`seal-key`** makes a key of `ES256`, `ES384`, `RS256`, `ECDH-P384` or `ROOT`, seals it, writes the file and prints the `key_id` and the public half (SPKI in PEM), or for a root its root version. **It never prints or writes the secret.** It needs the right to seal alone. The settings need the `scope` of the key's entry; put the printed `key_id` (and `rootVersion`) there before the next start.
+- **`seal-root-version`** opens the root that the settings name, checks it, adds a version and seals the set. It needs the rights to open and to seal, so a person who keeps the keys runs it.
+- **A file is never replaced:** `--out` must not exist, and the old file is the way back. `--out -` prints the sealed value, which is not secret, on the standard output, and the rest on the standard error.
+- The order of a change, and how to move from readable key files, are in record 0092, sections 5 and 8.
 
 ## Binding by name
 

@@ -39,6 +39,13 @@ func NextRootVersion(root Key) (Key, error) {
 	return Key{Octets: g.Octets, KeyID: g.KeyID, RootVersion: g.Version}, err
 }
 
+// Identify says what the octets of a key are, without a driver: the key_id of a key of the algorithm (ES256, ES384, RS256, ECDH-P384
+// or ROOT), and for a root its newest version. It is what a host that opens its keys checks them with, and the Identify of
+// atoom.id/key/sealed. The octets stay as they are. The error names a word and never a byte of the key.
+func Identify(algorithm string, octets []byte) (keyID string, rootVersion uint32, err error) {
+	return keystore.Identify(algorithm, octets)
+}
+
 // oneSource refuses options that name a state directory, or the lab root in it, beside keys of the host, and options that name neither: a host whose keys did
 // not open must not get a driver.
 func (o Options) oneSource() error {

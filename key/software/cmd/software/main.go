@@ -1,12 +1,21 @@
-// Command software is the thin main of the software key driver: it serves the key port over keys held in files, on a UNIX
-// socket, and does nothing else. The library (atoom.id/key/software) is the driver; a larger system that needs names for
+// Command software is the thin main of the software key driver: it serves the key port over keys held in files, or sealed by a
+// key service, on a UNIX socket, and makes the sealed files. The library (atoom.id/key/software) is the driver; a larger system that needs names for
 // its callers or a command line of its own wraps the library instead (sluis does, until its host is deleted).
 //
 //	software serve --socket PATH --state-dir DIR --purposes FILE [--lab-root]
 //	               [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	software serve --socket PATH --settings FILE --purposes FILE [the guard flags]
 //	software check --state-dir DIR --purposes FILE [--lab-root]
 //	software root-version --state-dir DIR --purposes FILE --purpose NAME
+//	software seal-key --settings FILE --purpose NAME --algorithm ALG --out NEW.sealed.json
+//	software seal-root-version --settings FILE --purpose NAME --out NEW.sealed.json
 //	software version  (also --version)
+//
+// --settings is the other source of keys (record 0092; atoom.id/key/sealed): a settings file and one sealed file for each declared
+// purpose, which a key service opens at the start. The socket is there at once and answers every call unavailable, reason keys, until
+// the keys are open; the program waits while the service is away and stops, with status 1, when it refuses. seal-key makes a key,
+// seals it into a new file and prints its public half and key_id, never the secret; seal-root-version adds a version to the root that
+// the settings name. --out never replaces a file, and - prints the sealed value.
 //
 // --purposes names the JSON file in which the host declares its purposes: a name, an algorithm (ES384, ES256, RS256 or ECDH-P384) and
 // the operations (sign or agree) of each (atoom.id/key/purpose). The driver holds a key for those names and no other.
@@ -80,7 +89,7 @@ func hardenFirst(args []string, stderr io.Writer, process func() (harden.Report,
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: software serve|check|root-version|version")
+		_, _ = fmt.Fprintln(stderr, "usage: software serve|check|root-version|seal-key|seal-root-version|version")
 		return 2
 	}
 	switch args[0] {
@@ -93,8 +102,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return check(args[1:], stderr)
 	case "root-version":
 		return rootVersion(args[1:], stdout, stderr)
+	case "seal-key":
+		return sealKey(args[1:], stdout, stderr)
+	case "seal-root-version":
+		return sealRootVersion(args[1:], stdout, stderr)
 	default:
-		_, _ = fmt.Fprintf(stderr, "software: unknown command %q (serve, check, root-version or version)\n", args[0])
+		_, _ = fmt.Fprintf(stderr, "software: unknown command %q (serve, check, root-version, seal-key, seal-root-version or version)\n", args[0])
 		return 2
 	}
 }
@@ -146,11 +159,16 @@ func serve(args []string, stderr io.Writer) int {
 	state := fs.String("state-dir", "", "the directory of the key files, mode 0700 (required)")
 	purposes := fs.String("purposes", "", "the JSON file of the purposes the host declares (required)")
 	labRoot := fs.Bool("lab-root", false, "serve ROOT purposes from root key set files of the state directory: development and lab hosts only (record 0049)")
+	settings := fs.String("settings", "", "the settings file of sealed keys, in place of --state-dir: a key service opens them at the start (record 0092)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *socket == "" || *state == "" || *purposes == "" || fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(stderr, "software serve: --socket, --state-dir and --purposes are required")
+	if *socket == "" || (*state == "") == (*settings == "") || *purposes == "" || fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, "software serve: --socket, --purposes and one of --state-dir and --settings are required")
+		return 2
+	}
+	if *settings != "" && *labRoot {
+		_, _ = fmt.Fprintln(stderr, "software serve: --lab-root is a file of a state directory; a root of --settings needs none")
 		return 2
 	}
 	decls, err := readPurposes(*purposes)
@@ -172,6 +190,9 @@ func serve(args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "software: swap found while running without a memory lock, stopping:", reason)
 		stop()
 	})
+	if *settings != "" {
+		return serveSealed(ctx, cfg, decls, *settings, stderr)
+	}
 	host := software.Host{Serve: func(ctx context.Context, path string, h http.Handler) error {
 		return atoomsocket.Serve(ctx, cfg, path, h)
 	}}
