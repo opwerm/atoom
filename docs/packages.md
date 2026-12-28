@@ -15,6 +15,7 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 | `source/credential` | `atoom-source-credential` | `atoom-driver-source-credential` | `atoom-source-credential` | linux | no: Lambda has no systemd credentials |
 | `blob/fs` | `atoom-blob-fs` | `atoom-driver-blob-fs` | `atoom-blob-fs` | linux | no: Lambda has no lasting local disk |
 | `blob/fsreadonly` | `atoom-blob-fsreadonly` | `atoom-driver-blob-fsreadonly` | `atoom-blob-fsreadonly` | linux | no: Lambda has no lasting local disk |
+| `blob/receiver` | `atoom-blob-receiver` | `atoom-driver-blob-receiver` | `atoom-blob-receiver` | linux | no: it listens for other machines and keeps their files on a local disk |
 | `transport/spool` | `atoom-transport-spool` | `atoom-driver-transport-spool` | `atoom-transport-spool` | linux | no: Lambda has no lasting local disk |
 | `transport/nats` | `atoom-transport-nats` | `atoom-driver-transport-nats` | `atoom-transport-nats` | linux, darwin | extension zip, for a function in another language; a Go host links the library instead ([record 0023](decisions/0023-session-to-done-first.md)) |
 | `index/sqlite` | `atoom-index-sqlite` | `atoom-driver-index-sqlite` | `atoom-index-sqlite` | linux | no: Lambda has no lasting local disk |

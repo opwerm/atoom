@@ -36,9 +36,19 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 | `invalid_argument` | `path` | a path, a prefix or a page token that is not acceptable; the field is `path` or `prefix` |
 | `not_found` | `absent` | no object at the path |
 | `already_exists` | `taken` | `Create` of a path that holds an object |
+| `failed_precondition` | `differs` | only of the [receiver](../receiver/README.md): `Create` of a path that holds **other** bytes (field `path`) |
 | `aborted` | `version` | `Put` with a tag that is not the pointer's |
 | `permission_denied` | `rule` | `Put` on a path that is not a pointer; any write to a read-only driver |
 | `unavailable` | `engine` | the backend failed; the message is the reason only, never the backend's text |
+
+## A store that takes adds only
+
+The [receiver](../receiver/README.md) serves this port to other machines and lets each add only ([record 0089](../../docs/decisions/0089-a-log-of-files-that-never-change-is-copied-in-order.md)). It serves `Create` alone; `Put`, `Get` and `List` are `permission_denied` / `rule` for every path. It is no driver, and the kit does not run against it. It compares the bytes itself, because its caller cannot read them back:
+
+- the same path with the same bytes is `already_exists` / `taken`;
+- the same path with other bytes is `failed_precondition` / `differs`. The code is not `already_exists`, so a sender that looks only at the code never counts it as copied.
+
+A driver of the table below does not compare: its `already_exists` says only that the path is taken. A caller that needs to know reads the object.
 
 ## Drivers
 
