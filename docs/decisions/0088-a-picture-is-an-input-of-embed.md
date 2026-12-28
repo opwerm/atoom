@@ -1,6 +1,6 @@
 # 0088. A picture is an input of embed
 
-Status: proposed, 2026-12-28. It fills the place that [0078](0078-embed-and-rerank-are-two-ports.md) left open for "another input later". Tried by hand with a real model; not built yet.
+Status: proposed, 2026-12-28. It fills the place that [0078](0078-embed-and-rerank-are-two-ports.md) left open for "another input later". Built, not released: [`embed/openai`](../../embed/openai/README.md#pictures).
 
 ## Context
 
@@ -45,7 +45,9 @@ On 2026-12-28 with llama.cpp build b13721, EmbeddingGemma 2 and its picture file
 
 A picture that was only written again as JPEG had a cosine of 0.99 to the first one. So the reference pictures of a card go to the server as they are, never shrunk or written again.
 
-**Not tried yet:** the least similarity to the vectors of the model's reference library, a picture file of another model, what a question waits while pictures are embedded, and a GPU.
+**Against the reference library** (sentence-transformers 6.3.0, 32-bit floats, four small pictures): two drawn pictures had 0.997 or more, two photos 0.984 and 0.996, with Q8_0 and BF16 files alike. The wrong pooling had 0.74 at most, and a quarter of the tokens 0.943 to 0.984. The card therefore holds the two drawn pictures, with 0.98.
+
+**Not tried yet:** a picture file of another model, what a question waits while pictures are embedded, and a GPU.
 
 ## Roads not taken
 

@@ -61,7 +61,7 @@ A card may also hold reference pictures, for a driver with `--pictures`:
 "picture_similarity": 0.99
 ```
 
-A picture is sent as the card has it, so keep it small: the whole card is at most 4 MiB. `picture_similarity` is optional (0.99). **The built-in cards have no pictures yet**, so their `picture_check` is `unchecked`.
+A picture is sent as the card has it, so keep it small: the whole card is at most 4 MiB. `picture_similarity` is optional (0.99). The card `embeddinggemma-2` has two, both drawn for it (a house, an invoice), with 0.98. `bge-m3` reads no pictures. The driver sends them with each check, so with `--check-every` 10 minutes a server without a GPU spends about 10 seconds on them each time it is in use.
 
 ## The check
 
@@ -173,6 +173,9 @@ A larger batch than the default gains nothing here, and questions wait longer.
 | nine public pictures, a question for each | the right picture is first for 9 of 9; twice by a small margin (0.719 against 0.707, 0.741 against 0.723) |
 | the same picture twice | cosine 1.000000 |
 | the conformance kit | all cases that apply pass |
+| the two reference pictures of the card, against the model's reference library | 0.9992 and 0.9967; the same with BF16 files |
+| the same with 140 tokens for a picture; without the token flags | at least 0.987; at least 0.983: `checked` |
+| the same with 70 tokens; with `--pooling cls` or `last` | 0.943; at most 0.74: `failed` |
 | the server started without `--mmproj` | every picture `denied`, within 2 s; texts work |
 
 **Not measured:** pictures on a GPU or on ARM, the driver itself on ARM, vLLM or another server, texts near 8,192 tokens against the reference, other work on the same GPU, a run of many hours, the quality of the search.
