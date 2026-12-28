@@ -272,7 +272,10 @@ func TestEveryReleasedExtensionStartsAsLambdaStartsIt(t *testing.T) {
 	cases = append(cases,
 		extension{name: "convert-pdf", id: "convert-pdf", args: []string{"--socket", socket("pr")}, refused: allow},
 		extension{name: "convert-pdf with one setting", id: "convert-pdf", args: []string{"--socket", socket("po"), allow}, refused: "--allow-unconfined"},
-		extension{name: "convert-pdf with both settings", id: "convert-pdf", args: []string{"--socket", socket("pa"), allow, "--allow-unconfined"}, open: true})
+		extension{name: "convert-pdf with both settings", id: "convert-pdf", args: []string{"--socket", socket("pa"), allow, "--allow-unconfined"}, open: true},
+		extension{name: "convert-office", id: "convert-office", args: []string{"--socket", socket("or")}, refused: allow},
+		extension{name: "convert-office with one setting", id: "convert-office", args: []string{"--socket", socket("oo"), allow}, refused: "--allow-unconfined"},
+		extension{name: "convert-office with both settings", id: "convert-office", args: []string{"--socket", socket("oa"), allow, "--allow-unconfined"}, open: true})
 
 	released, err := os.ReadFile("../release/drivers.tsv")
 	if err != nil {

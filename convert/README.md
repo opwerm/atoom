@@ -8,6 +8,9 @@ The convert port: a document goes in, its text comes out by page ([record 0068](
 | `atoom.id/convert/conformance` | [the conformance kit](conformance/README.md), with `convert-conformance`, and two drivers for tests only (`plain`, and `drawn`, which draws pages) |
 | `atoom.id/convert/pdf` | [the PDF driver](pdf/README.md): the library and its program `atoom-convert-pdf` |
 | `atoom.id/convert/scan-openai` | [the driver for pictures of text](scan-openai/README.md), with a vision model: the library and `atoom-convert-scan-openai` |
-The drivers for real files are [`convert/pdf`](pdf/README.md), PDF with PDFium, and [`convert/scan-openai`](scan-openai/README.md), pictures with a vision model. All are in Go. The rules are in [the port page](docs/convert-port.md). There is no Rust stub crate yet: a consumer in Rust generates its client from the proto.
+| `atoom.id/convert/office` | [the Office driver](office/README.md), docx, xlsx, pptx and OpenDocument: the library and `atoom-convert-office` |
+| `atoom.id/convert/confine` | [the walls of a child process](confine/README.md), shared by the drivers that read hostile files; no port |
+
+The drivers for real files are [`convert/pdf`](pdf/README.md), PDF with PDFium, [`convert/office`](office/README.md), Office files with a reader of our own, and [`convert/scan-openai`](scan-openai/README.md), pictures with a vision model. All are in Go. The rules are in [the port page](docs/convert-port.md). There is no Rust stub crate yet: a consumer in Rust generates its client from the proto.
 
 Status: v1alpha1. A field may change until the contract becomes v1beta1; a breaking change raises the minor version of the repository.

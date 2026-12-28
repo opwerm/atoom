@@ -49,7 +49,7 @@ The current version is the latest tag on the [releases page](https://github.com/
 | [index](index/README.md) | a search index of an append-only log | [sqlite](index/sqlite/README.md) |
 | [search](search/README.md) | documents that change, found by their words and fields | [sqlite](search/sqlite/README.md), [postgres](search/postgres/README.md) ([record 0067](docs/decisions/0067-search-is-a-port-of-its-own-beside-index.md)) |
 | [destination](destination/README.md) | where a published document goes | [dir](destination/dir/README.md) |
-| [convert](convert/README.md) | a document in, its text out by page ([record 0068](docs/decisions/0068-convert-is-a-port.md)) | [pdf](convert/pdf/README.md), [scan-openai](convert/scan-openai/README.md) |
+| [convert](convert/README.md) | a document in, its text out by page ([record 0068](docs/decisions/0068-convert-is-a-port.md)) | [pdf](convert/pdf/README.md), [office](convert/office/README.md), [scan-openai](convert/scan-openai/README.md) |
 | [transcribe](transcribe/README.md) | a recording in, what is said out by time and language ([record 0074](docs/decisions/0074-voice-is-a-port-of-its-own.md)) | [openai](transcribe/openai/README.md) |
 | [describe](describe/README.md) | a picture in, a description for search out ([record 0071](docs/decisions/0071-ai-is-a-port-for-each-task.md)) | [openai](describe/openai/README.md) |
 | [embed](embed/README.md) | texts in, a vector for each out, for a search by meaning ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md)) | [openai](embed/openai/README.md) |
