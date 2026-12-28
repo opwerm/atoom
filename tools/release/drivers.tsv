@@ -18,6 +18,7 @@
 key-software	go	key/software	./cmd/software	portable	linux	-	-	-	-	-	The software key driver of the key port: keys held in files, served on a UNIX socket
 aws	go	programs/aws	./cmd/aws	portable	linux,darwin	extension	-	-	-	-	The AWS drivers in one program: KMS keys, DynamoDB, AppConfig, Parameter Store, S3 and SQS, each instance on a socket of its own
 key-yubikeypiv	go	key/yubikeypiv	./cmd/yubikeypiv	native:atoom_card	linux	-	pcscd, libpcsclite1, libc6 (>= 2.34)	pcsc-lite, pcsc-lite-libs, glibc >= 2.34	libccid	pcsc-lite-ccid	The YubiKey PIV driver of the key port: the keys of a card over PC/SC, served on a UNIX socket
+key-openbao	go	key/openbao	./cmd/openbao	portable	linux,darwin	extension	-	-	-	-	The OpenBao driver of the key port: keys of OpenBao's Transit engine, served on a UNIX socket
 store-postgres	go	store/postgres	./cmd/postgres	portable	linux,darwin	-	-	-	-	-	The PostgreSQL driver of the item port: the tables of one PostgreSQL schema served on a UNIX socket
 store-rqlite	rust	store/rqlite	atoom-store-rqlite:store-rqlite	portable	linux	-	-	-	-	-	The rqlite driver of the item port: rqlite's HTTP API served on a UNIX socket
 store-memory	rust	store/memory	atoom-store-memory:store-memory	portable	linux	extension	-	-	-	-	The memory driver of the item port: a map in memory served on a UNIX socket, for tests

@@ -50,7 +50,7 @@ atoom/
   socket/                the socket host: dial, serve, the caller guard, the call context (Rust crate and Go module)
   key/                   port: proto, stubs, README, docs/
     conformance/         the key kit (a Go module of its own)
-    software/  yubikeypiv/  awskms/     drivers
+    software/  yubikeypiv/  awskms/  openbao/    drivers
     slotplan/  pinrelease/  usbccid/  pivattest/   small libraries of the card drivers
   store/                 port: items
     conformance/  rqlite/  memory/  dynamodb/  postgres/
@@ -119,7 +119,7 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 
 | Port | Page | What it abstracts | Drivers built |
 | --- | --- | --- | --- |
-| `key` | [key port](../key/docs/key-port.md) | private keys: sign, agree, attest | `software`, `yubikeypiv`, `awskms`, `yubikey` |
+| `key` | [key port](../key/docs/key-port.md) | private keys: sign, agree, attest | `software`, `yubikeypiv`, `awskms`, `openbao`, `yubikey` |
 | `store` | [store port](../store/docs/store-port.md) | items with versions, expiry, indexes and a change log | `rqlite`, `memory`, `dynamodb`, `postgres` |
 | `source` | [source port](../source/docs/source-port.md) | named values and their bytes, watched or not | `file`, `credential`, `appconfig`, `ssm` |
 | `blob` | [blob port](../blob/docs/blob-port.md) | write-once objects and a few conditional pointers | `fs`, `fsreadonly`, `s3`; beside them the [receiver](../blob/receiver/README.md) and the library [copies](../blob/copies/README.md) ([0089](decisions/0089-a-log-of-files-that-never-change-is-copied-in-order.md)) |
@@ -144,7 +144,7 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 
 ## Drivers
 
-A Go host binds drivers by name through the [registry](../driver/README.md): each driver module that has one offers an `Entry()`, and one socket entry binds any driver that serves the port on a UNIX socket. The entries built are `key/software`, `key/awskms`, `store/postgres`, `store/dynamodb` and `store/memory`. Each driver has a README and a page in its `docs/` folder. [Packages](packages.md) lists every driver with the forms it is released in, Lambda included. Every program that serves a socket guards it the same way ([socket guard](socket-guard.md)). The research behind a backend is next to the driver ([0006](decisions/0006-driver-research-lives-here.md)).
+A Go host binds drivers by name through the [registry](../driver/README.md): each driver module that has one offers an `Entry()`, and one socket entry binds any driver that serves the port on a UNIX socket. The entries built are `key/software`, `key/awskms`, `key/openbao`, `store/postgres`, `store/dynamodb` and `store/memory`. Each driver has a README and a page in its `docs/` folder. [Packages](packages.md) lists every driver with the forms it is released in, Lambda included. Every program that serves a socket guards it the same way ([socket guard](socket-guard.md)). The research behind a backend is next to the driver ([0006](decisions/0006-driver-research-lives-here.md)).
 
 ## Where each kind of fact lives
 

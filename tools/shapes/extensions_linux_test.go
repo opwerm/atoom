@@ -3,8 +3,13 @@ package shapes
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -218,6 +223,29 @@ func write(t *testing.T, name, text string) string {
 	return path
 }
 
+// openBao answers the read of a Transit key as OpenBao does, a P-256 signing key, on a loopback address, and returns that address.
+func openBao(t *testing.T) string {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := json.Marshal(map[string]any{"data": map[string]any{
+		"type": "ecdsa-p256", "exportable": false, "allow_plaintext_backup": false, "latest_version": 1,
+		"keys": map[string]any{"1": map[string]any{"public_key": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(answer) }))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
 // notStarted are the released extensions that this test does not start, each with why.
 var notStarted = map[string]string{
 	"transport-nats": "it connects to its broker before it serves; the conformance run of the transport port has one",
@@ -264,6 +292,17 @@ func TestEveryReleasedExtensionStartsAsLambdaStartsIt(t *testing.T) {
 		{name: "notify-mail", id: "notify-mail", args: append(notify(`"mail": {"host": "127.0.0.1", "tls": "starttls", "from": "a@example.com", "username": "a@example.com", "passwordFile": "`+password+`"}`), "--socket", socket("nm"))},
 		{name: "notify-telegram", id: "notify-telegram", args: append(notify(`"telegram": {"tokenFile": "`+bot+`", "url": "http://127.0.0.1:1"}`), "--socket", socket("nt"))},
 	}
+	// key-openbao checks its keys before it serves, so a stand-in of OpenBao answers the read of one. A key that only signs needs no
+	// setting; a root does.
+	bao := openBao(t)
+	token := write(t, "token", "example\n")
+	openbao := func(id, algorithm, operations string, more ...string) []string {
+		declared := write(t, "purposes.json", `{"purposes":[{"name":"example","algorithm":"`+algorithm+`","operations":["`+operations+`"]}]}`)
+		return append([]string{"--socket", socket("b" + id), "--address", bao, "--token-file", token, "--purposes", declared}, more...)
+	}
+	cases = append(cases,
+		extension{name: "key-openbao", id: "key-openbao", args: openbao("s", "ES256", "sign")},
+		extension{name: "key-openbao with a root", id: "key-openbao", args: openbao("r", "ROOT", "decrypt"), refused: allow})
 	for _, id := range []string{"convert-scan-openai", "describe-openai", "embed-openai", "rerank-openai", "transcribe-openai"} {
 		cases = append(cases,
 			extension{name: id, id: id, args: model(id, "r"), refused: allow},

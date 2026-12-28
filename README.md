@@ -41,7 +41,7 @@ The current version is the latest tag on the [releases page](https://github.com/
 
 | Port | What it abstracts | Drivers built |
 | --- | --- | --- |
-| [key](key/README.md) | private keys: sign, agree, attest | [software](key/software/README.md), [yubikeypiv](key/yubikeypiv/README.md), [awskms](key/awskms/README.md), [yubikey](key/yubikey/README.md) (a library, first slice) |
+| [key](key/README.md) | private keys: sign, agree, attest | [software](key/software/README.md), [yubikeypiv](key/yubikeypiv/README.md), [awskms](key/awskms/README.md), [openbao](key/openbao/README.md), [yubikey](key/yubikey/README.md) (a library, first slice) |
 | [store](store/README.md) | items with versions, expiry, indexes and a change log | [rqlite](store/rqlite/README.md), [memory](store/memory/README.md), [dynamodb](store/dynamodb/README.md), [postgres](store/postgres/README.md) |
 | [source](source/README.md) | named values and their bytes | [file](source/file/README.md), [credential](source/credential/README.md), [appconfig](source/appconfig/README.md), [ssm](source/ssm/README.md) |
 | [blob](blob/README.md) | write-once objects and conditional pointers | [fs](blob/fs/README.md), [fsreadonly](blob/fsreadonly/README.md), [s3](blob/s3/README.md); beside the drivers, the [receiver](blob/receiver/README.md) that lets other machines only add and the library [copies](blob/copies/README.md) ([record 0089](docs/decisions/0089-a-log-of-files-that-never-change-is-copied-in-order.md)) |
