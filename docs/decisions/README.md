@@ -93,6 +93,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0085](0085-one-program-for-every-installation-shape.md) | One program for every installation shape: Lambda is recognised once, in the main; the one hardening step that Lambda refuses may be missing there when the settings allow it; no Lambda zip of `key/software` (amends 0038, 0049, 0055) | 2026-12-27 |
 | [0086](0086-a-program-brings-its-own-list-of-fields-to-the-policy-loader.md) | A program can bring its own list of fields to the policy loader: a policy that reads a field no request can have is refused, and a decision has three answers | 2026-12-27 |
 | [0087](0087-an-answer-that-only-repeats-itself-is-ended.md) | An answer that only repeats itself is ended early: the client reads it in pieces and hangs up, the good start is kept, and a scan says `text_unread` | 2026-12-28 |
+| [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md) | A log of files that never change is copied in order: a library over the file port with three words for how safe a file is, and a receiver that lets a machine only add (proposed) | 2026-12-28 |
 
 0039 is not used.
 
