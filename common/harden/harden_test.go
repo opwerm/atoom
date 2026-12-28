@@ -36,6 +36,8 @@ func TestCheckNoDebugRefusesAMuxWithADebugEndpoint(t *testing.T) {
 		"expvar":               "/debug/vars",
 		"a tree that holds it": "/debug/",
 		"expvar with a method": "GET /debug/vars",
+		"the requests of x/net":  "/debug/requests",
+		"the events of x/net":    "GET /debug/events",
 	} {
 		mux := http.NewServeMux()
 		mux.HandleFunc("/api/", ok)

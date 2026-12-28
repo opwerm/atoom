@@ -59,7 +59,7 @@ func TestTheDefaultMuxIsReplacedOnlyWhenTheVarsOfExpvarAreTheOnlyFinding(t *test
 		"with a catch-all":      withCatchAll(with()),
 		"with a POST at a path": with("POST /debug/vars"),
 	} {
-		replacement, err := judgeDefaultMux(mux)
+		replacement, _, err := judgeDefaultMux(mux)
 		if err != nil || replacement == nil {
 			t.Errorf("%s: replacement %v, error %v", name, replacement != nil, err)
 			continue
@@ -87,7 +87,77 @@ func TestTheDefaultMuxIsReplacedOnlyWhenTheVarsOfExpvarAreTheOnlyFinding(t *test
 		refused[p] = with("GET " + p)
 	}
 	for name, mux := range refused {
-		if replacement, err := judgeDefaultMux(mux); err == nil || replacement != nil {
+		if replacement, _, err := judgeDefaultMux(mux); err == nil || replacement != nil {
+			t.Errorf("%s: passed", name)
+		}
+	}
+}
+
+// The pages of x/net/trace, with stand-ins for their functions; the real ones are tested in the module that links them (otel).
+func fakeRequests(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, "not allowed", http.StatusUnauthorized)
+}
+
+func fakeEvents(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("events")) }
+
+func useFakeTrace() (restore func()) {
+	oldRequests, oldEvents := traceRequestsFunc, traceEventsFunc
+	traceRequestsFunc = runtime.FuncForPC(reflect.ValueOf(fakeRequests).Pointer()).Name()
+	traceEventsFunc = runtime.FuncForPC(reflect.ValueOf(fakeEvents).Pointer()).Name()
+	return func() { traceRequestsFunc, traceEventsFunc = oldRequests, oldEvents }
+}
+
+func TestThePagesOfTraceAreHiddenAloneAndTogether(t *testing.T) {
+	defer useFakeVars()()
+	defer useFakeTrace()()
+	requests := func(m *http.ServeMux) { m.HandleFunc(requestsPath, fakeRequests) }
+	events := func(m *http.ServeMux) { m.HandleFunc(eventsPath, fakeEvents) }
+	vars := func(m *http.ServeMux) { m.HandleFunc(expvarPattern, fakeVars) }
+	for name, c := range map[string]struct {
+		register []func(*http.ServeMux)
+		hidden   string
+	}{
+		"requests alone": {[]func(*http.ServeMux){requests}, "/debug/requests of x/net/trace"},
+		"events alone":   {[]func(*http.ServeMux){events}, "/debug/events of x/net/trace"},
+		"both":           {[]func(*http.ServeMux){requests, events}, "/debug/requests and /debug/events of x/net/trace"},
+		"with expvar": {[]func(*http.ServeMux){vars, requests, events},
+			"/debug/vars of expvar, /debug/requests and /debug/events of x/net/trace"},
+	} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/", ok)
+		for _, r := range c.register {
+			r(mux)
+		}
+		replacement, hidden, err := judgeDefaultMux(mux)
+		if err != nil || replacement == nil || hidden != c.hidden {
+			t.Errorf("%s: replacement %v, hidden %q, error %v", name, replacement != nil, hidden, err)
+			continue
+		}
+		for _, path := range []string{"/debug/vars", "/debug/requests", "/debug/%72equests", "/debug/events"} {
+			if got := status(t, replacement, http.MethodGet, path); got != http.StatusNotFound {
+				t.Errorf("%s: GET %s is %d, want 404", name, path, got)
+			}
+		}
+		if got := status(t, replacement, http.MethodGet, "/api/"); got != http.StatusOK {
+			t.Errorf("%s: GET /api/ is %d", name, got)
+		}
+	}
+	for name, more := range map[string][]string{
+		"another function":                  {requestsPath},
+		"a handler with a method too":       {"", "GET " + eventsPath},
+		"a tree under the path too":         {"", eventsPath + "/"},
+		"a tree that holds it too":          {"", "/debug/"},
+		"beside the pages, the profiler":    {"", "/debug/pprof/"},
+		"a catch-all that answers any path": {"", "/"},
+	} {
+		mux := http.NewServeMux()
+		if more[0] == "" {
+			events(mux)
+			mux.HandleFunc(more[1], ok)
+		} else {
+			mux.HandleFunc(more[0], ok)
+		}
+		if replacement, _, err := judgeDefaultMux(mux); err == nil || replacement != nil {
 			t.Errorf("%s: passed", name)
 		}
 	}

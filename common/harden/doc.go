@@ -12,9 +12,10 @@
 //  2. core-limit: setrlimit(RLIMIT_CORE, 0, 0), read back with getrlimit. A core file is never written, and the limit cannot be
 //     raised again by the process.
 //  3. no-debug: runtime.MemProfileRate is set to 0 (the heap is not sampled), and http.DefaultServeMux must serve none of the
-//     paths of net/http/pprof (/debug/pprof/ and its cmdline, profile, symbol and trace) and not /debug/vars. A program that links
-//     net/http/pprof registers them on the default mux, and such a program does not start. The /debug/vars that expvar registers
-//     is hidden instead (the next section). A host that serves on a mux or a handler of its own checks each one with CheckNoDebug.
+//     paths of net/http/pprof (/debug/pprof/ and its cmdline, profile, symbol and trace), not /debug/vars and not /debug/requests
+//     or /debug/events. A program that links net/http/pprof registers its paths on the default mux, and such a program does not
+//     start. The /debug/vars that expvar registers and the two pages of golang.org/x/net/trace are hidden instead (the next
+//     section). A host that serves on a mux or a handler of its own checks each one with CheckNoDebug.
 //  4. memory-lock: the memory is kept out of swap, by one of three paths. The first is
 //     mlockall(MCL_CURRENT|MCL_FUTURE|MCL_ONFAULT): every page of the process is locked into RAM when it is first touched, and so
 //     never swapped out. This is how the Go heap is locked: the seal block's opened scalars live there, and a Go heap cannot be
@@ -29,29 +30,31 @@
 // a later step leaves no dump. The memory step is last because it is the step that depends on the environment (the next
 // sections), and a process that is already closed to dumps and debug is the one that may fail there.
 //
-// # The /debug/vars of expvar
+// # The /debug/vars of expvar and the pages of x/net/trace
 //
-// The official OpenTelemetry and Prometheus libraries import expvar, so a host with telemetry links it without asking for it. When
-// the only finding of step 3 is the handler of expvar, under the pattern that expvar registers ("GET /debug/vars"), Process sets
-// http.DefaultServeMux to a new mux that answers 404 for /debug/vars and passes every other request to the old one, and checks
-// the new mux with CheckNoDebug. The Report says so. Everything else is refused as before: a handler of another function or under
-// another pattern, a handler without a method or a tree that expvar's pattern covers, and any path of pprof. Under
-// GODEBUG=httpmuxgo121=1 expvar registers another pattern, and Process refuses. A program that does not link expvar keeps its mux.
+// The official OpenTelemetry and Prometheus libraries import expvar, and gRPC, which the exporter of traces brings, imports
+// golang.org/x/net/trace, so a host with telemetry links both without asking for them. When the only finding of step 3 is the
+// handler of one of these two packages, under the pattern that the package registers ("GET /debug/vars", "/debug/requests",
+// "/debug/events"), alone or together, Process sets http.DefaultServeMux to a new mux that answers 404 for those paths and passes
+// every other request to the old one, and checks the new mux with CheckNoDebug. The Report says so. Everything else is refused as
+// before: a handler of another function or under another pattern, a handler that the pattern of the package covers or a tree that
+// holds the page or lies under it, and any path of pprof. Under GODEBUG=httpmuxgo121=1 expvar registers another pattern, and
+// Process refuses. A program that links neither keeps its mux. A build with the tag grpcnotrace leaves x/net/trace out of gRPC.
 //
-// What a host that links expvar has to know:
+// What a host that links one of them has to know:
 //
 //   - The new mux is put in place only when every step has succeeded: a Process that refuses changes no mux.
 //   - A server with a nil Handler, and http.Handle and http.HandleFunc, use http.DefaultServeMux at the time of the call, so they
 //     use the new mux.
 //   - A pointer to the old mux that was taken before Process (a package variable, or a Server whose Handler was set to
-//     http.DefaultServeMux) still reaches the old mux, which still serves /debug/vars. Call Process before anything takes it.
+//     http.DefaultServeMux) still reaches the old mux, which still serves the pages. Call Process before anything takes it.
 //     CheckNoDebug refuses the old mux.
 //   - A handler registered on http.DefaultServeMux after Process works. One exception: the new mux holds the pattern "/", so a
 //     later registration of exactly "/" panics. Register "/" before Process, or serve a mux of your own.
 //   - What is registered after Process is not checked, a debug page included, as for every program.
 //   - Process writes a global variable of net/http without a lock: call it before any server runs and before other goroutines
 //     register handlers. This is what "once, first thing in main" already asks.
-//   - A second call finds /debug/vars answered 404 and leaves the mux as it is.
+//   - A second call finds the pages answered 404 and leaves the mux as it is.
 //
 // # The memory step: mlockall, no swap, or a cgroup that cannot swap
 //

@@ -46,8 +46,8 @@ func Process() (Report, error) { return ProcessWith(Options{}) }
 // step is always tried. The Report names the steps that were applied, those that are missing by the leave of o, and the memory path; when
 // ProcessWith fails, it names those that were applied before the step that failed.
 //
-// In a program that links expvar it replaces http.DefaultServeMux, and only when every step has succeeded (the package comment says
-// what that means for the host).
+// In a program that links expvar or x/net/trace it replaces http.DefaultServeMux, and only when every step has succeeded (the package
+// comment says what that means for the host).
 func ProcessWith(o Options) (Report, error) {
 	var r Report
 	var newDefaultMux *http.ServeMux
@@ -130,20 +130,20 @@ func setNoCoreFile() (string, error) {
 	return "RLIMIT_CORE 0/0", nil
 }
 
-// setNoDebug stops the heap profile and refuses a default mux that serves a debug endpoint. When the only one is /debug/vars of
-// expvar, it also returns the mux that ProcessWith puts in the place of the default mux.
+// setNoDebug stops the heap profile and refuses a default mux that serves a debug endpoint. When the only ones are the pages of
+// expvar and of x/net/trace, it also returns the mux that ProcessWith puts in the place of the default mux.
 func setNoDebug() (string, *http.ServeMux, error) {
 	runtime.MemProfileRate = 0
 	if runtime.MemProfileRate != 0 {
 		return "", nil, errors.New("the heap profile rate is not 0")
 	}
-	replacement, err := judgeDefaultMux(http.DefaultServeMux)
+	replacement, hidden, err := judgeDefaultMux(http.DefaultServeMux)
 	if err != nil {
 		return "", nil, fmt.Errorf("http.DefaultServeMux: %w", err)
 	}
 	what := "MemProfileRate 0, no debug endpoint on the default mux"
 	if replacement != nil {
-		what += " (" + varsPath + " of expvar hidden)"
+		what += " (" + hidden + " hidden)"
 	}
 	return what, replacement, nil
 }
