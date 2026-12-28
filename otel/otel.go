@@ -23,6 +23,7 @@ import (
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/exemplar"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
@@ -148,7 +149,9 @@ func (t *Telemetry) connect(ctx context.Context, o Options, s settings, res *res
 		t.logger = slog.New(handler{stderr: o.Stderr, send: otelslog.NewHandler(scope, otelslog.WithLoggerProvider(p))})
 	}
 	if s.metrics.sends() || registry != nil {
-		opts := []sdkmetric.Option{sdkmetric.WithResource(res)}
+		// No exemplars, whatever OTEL_METRICS_EXEMPLAR_FILTER says: one is the exact value of one call, with its time and the id of its
+		// trace.
+		opts := []sdkmetric.Option{sdkmetric.WithResource(res), sdkmetric.WithExemplarFilter(exemplar.AlwaysOffFilter)}
 		if registry != nil {
 			reader, err := prometheus.New(prometheus.WithRegisterer(registry), prometheus.WithoutScopeInfo(),
 				prometheus.WithAggregationSelector(aggregation))

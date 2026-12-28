@@ -57,7 +57,7 @@ Every line goes to `Options.Stderr`, unchanged. A **filtered copy** goes to the 
 
 `Options.Prometheus` collects the metrics for reading, with or without an address, and `MetricsHandler` serves them as Prometheus text from a registry of its own, without scope labels. The main decides where it listens. `OTEL_METRICS_EXPORTER=none` stops the sending and not the reading.
 
-A histogram has `FastBuckets` unless the instrument names its own; one that times a model names `ModelBuckets`. Both are in seconds. No smallest and no largest value is sent. A metric keeps the library's limit of 2,000 series.
+A histogram has `FastBuckets` unless the instrument names its own; one that times a model names `ModelBuckets`. Both are in seconds. No smallest and no largest value and no exemplar is read or sent, whatever `OTEL_METRICS_EXEMPLAR_FILTER` says: each is the exact value of one call. A metric keeps the library's limit of 2,000 series.
 
 ## Faults and the end
 
