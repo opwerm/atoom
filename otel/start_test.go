@@ -1,6 +1,7 @@
 package otel
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -398,6 +399,56 @@ func TestMetricsAreReadWithoutAnAddress(t *testing.T) {
 	// The registry is its own: the default one knows nothing of it.
 	if tel.MetricsHandler() == nil || start(t, Options{}).MetricsHandler() != nil {
 		t.Error("the handler is there exactly when it is asked for")
+	}
+}
+
+// An exemplar is one exact value with its time and the id of its trace: none is read and none is sent, whatever the variable says.
+func TestNoExemplars(t *testing.T) {
+	c, s := collect(t)
+	clean(t, map[string]string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT": s.URL, "OTEL_TRACES_EXPORTER": "otlp", "OTEL_METRICS_EXEMPLAR_FILTER": "always_on",
+	})
+	tel := start(t, Options{Prometheus: true})
+	ctx, span := tel.TracerProvider().Tracer("test").Start(context.Background(), "step")
+	id := span.SpanContext().TraceID()
+	if !span.SpanContext().IsSampled() {
+		t.Fatal("the span is not sampled: the test tests nothing")
+	}
+	took, err := tel.MeterProvider().Meter("test").Float64Histogram("atoom.test.duration", metric.WithUnit("s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, err := tel.MeterProvider().Meter("test").Int64Counter("atoom.test.calls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	took.Record(ctx, 0.0123456)
+	count.Add(ctx, 1)
+	span.End()
+
+	// The protocol buffer form of the page carries exemplars, which its text form leaves out.
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("Accept", "application/vnd.google.protobuf;proto=io.prometheus.client.MetricFamily;encoding=delimited")
+	rec := httptest.NewRecorder()
+	tel.MetricsHandler().ServeHTTP(rec, req)
+	if !strings.Contains(rec.Header().Get("Content-Type"), "protobuf") || !strings.Contains(rec.Body.String(), "atoom_test_calls_total") {
+		t.Fatalf("not the protocol buffer page: %q", rec.Header().Get("Content-Type"))
+	}
+	if page := rec.Body.String(); strings.Contains(page, "trace_id") || strings.Contains(page, id.String()) {
+		t.Error("the page holds an exemplar")
+	}
+	tel.Shutdown(context.Background())
+	var metrics []byte
+	for _, r := range c.requests() {
+		if r.path == "/v1/metrics" {
+			metrics = append(metrics, r.body...)
+		}
+	}
+	if len(metrics) == 0 {
+		t.Fatal("no metrics were sent")
+	}
+	if bytes.Contains(metrics, id[:]) {
+		t.Error("what was sent holds the id of the trace")
 	}
 }
 
