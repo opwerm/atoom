@@ -100,6 +100,7 @@ Each driver has a README and a docs folder.
 - [model](../model/README.md): what the drivers of AI tasks share when they ask a model.
 - [common](../common/README.md): the types every port speaks; [docs](../common/docs/).
 - [socket](../socket/README.md): the socket host and its guard; [docs](../socket/docs/).
+- [key/sealed](../key/sealed/README.md): a program opens its sealed keys once, at its start.
 - [driver](../driver/README.md): the registry that binds drivers by name; [docs](../driver/docs/).
 - [policy](../policy/README.md): the policy bundle and its loader; [docs](../policy/docs/).
 - [strictjson](../strictjson/README.md): the strict JSON reader of a config document; [docs](../strictjson/docs/).

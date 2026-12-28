@@ -118,6 +118,8 @@ func isDriverDir(dir string) bool {
 // A library around an engine (policy, record 0019) may require the common types, any port and the shared libraries, and never a driver
 // or a block. No library of the repository may require it: a consumer links it.
 //
+// A named exception (clientExceptions) lets one library require the module of one block, for its generated client alone.
+//
 // A registry library (driver, record 0037) may require the common types, any port and the shared libraries, never a driver, a block or a
 // library around an engine. Only a driver may require it: its Entry is built on it.
 func allowedAtoom(dir, dep string, s shared) bool {
@@ -130,6 +132,8 @@ func allowedAtoom(dir, dep string, s shared) bool {
 	case isProgram(dep):
 		return false
 	case isProgram(dir):
+		return true
+	case clientExceptions[dir] == dep:
 		return true
 	case isEngineLibrary(dir):
 		return dep == "common" || s[dep] || isPort(dep)
