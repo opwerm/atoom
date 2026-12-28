@@ -84,6 +84,56 @@ func (FieldType) EnumDescriptor() ([]byte, []int) {
 	return file_atoom_search_v1alpha1_search_proto_rawDescGZIP(), []int{0}
 }
 
+// Order is the order of the answers (docs/search-port.md, "The order").
+type Order int32
+
+const (
+	Order_ORDER_UNSPECIFIED Order = 0 // newest first
+	Order_ORDER_NEWEST      Order = 1 // newest first: by time, then scope, then id, each from the largest down
+	Order_ORDER_BEST_MATCH  Order = 2 // documents with more and rarer words of the query first; equal ones newest first. A query without
+)
+
+// Enum value maps for Order.
+var (
+	Order_name = map[int32]string{
+		0: "ORDER_UNSPECIFIED",
+		1: "ORDER_NEWEST",
+		2: "ORDER_BEST_MATCH",
+	}
+	Order_value = map[string]int32{
+		"ORDER_UNSPECIFIED": 0,
+		"ORDER_NEWEST":      1,
+		"ORDER_BEST_MATCH":  2,
+	}
+)
+
+func (x Order) Enum() *Order {
+	p := new(Order)
+	*p = x
+	return p
+}
+
+func (x Order) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Order) Descriptor() protoreflect.EnumDescriptor {
+	return file_atoom_search_v1alpha1_search_proto_enumTypes[1].Descriptor()
+}
+
+func (Order) Type() protoreflect.EnumType {
+	return &file_atoom_search_v1alpha1_search_proto_enumTypes[1]
+}
+
+func (x Order) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Order.Descriptor instead.
+func (Order) EnumDescriptor() ([]byte, []int) {
+	return file_atoom_search_v1alpha1_search_proto_rawDescGZIP(), []int{1}
+}
+
 // Declaration is what the host declares to the driver it starts. Its JSON form (the proto JSON mapping) is the file of a thin main's
 // --declaration flag. Another declaration is another build of the search.
 type Declaration struct {
@@ -292,9 +342,12 @@ type CapabilitiesResponse struct {
 	Languages           []string               `protobuf:"bytes,4,rep,name=languages,proto3" json:"languages,omitempty"`                                                   // the languages in force
 	DocumentBesideBytes uint64                 `protobuf:"varint,5,opt,name=document_beside_bytes,json=documentBesideBytes,proto3" json:"document_beside_bytes,omitempty"` // the bytes of words kept beside all places of one document; what is over is left out and the
 	// document is partly searchable
-	RequestBytes  uint64 `protobuf:"varint,6,opt,name=request_bytes,json=requestBytes,proto3" json:"request_bytes,omitempty"` // what an Apply of several documents writes at most, counted in bytes over its words as written,
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RequestBytes uint64 `protobuf:"varint,6,opt,name=request_bytes,json=requestBytes,proto3" json:"request_bytes,omitempty"` // what an Apply of several documents writes at most, counted in bytes over its words as written,
+	// their base forms, the words beside, places and values (docs/search-port.md, "Limits"); more
+	// is refused, and the feeder sends fewer documents. An Apply of one document is not held to it
+	RankedDocuments uint64 `protobuf:"varint,7,opt,name=ranked_documents,json=rankedDocuments,proto3" json:"ranked_documents,omitempty"` // ORDER_BEST_MATCH ranks at most this many documents, the newest that match; 0: the driver
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CapabilitiesResponse) Reset() {
@@ -365,6 +418,13 @@ func (x *CapabilitiesResponse) GetDocumentBesideBytes() uint64 {
 func (x *CapabilitiesResponse) GetRequestBytes() uint64 {
 	if x != nil {
 		return x.RequestBytes
+	}
+	return 0
+}
+
+func (x *CapabilitiesResponse) GetRankedDocuments() uint64 {
+	if x != nil {
+		return x.RankedDocuments
 	}
 	return 0
 }
@@ -1627,7 +1687,8 @@ type SearchRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Query         *Query                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
 	PageSize      int32                  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`   // hits per page; 0 is the driver's default, at most its largest page
-	PageToken     []byte                 `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"` // from the previous page; opaque, and good for this query and this build only
+	PageToken     []byte                 `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"` // from the previous page; opaque, and good for this query, this order and this build only
+	Order         Order                  `protobuf:"varint,4,opt,name=order,proto3,enum=atoom.search.v1alpha1.Order" json:"order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1683,10 +1744,18 @@ func (x *SearchRequest) GetPageToken() []byte {
 	return nil
 }
 
+func (x *SearchRequest) GetOrder() Order {
+	if x != nil {
+		return x.Order
+	}
+	return Order_ORDER_UNSPECIFIED
+}
+
 type SearchResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Hits          []*Hit                 `protobuf:"bytes,1,rep,name=hits,proto3" json:"hits,omitempty"`                                          // newest first
+	Hits          []*Hit                 `protobuf:"bytes,1,rep,name=hits,proto3" json:"hits,omitempty"`                                          // in the order asked
 	NextPageToken []byte                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"` // empty on the last page
+	RankingCut    bool                   `protobuf:"varint,3,opt,name=ranking_cut,json=rankingCut,proto3" json:"ranking_cut,omitempty"`           // ORDER_BEST_MATCH: more documents matched than are ranked (Capabilities.ranked_documents). Only the
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1733,6 +1802,13 @@ func (x *SearchResponse) GetNextPageToken() []byte {
 		return x.NextPageToken
 	}
 	return nil
+}
+
+func (x *SearchResponse) GetRankingCut() bool {
+	if x != nil {
+		return x.RankingCut
+	}
+	return false
 }
 
 // Hit is one document that matches. The host reads the document itself in its own store.
@@ -2345,14 +2421,15 @@ const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"\x04many\x18\x03 \x01(\bR\x04many\x12\x14\n" +
 	"\x05facet\x18\x04 \x01(\bR\x05facet\x12A\n" +
 	"\amembers\x18\x05 \x03(\v2'.atoom.search.v1alpha1.FieldDeclarationR\amembers\"\x15\n" +
-	"\x13CapabilitiesRequest\"\xd1\x01\n" +
+	"\x13CapabilitiesRequest\"\xfc\x01\n" +
 	"\x14CapabilitiesResponse\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x14\n" +
 	"\x05build\x18\x02 \x01(\fR\x05build\x12\x14\n" +
 	"\x05erase\x18\x03 \x01(\bR\x05erase\x12\x1c\n" +
 	"\tlanguages\x18\x04 \x03(\tR\tlanguages\x122\n" +
 	"\x15document_beside_bytes\x18\x05 \x01(\x04R\x13documentBesideBytes\x12#\n" +
-	"\rrequest_bytes\x18\x06 \x01(\x04R\frequestBytes\"9\n" +
+	"\rrequest_bytes\x18\x06 \x01(\x04R\frequestBytes\x12)\n" +
+	"\x10ranked_documents\x18\a \x01(\x04R\x0frankedDocuments\"9\n" +
 	"\x05Value\x12\x14\n" +
 	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x12\x12\n" +
 	"\x03int\x18\x02 \x01(\x03H\x00R\x03intB\x06\n" +
@@ -2436,15 +2513,18 @@ const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x1c\n" +
 	"\tlanguages\x18\x04 \x03(\tR\tlanguages\x127\n" +
 	"\afilters\x18\x05 \x03(\v2\x1d.atoom.search.v1alpha1.FilterR\afilters\x125\n" +
-	"\atime_ms\x18\x06 \x01(\v2\x1c.atoom.search.v1alpha1.RangeR\x06timeMs\"\x7f\n" +
+	"\atime_ms\x18\x06 \x01(\v2\x1c.atoom.search.v1alpha1.RangeR\x06timeMs\"\xb3\x01\n" +
 	"\rSearchRequest\x122\n" +
 	"\x05query\x18\x01 \x01(\v2\x1c.atoom.search.v1alpha1.QueryR\x05query\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x03 \x01(\fR\tpageToken\"h\n" +
+	"page_token\x18\x03 \x01(\fR\tpageToken\x122\n" +
+	"\x05order\x18\x04 \x01(\x0e2\x1c.atoom.search.v1alpha1.OrderR\x05order\"\x89\x01\n" +
 	"\x0eSearchResponse\x12.\n" +
 	"\x04hits\x18\x01 \x03(\v2\x1a.atoom.search.v1alpha1.HitR\x04hits\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\fR\rnextPageToken\"\xd5\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\fR\rnextPageToken\x12\x1f\n" +
+	"\vranking_cut\x18\x03 \x01(\bR\n" +
+	"rankingCut\"\xd5\x01\n" +
 	"\x03Hit\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
@@ -2489,7 +2569,11 @@ const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"\x16FIELD_TYPE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fFIELD_TYPE_TEXT\x10\x01\x12\x12\n" +
 	"\x0eFIELD_TYPE_INT\x10\x02\x12\x14\n" +
-	"\x10FIELD_TYPE_GROUP\x10\x032\x85\x03\n" +
+	"\x10FIELD_TYPE_GROUP\x10\x03*F\n" +
+	"\x05Order\x12\x15\n" +
+	"\x11ORDER_UNSPECIFIED\x10\x00\x12\x10\n" +
+	"\fORDER_NEWEST\x10\x01\x12\x14\n" +
+	"\x10ORDER_BEST_MATCH\x10\x022\x85\x03\n" +
 	"\x12SearchWriteService\x12g\n" +
 	"\fCapabilities\x12*.atoom.search.v1alpha1.CapabilitiesRequest\x1a+.atoom.search.v1alpha1.CapabilitiesResponse\x12^\n" +
 	"\tGetCursor\x12'.atoom.search.v1alpha1.GetCursorRequest\x1a(.atoom.search.v1alpha1.GetCursorResponse\x12R\n" +
@@ -2513,107 +2597,109 @@ func file_atoom_search_v1alpha1_search_proto_rawDescGZIP() []byte {
 	return file_atoom_search_v1alpha1_search_proto_rawDescData
 }
 
-var file_atoom_search_v1alpha1_search_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_atoom_search_v1alpha1_search_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_atoom_search_v1alpha1_search_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_atoom_search_v1alpha1_search_proto_goTypes = []any{
 	(FieldType)(0),               // 0: atoom.search.v1alpha1.FieldType
-	(*Declaration)(nil),          // 1: atoom.search.v1alpha1.Declaration
-	(*FieldDeclaration)(nil),     // 2: atoom.search.v1alpha1.FieldDeclaration
-	(*CapabilitiesRequest)(nil),  // 3: atoom.search.v1alpha1.CapabilitiesRequest
-	(*CapabilitiesResponse)(nil), // 4: atoom.search.v1alpha1.CapabilitiesResponse
-	(*Value)(nil),                // 5: atoom.search.v1alpha1.Value
-	(*Element)(nil),              // 6: atoom.search.v1alpha1.Element
-	(*FieldValue)(nil),           // 7: atoom.search.v1alpha1.FieldValue
-	(*Part)(nil),                 // 8: atoom.search.v1alpha1.Part
-	(*Document)(nil),             // 9: atoom.search.v1alpha1.Document
-	(*FieldUpdate)(nil),          // 10: atoom.search.v1alpha1.FieldUpdate
-	(*Change)(nil),               // 11: atoom.search.v1alpha1.Change
-	(*Cursor)(nil),               // 12: atoom.search.v1alpha1.Cursor
-	(*GetCursorRequest)(nil),     // 13: atoom.search.v1alpha1.GetCursorRequest
-	(*GetCursorResponse)(nil),    // 14: atoom.search.v1alpha1.GetCursorResponse
-	(*ApplyRequest)(nil),         // 15: atoom.search.v1alpha1.ApplyRequest
-	(*ApplyResponse)(nil),        // 16: atoom.search.v1alpha1.ApplyResponse
-	(*EraseRequest)(nil),         // 17: atoom.search.v1alpha1.EraseRequest
-	(*EraseResponse)(nil),        // 18: atoom.search.v1alpha1.EraseResponse
-	(*Filter)(nil),               // 19: atoom.search.v1alpha1.Filter
-	(*ValueSet)(nil),             // 20: atoom.search.v1alpha1.ValueSet
-	(*Range)(nil),                // 21: atoom.search.v1alpha1.Range
-	(*ElementMatch)(nil),         // 22: atoom.search.v1alpha1.ElementMatch
-	(*MemberFilter)(nil),         // 23: atoom.search.v1alpha1.MemberFilter
-	(*Query)(nil),                // 24: atoom.search.v1alpha1.Query
-	(*SearchRequest)(nil),        // 25: atoom.search.v1alpha1.SearchRequest
-	(*SearchResponse)(nil),       // 26: atoom.search.v1alpha1.SearchResponse
-	(*Hit)(nil),                  // 27: atoom.search.v1alpha1.Hit
-	(*Place)(nil),                // 28: atoom.search.v1alpha1.Place
-	(*FacetsRequest)(nil),        // 29: atoom.search.v1alpha1.FacetsRequest
-	(*FacetField)(nil),           // 30: atoom.search.v1alpha1.FacetField
-	(*FacetsResponse)(nil),       // 31: atoom.search.v1alpha1.FacetsResponse
-	(*Facet)(nil),                // 32: atoom.search.v1alpha1.Facet
-	(*ValueCount)(nil),           // 33: atoom.search.v1alpha1.ValueCount
-	(*MarkRequest)(nil),          // 34: atoom.search.v1alpha1.MarkRequest
-	(*MarkResponse)(nil),         // 35: atoom.search.v1alpha1.MarkResponse
-	(*Span)(nil),                 // 36: atoom.search.v1alpha1.Span
-	nil,                          // 37: atoom.search.v1alpha1.Element.MembersEntry
-	nil,                          // 38: atoom.search.v1alpha1.Document.FieldsEntry
-	nil,                          // 39: atoom.search.v1alpha1.FieldUpdate.FieldsEntry
+	(Order)(0),                   // 1: atoom.search.v1alpha1.Order
+	(*Declaration)(nil),          // 2: atoom.search.v1alpha1.Declaration
+	(*FieldDeclaration)(nil),     // 3: atoom.search.v1alpha1.FieldDeclaration
+	(*CapabilitiesRequest)(nil),  // 4: atoom.search.v1alpha1.CapabilitiesRequest
+	(*CapabilitiesResponse)(nil), // 5: atoom.search.v1alpha1.CapabilitiesResponse
+	(*Value)(nil),                // 6: atoom.search.v1alpha1.Value
+	(*Element)(nil),              // 7: atoom.search.v1alpha1.Element
+	(*FieldValue)(nil),           // 8: atoom.search.v1alpha1.FieldValue
+	(*Part)(nil),                 // 9: atoom.search.v1alpha1.Part
+	(*Document)(nil),             // 10: atoom.search.v1alpha1.Document
+	(*FieldUpdate)(nil),          // 11: atoom.search.v1alpha1.FieldUpdate
+	(*Change)(nil),               // 12: atoom.search.v1alpha1.Change
+	(*Cursor)(nil),               // 13: atoom.search.v1alpha1.Cursor
+	(*GetCursorRequest)(nil),     // 14: atoom.search.v1alpha1.GetCursorRequest
+	(*GetCursorResponse)(nil),    // 15: atoom.search.v1alpha1.GetCursorResponse
+	(*ApplyRequest)(nil),         // 16: atoom.search.v1alpha1.ApplyRequest
+	(*ApplyResponse)(nil),        // 17: atoom.search.v1alpha1.ApplyResponse
+	(*EraseRequest)(nil),         // 18: atoom.search.v1alpha1.EraseRequest
+	(*EraseResponse)(nil),        // 19: atoom.search.v1alpha1.EraseResponse
+	(*Filter)(nil),               // 20: atoom.search.v1alpha1.Filter
+	(*ValueSet)(nil),             // 21: atoom.search.v1alpha1.ValueSet
+	(*Range)(nil),                // 22: atoom.search.v1alpha1.Range
+	(*ElementMatch)(nil),         // 23: atoom.search.v1alpha1.ElementMatch
+	(*MemberFilter)(nil),         // 24: atoom.search.v1alpha1.MemberFilter
+	(*Query)(nil),                // 25: atoom.search.v1alpha1.Query
+	(*SearchRequest)(nil),        // 26: atoom.search.v1alpha1.SearchRequest
+	(*SearchResponse)(nil),       // 27: atoom.search.v1alpha1.SearchResponse
+	(*Hit)(nil),                  // 28: atoom.search.v1alpha1.Hit
+	(*Place)(nil),                // 29: atoom.search.v1alpha1.Place
+	(*FacetsRequest)(nil),        // 30: atoom.search.v1alpha1.FacetsRequest
+	(*FacetField)(nil),           // 31: atoom.search.v1alpha1.FacetField
+	(*FacetsResponse)(nil),       // 32: atoom.search.v1alpha1.FacetsResponse
+	(*Facet)(nil),                // 33: atoom.search.v1alpha1.Facet
+	(*ValueCount)(nil),           // 34: atoom.search.v1alpha1.ValueCount
+	(*MarkRequest)(nil),          // 35: atoom.search.v1alpha1.MarkRequest
+	(*MarkResponse)(nil),         // 36: atoom.search.v1alpha1.MarkResponse
+	(*Span)(nil),                 // 37: atoom.search.v1alpha1.Span
+	nil,                          // 38: atoom.search.v1alpha1.Element.MembersEntry
+	nil,                          // 39: atoom.search.v1alpha1.Document.FieldsEntry
+	nil,                          // 40: atoom.search.v1alpha1.FieldUpdate.FieldsEntry
 }
 var file_atoom_search_v1alpha1_search_proto_depIdxs = []int32{
-	2,  // 0: atoom.search.v1alpha1.Declaration.fields:type_name -> atoom.search.v1alpha1.FieldDeclaration
+	3,  // 0: atoom.search.v1alpha1.Declaration.fields:type_name -> atoom.search.v1alpha1.FieldDeclaration
 	0,  // 1: atoom.search.v1alpha1.FieldDeclaration.type:type_name -> atoom.search.v1alpha1.FieldType
-	2,  // 2: atoom.search.v1alpha1.FieldDeclaration.members:type_name -> atoom.search.v1alpha1.FieldDeclaration
-	37, // 3: atoom.search.v1alpha1.Element.members:type_name -> atoom.search.v1alpha1.Element.MembersEntry
-	5,  // 4: atoom.search.v1alpha1.FieldValue.values:type_name -> atoom.search.v1alpha1.Value
-	6,  // 5: atoom.search.v1alpha1.FieldValue.elements:type_name -> atoom.search.v1alpha1.Element
-	38, // 6: atoom.search.v1alpha1.Document.fields:type_name -> atoom.search.v1alpha1.Document.FieldsEntry
-	8,  // 7: atoom.search.v1alpha1.Document.parts:type_name -> atoom.search.v1alpha1.Part
-	39, // 8: atoom.search.v1alpha1.FieldUpdate.fields:type_name -> atoom.search.v1alpha1.FieldUpdate.FieldsEntry
-	9,  // 9: atoom.search.v1alpha1.Change.put:type_name -> atoom.search.v1alpha1.Document
-	10, // 10: atoom.search.v1alpha1.Change.set:type_name -> atoom.search.v1alpha1.FieldUpdate
-	12, // 11: atoom.search.v1alpha1.GetCursorResponse.cursor:type_name -> atoom.search.v1alpha1.Cursor
-	11, // 12: atoom.search.v1alpha1.ApplyRequest.changes:type_name -> atoom.search.v1alpha1.Change
-	20, // 13: atoom.search.v1alpha1.Filter.any_of:type_name -> atoom.search.v1alpha1.ValueSet
-	21, // 14: atoom.search.v1alpha1.Filter.range:type_name -> atoom.search.v1alpha1.Range
-	22, // 15: atoom.search.v1alpha1.Filter.element:type_name -> atoom.search.v1alpha1.ElementMatch
-	5,  // 16: atoom.search.v1alpha1.ValueSet.values:type_name -> atoom.search.v1alpha1.Value
-	5,  // 17: atoom.search.v1alpha1.Range.at_least:type_name -> atoom.search.v1alpha1.Value
-	5,  // 18: atoom.search.v1alpha1.Range.below:type_name -> atoom.search.v1alpha1.Value
-	23, // 19: atoom.search.v1alpha1.ElementMatch.members:type_name -> atoom.search.v1alpha1.MemberFilter
-	20, // 20: atoom.search.v1alpha1.MemberFilter.any_of:type_name -> atoom.search.v1alpha1.ValueSet
-	21, // 21: atoom.search.v1alpha1.MemberFilter.range:type_name -> atoom.search.v1alpha1.Range
-	19, // 22: atoom.search.v1alpha1.Query.filters:type_name -> atoom.search.v1alpha1.Filter
-	21, // 23: atoom.search.v1alpha1.Query.time_ms:type_name -> atoom.search.v1alpha1.Range
-	24, // 24: atoom.search.v1alpha1.SearchRequest.query:type_name -> atoom.search.v1alpha1.Query
-	27, // 25: atoom.search.v1alpha1.SearchResponse.hits:type_name -> atoom.search.v1alpha1.Hit
-	28, // 26: atoom.search.v1alpha1.Hit.first:type_name -> atoom.search.v1alpha1.Place
-	24, // 27: atoom.search.v1alpha1.FacetsRequest.query:type_name -> atoom.search.v1alpha1.Query
-	30, // 28: atoom.search.v1alpha1.FacetsRequest.fields:type_name -> atoom.search.v1alpha1.FacetField
-	32, // 29: atoom.search.v1alpha1.FacetsResponse.facets:type_name -> atoom.search.v1alpha1.Facet
-	30, // 30: atoom.search.v1alpha1.Facet.field:type_name -> atoom.search.v1alpha1.FacetField
-	33, // 31: atoom.search.v1alpha1.Facet.values:type_name -> atoom.search.v1alpha1.ValueCount
-	5,  // 32: atoom.search.v1alpha1.ValueCount.value:type_name -> atoom.search.v1alpha1.Value
-	36, // 33: atoom.search.v1alpha1.MarkResponse.spans:type_name -> atoom.search.v1alpha1.Span
-	5,  // 34: atoom.search.v1alpha1.Element.MembersEntry.value:type_name -> atoom.search.v1alpha1.Value
-	7,  // 35: atoom.search.v1alpha1.Document.FieldsEntry.value:type_name -> atoom.search.v1alpha1.FieldValue
-	7,  // 36: atoom.search.v1alpha1.FieldUpdate.FieldsEntry.value:type_name -> atoom.search.v1alpha1.FieldValue
-	3,  // 37: atoom.search.v1alpha1.SearchWriteService.Capabilities:input_type -> atoom.search.v1alpha1.CapabilitiesRequest
-	13, // 38: atoom.search.v1alpha1.SearchWriteService.GetCursor:input_type -> atoom.search.v1alpha1.GetCursorRequest
-	15, // 39: atoom.search.v1alpha1.SearchWriteService.Apply:input_type -> atoom.search.v1alpha1.ApplyRequest
-	17, // 40: atoom.search.v1alpha1.SearchWriteService.Erase:input_type -> atoom.search.v1alpha1.EraseRequest
-	25, // 41: atoom.search.v1alpha1.SearchReadService.Search:input_type -> atoom.search.v1alpha1.SearchRequest
-	29, // 42: atoom.search.v1alpha1.SearchReadService.Facets:input_type -> atoom.search.v1alpha1.FacetsRequest
-	34, // 43: atoom.search.v1alpha1.SearchReadService.Mark:input_type -> atoom.search.v1alpha1.MarkRequest
-	4,  // 44: atoom.search.v1alpha1.SearchWriteService.Capabilities:output_type -> atoom.search.v1alpha1.CapabilitiesResponse
-	14, // 45: atoom.search.v1alpha1.SearchWriteService.GetCursor:output_type -> atoom.search.v1alpha1.GetCursorResponse
-	16, // 46: atoom.search.v1alpha1.SearchWriteService.Apply:output_type -> atoom.search.v1alpha1.ApplyResponse
-	18, // 47: atoom.search.v1alpha1.SearchWriteService.Erase:output_type -> atoom.search.v1alpha1.EraseResponse
-	26, // 48: atoom.search.v1alpha1.SearchReadService.Search:output_type -> atoom.search.v1alpha1.SearchResponse
-	31, // 49: atoom.search.v1alpha1.SearchReadService.Facets:output_type -> atoom.search.v1alpha1.FacetsResponse
-	35, // 50: atoom.search.v1alpha1.SearchReadService.Mark:output_type -> atoom.search.v1alpha1.MarkResponse
-	44, // [44:51] is the sub-list for method output_type
-	37, // [37:44] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	3,  // 2: atoom.search.v1alpha1.FieldDeclaration.members:type_name -> atoom.search.v1alpha1.FieldDeclaration
+	38, // 3: atoom.search.v1alpha1.Element.members:type_name -> atoom.search.v1alpha1.Element.MembersEntry
+	6,  // 4: atoom.search.v1alpha1.FieldValue.values:type_name -> atoom.search.v1alpha1.Value
+	7,  // 5: atoom.search.v1alpha1.FieldValue.elements:type_name -> atoom.search.v1alpha1.Element
+	39, // 6: atoom.search.v1alpha1.Document.fields:type_name -> atoom.search.v1alpha1.Document.FieldsEntry
+	9,  // 7: atoom.search.v1alpha1.Document.parts:type_name -> atoom.search.v1alpha1.Part
+	40, // 8: atoom.search.v1alpha1.FieldUpdate.fields:type_name -> atoom.search.v1alpha1.FieldUpdate.FieldsEntry
+	10, // 9: atoom.search.v1alpha1.Change.put:type_name -> atoom.search.v1alpha1.Document
+	11, // 10: atoom.search.v1alpha1.Change.set:type_name -> atoom.search.v1alpha1.FieldUpdate
+	13, // 11: atoom.search.v1alpha1.GetCursorResponse.cursor:type_name -> atoom.search.v1alpha1.Cursor
+	12, // 12: atoom.search.v1alpha1.ApplyRequest.changes:type_name -> atoom.search.v1alpha1.Change
+	21, // 13: atoom.search.v1alpha1.Filter.any_of:type_name -> atoom.search.v1alpha1.ValueSet
+	22, // 14: atoom.search.v1alpha1.Filter.range:type_name -> atoom.search.v1alpha1.Range
+	23, // 15: atoom.search.v1alpha1.Filter.element:type_name -> atoom.search.v1alpha1.ElementMatch
+	6,  // 16: atoom.search.v1alpha1.ValueSet.values:type_name -> atoom.search.v1alpha1.Value
+	6,  // 17: atoom.search.v1alpha1.Range.at_least:type_name -> atoom.search.v1alpha1.Value
+	6,  // 18: atoom.search.v1alpha1.Range.below:type_name -> atoom.search.v1alpha1.Value
+	24, // 19: atoom.search.v1alpha1.ElementMatch.members:type_name -> atoom.search.v1alpha1.MemberFilter
+	21, // 20: atoom.search.v1alpha1.MemberFilter.any_of:type_name -> atoom.search.v1alpha1.ValueSet
+	22, // 21: atoom.search.v1alpha1.MemberFilter.range:type_name -> atoom.search.v1alpha1.Range
+	20, // 22: atoom.search.v1alpha1.Query.filters:type_name -> atoom.search.v1alpha1.Filter
+	22, // 23: atoom.search.v1alpha1.Query.time_ms:type_name -> atoom.search.v1alpha1.Range
+	25, // 24: atoom.search.v1alpha1.SearchRequest.query:type_name -> atoom.search.v1alpha1.Query
+	1,  // 25: atoom.search.v1alpha1.SearchRequest.order:type_name -> atoom.search.v1alpha1.Order
+	28, // 26: atoom.search.v1alpha1.SearchResponse.hits:type_name -> atoom.search.v1alpha1.Hit
+	29, // 27: atoom.search.v1alpha1.Hit.first:type_name -> atoom.search.v1alpha1.Place
+	25, // 28: atoom.search.v1alpha1.FacetsRequest.query:type_name -> atoom.search.v1alpha1.Query
+	31, // 29: atoom.search.v1alpha1.FacetsRequest.fields:type_name -> atoom.search.v1alpha1.FacetField
+	33, // 30: atoom.search.v1alpha1.FacetsResponse.facets:type_name -> atoom.search.v1alpha1.Facet
+	31, // 31: atoom.search.v1alpha1.Facet.field:type_name -> atoom.search.v1alpha1.FacetField
+	34, // 32: atoom.search.v1alpha1.Facet.values:type_name -> atoom.search.v1alpha1.ValueCount
+	6,  // 33: atoom.search.v1alpha1.ValueCount.value:type_name -> atoom.search.v1alpha1.Value
+	37, // 34: atoom.search.v1alpha1.MarkResponse.spans:type_name -> atoom.search.v1alpha1.Span
+	6,  // 35: atoom.search.v1alpha1.Element.MembersEntry.value:type_name -> atoom.search.v1alpha1.Value
+	8,  // 36: atoom.search.v1alpha1.Document.FieldsEntry.value:type_name -> atoom.search.v1alpha1.FieldValue
+	8,  // 37: atoom.search.v1alpha1.FieldUpdate.FieldsEntry.value:type_name -> atoom.search.v1alpha1.FieldValue
+	4,  // 38: atoom.search.v1alpha1.SearchWriteService.Capabilities:input_type -> atoom.search.v1alpha1.CapabilitiesRequest
+	14, // 39: atoom.search.v1alpha1.SearchWriteService.GetCursor:input_type -> atoom.search.v1alpha1.GetCursorRequest
+	16, // 40: atoom.search.v1alpha1.SearchWriteService.Apply:input_type -> atoom.search.v1alpha1.ApplyRequest
+	18, // 41: atoom.search.v1alpha1.SearchWriteService.Erase:input_type -> atoom.search.v1alpha1.EraseRequest
+	26, // 42: atoom.search.v1alpha1.SearchReadService.Search:input_type -> atoom.search.v1alpha1.SearchRequest
+	30, // 43: atoom.search.v1alpha1.SearchReadService.Facets:input_type -> atoom.search.v1alpha1.FacetsRequest
+	35, // 44: atoom.search.v1alpha1.SearchReadService.Mark:input_type -> atoom.search.v1alpha1.MarkRequest
+	5,  // 45: atoom.search.v1alpha1.SearchWriteService.Capabilities:output_type -> atoom.search.v1alpha1.CapabilitiesResponse
+	15, // 46: atoom.search.v1alpha1.SearchWriteService.GetCursor:output_type -> atoom.search.v1alpha1.GetCursorResponse
+	17, // 47: atoom.search.v1alpha1.SearchWriteService.Apply:output_type -> atoom.search.v1alpha1.ApplyResponse
+	19, // 48: atoom.search.v1alpha1.SearchWriteService.Erase:output_type -> atoom.search.v1alpha1.EraseResponse
+	27, // 49: atoom.search.v1alpha1.SearchReadService.Search:output_type -> atoom.search.v1alpha1.SearchResponse
+	32, // 50: atoom.search.v1alpha1.SearchReadService.Facets:output_type -> atoom.search.v1alpha1.FacetsResponse
+	36, // 51: atoom.search.v1alpha1.SearchReadService.Mark:output_type -> atoom.search.v1alpha1.MarkResponse
+	45, // [45:52] is the sub-list for method output_type
+	38, // [38:45] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_atoom_search_v1alpha1_search_proto_init() }
@@ -2644,7 +2730,7 @@ func file_atoom_search_v1alpha1_search_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_search_v1alpha1_search_proto_rawDesc), len(file_atoom_search_v1alpha1_search_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   2,

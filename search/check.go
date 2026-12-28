@@ -271,6 +271,9 @@ func (s *Schema) CheckSearch(r *searchv1alpha1.SearchRequest) error {
 	if r.GetPageSize() < 0 {
 		return Refuse("page_size")
 	}
+	if _, ok := searchv1alpha1.Order_name[int32(r.GetOrder())]; !ok {
+		return Refuse("order")
+	}
 	return nil
 }
 

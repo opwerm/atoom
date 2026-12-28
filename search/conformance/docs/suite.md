@@ -43,8 +43,10 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `pages_hold_every_document_once` | many documents of one time and one id in two scopes, on pages of 1 to 200 |
 | `a_page_token_is_for_its_query` | refused with another query, and cut or longer; another page size is the same query |
 | `marks_are_in_the_text_as_sent` | byte offsets in the text as sent; each word of a phrase, once; `-word` marks nothing |
+| `the_best_match_comes_first` | the rarer word, the shorter text and more places first; equal ones newest first; other tenants and scopes change no order; a token for its order; no words is newest first |
+| `the_best_match_ranks_the_newest_that_match` | one document more than are ranked: `ranking_cut`, and the oldest is not in the order |
 | `erase_changes_no_answer` | `Erase` serves or is `unimplemented`, as `Capabilities` says; the answers are the same after it |
-| `the_same_answers_as_the_model` | 1,500 documents with changes and 600 random queries, their facets and marks |
+| `the_same_answers_as_the_model` | 1,500 documents with changes and 600 random queries, newest and best match first, their facets and marks |
 
 `conformance.RunEveryLanguage` is one more check, for a driver started under another declaration (`conformance.EveryLanguage()`, 23 languages): the largest query, grant and filters, the cut by bytes and the fullest rows, with the largest budgets beside them, where they weigh most. A driver's tests call it.
 

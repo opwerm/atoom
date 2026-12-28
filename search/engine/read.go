@@ -213,8 +213,10 @@ func (s *Service) ask(q *searchv1alpha1.Query) (words.Expr, error) {
 	return e, nil
 }
 
-// position is where a page ended.
+// position is where a page ended: the last hit of it, or, in the order of the best match, how many hits came before the next page (t).
+// An offset and not a score: a score moves whenever a document that matches is written, and would pass over many hits or repeat them.
 type position struct {
+	ranked    bool
 	t         int64
 	scope, id string
 }
@@ -233,15 +235,19 @@ func (s *Service) token(q *searchv1alpha1.Query, p position) ([]byte, error) {
 	h.Write(s.build)
 	h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(b))))
 	h.Write(b)
+	if p.ranked {
+		h.Write([]byte("best match"))
+	}
 	h.Write(body)
 	return append(h.Sum(nil)[:16], body...), nil
 }
 
-func (s *Service) position(q *searchv1alpha1.Query, token []byte) (p position, ok bool) {
+func (s *Service) position(q *searchv1alpha1.Query, ranked bool, token []byte) (p position, ok bool) {
 	const head = 16 + 8 + 2
 	if len(token) < head {
 		return p, false
 	}
+	p.ranked = ranked
 	p.t = int64(binary.BigEndian.Uint64(token[16:])) //nolint:gosec // as it was written
 	n := int(binary.BigEndian.Uint16(token[24:]))
 	if len(token) < head+n {
@@ -264,10 +270,12 @@ func (s *Service) Search(ctx context.Context, r *connect.Request[searchv1alpha1.
 	if err != nil {
 		return nil, err
 	}
+	// A query without words has no better match: it is answered newest first.
+	ranked := r.Msg.GetOrder() == searchv1alpha1.Order_ORDER_BEST_MATCH && len(ask.All) > 0
 	var from *position
 	if len(r.Msg.GetPageToken()) > 0 {
-		p, ok := s.position(of, r.Msg.GetPageToken())
-		if !ok {
+		p, ok := s.position(of, ranked, r.Msg.GetPageToken())
+		if !ok || ranked && p.t < 0 {
 			return nil, search.Refuse("page_token")
 		}
 		from = &p
@@ -277,6 +285,17 @@ func (s *Service) Search(ctx context.Context, r *connect.Request[searchv1alpha1.
 		size = defaultPage
 	}
 	size = min(size, largestPage)
+	if ranked {
+		var offset int64
+		if from != nil {
+			offset = min(from.t, int64(s.ranked))
+		}
+		out, err := s.best(ctx, of, ask, offset, size)
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(out), nil
+	}
 	rows, err := s.db.Read(ctx, s.search(of, ask, from, size+1))
 	if err != nil {
 		return nil, s.failed(ctx, "Search", err)
@@ -285,7 +304,7 @@ func (s *Service) Search(ctx context.Context, r *connect.Request[searchv1alpha1.
 	for i, v := range rows {
 		if int64(i) == size {
 			last := out.Hits[i-1]
-			if out.NextPageToken, err = s.token(of, position{last.GetTimeMs(), last.GetScope(), last.GetId()}); err != nil {
+			if out.NextPageToken, err = s.token(of, position{t: last.GetTimeMs(), scope: last.GetScope(), id: last.GetId()}); err != nil {
 				return nil, connect.NewError(connect.CodeInternal, err)
 			}
 			break

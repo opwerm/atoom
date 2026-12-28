@@ -41,6 +41,9 @@ const (
 	WordBytes     = 10       // what a word or a base form counts besides its own bytes: what a database keeps with it
 	AnyTenant     = "*"      // the tenant of a query that means every tenant
 
+	// MaxRanked is the most documents that ORDER_BEST_MATCH ranks, the newest that match: a bound on the work for a very common word.
+	MaxRanked = 10_000
+
 	// The words beside a place: those of the names of the document and of the other places of its text.
 	DefaultBesideNames = 2000     // words of the names, when the declaration names no number
 	DefaultBesideText  = 8000     // words of the other places of a text, when the declaration names no number

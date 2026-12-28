@@ -55,6 +55,8 @@ The words give a list of documents, each with its first place and the number of 
 
 That way is for at most 32 pairs, and only while the statement, which holds the filters once for each pair, has no more parameters than the database takes (32,766 for SQLite, 65,535 for PostgreSQL). Otherwise the scopes and the tenants are two lists and the filters stand once: the largest query of the contract (25,600 values, for example 16 filters, each with 16 conditions of 100) then has some 26,000 parameters.
 
+**The best match** ([the rule](../../docs/search-port.md#the-order)) is one statement too: the list of the words, the newest of them up to the bound and one more, and then the places of those documents, reached by the document's number and never by the word index, to count for each the places that hold each thing and their words. The score is computed in Go, so that both databases order alike. Neither database's own ranking is used: `bm25` of FTS5 and `ts_rank` differ, and FTS5 weighs a word by every document of the index, those of other tenants included. The words of a place are not in a column of ours. SQLite has them beside each row of FTS5 (`words_docsize`), and PostgreSQL in the last position of the `tsvector`: so data that is there has the order with no new build.
+
 Facets, the number of documents included, are one statement, so they are of one state of the data.
 
 **The time grows with the matches**, of every tenant: the list is made before the grant is applied, because neither word index can hold a tenant with a word. The port's page says what that tells a reader who measures.

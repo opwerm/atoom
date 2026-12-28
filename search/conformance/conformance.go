@@ -239,12 +239,16 @@ func (r *run) query(text string, tenants []string, scopes ...string) *searchv1al
 	return q
 }
 
-// pages reads every page of a query from a server.
-func (r *run) pages(read func(context.Context, *connect.Request[searchv1alpha1.SearchRequest]) (*connect.Response[searchv1alpha1.SearchResponse], error), q *searchv1alpha1.Query, size int32) ([]*searchv1alpha1.Hit, error) {
+// pages reads every page of a query from a server, newest first or in the order given.
+func (r *run) pages(read func(context.Context, *connect.Request[searchv1alpha1.SearchRequest]) (*connect.Response[searchv1alpha1.SearchResponse], error), q *searchv1alpha1.Query, size int32, order ...searchv1alpha1.Order) ([]*searchv1alpha1.Hit, error) {
 	var out []*searchv1alpha1.Hit
 	var token []byte
 	for range 100_000 {
-		p, err := read(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: q, PageSize: size, PageToken: token}))
+		req := &searchv1alpha1.SearchRequest{Query: q, PageSize: size, PageToken: token}
+		for _, o := range order {
+			req.Order = o
+		}
+		p, err := read(r.ctx, connect.NewRequest(req))
 		if err != nil {
 			return nil, err
 		}
@@ -278,15 +282,15 @@ func brief(hits []*searchv1alpha1.Hit) string {
 }
 
 // same asks the driver and the model one query, by pages of size, and holds the hits to one another.
-func (r *run) same(q *searchv1alpha1.Query, size int32) []*searchv1alpha1.Hit {
-	want, werr := r.pages(r.m.Search, q, 0)
-	got, gerr := r.pages(r.c.Read.Search, q, size)
+func (r *run) same(q *searchv1alpha1.Query, size int32, order ...searchv1alpha1.Order) []*searchv1alpha1.Hit {
+	want, werr := r.pages(r.m.Search, q, 0, order...)
+	got, gerr := r.pages(r.c.Read.Search, q, size, order...)
 	if werr != nil || gerr != nil {
 		r.sameRefusal("Search", q, gerr, werr)
 		return nil
 	}
 	if !slices.EqualFunc(got, want, func(a, b *searchv1alpha1.Hit) bool { return proto.Equal(a, b) }) {
-		r.errorf("Search %v, pages of %d:\n   got %s\n  want %s", q, size, brief(got), brief(want))
+		r.errorf("Search %v %v, pages of %d:\n   got %s\n  want %s", q, order, size, brief(got), brief(want))
 	}
 	return got
 }
