@@ -17,7 +17,7 @@ slog.SetDefault(t.Logger()) // stderr always, and the collector where an address
 defer t.Shutdown(ctx)
 ```
 
-**Not released.** No program of atoom calls it yet, and the ports report no calls to it yet.
+**Not released.**
 
 ## Settings
 
@@ -39,6 +39,28 @@ The standard variables. An empty variable is not set.
 The HTTP client is this module's own. It follows no redirect, it takes no proxy from the environment, and one request takes 10 seconds at most unless `..._TIMEOUT` says otherwise.
 
 **Plain `http` goes to loopback alone.** A collector in a cluster is often reached without TLS at a name of the cluster. A main that wants that sets `Options.AllowPlainHTTP`, from a flag of its own such as `--otel-allow-plain-http`, as `--allow-plain-http` of [`embed/openai`](../embed/openai/README.md) does for its model server. What is sent, the headers included, is then in clear on the network. It is a flag of the program and not a variable, so that an inherited environment cannot switch it on.
+
+## The calls of the ports
+
+`Options.Ports` connects the hook of the ports ([`atoom.id/common/observe`](../common/README.md)), for the whole process; without it no call is seen. It is an option of `Start` and not a call of its own, so that its list is checked with the settings and `Shutdown` takes the hook out. It is connected only when metrics are collected or traces are on.
+
+```go
+Ports: &otel.Ports{Serves: []string{embedv1alpha1connect.EmbedServiceName}}
+```
+
+`Serves` and `Calls` name services of atoom or single procedures. `rpc.method` is a procedure of atoom or one named there (at most 256 that are not atoom's), else `other`, so that no caller can make a new series.
+
+| Metric | What |
+| --- | --- |
+| `rpc.server.call.duration`, `rpc.client.call.duration` | histogram in seconds, by `rpc.method`, `rpc.system.name` (`connectrpc`) and `atoom.outcome` (`ok`, `conflict`, `not_found`, `error`). `ModelBuckets` for embed, rerank, describe, transcribe and convert, `FastBuckets` for the others |
+| `atoom.rpc.errors` | calls that failed, by `rpc.method`, `atoom.side` and `error.type`: the reason word of the port, else the code word of Connect |
+| `atoom.rpc.active` | calls that run now, by `rpc.method` and `atoom.side` |
+| `atoom.rpc.duration.buckets`, `atoom.rpc.duration.count` | **in place of the histogram for the ports that use keys** (`atoom.key.`, `atoom.seal.`, `atoom.token.`): counters, with `le` for the bucket, and no sum, which would give the exact time of one signature |
+| `atoom.pinrelease.calls` | the PIN release has this count by `atoom.outcome` (`ok`, `refused`) and nothing else: no duration, no reason, no span |
+
+The counters of the named procedures start at 0 (of the error types: `deadline_exceeded`, `internal`, `resource_exhausted`, `unavailable`, `unknown`). A histogram of the library cannot start at 0. A call of a client's stream that is never read to its end and never closed stays in `atoom.rpc.active`. The library keeps 2,000 series of one metric; a process that serves and calls every key port comes near that for `atoom.rpc.duration.buckets`, which has 44 for each procedure and side.
+
+**Spans**, only when traces are on: one for each call, named as `rpc.method`, with the kind server or client; a failed call has the status Error with the code word and never a text. The ports that use keys have none. **`traceparent`:** a client sends it only for a span that is recorded. A server takes it only when `Ports.TrustTraceparent` says that its listener admits trusted callers alone (a driver in the process of its host does so in any case); else it starts a new trace. `tracestate` and `baggage` are never taken and never sent.
 
 ## Logs
 

@@ -12,5 +12,3 @@
 // client (client.go) says to whom; the list of allowed fields (fields.go) says what a log line carries; and the errors of the
 // libraries stay here (report.go).
 package otel
-
-// The adapter to the hook of the ports (atoom.id/common/observe) goes into this package: it takes the providers of a [Telemetry].

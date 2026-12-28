@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"strings"
 	"sync/atomic"
 
@@ -26,6 +27,33 @@ func start(ctx context.Context, spec connect.Spec) (context.Context, func(observ
 		side = observe.Client
 	}
 	return observe.Start(ctx, observe.Op{Side: side, Procedure: strings.TrimPrefix(spec.Procedure, "/"), Stream: spec.StreamType != connect.StreamTypeUnary})
+}
+
+// The one header that carries a trace.
+const traceparent = "Traceparent"
+
+// incoming hands the traceparent of a server's call to the observer, when it carries traces.
+func incoming(ctx context.Context, spec connect.Spec, header func() http.Header) context.Context {
+	if spec.IsClient || !observe.Propagates() {
+		return ctx
+	}
+	if v := header().Get(traceparent); v != "" {
+		return observe.Incoming(ctx, v)
+	}
+	return ctx
+}
+
+// outgoing writes the traceparent of a client's call, when the observer carries traces: the one of the call that is recorded, and
+// none otherwise, also when the request is one that was sent before.
+func outgoing(ctx context.Context, spec connect.Spec, header func() http.Header) {
+	if !spec.IsClient || !observe.Propagates() {
+		return
+	}
+	if v := observe.Outgoing(ctx); v != "" {
+		header().Set(traceparent, v)
+		return
+	}
+	header().Del(traceparent)
 }
 
 // outcome reads the error of a call. An error of a context that no Connect error wraps yet has the code Connect gives it.
@@ -56,7 +84,9 @@ func panicked() observe.Outcome { return observe.Classify(connect.CodeInternal.S
 
 func (interceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-		ctx, done := start(ctx, req.Spec())
+		spec := req.Spec()
+		ctx = incoming(ctx, spec, req.Header)
+		ctx, done := start(ctx, spec)
 		if done == nil {
 			return next(ctx, req)
 		}
@@ -66,6 +96,7 @@ func (interceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 				done(panicked())
 			}
 		}()
+		outgoing(ctx, spec, req.Header)
 		res, err := next(ctx, req)
 		returned = true
 		done(outcome(err))
@@ -75,7 +106,9 @@ func (interceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 
 func (interceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		ctx, done := start(ctx, conn.Spec())
+		spec := conn.Spec()
+		ctx = incoming(ctx, spec, conn.RequestHeader)
+		ctx, done := start(ctx, spec)
 		if done == nil {
 			return next(ctx, conn)
 		}
@@ -98,7 +131,9 @@ func (interceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect
 		if done == nil {
 			return next(ctx, spec)
 		}
-		return &clientConn{StreamingClientConn: next(ctx, spec), ctx: ctx, done: done}
+		conn := next(ctx, spec)
+		outgoing(ctx, spec, conn.RequestHeader)
+		return &clientConn{StreamingClientConn: conn, ctx: ctx, done: done}
 	}
 }
 

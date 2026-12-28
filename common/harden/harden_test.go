@@ -31,13 +31,13 @@ func TestCheckNoDebugAcceptsAMuxWithoutTheDebugEndpoints(t *testing.T) {
 
 func TestCheckNoDebugRefusesAMuxWithADebugEndpoint(t *testing.T) {
 	for name, pattern := range map[string]string{
-		"pprof":                "/debug/pprof/",
-		"pprof with a method":  "GET /debug/pprof/",
-		"expvar":               "/debug/vars",
-		"a tree that holds it": "/debug/",
-		"expvar with a method": "GET /debug/vars",
-		"the requests of x/net":  "/debug/requests",
-		"the events of x/net":    "GET /debug/events",
+		"pprof":                 "/debug/pprof/",
+		"pprof with a method":   "GET /debug/pprof/",
+		"expvar":                "/debug/vars",
+		"a tree that holds it":  "/debug/",
+		"expvar with a method":  "GET /debug/vars",
+		"the requests of x/net": "/debug/requests",
+		"the events of x/net":   "GET /debug/events",
 	} {
 		mux := http.NewServeMux()
 		mux.HandleFunc("/api/", ok)

@@ -40,10 +40,12 @@ func newClient(t target, allowPlain bool) (*http.Client, error) {
 		tc.Certificates = []tls.Certificate{pair}
 	}
 	plain := t.endpoint.Scheme == "http" && !allowPlain
+	// Read here: a connection of an earlier client can still be opening when a test replaces the seam.
+	seen := dialControl
 	dialer := &net.Dialer{
 		Timeout: t.timeout,
 		Control: func(_, address string, _ syscall.RawConn) error {
-			dialControl(address)
+			seen(address)
 			if !plain {
 				return nil
 			}

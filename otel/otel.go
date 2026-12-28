@@ -28,6 +28,8 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
+
+	"atoom.id/common/observe"
 )
 
 // shutdownLimit is the time Shutdown takes at most when its context names no limit of its own.
@@ -53,6 +55,11 @@ type Options struct {
 	AllowPlainHTTP bool
 	// Prometheus collects the metrics for reading too, with or without an address: [Telemetry.MetricsHandler] serves them.
 	Prometheus bool
+	// Ports, when not nil, connects the hook of the ports (atoom.id/common/observe), process-wide: their calls are counted, and traced
+	// when traces are on. It is an option of Start and not a call of its own, so that the list is checked with the settings and
+	// Shutdown takes the hook out. It is connected only when something is collected. A host that has an observer of its own leaves it
+	// nil.
+	Ports *Ports
 }
 
 // Telemetry is what Start connected.
@@ -63,6 +70,7 @@ type Telemetry struct {
 	handler http.Handler
 
 	report *reporter
+	unhook func() // takes the observer of the ports out
 	stops  []func(context.Context) error
 	once   sync.Once
 }
@@ -97,6 +105,12 @@ func Start(ctx context.Context, o Options) (*Telemetry, error) {
 	if err != nil {
 		return nil, err
 	}
+	var ports resolved
+	if o.Ports != nil {
+		if ports, err = o.Ports.resolve(); err != nil {
+			return nil, err
+		}
+	}
 	t := &Telemetry{
 		logger: slog.New(o.Stderr),
 		meter:  metricnoop.NewMeterProvider(),
@@ -129,7 +143,27 @@ func Start(ctx context.Context, o Options) (*Telemetry, error) {
 		t.Shutdown(ctx)
 		return nil, err
 	}
+	if o.Ports != nil && (s.metrics.sends() || registry != nil || s.traces.sends()) {
+		if err := t.observe(ports, s.traces.sends()); err != nil {
+			t.Shutdown(ctx)
+			return nil, err
+		}
+	}
 	return t, nil
+}
+
+// observe connects the adapter to the hook of the ports.
+func (t *Telemetry) observe(ports resolved, traces bool) error {
+	o, err := newObserver(ports, t.meter, t.tracer, traces)
+	if err != nil {
+		return err
+	}
+	var hook observe.Observer = o
+	if traces {
+		hook = tracing{observer: o, trust: ports.trust}
+	}
+	t.unhook = observe.Set(hook, func() { t.logger.Error("telemetry: the observer of the ports panicked and is switched off") })
+	return nil
 }
 
 // connect builds what the settings ask for, and nothing else.
@@ -194,11 +228,14 @@ func (t *Telemetry) connect(ctx context.Context, o Options, s settings, res *res
 	return nil
 }
 
-// Shutdown sends what is left and stops. It takes the time of ctx at most: a collector that is away, refuses or never answers makes
+// Shutdown takes the observer of the ports out, sends what is left and stops: call it after the last call. It takes the time of ctx at most: a collector that is away, refuses or never answers makes
 // nothing fail and nothing wait longer. A ctx without a deadline gets one of 5 seconds. A ctx that is already canceled, as the
 // context of a signal is when the program stops, is taken as one without a deadline. A second call does nothing.
 func (t *Telemetry) Shutdown(ctx context.Context) {
 	t.once.Do(func() {
+		if t.unhook != nil {
+			t.unhook()
+		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			ctx = context.WithoutCancel(ctx)
 		}

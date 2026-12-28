@@ -339,6 +339,64 @@ func TestAPanickingObserverIsSwitchedOffAndTheCallGoesOn(t *testing.T) {
 	}
 }
 
+// carrier is an observer that carries a trace: it keeps what came in and sends a value of its own.
+type carrier struct {
+	recorder
+	panics    bool
+	came      []string
+	inProcess []bool
+}
+
+func (c *carrier) Incoming(ctx context.Context, traceparent string, inProcess bool) context.Context {
+	if c.panics {
+		panic("a value nobody repeats")
+	}
+	c.came, c.inProcess = append(c.came, traceparent), append(c.inProcess, inProcess)
+	return ctx
+}
+
+func (c *carrier) Outgoing(context.Context) string { return "00-from-the-observer" }
+
+// A traceparent goes over the wire only through an observer that carries traces, and reaches a silent server too.
+func TestTraceparent(t *testing.T) {
+	var header http.Header
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Clone()
+		echo(t).ServeHTTP(w, r)
+	})
+	c := connect.NewClient[message, message](handlerTripper{h}, "http://x"+unary, call.ClientOptions()...)
+	send := func() {
+		req := connect.NewRequest(&message{})
+		req.Header().Set("Traceparent", "00-of-an-earlier-call")
+		if _, err := c.CallUnary(ctxOf(t), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observed(t)
+	send()
+	if observe.Propagates() || header.Get("Traceparent") != "00-of-an-earlier-call" {
+		t.Errorf("an observer that carries nothing changed the header: %q", header.Get("Traceparent"))
+	}
+
+	p := &carrier{}
+	defer observe.Set(p, nil)()
+	send()
+	if got := header.Get("Traceparent"); got != "00-from-the-observer" || !slices.Equal(p.came, []string{got}) || p.inProcess[0] {
+		t.Errorf("sent %q, came %q, in process %v", got, p.came, p.inProcess)
+	}
+	observe.Incoming(observe.Silence(context.Background()), "00-x")
+	if !p.inProcess[len(p.inProcess)-1] {
+		t.Error("a silent context is not in this process")
+	}
+
+	broken := 0
+	defer observe.Set(&carrier{panics: true}, func() { broken++ })()
+	send()
+	if broken != 1 || observe.Propagates() || observe.Outgoing(context.Background()) != "" {
+		t.Errorf("broken %d: a carrier that panics is switched off", broken)
+	}
+}
+
 func TestTheFuncOfACallCountsOnce(t *testing.T) {
 	r := observed(t)
 	_, done := observe.Start(context.Background(), observe.Op{Side: observe.Client, Procedure: service + "Echo"})
