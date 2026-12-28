@@ -20,6 +20,8 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+
+	"atoom.id/common/internal/observed"
 )
 
 // The names connect-go registers its JSON codec under: one for each content type it answers.
@@ -28,12 +30,14 @@ const (
 	nameJSONCharsetUTF8 = "json; charset=utf-8"
 )
 
-// HandlerOptions returns the options of a Connect handler: the JSON codecs of this package, then the host's own options. A host
-// that registers a codec of its own under one of the JSON names replaces the one of this package, and then answers for its errors.
+// HandlerOptions returns the options of a Connect handler: the JSON codecs of this package, the hook of atoom.id/common/observe as the
+// outermost interceptor, then the host's own options. A host that registers a codec of its own under one of the JSON names replaces the
+// one of this package, and then answers for its errors.
 func HandlerOptions(opts ...connect.HandlerOption) []connect.HandlerOption {
 	return append([]connect.HandlerOption{
 		connect.WithCodec(jsonCodec{nameJSON}),
 		connect.WithCodec(jsonCodec{nameJSONCharsetUTF8}),
+		connect.WithInterceptors(observed.Interceptor()),
 	}, opts...)
 }
 

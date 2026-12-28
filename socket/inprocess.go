@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"atoom.id/common/call"
+	"atoom.id/common/observe"
 )
 
 // InProcess serves h at path on an in-memory transport and returns the http.Client that reaches it, and the function that stops it: the
@@ -15,7 +16,8 @@ import (
 // net.Pipe and the server accepts the other end, with HTTP/1.1 and HTTP/2 without TLS on the server and HTTP/2 on the client, so a
 // bidirectional stream works. call.Inherit puts the correlation id of the request in the context of the handler, and the Connect handler
 // reads the deadline of the caller on its own, as on a socket. There is no peer and no guard: who may call is the host's rule (an
-// interceptor of the handler).
+// interceptor of the handler). The context of the server is marked with observe.Silence, so a call is observed once, on the side of
+// the client.
 //
 // A generated client takes it with any base URL: sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...).
 func InProcess(path string, h http.Handler) (client *http.Client, stop func()) {
@@ -25,7 +27,12 @@ func InProcess(path string, h http.Handler) (client *http.Client, stop func()) {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
-	srv := &http.Server{Handler: call.Inherit(mux), Protocols: &protocols, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{
+		Handler:           call.Inherit(mux),
+		Protocols:         &protocols,
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return observe.Silence(context.Background()) },
+	}
 	go func() { _ = srv.Serve(l) }()
 	var h2 http.Protocols
 	h2.SetUnencryptedHTTP2(true)

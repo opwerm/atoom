@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+
+	"atoom.id/common/internal/observed"
 )
 
 // HeaderCorrelation is the header that carries the correlation id: one id for a request and every call it causes. A client sends this
@@ -83,9 +85,10 @@ func correlationOf(h http.Header) string {
 //
 //	c := storev1alpha1connect.NewItemServiceClient(hc, url, call.ClientOptions()...)
 //
-// The deadline of the context goes out without any option, as Connect-Timeout-Ms.
+// The deadline of the context goes out without any option, as Connect-Timeout-Ms. The calls are told to the observer of the process
+// (atoom.id/common/observe), by an interceptor that stands before [Propagate] and before any a host adds after these options.
 func ClientOptions() []connect.ClientOption {
-	return []connect.ClientOption{connect.WithInterceptors(Propagate())}
+	return []connect.ClientOption{connect.WithInterceptors(observed.Interceptor(), Propagate())}
 }
 
 // Propagate is the interceptor that [ClientOptions] installs.
