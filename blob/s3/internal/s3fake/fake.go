@@ -1,5 +1,6 @@
-// Package s3fake is an in-process fake of the part of S3 the blob driver calls, for its tests and its conformance run: PutObject with
-// If-None-Match: * and If-Match, GetObject and ListObjectsV2 (with encoding-type=url), on path-style URLs (/bucket/key). Objects are kept
+// Package s3fake is an in-process fake of the part of S3 the S3 drivers call (blob/s3 and, through cmd/s3server, largefile/s3), for
+// their tests and conformance runs: PutObject with If-None-Match: * and If-Match, GetObject (also of a range), HeadObject and
+// ListObjectsV2 (with encoding-type=url), on path-style URLs (/bucket/key). Objects are kept
 // in memory. The ETag is the MD5 of the bytes, quoted, as S3 answers for an object written in one part without KMS; an object written with
 // SSE-KMS gets an ETag that is not the MD5 of its bytes, as on S3. A PutObject whose x-amz-checksum-sha256 is not that of its body is
 // refused, and a bucket can be made to require a checksum, as one with a default retention of S3 Object Lock does (RequireChecksum); no
@@ -21,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Fake is an S3 of one or more buckets in memory. The zero value is not usable: call New.
@@ -90,6 +92,8 @@ type object struct {
 	etag   string
 	sse    string // the x-amz-server-side-encryption header of the write: "", "AES256" or "aws:kms"
 	kmsKey string // its x-amz-server-side-encryption-aws-kms-key-id header
+	sha256 string // the x-amz-checksum-sha256 of the write, checked then
+	at     time.Time
 }
 
 // Headers of the server-side encryption of a PutObject, as S3 names them.
@@ -147,7 +151,7 @@ func (f *Fake) Object(bucket, key string) ([]byte, bool) {
 func (f *Fake) Set(bucket, key string, data []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.buckets[bucket][key] = object{data: data, etag: etag(data)}
+	f.buckets[bucket][key] = object{data: data, etag: etag(data), at: time.Now()}
 }
 
 func etag(d []byte) string {
@@ -191,8 +195,8 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPut && key != "":
 		f.put(w, r, bucketName, key)
-	case r.Method == http.MethodGet && key != "":
-		f.get(w, bucketName, key)
+	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && key != "":
+		f.get(w, r, bucketName, key)
 	case r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2":
 		f.list(w, r, bucketName)
 	default:
@@ -242,7 +246,10 @@ func (f *Fake) put(w http.ResponseWriter, r *http.Request, bucket, key string) {
 		fail(w, http.StatusBadRequest, "InvalidRequest")
 		return
 	}
-	o := object{data: data, etag: etag(data), sse: r.Header.Get(HeaderSSE), kmsKey: r.Header.Get(HeaderSSEKMSKey)}
+	o := object{
+		data: data, etag: etag(data), sse: r.Header.Get(HeaderSSE), kmsKey: r.Header.Get(HeaderSSEKMSKey),
+		sha256: r.Header.Get("X-Amz-Checksum-Sha256"), at: time.Now(),
+	}
 	switch {
 	case o.sse == "aws:kms":
 		o.etag = kmsETag(data, o.kmsKey)
@@ -290,18 +297,61 @@ func (f *Fake) put(w http.ResponseWriter, r *http.Request, bucket, key string) {
 	}
 }
 
-func (f *Fake) get(w http.ResponseWriter, bucket, key string) {
+// get answers GetObject and HeadObject.
+func (f *Fake) get(w http.ResponseWriter, r *http.Request, bucket, key string) {
 	f.mu.Lock()
 	o, ok := f.buckets[bucket][key]
 	f.mu.Unlock()
 	if !ok {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusNotFound) // no body, so no code
+			return
+		}
 		fail(w, http.StatusNotFound, "NoSuchKey")
 		return
 	}
+	data, status := o.data, http.StatusOK
+	if spec := r.Header.Get("Range"); spec != "" && r.Method == http.MethodGet {
+		from, to, ok := rangeOf(spec, len(o.data))
+		if !ok {
+			fail(w, http.StatusRequestedRangeNotSatisfiable, "InvalidRange")
+			return
+		}
+		data, status = o.data[from:to], http.StatusPartialContent
+		w.Header().Set("Content-Range", "bytes "+strconv.Itoa(from)+"-"+strconv.Itoa(to-1)+"/"+strconv.Itoa(len(o.data)))
+	}
 	o.answer(w)
-	w.Header().Set("Content-Length", strconv.Itoa(len(o.data)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(o.data)
+	if !o.at.IsZero() {
+		w.Header().Set("Last-Modified", o.at.UTC().Format(http.TimeFormat))
+	}
+	if o.sha256 != "" && r.Header.Get("X-Amz-Checksum-Mode") == "ENABLED" {
+		w.Header().Set("X-Amz-Checksum-Sha256", o.sha256)
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(status)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(data)
+	}
+}
+
+// rangeOf reads "bytes=a-b" and "bytes=a-" of an object of size bytes; false is a range that starts at or past its end.
+func rangeOf(spec string, size int) (from, to int, ok bool) {
+	a, b, cut := strings.Cut(strings.TrimPrefix(spec, "bytes="), "-")
+	from, err := strconv.Atoi(a)
+	if !cut || err != nil || from < 0 || from >= size {
+		return 0, 0, false
+	}
+	to = size
+	if b != "" {
+		last, err := strconv.Atoi(b)
+		if err != nil || last < from {
+			return 0, 0, false
+		}
+		if last < size-1 {
+			to = last + 1
+		}
+	}
+	return from, to, true
 }
 
 // answer sets the headers S3 answers about an object: its ETag and its encryption.
@@ -329,9 +379,10 @@ type listResult struct {
 }
 
 type content struct {
-	Key  string `xml:"Key"`
-	ETag string `xml:"ETag"`
-	Size int    `xml:"Size"`
+	Key          string `xml:"Key"`
+	ETag         string `xml:"ETag"`
+	Size         int    `xml:"Size"`
+	LastModified string `xml:"LastModified,omitempty"`
 }
 
 func (f *Fake) list(w http.ResponseWriter, r *http.Request, bucket string) {
@@ -377,7 +428,11 @@ func (f *Fake) list(w http.ResponseWriter, r *http.Request, bucket string) {
 	}
 	for _, k := range keys {
 		o := f.buckets[bucket][k]
-		res.Contents = append(res.Contents, content{Key: encode(k), ETag: o.etag, Size: len(o.data)})
+		c := content{Key: encode(k), ETag: o.etag, Size: len(o.data)}
+		if !o.at.IsZero() {
+			c.LastModified = o.at.UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+		res.Contents = append(res.Contents, c)
 	}
 	f.mu.Unlock()
 	res.KeyCount = len(res.Contents)

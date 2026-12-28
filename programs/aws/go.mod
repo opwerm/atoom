@@ -8,6 +8,7 @@ require (
 	atoom.id/blob/s3 v0.36.0
 	atoom.id/common v0.36.0
 	atoom.id/key/awskms v0.36.0
+	atoom.id/largefile/s3 v0.36.0
 	atoom.id/socket v0.36.0
 	atoom.id/source v0.36.0
 	atoom.id/source/appconfig v0.36.0
@@ -32,6 +33,7 @@ require (
 	atoom.id/blob v0.36.0 // indirect
 	atoom.id/driver v0.36.0 // indirect
 	atoom.id/key v0.36.0 // indirect
+	atoom.id/largefile v0.36.0 // indirect
 	atoom.id/store v0.36.0 // indirect
 	atoom.id/transport v0.36.0 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.27 // indirect

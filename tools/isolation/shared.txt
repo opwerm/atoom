@@ -30,6 +30,10 @@ sealedfile
 # speaks CCID over direct USB links it, and so may a consumer's second card application; it requires no atoom module.
 key/usbccid
 
+# The copying of a log of files between stores (record 0089). The large file library (largefile/keep, record 0093) gives it a store behind the large file
+# port; it speaks the blob port and requires no driver.
+blob/copies
+
 # The check of a YubiKey PIV attestation: the vendor's pinned certificates, the chain of a slot certificate and the reading of its extensions. Standard
 # library only, no cgo; the card driver and a consumer that reads an attestation without a card link it. It requires no atoom module.
 key/pivattest

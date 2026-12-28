@@ -1,0 +1,24 @@
+# largefile
+
+The large file port: large files that are written once, put and read as streams, in a store that never replaces one ([record 0093](../docs/decisions/0093-large-files-are-a-port-of-their-own.md)). As a ConnectRPC contract (`atoom.largefile.v1alpha1.LargeFileService`), its Go stubs, the Go library a driver and a host use, its documentation and a conformance kit. The [blob port](../blob/README.md) holds a whole object in one message; this port is for what does not fit one.
+
+| Module | What it is |
+| --- | --- |
+| `atoom.id/largefile` | the port: the proto and the Go stubs (`gen/`); for a host `Put`, `Open`, `NewHasher` and `Refused`; for a driver `Backend` and `NewHandler` |
+| `atoom.id/largefile/conformance` | [the conformance kit](conformance/README.md), with `largefile-conformance` |
+| `atoom.id/largefile/fs` | [the driver for a local directory](fs/README.md): the library and its program `atoom-largefile-fs` |
+| `atoom.id/largefile/s3` | [the driver for Amazon S3](s3/README.md): a library, served by [`atoom-aws`](../programs/aws/README.md) |
+| `atoom.id/largefile/keep` | [what a host that keeps files needs](keep/README.md): the store for [`blob/copies`](../blob/copies/README.md) and its largest speed |
+
+The rules are in [the port page](docs/largefile-port.md). There is no Rust stub crate yet: a consumer in Rust generates its client from the proto.
+
+```go
+h := largefile.NewHasher(0) // write the file to it, as it will be stored
+sums := h.Sum()
+err := largefile.Put(ctx, client, sums.File("files/7f3a"), source) // one chunk in memory, whatever the size
+r, size, err := largefile.Open(ctx, client, "files/7f3a", 0, 0)    // or a range
+```
+
+**Built is step 1 of the record**, and it is not released: `Capabilities`, `Create`, `Read`, `Stat` and `List`. There is no upload in pieces (a break starts the file again), no delete and no cache.
+
+Status: v1alpha1. A field may change until the contract becomes v1beta1; a breaking change raises the minor version of the repository.

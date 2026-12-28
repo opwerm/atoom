@@ -1,6 +1,6 @@
 # 0093. Large files in several stores: a port of their own
 
-Status: proposed, 2026-12-28. Design only: nothing is built, and no contract changes. It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
+Status: proposed, 2026-12-28. Step 1 built, not released ([what it holds](#built-in-step-1)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
 
 ## Context
 
@@ -179,6 +179,36 @@ Each driver's own tests add: the process is killed in the middle and what was ac
 
 The order stays: deleting and repair come before going on after a break. Files of some GB would turn it.
 
+## Built in step 1
+
+[`largefile`](../../largefile/README.md), with [`fs`](../../largefile/fs/README.md), [`s3`](../../largefile/s3/README.md), the [kit](../../largefile/conformance/README.md) and [`keep`](../../largefile/keep/README.md), and the changes to [`copies`](../../blob/copies/README.md). Where the text above says more than is built, or says nothing:
+
+- `Capabilities` says only the largest file. The bounds of a piece and whether an upload can be resumed come with step 4. No call of a later step is in the contract.
+- `s3` has no program of its own: it is an instance `largefile-s3` of [`atoom-aws`](../../programs/aws/README.md) ([0072](0072-the-aws-drivers-are-one-program.md)).
+- The largest file of `fs` is 5 GiB by default, that of one `Create` of `s3`; it can be set higher.
+- The times are 30 s idle and 6 h for a whole upload, and 2 min idle for each write of a download.
+- `Put` of the library sends the last bytes of a file only when its source has ended. A stream that is broken off after them could else still end well at the driver.
+- A `409` of `PutObject` (another write of the name in flight) is `engine`, not `taken`: the other write may fail.
+- Pausing needs no code in `keep`: the host ends a pass through its context and calls nothing more for that store.
+
+## Measured
+
+2026-12-28, the in-process road against a plain copy: x86-64 with `GOMAXPROCS=2`, an ext4 disk on an encrypted volume, a machine busy with other work. A file of 512 MiB, `fs`, three runs after the disk's cache had filled.
+
+| | MB/s | Allocated | Allocations |
+| --- | --- | --- | --- |
+| a plain copy with a sync, 1 MiB at a time | 109 to 114 | 1 MiB | under 20 |
+| the same with the SHA-256 | 100 to 124 | 1 MiB | under 20 |
+| `Put` over `socket.InProcess` | 96 to 114 | 555 to 585 MiB | 23,000 (190,000 in one run) |
+| reading the file, from the cache | 20,000 to 22,000 | 1 MiB | under 10 |
+| `Open` over `socket.InProcess` | 2,700 to 2,900 | 535 MiB | 18,000 |
+
+- **A write is bounded by the disk and the hash,** not by the road: `Put` is within a few percent of a copy that hashes.
+- **A read costs the road:** about 0.35 ms of CPU time and one allocation of its size for each MiB. From a disk or over a network it is not seen; from the cache it is.
+- **Memory stays bounded:** the allocations are garbage of one chunk after another. The heap grew by at most 29 MiB for a file of 256 MiB through `fs`, both ends in one process, and 21 MiB for 128 MiB through `s3`.
+
+So no direct call beside the contract ([0009](0009-connectrpc-in-process.md)) is needed.
+
 ## Left out
 
 - **A queue of work** in general: it needs a second product first.
@@ -196,7 +226,7 @@ The order stays: deleting and repair come before going on after a break. Files o
 
 ## Not tried
 
-A real S3 bucket with multipart and `If-None-Match`; SHA-256 on parts and conditional completion on other S3-compatible stores (Cloudflare R2's compatibility page names the condition, not the part checksum); how a lock of each of them answers a delete; the speed and memory of streams over the in-memory transport; a small board.
+A real S3 bucket with multipart and `If-None-Match`; SHA-256 on parts and conditional completion on other S3-compatible stores (Cloudflare R2's compatibility page names the condition, not the part checksum); how a lock of each of them answers a delete; a small board. Step 1 of `s3` has run only against a stand-in in memory.
 
 ## Roads not taken
 

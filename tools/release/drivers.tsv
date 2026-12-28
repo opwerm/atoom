@@ -29,6 +29,7 @@ source-credential	rust	source/credential	atoom-source-credential:source-credenti
 blob-fs	rust	blob/fs	atoom-blob-fs:blob-fs	portable	linux	-	-	-	-	-	The fs driver of the blob port: a local directory served on a UNIX socket
 blob-fsreadonly	rust	blob/fsreadonly	atoom-blob-fsreadonly:blob-fsreadonly	portable	linux	-	-	-	-	-	The read-only fs driver of the blob port: the directory of blob-fs, read only, on a UNIX socket
 blob-receiver	go	blob/receiver	./cmd/receiver	portable	linux	-	-	-	-	-	The receiver of the blob port: it takes files from other machines over TLS and lets each add only
+largefile-fs	go	largefile/fs	./cmd/fs	portable	linux	-	-	-	-	-	The fs driver of the large file port: files of any size in a local directory, streamed over a UNIX socket
 transport-spool	rust	transport/spool	atoom-transport-spool:transport-spool	portable	linux	-	-	-	-	-	The spool driver of the transport port: a durable local queue served on a UNIX socket
 transport-nats	go	transport/nats	./cmd/nats	portable	linux,darwin	extension	-	-	-	-	The NATS JetStream driver of the transport port: a JetStream stream and durable consumer served on a UNIX socket
 index-sqlite	rust	index/sqlite	atoom-index-sqlite:index-sqlite	portable	linux	-	-	-	-	-	The sqlite driver of the index port: one SQLite file served on a UNIX socket
