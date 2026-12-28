@@ -10,6 +10,11 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Changed
 
 - **`key/yubikeypiv` writes no log line for a key operation that went well.** It wrote one for each RSA signature at the level Info, with its time in milliseconds, and one for the others at Debug. On a quiet machine such a line says when each signature was made. Errors are logged as before.
+- **`common/harden`: a program that links `expvar` starts.** `Process` hides the `GET /debug/vars` that expvar registers on `http.DefaultServeMux` (as the OpenTelemetry and Prometheus libraries do) instead of refusing: it puts a mux in its place that answers 404 there. It now also checks every path of pprof. `CheckNoDebug` is unchanged. A host that links expvar registers `"/"` on the default mux before `Process`, not after.
+
+### Fixed
+
+- **`convert/office`: the least `memory_bytes` is 128 MiB** (was 64). A child holds some 76 MiB before it looks at a file, so with a low limit it failed by chance or the driver did not start. A host that set less than 128 MiB must raise it. The default of 400 MiB is as before.
 
 ## v0.37.0 - 2026-12-28
 

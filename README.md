@@ -37,7 +37,7 @@ Each product keeps its own repository and pins the atoom version it uses. What e
 
 ## Status
 
-The current version is the latest tag on the [releases page](https://github.com/opwerm/atoom/releases); the [changelog](CHANGELOG.md) says what each release holds and what is on `master` since. Fourteen ports with kits and their drivers are built, one version for the whole repository:
+The current version is the latest tag on the [releases page](https://github.com/opwerm/atoom/releases); the [changelog](CHANGELOG.md) says what each release holds and what is on `master` since. Seventeen ports with kits and their drivers are built, one version for the whole repository:
 
 | Port | What it abstracts | Drivers built |
 | --- | --- | --- |
