@@ -15,6 +15,8 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Changed
 
 - **`convert/scan-openai`: a page that ends in a loop says `text_unread`, and no longer `text_cut`.** A host that looks for a missing part looks for both. The `build` changes. After a hang-up `usage` is unset: the server gives its count only at the end.
+- **`convert/conformance`**: the long texts of the kit no longer repeat one word.
+- **`policy`: in the [names for the callers](policy/docs/names.md), the field for an agent is `agent`**, and no longer `client`, which can also be a server in front of the agent. The page is advice: no program changes.
 
 ## v0.35.0 - 2026-12-28
 
