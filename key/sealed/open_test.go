@@ -115,7 +115,11 @@ func TestItWaitsWhileTheServiceAnswersLater(t *testing.T) {
 			if s.calls() != 3 {
 				t.Fatalf("%d calls", s.calls())
 			}
-			if waiting.Open || waiting.Tries != 2 || waiting.Code != c.code.String() || waiting.Reason != c.reason || waiting.Since.IsZero() {
+			reason := c.reason
+			if c.code == connect.CodeDeadlineExceeded {
+				reason = "timeout" // the service said first that the time of the call had ended
+			}
+			if waiting.Open || waiting.Tries != 2 || waiting.Code != c.code.String() || waiting.Reason != reason || waiting.Since.IsZero() {
 				t.Fatalf("state while it waited: %+v", waiting)
 			}
 			// The same answer twice is said once; then the line of the open keys.

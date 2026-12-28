@@ -98,6 +98,8 @@ func outcome(err error) (code connect.Code, reason string, later bool) {
 	case connect.IsWireError(err):
 		if r, ok := refusal.Reason(err); ok && word.MatchString(r) {
 			reason = r
+		} else if code == connect.CodeDeadlineExceeded {
+			reason = "timeout" // the service knows the time of the call too, and its answer can be here first
 		}
 	case errors.As(err, &certificate), errors.As(err, &alert), errors.As(err, &header):
 		reason = "tls"
