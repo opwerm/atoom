@@ -1,4 +1,4 @@
-// Package spiffe verifies a SPIFFE workload certificate (an X.509-SVID, as csi-driver-spiffe issues it) presented by a client in the
+// Package spiffe verifies a SPIFFE certificate (an X.509-SVID of a workload, as csi-driver-spiffe issues it, or of a machine) presented by a client in the
 // TLS handshake, against a trust bundle file (record 0027, Q8 B): the second authenticator of the network listener of
 // atoom.id/socket, which hands it to the listener through socket.SPIFFEAuthenticator. It uses the standard library
 // only, and fetches nothing.
@@ -7,9 +7,10 @@
 // one it sent are the intermediates) for client authentication, and then, read only once it verified, is not a CA and has exactly one
 // URI name, a SPIFFE ID of the
 // configured trust domain and cluster of the canonical workload name form
-// spiffe://<trust-domain>/k8s/<cluster>/ns/<namespace>/sa/<sa> (record 0047), and of that form only: the form with no cluster,
-// spiffe://<trust-domain>/ns/<namespace>/sa/<sa>, is "malformed". Every refusal is an [Error], a fixed word for the log: "missing" (no
-// certificate), "malformed" (not one SPIFFE ID of that form), "signature" (it does not chain to the bundle, or is not for client
+// spiffe://<trust-domain>/k8s/<cluster>/ns/<namespace>/sa/<sa> (record 0047): the form with no cluster,
+// spiffe://<trust-domain>/ns/<namespace>/sa/<sa>, is "malformed". A host that accepts machines says so with [Options.Forms], and then
+// the form of a machine, spiffe://<trust-domain>/host/<name>, is read too (record 0089), or alone. Every refusal is an [Error], a fixed word for the log: "missing" (no
+// certificate), "malformed" (not one SPIFFE ID of an accepted form), "signature" (it does not chain to the bundle, or is not for client
 // authentication), "expired" (not valid now), "issuer" (another trust domain, or another cluster of this one).
 //
 // The bundle file is read at the start and again every 30 seconds; a read that fails keeps the bundle it had and is logged.
@@ -46,13 +47,30 @@ const (
 // reloadEvery is how often the bundle file is read again: 30 seconds. A variable for the tests.
 var reloadEvery = 30 * time.Second
 
+// Form is a form of SPIFFE ID that a [Verifier] accepts. Forms are added with "|".
+type Form uint8
+
+// The forms.
+const (
+	// FormKubernetes is the workload of a Kubernetes cluster, spiffe://<trust-domain>/k8s/<cluster>/ns/<namespace>/sa/<sa>.
+	FormKubernetes Form = 1 << iota
+	// FormHost is a machine, spiffe://<trust-domain>/host/<name>: <name> is letters, digits and "-", 1 to 63 of them.
+	FormHost
+)
+
+// maxHost is the most characters of a machine's name.
+const maxHost = 63
+
 // Options configure a Verifier.
 type Options struct {
+	// Forms are the forms of ID accepted; zero is [FormKubernetes] alone, so that a host that says nothing accepts no machine.
+	Forms Form
 	// TrustDomain is the trust domain whose workloads are accepted, such as "cluster.example". Required.
 	TrustDomain string
 	// Cluster is the name of the cluster whose workloads are accepted, such as "prod-1": the <cluster> element of the ID's path. A peer
 	// that names another cluster is refused as "issuer", as one of another trust domain is. Required: an empty name is an error at New,
-	// not a pass. A host that serves workloads of several clusters makes one Verifier for each.
+	// not a pass. A host that serves workloads of several clusters makes one Verifier for each. With [FormKubernetes] not accepted it
+	// must be empty.
 	Cluster string
 	// BundleFile is the PEM file of the trust domain's CA certificates (the ca.crt that csi-driver-spiffe writes beside the workload's
 	// certificate, or a bundle a host distributes). Required.
@@ -65,7 +83,8 @@ type Options struct {
 
 // ID is what a verified certificate says.
 type ID struct {
-	URI            string // spiffe://<trust-domain>/k8s/<cluster>/ns/<namespace>/sa/<sa>
+	URI            string // the ID, in one of the forms
+	Host           string // the name of a machine ([FormHost]); empty for a workload, and the three fields below are empty for a machine
 	TrustDomain    string
 	Cluster        string
 	Namespace      string
@@ -83,11 +102,18 @@ type Verifier struct {
 
 // New reads the bundle and reads it again every 30 seconds until ctx ends.
 func New(ctx context.Context, o Options) (*Verifier, error) {
+	if o.Forms == 0 {
+		o.Forms = FormKubernetes
+	}
 	switch {
 	case o.TrustDomain == "" || strings.ContainsAny(o.TrustDomain, "/:@") || strings.ToLower(o.TrustDomain) != o.TrustDomain:
 		return nil, errors.New("spiffe: a trust domain is required, a lower-case name with no scheme or path")
-	case !segment(o.Cluster):
+	case o.Forms&^(FormKubernetes|FormHost) != 0:
+		return nil, errors.New("spiffe: an unknown form of ID")
+	case o.Forms&FormKubernetes != 0 && !segment(o.Cluster):
 		return nil, errors.New("spiffe: a cluster name is required, one path segment of letters, digits, '.', '-' and '_'")
+	case o.Forms&FormKubernetes == 0 && o.Cluster != "":
+		return nil, errors.New("spiffe: a cluster name belongs to the Kubernetes form, which is not accepted")
 	case o.BundleFile == "":
 		return nil, errors.New("spiffe: a trust bundle file is required")
 	}
@@ -185,7 +211,21 @@ func (v *Verifier) idOf(leaf *x509.Certificate) (ID, error) {
 	if u.Host != v.o.TrustDomain {
 		return ID{}, ErrIssuer
 	}
+	if u.ForceQuery {
+		return ID{}, ErrMalformed
+	}
+	uri := (&url.URL{Scheme: "spiffe", Host: u.Host, Path: u.Path}).String()
 	parts := strings.Split(u.EscapedPath(), "/")
+	// "", "host", <name>
+	if v.o.Forms&FormHost != 0 && len(parts) == 3 && parts[0] == "" && parts[1] == "host" {
+		if !hostName(parts[2]) {
+			return ID{}, ErrMalformed
+		}
+		return ID{URI: uri, TrustDomain: u.Host, Host: parts[2]}, nil
+	}
+	if v.o.Forms&FormKubernetes == 0 {
+		return ID{}, ErrMalformed
+	}
 	// "", "k8s", <cluster>, "ns", <namespace>, "sa", <sa>
 	if len(parts) != 7 || parts[0] != "" || parts[1] != "k8s" || parts[3] != "ns" || parts[5] != "sa" ||
 		!segment(parts[2]) || !segment(parts[4]) || !segment(parts[6]) {
@@ -195,12 +235,26 @@ func (v *Verifier) idOf(leaf *x509.Certificate) (ID, error) {
 		return ID{}, ErrIssuer
 	}
 	return ID{
-		URI:            (&url.URL{Scheme: "spiffe", Host: u.Host, Path: u.Path}).String(),
+		URI:            uri,
 		TrustDomain:    u.Host,
 		Cluster:        parts[2],
 		Namespace:      parts[4],
 		ServiceAccount: parts[6],
 	}, nil
+}
+
+// hostName reports whether s is a machine's name: 1 to 63 letters, digits and "-". It can be a directory's name as it is: no dot, so
+// no "." or "..", and no separator.
+func hostName(s string) bool {
+	if s == "" || len(s) > maxHost {
+		return false
+	}
+	for _, r := range s {
+		if ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-'; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // segment reports whether s is a path segment of a SPIFFE ID as a Kubernetes name may be: letters, digits, ".", "-" and "_", not "."

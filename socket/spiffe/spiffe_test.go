@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,6 +106,81 @@ func TestEachRuleRefusesWithItsWord(t *testing.T) {
 		var got spiffe.Error
 		if !errors.As(err, &got) || got != r.want {
 			t.Errorf("%s: %v; want %q", r.what, err, r.want)
+		}
+	}
+}
+
+// The form of a machine, spiffe://<trust-domain>/host/<name> (record 0089). Which forms are read is the host's: none says Kubernetes
+// alone.
+func TestAMachineIsReadOnlyWhenTheHostSaysSo(t *testing.T) {
+	ca := sockettest.NewCA(t, "trust domain CA")
+	forms := func(f spiffe.Form, cl string) *spiffe.Verifier {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		v, err := spiffe.New(ctx, spiffe.Options{TrustDomain: td, Cluster: cl, Forms: f, BundleFile: ca.File()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	machines := forms(spiffe.FormHost, "")
+	both := forms(spiffe.FormHost|spiffe.FormKubernetes, cluster)
+	kube := verifier(t, ca, nil)
+	leaf := func(uris ...string) *tls.ConnectionState {
+		return state(ca.Issue(t, sockettest.Leaf{URIs: uris, Client: true}).Cert)
+	}
+	const machine = "spiffe://" + td + "/host/node-1"
+	workload := base + "/ns/ns1/sa/writer"
+	long := strings.Repeat("a", 63)
+	rows := []struct {
+		what string
+		v    *spiffe.Verifier
+		st   *tls.ConnectionState
+		host string
+		want spiffe.Error
+	}{
+		{"a machine", machines, leaf(machine), "node-1", ""},
+		{"a machine where both forms are accepted", both, leaf(machine), "node-1", ""},
+		{"a workload where both forms are accepted", both, leaf(workload), "", ""},
+		{"a name of 63", machines, leaf("spiffe://" + td + "/host/" + long), long, ""},
+		{"a machine by default", kube, leaf(machine), "", spiffe.ErrMalformed},
+		{"a workload where only machines are accepted", machines, leaf(workload), "", spiffe.ErrMalformed},
+		{"another trust domain", machines, leaf("spiffe://other.example/host/node-1"), "", spiffe.ErrIssuer},
+		{"a name of 64", machines, leaf("spiffe://" + td + "/host/" + long + "a"), "", spiffe.ErrMalformed},
+		{"no name", machines, leaf("spiffe://" + td + "/host/"), "", spiffe.ErrMalformed},
+		{"no name part", machines, leaf("spiffe://" + td + "/host"), "", spiffe.ErrMalformed},
+		{"a dot first", machines, leaf("spiffe://" + td + "/host/.node"), "", spiffe.ErrMalformed},
+		{"a dot inside", machines, leaf("spiffe://" + td + "/host/node.lan"), "", spiffe.ErrMalformed},
+		{"two dots", machines, leaf("spiffe://" + td + "/host/.."), "", spiffe.ErrMalformed},
+		{"an underscore", machines, leaf("spiffe://" + td + "/host/a_b"), "", spiffe.ErrMalformed},
+		{"an encoded slash", machines, leaf("spiffe://" + td + "/host/a%2Fb"), "", spiffe.ErrMalformed},
+		{"an encoded letter", machines, leaf("spiffe://" + td + "/host/%41"), "", spiffe.ErrMalformed},
+		{"a longer path", machines, leaf(machine + "/x"), "", spiffe.ErrMalformed},
+		{"a shorter trust domain path", machines, leaf("spiffe://" + td + "/x/node-1"), "", spiffe.ErrMalformed},
+		{"a query", machines, leaf(machine + "?"), "", spiffe.ErrMalformed},
+		{"two URIs", machines, leaf(machine, "spiffe://"+td+"/host/node-2"), "", spiffe.ErrMalformed},
+		{"no URI", machines, state(ca.Issue(t, sockettest.Leaf{Names: []string{"node-1.example"}, Client: true}).Cert), "", spiffe.ErrMalformed},
+	}
+	for _, r := range rows {
+		id, err := r.v.Verify(r.st)
+		if r.want == "" {
+			if err != nil || id.Host != r.host {
+				t.Errorf("%s: %q %v; want the host %q", r.what, id.Host, err, r.host)
+			}
+			continue
+		}
+		var got spiffe.Error
+		if !errors.As(err, &got) || got != r.want {
+			t.Errorf("%s: %v; want %q", r.what, err, r.want)
+		}
+	}
+	for what, o := range map[string]spiffe.Options{
+		"a cluster with no Kubernetes form": {TrustDomain: td, Cluster: cluster, Forms: spiffe.FormHost, BundleFile: ca.File()},
+		"both forms and no cluster":         {TrustDomain: td, Forms: spiffe.FormHost | spiffe.FormKubernetes, BundleFile: ca.File()},
+		"an unknown form":                   {TrustDomain: td, Forms: 4, BundleFile: ca.File()},
+	} {
+		if _, err := spiffe.New(context.Background(), o); err == nil {
+			t.Errorf("%s: taken", what)
 		}
 	}
 }
