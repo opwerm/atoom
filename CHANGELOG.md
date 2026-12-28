@@ -11,6 +11,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 - **`socket/spiffe` reads the certificate of a machine**, `spiffe://<trust-domain>/host/<name>`, when the host says so (`Options.Forms`; the default stays the Kubernetes form alone). `socket.Workload` has `Host`, and its name is then `host:<name>` ([record 0089](docs/decisions/0089-a-log-of-files-that-never-change-is-copied-in-order.md)).
 - **The receiver `blob/receiver`** (program `atoom-blob-receiver`): it takes files from other machines over TLS and lets each add only, in a folder of its own. The same name with other bytes is the new reason `differs` of the [blob port](blob/docs/blob-port.md), with the code `failed_precondition`.
+- **The library `blob/copies`**: a log of files that never change is copied between stores in order, with the words `home` and `outside`, reading back, alerts, and a report with the age of the oldest file not yet outside ([record 0089](docs/decisions/0089-a-log-of-files-that-never-change-is-copied-in-order.md)).
 
 ## v0.36.0 - 2026-12-28
 

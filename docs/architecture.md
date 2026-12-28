@@ -122,7 +122,7 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 | `key` | [key port](../key/docs/key-port.md) | private keys: sign, agree, attest | `software`, `yubikeypiv`, `awskms`, `yubikey` |
 | `store` | [store port](../store/docs/store-port.md) | items with versions, expiry, indexes and a change log | `rqlite`, `memory`, `dynamodb`, `postgres` |
 | `source` | [source port](../source/docs/source-port.md) | named values and their bytes, watched or not | `file`, `credential`, `appconfig`, `ssm` |
-| `blob` | [blob port](../blob/docs/blob-port.md) | write-once objects and a few conditional pointers | `fs`, `fsreadonly`, `s3` |
+| `blob` | [blob port](../blob/docs/blob-port.md) | write-once objects and a few conditional pointers | `fs`, `fsreadonly`, `s3`; beside them the [receiver](../blob/receiver/README.md) and the library [copies](../blob/copies/README.md) ([0089](decisions/0089-a-log-of-files-that-never-change-is-copied-in-order.md)) |
 | `transport` | [transport port](../transport/docs/transport-port.md) | a durable ordered queue to one consumer | `spool`, `nats`, `sqs` |
 | `index` | [index port](../index/docs/index-port.md) | a search index of the records of an append-only log | `sqlite` |
 | `destination` | [destination port](../destination/docs/destination-port.md) | where a published document goes | `dir` |

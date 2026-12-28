@@ -1,6 +1,6 @@
 # 0089. A log of files that never change is copied in order
 
-Status: proposed, 2026-12-28. Nothing is built yet. It adds to the file port, [0025](0025-generic-blob-transport-and-index.md), and does not change its calls.
+Status: proposed, 2026-12-28. Built, not released: [`blob/copies`](../../blob/copies/README.md), [`blob/receiver`](../../blob/receiver/README.md) and the machine's form in `socket/spiffe`. It adds to the file port, [0025](0025-generic-blob-transport-and-index.md), and does not change its calls.
 
 ## Context
 
@@ -33,12 +33,16 @@ Two things are missing in atoom: a library that copies such files and says how f
 
 ## To be tried before this is accepted
 
-- a real bucket with a lock of one day: a second write to the same name, and the checksum the lock asks for
-- a target that goes away in the middle, and comes back empty, or older than before
-- 100,000 small files: the time to list and compare them after the local state is lost
-- a file that goes bad at the source before it is copied, and one that goes bad in a copy
-- a sender that lost its state and sends a finished log of some thousand small files again, without being slowed down until it fails
-- a machine that uses another machine's folder, or an expired certificate
+| What | Tried, 2026-12-28 |
+| --- | --- |
+| a real bucket with a lock of one day: a second write to the same name, and the checksum the lock asks for | **not tried** |
+| a target that goes away in the middle, and comes back empty, or older than before | in tests, with a store in memory |
+| 100,000 small files: the time to list and compare them after the local state is lost | 11 s with a directory, 22 s over the file port with a server in memory on the loopback; files of 200 bytes, one x86-64 machine with an SSD. No store over a real network |
+| a file that goes bad at the source before it is copied, and one that goes bad in a copy | in tests |
+| a sender that lost its state and sends a finished log of some thousand small files again, without being slowed down until it fails | 2,000 files over TLS on the loopback, one after the other: all were answered `taken`, none failed. The first sending took 30 s and the second 56 s: each file is synced, and the disk sets the pace |
+| a machine that uses another machine's folder, or an expired certificate | in tests, with certificates made there: a path with another machine's name stays below one's own folder, and an expired certificate is refused |
+
+A full disk was tried only as a write that fails with "no space". Nothing ran on two real machines.
 
 ## Roads not taken
 
