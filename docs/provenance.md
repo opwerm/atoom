@@ -492,6 +492,12 @@ New code written for atoom (record [0078](decisions/0078-embed-and-rerank-are-tw
 
 New code written for atoom (record [0069](decisions/0069-a-language-or-vision-model-is-a-port.md)). The bounds of the upload and the cleaning of text are copied from [`convert`](#convert), which this library does not require.
 
+## otel
+
+<a id="otel"></a>
+
+New code written for atoom. It connects the official OpenTelemetry libraries (Apache-2.0) and copies none of them. The HTTP client follows that of [`model`](#model). The bucket ladders were chosen for atoom.
+
 ## policy
 
 <a id="policy"></a>

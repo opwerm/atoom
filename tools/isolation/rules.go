@@ -87,9 +87,18 @@ var registryLibraries = map[string]bool{"driver": true}
 // isRegistryLibrary reports whether dir is a registry library.
 func isRegistryLibrary(dir string) bool { return registryLibraries[dir] }
 
+// hostLibraries are the libraries that only a main or a host takes: otel, which connects the OpenTelemetry libraries. One is neither a
+// port nor a driver: it brings the SDK it connects. No port, driver, block or library around an engine requires it, so that a consumer
+// of a library never gets that SDK with it; a program may.
+var hostLibraries = map[string]bool{"otel": true}
+
+// isHostLibrary reports whether dir is a library of a main or a host.
+func isHostLibrary(dir string) bool { return hostLibraries[dir] }
+
 // isPort reports whether dir is a port or common: a library at the first level that is none of the special kinds.
 func isPort(dir string) bool {
-	return !strings.Contains(dir, "/") && dir != blocksDir && !isTool(dir) && !isEngineLibrary(dir) && !isRegistryLibrary(dir)
+	return !strings.Contains(dir, "/") && dir != blocksDir && !isTool(dir) && !isEngineLibrary(dir) && !isRegistryLibrary(dir) &&
+		!isHostLibrary(dir)
 }
 
 // programsDir holds the programs (record 0072): programs/<name>, one executable over several drivers.
@@ -133,9 +142,11 @@ func allowedAtoom(dir, dep string, s shared) bool {
 		return false
 	case isProgram(dir):
 		return true
+	case isHostLibrary(dep):
+		return false
 	case clientExceptions[dir] == dep:
 		return true
-	case isEngineLibrary(dir):
+	case isEngineLibrary(dir), isHostLibrary(dir):
 		return dep == "common" || s[dep] || isPort(dep)
 	case isRegistryLibrary(dir):
 		return dep == "common" || s[dep] || isPort(dep)
@@ -182,8 +193,12 @@ func check(l lib, s shared) []string {
 			add("requires %s: a library around an engine is linked by a consumer, and no library of the repository requires it", dep)
 		case isProgram(dep):
 			add("requires %s: no library requires a program", dep)
+		case isHostLibrary(dep):
+			add("requires %s: it is for a main or a host, and no library of the repository requires it", dep)
 		case isEngineLibrary(l.Dir):
 			add("requires %s: a library around an engine may require only common, the ports and the shared libraries", dep)
+		case isHostLibrary(l.Dir):
+			add("requires %s: a library of a main may require only common, the ports and the shared libraries", dep)
 		case isRegistryLibrary(l.Dir):
 			add("requires %s: a registry library may require only common, the ports and the shared libraries", dep)
 		case isRegistryLibrary(dep):
@@ -197,7 +212,7 @@ func check(l lib, s shared) []string {
 	if l.Dir == blocksDir {
 		add("blocks holds the blocks, one directory each; it is not a library")
 	}
-	if depth == 1 && !s[l.Dir] && l.Dir != blocksDir && !isEngineLibrary(l.Dir) {
+	if depth == 1 && !s[l.Dir] && l.Dir != blocksDir && !isEngineLibrary(l.Dir) && !isHostLibrary(l.Dir) {
 		// A port, or common: only the runtimes beside atoom's own. A library at the first level that the shared file lists (socket: the
 		// plain UNIX-socket host of the Rust mains) is plumbing and not a port, so it may require what it needs.
 		for _, dep := range l.External {

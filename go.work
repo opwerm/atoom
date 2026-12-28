@@ -59,6 +59,7 @@ use (
 	./notify/conformance
 	./notify/mail
 	./notify/telegram
+	./otel
 	./policy
 	./programs/aws
 	./programs/unseal
@@ -202,6 +203,8 @@ replace atoom.id/notify/conformance v0.37.0 => ./notify/conformance
 replace atoom.id/notify/mail v0.37.0 => ./notify/mail
 
 replace atoom.id/notify/telegram v0.37.0 => ./notify/telegram
+
+replace atoom.id/otel v0.37.0 => ./otel
 
 replace atoom.id/policy v0.37.0 => ./policy
 

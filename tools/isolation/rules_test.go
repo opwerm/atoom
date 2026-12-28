@@ -47,6 +47,9 @@ func TestAllowedDependencies(t *testing.T) {
 		goLib("store/dynamodb", []string{"store", "driver", "socket"}, []string{"github.com/some/sdk"}),
 		// A program (record 0072) links drivers.
 		goLib("programs/aws", []string{"key/awskms", "store/dynamodb", "socket", "strictjson", "common"}, []string{"github.com/some/sdk"}),
+		// A library of a main brings its SDK, and a program may link it.
+		goLib("otel", []string{"common"}, []string{"go.opentelemetry.io/otel"}),
+		goLib("programs/unseal", []string{"otel", "common"}, nil),
 	}
 	s["strictjson"] = true
 	if got := checkAll(libs, s); len(got) != 0 {
@@ -231,6 +234,21 @@ func TestWrongDependenciesFail(t *testing.T) {
 			name: "the registry requires a backend SDK",
 			libs: []lib{goLib("driver", nil, []string{"github.com/aws/aws-sdk-go-v2"})},
 			want: "a port requires only the ConnectRPC and Protobuf runtimes; it requires github.com/aws/aws-sdk-go-v2",
+		},
+		{
+			name: "a driver requires the library of a main",
+			libs: []lib{goLib("otel", nil, nil), goLib("key", nil, nil), goLib("key/software", []string{"key", "otel"}, nil)},
+			want: "key/software (go atoom.id/key/software): requires otel: it is for a main or a host",
+		},
+		{
+			name: "a port requires the library of a main",
+			libs: []lib{goLib("otel", nil, nil), goLib("key", []string{"otel"}, nil)},
+			want: "key (go atoom.id/key): requires otel: it is for a main or a host",
+		},
+		{
+			name: "the library of a main requires a driver",
+			libs: []lib{goLib("key", nil, nil), goLib("key/software", []string{"key"}, nil), goLib("otel", []string{"key/software"}, nil)},
+			want: "otel (go atoom.id/otel): requires key/software: a library of a main may require only common",
 		},
 		{
 			name: "blocks is not a library",
