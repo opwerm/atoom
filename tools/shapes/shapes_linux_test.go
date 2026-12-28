@@ -339,6 +339,11 @@ func TestOneProgramAlone(t *testing.T) {
 	p, d := example(t, listen, config)
 	token := work(t, d)
 	t.Logf("one program: %s", p.memory(t))
+	unused, err := net.Dial("tcp", listen) //nolint:noctx // a client may open a connection and never use it: the end is still a good one
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unused.Close() }()
 	p.end(syscall.SIGTERM)
 	if p.err != nil {
 		t.Errorf("the end: %v", p.err)

@@ -80,5 +80,8 @@ func run() error {
 	}
 	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return server.Shutdown(shutdown)
+	if server.Shutdown(shutdown) != nil {
+		_ = server.Close() // Go counts a connection that a client opened and never used as busy for as long as this
+	}
+	return nil
 }
