@@ -24,6 +24,9 @@ func NewLocked(_ int) (*Locked, error) {
 // Bytes returns nil: there is no mapping.
 func (*Locked) Bytes() []byte { return nil }
 
+// DumpGuard returns nothing: there is no mapping.
+func (*Locked) DumpGuard() string { return "" }
+
 // Wipe does nothing.
 func (*Locked) Wipe() {}
 
