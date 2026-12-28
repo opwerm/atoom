@@ -53,6 +53,13 @@ const (
 	Redirect     Behaviour = "redirect"      // sends the caller to another path
 	RepeatLetter Behaviour = "repeat-letter" // ends normally, with as many letters as the content of the mark says
 	Oversized    Behaviour = "oversized"     // as OK, after as many bytes of space as the content of the mark says
+	Loops        Behaviour = "loops"         // writes the content of the mark and then the line [LoopLine] until its limit, or until the caller goes away
+)
+
+// LoopLine is what [Loops] repeats: LoopMost times when nobody stops it.
+const (
+	LoopLine = "the same line again\n"
+	LoopMost = 20_000
 )
 
 // RetryAfterSeconds is what [BusyRetry] names.
@@ -93,12 +100,13 @@ type Seen struct {
 	Schema        string   // the schema asked for, or ""
 	MaxTokens     uint64
 	Tools         bool // the request offers tools
+	Stream        bool // the answer was asked for in pieces, with the count of the tokens
 	Body          []byte
 
 	closed chan struct{}
 }
 
-// Closed is closed when the caller of a stalled request went away.
+// Closed is closed when the caller of a request that stalls or loops went away.
 func (s *Seen) Closed() <-chan struct{} { return s.closed }
 
 // reply is what a shape writes.
@@ -108,6 +116,7 @@ type reply struct {
 	echo      string // text of the request, which a hostile or careless server puts into its error messages
 	question  string
 	parts     []Part
+	stream    bool
 }
 
 // shape is the way one kind of service speaks. A second kind (Bedrock) is another one.
@@ -242,7 +251,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rep.echo = strings.Join(append(material, seen.System...), " ") + " " + seen.Schema + seen.Question
-	rep.question, rep.parts = seen.Question, seen.Parts
+	rep.question, rep.parts, rep.stream = seen.Question, seen.Parts, seen.Stream
 
 	s.mu.Lock()
 	s.seen = append(s.seen, seen)
@@ -258,7 +267,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	case Dies, BrokenOff:
-		die(w, rep.behaviour == BrokenOff)
+		die(w, rep.behaviour == BrokenOff, rep.stream)
+		return
+	case Loops:
+		if !rep.stream {
+			rep.behaviour, rep.content = Cut, rep.content+strings.Repeat(LoopLine, 1000)
+			break
+		}
+		if loop(r.Context(), w, rep.content) {
+			close(seen.closed)
+		}
 		return
 	case Redirect:
 		http.Redirect(w, r, redirectedPath, http.StatusTemporaryRedirect)
@@ -279,12 +297,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // die closes the connection, after the start of an answer when half is set: what a caller sees of a server that died.
-func die(w http.ResponseWriter, half bool) {
+func die(w http.ResponseWriter, half, stream bool) {
 	c, buf, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		panic(http.ErrAbortHandler)
 	}
-	if half {
+	switch {
+	case half && stream:
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000\r\n\r\n" +
+			`data: {"choices":[{"index":0,"finish_reason":null,"delta":{"content":"half"}}]}` + "\n\n")
+		_ = buf.Flush()
+	case half:
 		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"choices\":[")
 		_ = buf.Flush()
 	}

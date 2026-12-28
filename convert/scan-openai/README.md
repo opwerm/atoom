@@ -20,6 +20,7 @@ The built-in words are: "Write down all text on this page exactly, keep the read
 | text | one piece, page 1 |
 | no text (the model says `NONE`) | no piece |
 | the token limit ended the answer | what came, with `text_cut`; also with no piece |
+| the model got stuck and only repeated itself | what came before, with `text_unread` ([below](#a-model-that-repeats-itself)); also with no piece |
 | more text than `--text-bytes` | cut, with `text_cut` |
 | an empty answer | `killed`: the host may try a limited number of times |
 | the model or a filter would not answer | `declined` |
@@ -30,6 +31,14 @@ The built-in words are: "Write down all text on this page exactly, keep the read
 | not a picture of the kind said, damaged, over a limit | `kind`, `broken`, `bound` |
 
 A refusal of a call that reached the server has an `Attempt` detail.
+
+## A model that repeats itself
+
+A small model may get stuck on a page and write one thing again and again until its token limit. The driver asks for the answer in pieces and hangs up when the end repeats one unit of at most 400 characters 12 times more and over 800 characters (40 times more when the unit has no letter and no digit). llama.cpp then stops its work. The start is kept, and `text_unread` says that a part is missing ([record 0087](../../docs/decisions/0087-an-answer-that-only-repeats-itself-is-ended.md)).
+
+- **Do not read such a page again with a higher limit.** Another picture of it, such as one half at a time, or another model may help.
+- **`usage` is unset after a hang-up:** the server gives its count only at the end. With a hosted service and a money limit, use `--keep-loops`.
+- A model that repeats itself in other words each time is not found: it runs to its limit, with `text_cut`.
 
 ## Settings
 
@@ -45,6 +54,7 @@ A refusal of a call that reached the server has an `Attempt` detail.
 | `--token-file` | none | a bearer token, read at each call |
 | `--thinking`, `--temperature`, `--server-shrinking` | server's, 0, none | as in [describe/openai](../../describe/openai/README.md) |
 | `--output-tokens` | 4096 | the most one picture may use, thinking included |
+| `--keep-loops` | off | take the answer in one piece and keep one that repeats itself, for a server that cannot answer in pieces |
 | `--text-bytes` | 64 KiB, at most 1 MiB | the text that is kept |
 | `--picture-bytes`, `--picture-pixels` | 32 MiB, 52,000,000 | one picture as it comes; `input_bytes` is the first |
 | `--picture-side` | 2048 | the longer side a picture is shrunk to |
@@ -57,4 +67,4 @@ The socket flags are those of [the socket guard](../../docs/socket-guard.md).
 
 ## Speed and quality
 
-The llama.cpp server on a processor, with a model of 0.8 B parameters and two generated pages, one Dutch and one Russian: the text came back exact, apart from blank lines. Real scans are harder: a small model can reach its token limit on many of them, which the answer shows as `text_cut`. No quality was measured.
+The llama.cpp server on a processor, with a model of 0.8 B parameters and two generated pages, one Dutch and one Russian: the text came back exact, apart from blank lines. Real scans are harder: a small model can reach its token limit on many of them, which the answer shows as `text_cut`, or as `text_unread` when it got stuck. No quality was measured.

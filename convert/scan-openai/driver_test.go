@@ -132,10 +132,12 @@ func TestEndings(t *testing.T) {
 		sent   bool
 		pieces int
 		cut    bool
+		unread bool
 	}{
 		"no text":            {text: "", pieces: 0},
 		"cut with text":      {text: "!cut " + secret, pieces: 1, cut: true},
 		"cut before text":    {text: "!cut ", pieces: 0, cut: true},
+		"a loop":             {text: "!loop " + secret + "\n", pieces: 1, unread: true},
 		"filtered":           {text: "!filtered " + secret, reason: "declined", sent: true},
 		"an empty answer":    {text: "!empty " + secret, reason: "killed", sent: true},
 		"too many requests":  {text: "!429 " + secret, reason: "quota", sent: true},
@@ -151,8 +153,9 @@ func TestEndings(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(res.GetPieces()) != want.pieces || res.GetExtent().GetTextCut() != want.cut {
-					t.Fatalf("pieces %d, text_cut %v", len(res.GetPieces()), res.GetExtent().GetTextCut())
+				e := res.GetExtent()
+				if len(res.GetPieces()) != want.pieces || e.GetTextCut() != want.cut || e.GetTextUnread() != want.unread {
+					t.Fatalf("pieces %d, text_cut %v, text_unread %v", len(res.GetPieces()), e.GetTextCut(), e.GetTextUnread())
 				}
 				return
 			}
@@ -233,5 +236,35 @@ func TestAVeryLongAnswerIsCut(t *testing.T) {
 	res, err := send(t, serve(t, o), nil, scantest.PNG("a"))
 	if err != nil || !res.GetExtent().GetTextCut() || len(res.GetPieces()) != 1 || len(res.GetPieces()[0].GetText()) > 1<<10 {
 		t.Fatalf("%v %v", res.GetExtent(), err)
+	}
+}
+
+// The model gets stuck after the good text: the start is kept with one of the repeats, and the host is told that text is missing
+// and that a higher limit would not help. A driver that keeps loops asks for one piece, and says the build of before.
+func TestALoopIsEndedAndItsStartKept(t *testing.T) {
+	s := newStand(t)
+	const page = "!loop Straat 1\nабв\n"
+	builds := map[bool]string{}
+	for _, keep := range []bool{false, true} {
+		o := s.options()
+		o.KeepLoops = keep
+		res, err := send(t, serve(t, o), nil, scantest.PNG(page))
+		if err != nil || len(res.GetPieces()) != 1 {
+			t.Fatalf("keep %v: %v %v", keep, res.GetPieces(), err)
+		}
+		text, e := res.GetPieces()[0].GetText(), res.GetExtent()
+		builds[keep] = res.GetBuild()
+		switch {
+		case keep && (!e.GetTextCut() || e.GetTextUnread() || len(text) < 5000):
+			t.Errorf("kept: %d bytes, %v", len(text), e)
+		case !keep && (e.GetTextCut() || !e.GetTextUnread() || text != "Straat 1\nабв\nthe same line again"):
+			t.Errorf("ended: %q, %v", text, e)
+		}
+	}
+	if builds[false] == builds[true] {
+		t.Error("the two have one build")
+	}
+	if r := s.stand.Seen(); !r[0].Stream || r[1].Stream {
+		t.Error("only the driver that ends loops asks for pieces")
 	}
 }
