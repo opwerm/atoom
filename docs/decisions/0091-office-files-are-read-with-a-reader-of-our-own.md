@@ -21,7 +21,7 @@ An archive holds text documents, spreadsheets and presentations, in Office Open 
 3. **Read, in reading order:** paragraphs, headings, lists, tables with a tab between cells, footnotes, endnotes, comments, text boxes, headers and footers once for a file, slides in the order of the presentation with their notes, sheets in the order of the workbook. A formula gives the result that the file stores; nothing is computed. A date is shown as a date (ISO 8601). Hidden slides and sheets are read. Inserted text of tracked changes is read, deleted text is not. Of `mc:AlternateContent` one branch is read.
 4. **A place is a section** with a unit: `body`, `header`, `footer`, `notes`, `comments`, `sheet` or `slide`, and a number. `Section` gets `hidden` for a hidden sheet or slide. A page has no meaning in a file that is not laid out, so `pages` is 0 and `first_page` is not taken.
 5. **What is left out sets `text_unread`:** pictures, charts, diagrams, embedded objects, chart sheets and a formula with no stored result. The driver cannot know whether a picture holds text, so a logo sets it too. No picture is drawn or given out.
-6. **Left out with no mark:** the numbers and bullets of lists, which the file does not store as text; what only a layout or a master slide shows; number formats other than dates; the names of authors; the targets of links; document properties.
+6. **Left out with no mark:** the numbers and bullets of lists, which the file does not store as text; what only a layout or a master slide shows; the header, footer, date and number of a slide or of its notes; number formats other than dates; the names of authors; the targets of links; document properties.
 7. **The walls are those of `convert/pdf`**, moved to a module of their own, `convert/confine`: a child for each file, with limits of data memory and CPU time, Landlock (which here forbids every read of the file system) and seccomp. Go's parsers are memory safe, so a fault is not likely to give an attacker the child; memory and time still need a bound that a fault of ours cannot lift. There is no WebAssembly wall.
 8. **Every limit is checked while reading**, never taken from the sizes that the zip claims:
 
@@ -58,7 +58,7 @@ On one shared 32-core x86-64 machine, 28 December 2026, with made-up files, the 
 
 The driver took 10 MiB at rest and 110 MiB at most, with those two files through the socket at `--text-bytes` 16 MiB, one at a time.
 
-**Tried with real files:** 22 public test files of [Apache Tika](https://github.com/apache/tika), written by Office, OpenOffice and others: text documents, spreadsheets and presentations, three of them with a password. All gave the text that was expected, or `encrypted`. No presentation of OpenDocument with text on its slides was among them.
+**Tried with real files:** 22 public test files of [Apache Tika](https://github.com/apache/tika), written by Office, OpenOffice and others: text documents, spreadsheets and presentations, three of them with a password. The three gave `encrypted`, and 16 gave text. The other three, all presentations, gave no text: in two the only text of their own is on a layout or a master slide, which is left out with no mark (6), and the third holds only an embedded file, which set `text_unread`. The text in the parts of every file was compared with what the reader gave, and all that was missing is of a kind that this record leaves out. No OpenDocument presentation with text on its slides was among them.
 
 ## Roads not taken
 
