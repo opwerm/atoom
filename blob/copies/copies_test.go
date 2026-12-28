@@ -486,7 +486,7 @@ func TestAnEmptyStoreAndALostState(t *testing.T) {
 func TestACallThatHangsHoldsUpItsLine(t *testing.T) {
 	src, dst := newFake("a", "1", "b", "2"), newFake()
 	c, err := copies.New(copies.Options{
-		Source: src, State: copies.NewMemoryState(), Timeout: 50 * time.Millisecond,
+		Source: src, State: copies.NewMemoryState(), Idle: 50 * time.Millisecond,
 		Targets: []copies.Target{{Name: "out", Word: copies.Outside, Store: &hanging{dst}}},
 	})
 	if err != nil {
@@ -501,12 +501,12 @@ func TestACallThatHangsHoldsUpItsLine(t *testing.T) {
 
 type hanging struct{ *fake }
 
-func (h *hanging) Create(ctx context.Context, name string, size int64, r io.Reader) error {
-	if name == "a" {
+func (h *hanging) Create(ctx context.Context, f copies.File, r io.Reader) error {
+	if f.Name == "a" {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	return h.fake.Create(ctx, name, size, r)
+	return h.fake.Create(ctx, f, r)
 }
 
 // Point 9: beside a receiver the library reads its directory: it finds what arrived, sets the second date, and sends it on.
@@ -588,12 +588,28 @@ func TestADirectory(t *testing.T) {
 		}
 	}
 	d := copies.Dir(disk)
-	var names []string
-	if err := d.List(ctx, func(n string) error { names = append(names, n); return nil }); err != nil {
-		t.Fatal(err)
+	page, next, err := d.List(ctx, "")
+	if err != nil || next != "" || !slices.Equal(page, []copies.Entry{{Name: "b", Size: 1}, {Name: "log/a", Size: 1}}) {
+		t.Fatalf("listed %v %q %v", page, next, err)
 	}
-	if !slices.Equal(names, []string{"b", "log/a"}) {
-		t.Fatalf("listed %v", names)
+	// After a name, and in the order of the bytes, not of the directories.
+	for _, name := range []string{"log-x", "log/z/y", "m"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(disk, name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(disk, name), []byte("xy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, _, err = d.List(ctx, "log-x")
+	if err != nil || !slices.Equal(page, []copies.Entry{{Name: "log/a", Size: 1}, {Name: "log/z/y", Size: 2}, {Name: "m", Size: 2}}) {
+		t.Fatalf("listed after log-x %v %v", page, err)
+	}
+	if e, err := d.(copies.Finder).Find(ctx, "m"); err != nil || e.Size != 2 {
+		t.Fatal(e, err)
+	}
+	if _, err := d.(copies.Finder).Find(ctx, "none"); !errors.Is(err, copies.ErrAbsent) {
+		t.Fatal(err)
 	}
 	if _, err := d.Open(ctx, "none"); !errors.Is(err, copies.ErrAbsent) {
 		t.Fatal(err)

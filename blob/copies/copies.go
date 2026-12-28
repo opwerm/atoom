@@ -10,6 +10,7 @@
 //   - takes "it is there already" for no answer: it reads what is there, unless the store compares by itself (the receiver).
 //   - reads copies back ([Copier.ReadBack]), takes a word back from a copy that is damaged or gone, and looks again when the host
 //     asks ([Copier.LookAgain]).
+//   - finds what is gone from a store by its listing, without reading ([Copier.FindGone]).
 //   - reports the words and their dates, and the age of the oldest file that is not yet outside ([Copier.Report]).
 //   - adds, and never deletes or replaces.
 package copies
@@ -57,12 +58,28 @@ type Source interface {
 // Store is a place that files are copied to. [Port] and [Receiver] are the file port; [Dir] is a directory that is only read.
 type Store interface {
 	Source
-	// Create writes size bytes of r under name, when the name is free. It returns nil when it wrote, [ErrTaken] when the name holds
-	// something, [ErrThere] or [ErrDiffers] when the store compared by itself, and [ErrReadOnly] when it takes nothing. A store keeps
-	// nothing of a file whose r returned an error: that is how the library stops a file that changes while it is read.
-	Create(ctx context.Context, name string, size int64, r io.Reader) error
-	// List calls yield for each name the store holds, in any order. A store that cannot be read returns [ErrAddOnly].
-	List(ctx context.Context, yield func(name string) error) error
+	// Create writes the file, the f.Size bytes of r, under f.Name, when the name is free. A store may tell its backend the size and
+	// the hash before the bytes. It returns nil when it wrote, [ErrTaken] when the name holds something, [ErrThere] or [ErrDiffers]
+	// when the store compared by itself, and [ErrReadOnly] when it takes nothing. A store keeps nothing of a file whose r returned
+	// an error: that is how the library stops a file that changes while it is read.
+	Create(ctx context.Context, f File, r io.Reader) error
+	// List answers one page of the names the store holds, in byte order from page to page. token is "" for the first page, then
+	// what the last page said; next is "" after the last page. A store that cannot be read returns [ErrAddOnly].
+	List(ctx context.Context, token string) (page []Entry, next string, err error)
+}
+
+// Entry is one name that a store holds.
+type Entry struct {
+	Name string
+	Size int64 // [UnknownSize] when the store does not say
+}
+
+// UnknownSize is the size of an [Entry] of a store that does not say sizes.
+const UnknownSize int64 = -1
+
+// Finder is a [Store] that can say whether it holds a name without reading it. [ErrAbsent] says it does not.
+type Finder interface {
+	Find(ctx context.Context, name string) (Entry, error)
 }
 
 // What a store answers. A store wraps them, or returns them as they are.
@@ -109,6 +126,8 @@ type State interface {
 	Get(ctx context.Context, store, line string) ([]Mark, error)
 	// Put replaces them. It does not keep the slice.
 	Put(ctx context.Context, store, line string, marks []Mark) error
+	// Forget removes what it holds of a line in a store; nothing is not an error.
+	Forget(ctx context.Context, store, line string) error
 }
 
 // Kind is what an alert is about.
@@ -116,10 +135,11 @@ type Kind string
 
 // The alerts.
 const (
-	Differs       Kind = "differs"           // a store holds other bytes under the name: the line stops there
-	BadSource     Kind = "bad at the source" // the source does not have the size and hash of the file: nothing is sent
-	BadCopy       Kind = "bad in a copy"     // a copy that was right is damaged or gone: its word is taken back
-	SourceMissing Kind = "source missing"    // the source has no such file
+	Differs       Kind = "differs"            // a store holds other bytes under the name: the line stops there
+	BadSource     Kind = "bad at the source"  // the source does not have the size and hash of the file: nothing is sent
+	BadCopy       Kind = "bad in a copy"      // a copy that was right is damaged or gone: its word is taken back
+	SourceMissing Kind = "source missing"     // the source has no such file
+	Unknown       Kind = "unknown in a store" // a store holds a name the host does not know; it stays. Line is empty
 )
 
 // Alert tells the host about one file. It is repeated by each pass that finds the same.
@@ -127,9 +147,6 @@ type Alert struct {
 	Kind              Kind
 	Store, Line, File string
 }
-
-// defaultTimeout bounds the work on one file in one store, so that a call that never returns holds up a line and not a store.
-const defaultTimeout = 5 * time.Minute
 
 // Options are what a [Copier] needs.
 type Options struct {
@@ -142,8 +159,9 @@ type Options struct {
 	// Alert is told of each alert. It may be called from several goroutines at once, and runs inside the work on a store: it does
 	// not block, and does not call the Copier's work from within. nil drops them.
 	Alert func(Alert)
-	// Timeout bounds the work on one file in one store; 0 is five minutes.
-	Timeout time.Duration
+	// Idle is the longest the work on one file in one store may go on with no byte moving; 0 is five minutes. It is not a bound on
+	// the whole work, so a large file and a slow store take what they take. It also bounds one call that moves no file: a listing.
+	Idle time.Duration
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -187,8 +205,8 @@ func New(o Options) (*Copier, error) {
 	if o.Alert == nil {
 		o.Alert = func(Alert) {}
 	}
-	if o.Timeout <= 0 {
-		o.Timeout = defaultTimeout
+	if o.Idle <= 0 {
+		o.Idle = defaultIdle
 	}
 	if o.Now == nil {
 		o.Now = time.Now

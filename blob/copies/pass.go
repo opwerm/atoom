@@ -129,27 +129,40 @@ func (p *pass) list(ctx context.Context) error {
 		return nil
 	}
 	there := map[string]bool{}
-	err := p.s.Store.List(ctx, func(name string) error {
-		there[name] = true
-		return nil
-	})
-	switch {
-	case errors.Is(err, ErrAddOnly):
-		there = nil
-	case err != nil:
-		return err
+	token := ""
+	for {
+		lctx, cancel := context.WithTimeout(ctx, p.c.o.Idle)
+		page, next, err := p.s.Store.List(lctx, token)
+		cancel()
+		switch {
+		case errors.Is(err, ErrAddOnly):
+			p.there, p.listed = nil, true
+			return nil
+		case err != nil:
+			return err
+		}
+		for _, e := range page {
+			there[e.Name] = true
+		}
+		if next == "" {
+			p.there, p.listed = there, true
+			return nil
+		}
+		if next == token {
+			return errors.New("the store answered the same page token twice")
+		}
+		token = next
 	}
-	p.there, p.listed = there, true
-	return nil
 }
 
 // file brings one file to the store. ok says that it is there and right, with its mark; when not, the line stops, with err when
 // something failed that no alert says.
 func (p *pass) file(ctx context.Context, l Line, f File, there bool) (m Mark, ok bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, p.c.o.Timeout)
-	defer cancel()
+	w := p.c.watch(ctx)
+	defer w.stop()
+	defer func() { err = w.why(err) }()
 	if p.s.LookOnly || there {
-		right, err := p.c.compare(ctx, p.s, f)
+		right, err := p.c.compare(w, p.s, f)
 		switch {
 		case err == nil && right:
 			now := p.c.o.Now()
@@ -165,12 +178,12 @@ func (p *pass) file(ctx context.Context, l Line, f File, there bool) (m Mark, ok
 		// It was listed and is gone: it is sent.
 	}
 
-	switch err := p.c.send(ctx, p.s, f); {
+	switch err := p.c.send(w, p.s, f); {
 	case err == nil, errors.Is(err, ErrThere):
 		return Mark{Name: f.Name, Put: p.c.o.Now()}, true, nil
 	case errors.Is(err, ErrTaken):
 		// There already is not enough: the bytes decide.
-		right, err := p.c.compare(ctx, p.s, f)
+		right, err := p.c.compare(w, p.s, f)
 		switch {
 		case err != nil:
 			return m, false, err
@@ -211,13 +224,13 @@ func right(r io.Reader, f File) (bool, error) {
 }
 
 // compare reads the copy of a store and says whether it is the file.
-func (c *Copier) compare(ctx context.Context, s *store, f File) (bool, error) {
-	r, err := s.Store.Open(ctx, f.Name)
+func (c *Copier) compare(w *watch, s *store, f File) (bool, error) {
+	r, err := s.Store.Open(w.ctx, f.Name)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = r.Close() }()
-	return right(r, f)
+	return right(w.reader(r), f)
 }
 
 var (
@@ -227,9 +240,9 @@ var (
 
 // send checks the source and then gives it to the store: it is read twice, so that a file that went bad is never sent, and the
 // second reading is checked as it goes, so that one that changes in between is not kept.
-func (c *Copier) send(ctx context.Context, s *store, f File) error {
+func (c *Copier) send(w *watch, s *store, f File) error {
 	open := func() (io.ReadCloser, error) {
-		r, err := c.o.Source.Open(ctx, f.Name)
+		r, err := c.o.Source.Open(w.ctx, f.Name)
 		if errors.Is(err, ErrAbsent) {
 			return nil, errSourceMissing
 		}
@@ -242,7 +255,7 @@ func (c *Copier) send(ctx context.Context, s *store, f File) error {
 	if err != nil {
 		return err
 	}
-	ok, err := right(r, f)
+	ok, err := right(w.reader(r), f)
 	_ = r.Close()
 	switch {
 	case err != nil:
@@ -256,7 +269,7 @@ func (c *Copier) send(ctx context.Context, s *store, f File) error {
 	}
 	defer func() { _ = r.Close() }()
 	in := &checked{r: r, f: f, h: sha256.New()}
-	err = s.Store.Create(ctx, f.Name, f.Size, in)
+	err = s.Store.Create(w.ctx, f, w.reader(in))
 	if in.bad {
 		return errSourceBad
 	}

@@ -27,6 +27,7 @@ type fake struct {
 	// hold, when set, makes every Create wait for it to close.
 	hold                         chan struct{}
 	creates, opens, lists, calls int
+	page                         int // the names of one page of the listing; 0 is all
 }
 
 func newFake(files ...string) *fake {
@@ -59,7 +60,8 @@ func (f *fake) Open(_ context.Context, name string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader([]byte(data))), nil
 }
 
-func (f *fake) Create(ctx context.Context, name string, _ int64, r io.Reader) error {
+func (f *fake) Create(ctx context.Context, file copies.File, r io.Reader) error {
+	name := file.Name
 	if f.hold != nil {
 		select {
 		case <-f.hold:
@@ -89,21 +91,24 @@ func (f *fake) Create(ctx context.Context, name string, _ int64, r io.Reader) er
 	return nil
 }
 
-func (f *fake) List(_ context.Context, yield func(string) error) error {
+func (f *fake) List(_ context.Context, token string) ([]copies.Entry, string, error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lists++
-	err := f.enter()
-	names := slices.Collect(maps.Keys(f.files))
-	f.mu.Unlock()
-	if err != nil {
-		return err
+	if err := f.enter(); err != nil {
+		return nil, "", err
 	}
-	for _, n := range names {
-		if err := yield(n); err != nil {
-			return err
+	var page []copies.Entry
+	for _, n := range slices.Sorted(maps.Keys(f.files)) {
+		if n <= token {
+			continue
 		}
+		if f.page > 0 && len(page) == f.page {
+			return page, page[len(page)-1].Name, nil
+		}
+		page = append(page, copies.Entry{Name: n, Size: int64(len(f.files[n]))})
 	}
-	return nil
+	return page, "", nil
 }
 
 func (f *fake) set(name, data string) {
