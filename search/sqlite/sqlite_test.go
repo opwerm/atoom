@@ -4,6 +4,8 @@ import (
 	"crypto/sha512"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"atoom.id/search/conformance"
 	"atoom.id/search/engine"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
+	"atoom.id/search/gen/atoom/search/v1alpha1/searchv1alpha1connect"
 	"atoom.id/search/sqlite"
 )
 
@@ -131,5 +134,22 @@ func TestWordLists(t *testing.T) {
 		if _, err := sqlite.Open(t.Context(), sqlite.Options{Path: filepath.Join(t.TempDir(), "x.db"), Schema: other, WordLists: dir}); !errors.Is(err, engine.ErrWords) {
 			t.Errorf("other lists than the declared ones, in %q: %v", dir, err)
 		}
+	}
+}
+
+// The driver keeps no vectors, and says so.
+func TestNoVectors(t *testing.T) {
+	d, _ := newDriver(t)
+	mux := http.NewServeMux()
+	mux.Handle(d.WriteHandler())
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client := searchv1alpha1connect.NewSearchWriteServiceClient(server.Client(), server.URL)
+	got, err := client.Capabilities(t.Context(), connect.NewRequest(&searchv1alpha1.CapabilitiesRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Msg.GetVectors() {
+		t.Error("Capabilities says that there are vectors")
 	}
 }

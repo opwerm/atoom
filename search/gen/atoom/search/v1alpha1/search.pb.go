@@ -346,8 +346,10 @@ type CapabilitiesResponse struct {
 	// their base forms, the words beside, places and values (docs/search-port.md, "Limits"); more
 	// is refused, and the feeder sends fewer documents. An Apply of one document is not held to it
 	RankedDocuments uint64 `protobuf:"varint,7,opt,name=ranked_documents,json=rankedDocuments,proto3" json:"ranked_documents,omitempty"` // ORDER_BEST_MATCH ranks at most this many documents, the newest that match; 0: the driver
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// does not serve that order
+	Vectors       bool `protobuf:"varint,8,opt,name=vectors,proto3" json:"vectors,omitempty"` // the driver serves the vector services (vector.proto); false for one without a vector index
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CapabilitiesResponse) Reset() {
@@ -427,6 +429,13 @@ func (x *CapabilitiesResponse) GetRankedDocuments() uint64 {
 		return x.RankedDocuments
 	}
 	return 0
+}
+
+func (x *CapabilitiesResponse) GetVectors() bool {
+	if x != nil {
+		return x.Vectors
+	}
+	return false
 }
 
 // Value is one value.
@@ -2421,7 +2430,7 @@ const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"\x04many\x18\x03 \x01(\bR\x04many\x12\x14\n" +
 	"\x05facet\x18\x04 \x01(\bR\x05facet\x12A\n" +
 	"\amembers\x18\x05 \x03(\v2'.atoom.search.v1alpha1.FieldDeclarationR\amembers\"\x15\n" +
-	"\x13CapabilitiesRequest\"\xfc\x01\n" +
+	"\x13CapabilitiesRequest\"\x96\x02\n" +
 	"\x14CapabilitiesResponse\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x14\n" +
 	"\x05build\x18\x02 \x01(\fR\x05build\x12\x14\n" +
@@ -2429,7 +2438,8 @@ const file_atoom_search_v1alpha1_search_proto_rawDesc = "" +
 	"\tlanguages\x18\x04 \x03(\tR\tlanguages\x122\n" +
 	"\x15document_beside_bytes\x18\x05 \x01(\x04R\x13documentBesideBytes\x12#\n" +
 	"\rrequest_bytes\x18\x06 \x01(\x04R\frequestBytes\x12)\n" +
-	"\x10ranked_documents\x18\a \x01(\x04R\x0frankedDocuments\"9\n" +
+	"\x10ranked_documents\x18\a \x01(\x04R\x0frankedDocuments\x12\x18\n" +
+	"\avectors\x18\b \x01(\bR\avectors\"9\n" +
 	"\x05Value\x12\x14\n" +
 	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x12\x12\n" +
 	"\x03int\x18\x02 \x01(\x03H\x00R\x03intB\x06\n" +

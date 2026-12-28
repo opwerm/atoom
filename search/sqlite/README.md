@@ -1,6 +1,6 @@
 # search/sqlite
 
-The SQLite driver of the [search port](../docs/search-port.md): one file, with FTS5 for the words, in pure Go. It passes the [conformance suite](../conformance/docs/suite.md). It serves `Erase`.
+The SQLite driver of the [search port](../docs/search-port.md): one file, with FTS5 for the words, in pure Go. It passes the [conformance suite](../conformance/docs/suite.md). It serves `Erase`. It has no index of vectors: `Capabilities.vectors` is false, and it does not serve the [vector services](../docs/search-port.md#vectors).
 
 | | |
 | --- | --- |
@@ -15,6 +15,7 @@ d, err := sqlite.Open(ctx, sqlite.Options{Path: "/var/lib/app/search.db", Schema
 mux.Handle(d.WriteHandler())
 ```
 
+- **The best match** ([the order](../docs/search-port.md#the-order)) is served; what it costs is in [the measurements](docs/measurements.md#the-best-match).
 - **The words beside a place** ([the rule](../docs/search-port.md#where-the-words-of-a-query-must-hold)) are a column of the word index. They cost little for short mails and much for large ones; what they cost a query is in [the measurements](docs/measurements.md#with-and-without-the-words-beside-a-place).
 - **The file** is made with the mode 0600. SQLite keeps `-wal` and `-shm` files beside it. Every word, id and value is in it in clear.
 - **One write at a time**, and `Readers` queries beside it. A query sees the state before a write or after it. The connections that read cannot write.
