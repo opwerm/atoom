@@ -44,7 +44,7 @@ Paths follow the rules of the blob port. There are two services:
 
 A file is: its **name**, its **size** and the **SHA-256 of the bytes as they are stored**, and the **SHA-256 of each piece**. A piece has one size in a file: 8 MiB, or more for a file that would have over 10,000 pieces. The host computes all of them in one pass, with a writer that the library gives.
 
-**The port and the library never see a key, and never the hash of the readable content.** A sealed file ([0081](0081-sealed-files.md)) is sealed first; `Sum` gives its size and hash, and the piece hashes are of the sealed octets. A name must not be a hash of the content.
+**The port and the library never see a key, and never the hash of the readable content.** So old objects in a host's own form stay possible: the library sees their bytes only, and without piece hashes proves them at the end. A sealed file ([0081](0081-sealed-files.md)) is sealed first; `Sum` gives its size and hash, and the piece hashes are of the sealed octets. A name must not be a hash of the content.
 
 **The source can be read again from any place.** A stream that comes once is first written to a local file, which the host needs anyway to know the hash. A sealed file is sealed once: sealing again gives other octets, so an upload that is resumed reads the file that was spooled.
 
@@ -70,7 +70,7 @@ Part(token, number, size, sha256) <- chunks
 Commit(token, the list of piece hashes) -> the name appears
 ```
 
-- The token is opaque. The library keeps it through a small interface. A token that is lost or unknown starts a new upload, so nothing depends on it.
+- The token is opaque. It is kept in the file's reserved row (section 7). A token that is lost or unknown starts a new upload, so nothing depends on it.
 - The store checks each piece against its hash.
 - **The sender checks the whole.** It reads the source from the start also when it skips pieces, compares each with the host's list and the store's, and checks the SHA-256 of all of it before `Commit`. A source that changed is an `Abort`.
 - `Commit` says what the store itself has checked: **the whole**, or **the pieces**. `fs` reads the file again and checks the whole. S3 cannot: for a multipart upload it offers a whole-object checksum only for CRC kinds, not SHA-256 ([AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html), read 2026-12-28). The date "found" of 0089 is still set only by reading back.
@@ -95,7 +95,9 @@ Commit(token, the list of piece hashes) -> the name appears
 | limits | 10,000 parts, each 5 MiB to 5 GiB but the last ([AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html)) |
 | left-overs | a lifecycle rule of the bucket ends incomplete uploads |
 | `Delete` in a bucket with versions | a delete without a version only hides the object and succeeds, also under a lock ([AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html)). So the driver deletes each version, and needs the rights for that |
-| a lock | `failed_precondition` / `locked`: ask again later. It is told apart from a missing right |
+| a lock | `failed_precondition` / `locked`: ask again later. Only when proven, see below |
+
+**A lock and a missing right look alike.** S3 answers the delete of a locked version with `403 Forbidden`, "Access Denied" ([AWS, how deletes work with Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html#object-lock-how-deletes-work), read 2026-12-28), as it answers a caller without the right. So after a `403` the driver asks for the [retention](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObjectRetention.html) and the [legal hold](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObjectLegalHold.html) of that version, which are independent of each other. It says `locked` only when one of them proves it: a retention that has not ended, or a hold that is on. Otherwise, and when it may not ask (`s3:GetObjectRetention`, `s3:GetObjectLegalHold`), it answers `permission_denied` / `rule`, and its log names once the right that is missing. It never guesses, and never asks to pass a lock. **Not tried.**
 
 `digest` (the bytes do not have the hash that was said) and `locked` are new reason words.
 
@@ -103,7 +105,13 @@ Commit(token, the list of piece hashes) -> the name appears
 
 `atoom.id/largefile/keep`. Like `copies` it opens no address and starts no timer.
 
-**Copying stays [`blob/copies`](../../blob/copies/README.md).** Each file is a line of its own, so one bad file holds up nothing, and `home` and `outside` mean what they mean for a log. `keep` gives `copies` a store that streams over the new port. Three small changes to `copies`, while it is not released: `Store.Create` gets the file and not only its size (S3 wants the hash before the bytes), its bound for one file becomes an idle time, and the state can forget a line. The host gives `copies` only the files that are not finished.
+**Copying stays [`blob/copies`](../../blob/copies/README.md).** Each file is a line of its own, so one bad file holds up nothing, and `home` and `outside` mean what they mean for a log. `keep` gives `copies` a store that streams over the new port. Small changes to `copies`, while it is not released: `Store.Create` gets the file and not only its size (S3 wants the hash before the bytes), its bound for one file becomes an idle time, `Store.List` pages and gives sizes, and the state can forget a line. The host gives `copies` only the files that are not finished.
+
+**A largest speed** for a store is a wrapper around that store in `keep`: it slows the reader of `Create` and of `Open`, so copying and reading back share one limit. It keeps no state. A driver's largest time for an upload must allow for it.
+
+**Pausing a store** is the host's loop: it ends a running pass, and then calls no `CopyStore`, `ReadBack`, listing or delete for that store. The setting is the host's, and nothing new is kept. **The store stays a target,** so the report still counts it: the words it gave stand, and their "found" dates grow old. A file that only a paused store would bring outside keeps ageing, and `OldestNotOutside` with it; that is true, and the host's alert on it may say "paused". A paused store raises no alerts of `copies`, because no pass runs. Its open orders wait.
+
+**Finding what is gone, without reading.** `copies` today lists a store only when it has no marks for a line, and then reads what it finds; otherwise a lost copy is noticed by `ReadBack`, which reads. A new pass in `copies` uses the same `Store.List`: one page of names at a time. The host gives the files between the last position and the end of the page. One that was put before the listing began, is not in it, and is not found when asked for by name, loses its word as `ReadBack` would do it (`bad in a copy`, gone), and the next `Copy` adds it. A wrong size is a damaged copy. The pass returns where it came to; the host keeps that one string, and a lost one starts from the beginning. A name in the page that the host does not know is an alert, and stays.
 
 **Reading.** From the nearest store, and when it fails, from the next one at the same place. Two ways for a part:
 
@@ -118,7 +126,9 @@ A whole read also checks the SHA-256 of the file and gives an error in place of 
 
 **Repair.** A copy that is found bad loses its word. When the store has the delete service: a good copy is read to its end just then, the bad one is deleted, and the next pass of `copies` adds it again. Without the service, or under a lock, it stays, with an alert. **Never because two stores differ.**
 
-**Deleting.** The host records an **order** in the same transaction that removes its own rows: from that commit the file is gone for the host, and the order survives a crash. The library then deletes in each store and marks the order done; `absent` is done, `locked` waits. Done orders are kept. A name that has an order is never used again. An object that a listing finds under a done order is deleted again. An object that nobody knows stays, with an alert.
+**Deleting.** The host records an **order** in the same transaction that removes its own rows: from that commit the file is gone for the host, and the order survives a crash. The library then deletes in each store and marks the order done; `absent` is done, `locked` waits, and `permission_denied` waits with an alert. Done orders are kept. A name that was recorded and has an order is never used again. An object that a listing finds under a done order is deleted again. An object that nobody knows stays, with an alert.
+
+**Retiring a store** that is destroyed or given up: only a paused one. In one transaction of the host its open orders are closed as "store destroyed", and it stops being a target. Its name is never used again.
 
 **One loop for each store, in one process, copies, repairs and deletes, one after the other.** So a late copy cannot bring back what a delete just removed.
 
@@ -128,12 +138,23 @@ Unlike a log, the list of files cannot be made again from the stores: which mess
 
 | | |
 | --- | --- |
-| **Interfaces** (in `keep`) | what the library reads and writes in the background: `copies.State`; the files not finished, or due to be read; the open orders; the tokens of uploads |
-| **Not an interface** | recording a file and ordering a deletion: these are calls of the implementation that take the host's transaction |
+| **Interfaces** (in `keep`) | what the library reads and writes in the background: `copies.State`; the files not finished, or due to be read; the open orders; the reserved rows, their renewal and their token |
+| **Not an interface** | reserving and recording a file, ordering a deletion and retiring a store: these are calls of the implementation that take the host's transaction |
 | **Ready implementation** | the module `atoom.id/largefile/postgres` |
 | **Migrations** | numbered SQL files inside that module, for a schema the host names, with a version table of their own. The host calls `Migrate`, or takes the script into its own tool; a start with other tables is refused. They go forward and keep the data, unlike `store/postgres`, whose tables can be filled again |
 
-A file is **stored** when the first store took it and the host's transaction is committed. What was uploaded and never recorded is an object that nobody knows.
+**The host notes the name before the upload.** It commits a **reserved** row with the name, size, hashes and first store. After the upload, its transaction turns that row into a recorded one, together with the message. A file is **stored** when the first store took it and that transaction is committed. So a crash in between leaves an object that is known, not one with an alert.
+
+| | |
+| --- | --- |
+| Two uploads of one name | one row wins. The other is told to ask again later, and then finds the file recorded, or the row free to take over |
+| Two names for one content | both are known; the one the host does not record is given up |
+| A running upload | renews its row, by the database's clock, well within the row's time. When it cannot, it ends its own call. A row in time is never given up and never deleted |
+| Given up | the uploader says so; or the row's time has passed, and after it a further wait that the host sets, longer than the driver's largest time for an upload |
+| Before that wait ends | a new upload of the same name, size and hash takes the row over, and the object if it is there |
+| Then | in one transaction the row becomes an order to delete. A later record of it is refused. A name that was never recorded is free again when its order is done in every store |
+
+Until the ready implementation is there (step 3), the host keeps this row itself.
 
 ### 8. What the kit holds a driver to
 
@@ -150,13 +171,13 @@ Each driver's own tests add: the process is killed in the middle and what was ac
 
 | | What | Useful by itself | Size |
 | --- | --- | --- | --- |
-| 1 | the port with `Capabilities`, `Create`, `Read`, `Stat`, `List`; `fs` and `s3`; the kit; the store for `copies` | large files go home and outside as streams, with words and reading back. A break starts the file again; up to 5 GiB | medium |
+| 1 | the port with `Capabilities`, `Create`, `Read`, `Stat`, `List`; `fs` and `s3`; the kit; the store for `copies`, its largest speed, pausing, the pass that finds what is gone | large files go home and outside as streams, with words and reading back. A break starts the file again; up to 5 GiB | medium |
 | 2 | reading in `keep`: pieces, another store in the middle, ranges | a host reads through it | small |
-| 3 | `postgres`, the delete service, orders and repair | the whole life of a file | medium, the most care |
+| 3 | `postgres` with reserved rows, the delete service, orders, repair, retiring a store | the whole life of a file | medium, the most care |
 | 4 | `Begin`, `Part`, `Commit`, `Abort` | going on after a break; over 5 GiB | medium |
 | 5 | the cache | a far store is cheap to read | small |
 
-Step 4 moves before step 3 when a host's files are large or its line is slow.
+The order stays: deleting and repair come before going on after a break. Files of some GB would turn it.
 
 ## Left out
 
