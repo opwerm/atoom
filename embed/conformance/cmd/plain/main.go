@@ -1,7 +1,8 @@
 // Command plain serves the test driver of the embed port (package plain) on a UNIX socket, for the kit's run through a socket.
 // It is for tests only, and no release holds it.
 //
-//	plain serve --socket PATH [--reach machine|network|hosted] [--check right|none|wrong] [--delay D]
+//	plain serve --socket PATH [--reach machine|network|hosted] [--check right|none|wrong] [--picture-check right|none|wrong]
+//	            [--delay D]
 //	            [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
 package main
 
@@ -38,7 +39,8 @@ func run(args []string, stderr io.Writer) int {
 	path := fs.String("socket", "", "the UNIX socket to serve on (required)")
 	reach := fs.String("reach", "machine", "the reach the driver claims: machine, network or hosted")
 	check := fs.String("check", "right", "the reference vectors of the space check: right, none or wrong")
-	delay := fs.Duration("delay", 10*time.Millisecond, "what the pretend server takes for one text")
+	pictures := fs.String("picture-check", "right", "the reference pictures of the picture check: right, none or wrong")
+	delay := fs.Duration("delay", 10*time.Millisecond, "what the pretend server takes for one text or picture")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -47,12 +49,16 @@ func run(args []string, stderr io.Writer) int {
 		return code
 	}
 	claimed, known := embedv1alpha1.Reach_value["REACH_"+strings.ToUpper(*reach)]
-	if *path == "" || fs.NArg() != 0 || !known || !slices.Contains([]string{"right", "none", "wrong"}, *check) {
-		return fail(2, "--socket is required, --reach is machine, network or hosted, --check is right, none or wrong")
+	checks := []string{"right", "none", "wrong"}
+	if *path == "" || fs.NArg() != 0 || !known || !slices.Contains(checks, *check) || !slices.Contains(checks, *pictures) {
+		return fail(2, "--socket is required, --reach is machine, network or hosted, --check and --picture-check are right, none or wrong")
 	}
-	o := plain.Options{Reach: embedv1alpha1.Reach(claimed), Delay: *delay, Check: *check}
+	o := plain.Options{Reach: embedv1alpha1.Reach(claimed), Delay: *delay, Check: *check, PictureCheck: *pictures}
 	if *check == "right" {
 		o.Check = plain.CheckRight
+	}
+	if *pictures == "right" {
+		o.PictureCheck = plain.CheckRight
 	}
 	cfg, err := f.Config(*path)
 	if err != nil {

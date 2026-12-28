@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the conformance kit of the embed port through a UNIX socket against its test driver (just conformance): as a driver of the
-# machine, as one that claims the network, so that the case of the reach runs, and with a space check that fails.
+# machine, as one that claims the network, so that the cases of the reach run, with a space check that fails, and with a picture
+# check that fails.
 #
 #   embed/conformance/conformance.sh PATH-TO-embed-conformance
 set -euo pipefail
@@ -37,4 +38,7 @@ serve --reach network
 stop
 serve --check wrong
 "$kit" --socket "$tmp/s" --failed-check
+stop
+serve --picture-check wrong
+"$kit" --socket "$tmp/s" --failed-picture-check
 stop

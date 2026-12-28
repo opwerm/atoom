@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	port "atoom.id/embed"
+	"atoom.id/model/picture"
 	"atoom.id/strictjson"
 )
 
@@ -33,6 +34,9 @@ type card struct {
 	model      port.Model
 	reference  []port.Reference
 	similarity float64 // 0: the port's default
+	// The reference pictures, for a driver that takes pictures, and their least similarity; 0: the port's default.
+	pictures          []port.PictureReference
+	pictureSimilarity float64
 }
 
 // cardFile is the form of a card (see the README).
@@ -51,6 +55,13 @@ type cardFile struct {
 		// Vector is base64 of the values as float32, little endian.
 		Vector string `json:"vector"`
 	} `json:"reference"`
+	PictureSimilarity *float64 `json:"picture_similarity"`
+	Pictures          []struct {
+		Name      string `json:"name"` // for people: it names the picture
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`   // base64 of the picture, which is sent as it is
+		Vector    string `json:"vector"` // as that of a text
+	} `json:"pictures"`
 }
 
 // loadCard gives the built-in card of name, or the card of the file.
@@ -99,20 +110,38 @@ func readCard(path string) ([]byte, error) {
 	return raw, err
 }
 
-// exactNames says that raw is one JSON object in which every member, also of a reference, has exactly the name of one of a card.
+// exactNames says that raw is one JSON object in which every member, also of a reference and of a picture, has exactly the name of
+// one of a card.
 func exactNames(raw []byte) bool {
 	o, ok := strictjson.ParseObject(raw)
 	if !ok || !o.Only("name", "revision", "pooling", "dimensions", "normalising", "question_prefix", "document_prefix",
-		"similarity", "reference") {
+		"similarity", "reference", "picture_similarity", "pictures") {
 		return false
 	}
-	references, _ := o.Arr("reference")
-	for _, r := range references {
-		if r, ok := r.(*strictjson.Object); !ok || !r.Only("name", "text", "vector") {
-			return false
+	for list, names := range map[string][]string{
+		"reference": {"name", "text", "vector"}, "pictures": {"name", "media_type", "data", "vector"},
+	} {
+		entries, _ := o.Arr(list)
+		for _, e := range entries {
+			if e, ok := e.(*strictjson.Object); !ok || !e.Only(names...) {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+// vector reads base64 of dimensions float32 values, little endian.
+func vector(s string, dimensions uint32) ([]float32, bool) {
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(b) != 4*int(dimensions) {
+		return nil, false
+	}
+	v := make([]float32, dimensions)
+	for k := range v {
+		v[k] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*k:]))
+	}
+	return v, true
 }
 
 func parseCard(raw []byte) (card, error) {
@@ -134,6 +163,8 @@ func parseCard(raw []byte) (card, error) {
 		return bad(`normalising is "l2": the port gives vectors of length 1`)
 	case f.Similarity != nil && !(*f.Similarity > 0 && *f.Similarity < 1):
 		return bad("similarity is above 0 and below 1")
+	case f.PictureSimilarity != nil && !(*f.PictureSimilarity > 0 && *f.PictureSimilarity < 1):
+		return bad("picture_similarity is above 0 and below 1")
 	}
 	c := card{model: port.Model{
 		Name: f.Name, Revision: f.Revision, Pooling: f.Pooling, Dimensions: f.Dimensions,
@@ -143,15 +174,22 @@ func parseCard(raw []byte) (card, error) {
 		c.similarity = *f.Similarity
 	}
 	for i, r := range f.Reference {
-		b, err := base64.StdEncoding.DecodeString(r.Vector)
-		if err != nil || r.Text == "" || len(b) != 4*int(f.Dimensions) {
+		v, ok := vector(r.Vector, f.Dimensions)
+		if !ok || r.Text == "" {
 			return bad("reference %d has no text, or no vector of %d float32 values in base64", i, f.Dimensions)
 		}
-		v := make([]float32, f.Dimensions)
-		for k := range v {
-			v[k] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*k:]))
-		}
 		c.reference = append(c.reference, port.Reference{Text: r.Text, Vector: v})
+	}
+	if f.PictureSimilarity != nil {
+		c.pictureSimilarity = *f.PictureSimilarity
+	}
+	for i, p := range f.Pictures {
+		v, ok := vector(p.Vector, f.Dimensions)
+		data, err := base64.StdEncoding.DecodeString(p.Data)
+		if !ok || err != nil || len(data) == 0 || !slices.Contains(picture.Types(), p.MediaType) {
+			return bad("picture %d is no JPEG or PNG in base64, or has no vector of %d float32 values in base64", i, f.Dimensions)
+		}
+		c.pictures = append(c.pictures, port.PictureReference{MediaType: p.MediaType, Data: data, Vector: v})
 	}
 	return c, nil
 }

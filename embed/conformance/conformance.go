@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -44,6 +45,9 @@ type Options struct {
 	// FailedCheck says that the driver was started with reference vectors that its server does not give: only the capabilities and
 	// the denial are held.
 	FailedCheck bool
+	// FailedPictureCheck says the same of the reference pictures: the capabilities and the denial of pictures are held, and the
+	// cases of texts run as ever.
+	FailedPictureCheck bool
 }
 
 // Result is the outcome of one case. Skipped says why the case does not apply to this driver as it was started; a skip is not a pass.
@@ -55,7 +59,7 @@ type Result struct {
 
 // Cases are the names of the cases, in their order.
 func Cases() (names []string) {
-	for _, c := range cases {
+	for _, c := range allCases() {
 		names = append(names, c.name)
 	}
 	return names
@@ -119,12 +123,19 @@ func Run(ctx context.Context, c Client, o Options) []Result {
 	// One call first, so that the server has answered and space_check says what it found. The cases judge the outcome.
 	first.caps = caps
 	_, _ = first.send(first.request(document, "a first text"))
+	sees := len(caps.GetPictureTypes()) > 0
+	if sees {
+		data := drawn(64, 48, mediaPNG)
+		_, _ = first.sendPicture(first.source(data, mediaPNG), data)
+	}
 	if after, err := first.capabilities(); err == nil {
 		caps = after
 	}
 	failed := caps.GetSpaceCheck() == embedv1alpha1.SpaceCheck_SPACE_CHECK_FAILED
-	out := make([]Result, 0, len(cases))
-	for i, t := range cases {
+	failedPictures := caps.GetPictureCheck() == embedv1alpha1.SpaceCheck_SPACE_CHECK_FAILED
+	all := allCases()
+	out := make([]Result, 0, len(all))
+	for i, t := range all {
 		r := &run{ctx: ctx, client: c, caps: caps, o: o}
 		func() {
 			defer func() {
@@ -134,8 +145,14 @@ func Run(ctx context.Context, c Client, o Options) []Result {
 					}
 				}
 			}()
-			if (failed || o.FailedCheck) && i != 0 && t.name != failedCase {
+			picture := slices.ContainsFunc(pictureCases, func(p testCase) bool { return p.name == t.name })
+			switch {
+			case (failed || o.FailedCheck) && i != 0 && t.name != failedCase:
 				r.skipf("the space check failed: every call is denied")
+			case picture && !sees:
+				r.skipf("the driver takes no pictures")
+			case picture && (failedPictures || o.FailedPictureCheck) && t.name != failedPictureCase:
+				r.skipf("the picture check failed: every picture is denied")
 			}
 			t.run(r)
 		}()
