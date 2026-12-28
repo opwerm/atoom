@@ -61,6 +61,12 @@ Built, not released: [`convert/office`](../convert/office/README.md) reads the t
 
 Built, not released: the [search port](../search/docs/search-port.md) answers with the best match first when asked, and [`search/postgres`](../search/postgres/README.md) holds vectors and finds the nearest documents ([record 0090](decisions/0090-vectors-beside-the-word-search-in-postgresql.md)). Open: a conformance kit for the vectors, with a second driver, and a query of many word forms joined by OR on PostgreSQL, which reads every place.
 
+Built, not released: [`key/openbao`](../key/openbao/README.md) uses keys that OpenBao holds ([record 0094](decisions/0094-a-key-driver-over-openbao-transit.md)). Open: a sealing host that routes key agreement to a second driver, and a new signing key without a restart.
+
+Built, not released: a program opens its sealed keys once, at its start, with [`key/sealed`](../key/sealed/README.md) ([record 0092](decisions/0092-a-program-opens-its-sealed-keys-once-at-its-start.md)). To be tried on a test host: a wait of hours, a wrong clock at the certificate, and the move from readable key files.
+
+Built, not released: step 1 of the large file port, [`largefile`](../largefile/README.md), with its `fs` and `s3` drivers and [`largefile/keep`](../largefile/keep/README.md) ([record 0093](decisions/0093-large-files-are-a-port-of-their-own.md)). Later: the state of each file and deleting, upload in pieces, and a cache.
+
 Decided, not built: a promise that the key and seal contracts do not break ([record 0079](decisions/0079-the-key-and-seal-contracts-do-not-break.md)), sealing that a host does not notice ([record 0082](decisions/0082-encryption-that-a-host-does-not-notice.md)) and the root of an installation without a cloud key service ([record 0083](decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md)).
 
 Not built: the block `export`, the rest of the block `state`, the rest of `key/yubikey`, and the drivers marked planned. `ConfigBinding::trusted_source` and `config::check_dir_with_trust` of the state block remain as deprecated names of the plain path.

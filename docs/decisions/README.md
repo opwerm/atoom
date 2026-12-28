@@ -97,6 +97,9 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md) | A log of files that never change is copied in order: a library over the file port with three words for how safe a file is, and a receiver that lets a machine only add (proposed; built, not released) | 2026-12-28 |
 | [0090](0090-vectors-beside-the-word-search-in-postgresql.md) | Vectors beside the word search, in PostgreSQL: a small port in the search's own package, under the same grant and filters, exact by default (proposed; built, not released) | 2026-12-28 |
 | [0091](0091-office-files-are-read-with-a-reader-of-our-own.md) | Office files are read with a reader of our own: zip and XML from Go's standard library, one child for each file, and a mark for what is not read (proposed; built, not released) | 2026-12-28 |
+| [0092](0092-a-program-opens-its-sealed-keys-once-at-its-start.md) | A program opens its sealed keys once, at its start: the library `key/sealed`, and `serve --settings`, `seal-key` and `seal-root-version` in `key/software` (proposed; built, not released) | 2026-12-28 |
+| [0093](0093-large-files-are-a-port-of-their-own.md) | Large files in several stores are a port of their own, `largefile`, with streams and a file that is never replaced (proposed; step 1 built, not released) | 2026-12-28 |
+| [0094](0094-a-key-driver-over-openbao-transit.md) | A key driver over OpenBao's Transit engine: keys the deployment makes, no key agreement, the data key pair made in the driver (proposed; built, not released) | 2026-12-28 |
 
 0039 is not used.
 
