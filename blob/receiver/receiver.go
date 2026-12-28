@@ -79,16 +79,14 @@ func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) 
 	return blobv1alpha1connect.NewBlobServiceHandler(s, codec.HandlerOptions(opts...)...)
 }
 
-// Allow is the rule of the listener: a machine may call Create. It refuses the other calls of the port with "rule" before their
-// message is read, and a caller that is not a machine with "caller".
+// Allow is the rule of the listener: a machine may call Create. It refuses everything else with "rule" before its message is
+// read, also a call that the port has only later, and a caller that is not a machine with "caller".
 func (s *Service) Allow() socket.Allow {
 	return socket.AllowCaller(func(c socket.Caller, procedure string) string {
 		if c.Kind != socket.CallerWorkload || c.Workload.Host == "" {
 			return socket.ReasonCaller
 		}
-		switch procedure {
-		case blobv1alpha1connect.BlobServicePutProcedure, blobv1alpha1connect.BlobServiceGetProcedure,
-			blobv1alpha1connect.BlobServiceListProcedure:
+		if procedure != blobv1alpha1connect.BlobServiceCreateProcedure {
 			return "rule"
 		}
 		return ""

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,6 +94,11 @@ func start(t *testing.T) server {
 // client is a sender that presents a certificate of ca with the leaf's names and times.
 func (n server) client(t *testing.T, ca *sockettest.CA, l sockettest.Leaf) blobv1alpha1connect.BlobServiceClient {
 	t.Helper()
+	return blobv1alpha1connect.NewBlobServiceClient(n.httpClient(t, ca, l), "https://receiver")
+}
+
+func (n server) httpClient(t *testing.T, ca *sockettest.CA, l sockettest.Leaf) *http.Client {
+	t.Helper()
 	dir := t.TempDir()
 	cert, key := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
 	l.Client = true
@@ -102,7 +108,7 @@ func (n server) client(t *testing.T, ca *sockettest.CA, l sockettest.Leaf) blobv
 		t.Fatal(err)
 	}
 	t.Cleanup(hc.CloseIdleConnections)
-	return blobv1alpha1connect.NewBlobServiceClient(hc, "https://receiver")
+	return hc
 }
 
 func (n server) machine(t *testing.T, name string) blobv1alpha1connect.BlobServiceClient {
@@ -252,6 +258,15 @@ func TestPutGetAndListAreRefusedForEveryPath(t *testing.T) {
 	if got := n.read(t, "node-1/log/a"); got != "first" {
 		t.Fatalf("the file holds %q", got)
 	}
+}
+
+// A call that the port gets later, such as one that deletes, is refused by the listener and not only by a handler that knows it.
+func TestACallThatNobodyKnowsIsRefusedByTheRule(t *testing.T) {
+	n := start(t)
+	hc := n.httpClient(t, n.td, sockettest.Leaf{URIs: []string{"spiffe://" + td + "/host/node-1"}})
+	_, err := connect.NewClient[blobv1alpha1.BlobGetRequest, blobv1alpha1.BlobGetResponse](hc, "https://receiver/atoom.blob.v1alpha1.BlobService/Delete").
+		CallUnary(context.Background(), connect.NewRequest(&blobv1alpha1.BlobGetRequest{Path: "log/a"}))
+	wantRefusal(t, "a call of a later port", err, connect.CodePermissionDenied, "rule")
 }
 
 // Mounted by a host with no rule of its own, the handler refuses the same.
