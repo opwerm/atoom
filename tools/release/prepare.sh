@@ -54,6 +54,16 @@ for dir in $libs; do
     done < <(jq -r '.Replace[]? | select(.Old.Path | startswith("atoom.id/")) | .Old.Path' <<<"$json")
 done
 
+# The modules below tools/ are never released, but they require the siblings too. A library that is new in this release has no tag at the
+# last version, so an old require would stop every Go build.
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    while IFS= read -r dep; do
+        [ -n "$dep" ] || continue
+        go mod edit -require="$dep@v$version" "$f"
+    done < <(go mod edit -json "$f" | jq -r '.Require[]? | select(.Path | startswith("atoom.id/")) | .Path')
+done < <(git ls-files -- 'tools/go.mod' 'tools/*/go.mod')
+
 # 2b. go.work resolves the siblings at the new version to their directories: the release PR requires a version whose tag does not exist
 # yet, and a workspace does not look a module up that one of its replace lines names. Before the first release the siblings are required at
 # v0.0.0 and go.work replaces that version the same way. These are replace lines of go.work, never of a go.mod.
