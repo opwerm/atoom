@@ -17,7 +17,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"atoom.id/common/secretfile"
 )
+
+// maxTokenBytes is far above any token; a larger file is the wrong file.
+const maxTokenBytes = 64 << 10
 
 // errBlocked marks a refusal of the egress policy.
 var errBlocked = errors.New("the address is refused")
@@ -91,8 +96,8 @@ func rootsOf(path string) (*x509.CertPool, error) {
 
 // readSecretFile reads a small file whose content is a token.
 func readSecretFile(path string) (string, error) {
-	b, err := os.ReadFile(path) //nolint:gosec // the host names the file
-	if err != nil {
+	b, err := secretfile.Read(path, maxTokenBytes)
+	if err != nil && !errors.Is(err, secretfile.ErrEmpty) {
 		return "", err
 	}
 	s := strings.TrimSpace(string(b))

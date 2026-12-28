@@ -28,6 +28,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"atoom.id/common/secretfile"
 	"atoom.id/notify"
 	"atoom.id/sentence"
 )
@@ -139,8 +140,8 @@ func readFile(path string, limit int64) ([]byte, error) {
 }
 
 func readPassword(path string) (string, error) {
-	b, err := readFile(path, maxPasswordBytes)
-	if err != nil {
+	b, err := secretfile.Read(path, maxPasswordBytes)
+	if err != nil && !errors.Is(err, secretfile.ErrEmpty) {
 		return "", fmt.Errorf("mail: passwordFile: %w", err)
 	}
 	p := strings.TrimRight(string(b), "\r\n")

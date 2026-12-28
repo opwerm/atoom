@@ -5,6 +5,7 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
+	atoom.id/common v0.36.0
 	atoom.id/search v0.36.0
 	atoom.id/search/conformance v0.36.0
 	atoom.id/search/engine v0.36.0
@@ -13,7 +14,6 @@ require (
 )
 
 require (
-	atoom.id/common v0.36.0 // indirect
 	atoom.id/search/words v0.36.0 // indirect
 	atoom.id/socket v0.36.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
