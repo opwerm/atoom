@@ -129,13 +129,14 @@ func (e *StepError) Error() string { return fmt.Sprintf("harden: %s: %v", e.Step
 // Unwrap returns the error of the step.
 func (e *StepError) Unwrap() error { return e.Err }
 
-// debugPaths are the paths of the debug endpoints that no listener of a hardened process serves: the profiler of net/http/pprof and
-// the variables of expvar. Both register themselves on http.DefaultServeMux when their package is linked.
-var debugPaths = []string{"/debug/pprof/", "/debug/vars"}
+// debugPaths are the paths of the debug endpoints that no listener of a hardened process serves: the profiler of net/http/pprof, the
+// variables of expvar and the two pages of golang.org/x/net/trace. All register themselves on http.DefaultServeMux when their
+// package is linked.
+var debugPaths = []string{"/debug/pprof/", "/debug/vars", "/debug/requests", "/debug/events"}
 
-// CheckNoDebug returns an error when h would serve /debug/pprof/ or /debug/vars, and nil when it would not. A host calls it for the
-// handler of each of its own listeners. A listener that serves /debug/vars is refused, also when it is expvar that registered it:
-// only Process takes that one endpoint off the default mux (the package comment says how).
+// CheckNoDebug returns an error when h would serve /debug/pprof/, /debug/vars, /debug/requests or /debug/events, and nil when it
+// would not. A host calls it for the handler of each of its own listeners. A listener that serves one of them is refused, also when it
+// is expvar or x/net/trace that registered it: only Process takes those off the default mux (the package comment says how).
 //
 // A *http.ServeMux is asked which pattern routes the path: a pattern other than "" and "/" is a handler for a debug endpoint (or for
 // a tree that holds it), and is refused. Any other handler, and a mux that has a catch-all "/", is asked with a GET of the path
@@ -163,7 +164,7 @@ func checkPath(h http.Handler, path string) (err error) {
 	if mux, ok := h.(*http.ServeMux); ok {
 		routed, pattern := mux.Handler(req)
 		if pattern != "" && patternPath(pattern) != "/" {
-			return fmt.Errorf("harden: the handler serves %s (pattern %q): a debug endpoint (net/http/pprof or expvar linked, or registered by hand)", path, pattern)
+			return fmt.Errorf("harden: the handler serves %s (pattern %q): a debug endpoint (net/http/pprof, expvar or x/net/trace linked, or registered by hand)", path, pattern)
 		}
 		h = routed
 	}

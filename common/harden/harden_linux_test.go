@@ -164,7 +164,7 @@ func TestProcessClosesTheProcessToDumpsAndLocksItsMemory(t *testing.T) {
 
 func TestProcessRefusesAProgramThatServesADebugEndpoint(t *testing.T) {
 	// "GET /debug/vars" is expvar's pattern under a handler that is not expvar's.
-	for _, path := range append([]string{"/debug/vars", "GET /debug/vars"}, pprofPaths...) {
+	for _, path := range append([]string{"/debug/vars", "GET /debug/vars", "/debug/requests", "/debug/events"}, pprofPaths...) {
 		c := runChild(t, "debug:"+path)
 		if !strings.HasPrefix(c["RESULT"], StepNoDebug+" ") || !strings.Contains(c["RESULT"], path) {
 			t.Errorf("%s: Process in the child: %s, want a refusal of step %s that names the path", path, c["RESULT"], StepNoDebug)
