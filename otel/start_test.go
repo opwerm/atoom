@@ -240,6 +240,12 @@ func TestTheCertificateFiles(t *testing.T) {
 	clean(t, map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": s.URL, "OTEL_METRICS_EXPORTER": "none"})
 	errs := &lines{}
 	tel := start(t, Options{Stderr: errs.handler()})
+	// Every report gets its line here: the libraries have one error handler for the process, and a late fault of an earlier test
+	// would take the one line of this minute.
+	var minutes atomic.Int64
+	tel.report.mu.Lock()
+	tel.report.now = func() time.Time { return time.Unix(60*minutes.Add(1), 0) }
+	tel.report.mu.Unlock()
 	tel.Logger().Info("one line")
 	tel.Shutdown(context.Background())
 	if len(c.requests()) != 0 {

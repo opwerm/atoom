@@ -118,6 +118,16 @@ type Observer interface {
 	Start(ctx context.Context, op Op) (context.Context, func(Outcome))
 }
 
+// Propagator is what an Observer may also be: it carries the trace of a call in the traceparent header of W3C Trace Context. The
+// interceptors of this module hand it that one value, and never tracestate or baggage. Its methods keep the rules of [Observer].
+type Propagator interface {
+	// Incoming gets the value that came with a server's call, before Start, and returns the context with the trace of the caller, or
+	// ctx unchanged. inProcess says that the caller is this process: the context is marked with [Silence].
+	Incoming(ctx context.Context, traceparent string, inProcess bool) context.Context
+	// Outgoing returns the value for a client's call whose context is ctx, the one Start returned, or "" for none.
+	Outgoing(ctx context.Context) string
+}
+
 type installed struct {
 	o      Observer
 	broken func()
@@ -140,7 +150,8 @@ func Set(o Observer, broken func()) (restore func()) {
 
 type silentKey struct{}
 
-// Silence returns ctx marked so that a server's call below it is not observed. A client's call is observed as ever.
+// Silence returns ctx marked as that of a server that this process itself calls: a server's call below it is not observed, and a
+// [Propagator] trusts its caller. A client's call is observed as ever.
 func Silence(ctx context.Context) context.Context {
 	return context.WithValue(ctx, silentKey{}, true)
 }
@@ -174,6 +185,47 @@ func (in *installed) start(ctx context.Context, op Op) (out context.Context, don
 		defer in.recovered()
 		end(o)
 	}
+}
+
+// propagator is the observer as a Propagator, or nil.
+func propagator() (*installed, Propagator) {
+	in := current.Load()
+	if in == nil || in.off.Load() {
+		return nil, nil
+	}
+	p, _ := in.o.(Propagator)
+	return in, p
+}
+
+// Propagates reports whether the observer carries traces, so that the headers of a call are read and written only then.
+func Propagates() bool {
+	_, p := propagator()
+	return p != nil
+}
+
+// Incoming gives the traceparent of a server's call to a [Propagator], and returns the context for the call: ctx when nothing
+// carries traces.
+func Incoming(ctx context.Context, traceparent string) (out context.Context) {
+	out = ctx
+	in, p := propagator()
+	if p == nil {
+		return out
+	}
+	defer in.recovered()
+	if next := p.Incoming(ctx, traceparent, ctx.Value(silentKey{}) != nil); next != nil {
+		out = next
+	}
+	return out
+}
+
+// Outgoing returns the traceparent for a client's call with the context that Start returned, or "".
+func Outgoing(ctx context.Context) (traceparent string) {
+	in, p := propagator()
+	if p == nil {
+		return ""
+	}
+	defer in.recovered()
+	return p.Outgoing(ctx)
 }
 
 // recovered is deferred around every call of the observer.
