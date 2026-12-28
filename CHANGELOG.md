@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Changed
+
+- **`key/yubikeypiv` writes no log line for a key operation that went well.** It wrote one for each RSA signature at the level Info, with its time in milliseconds, and one for the others at Debug. On a quiet machine such a line says when each signature was made. Errors are logged as before.
+
 ## v0.37.0 - 2026-12-28
 
 One version for the whole repository: every library is tagged 0.37.0, changed or not.
