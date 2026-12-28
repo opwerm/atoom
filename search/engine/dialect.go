@@ -46,6 +46,9 @@ type Dialect struct {
 	hidden string
 	// place joins the first place of the document to the row r.
 	place string
+	// ranked reads, for ORDER_BEST_MATCH, every place c of each document k: by the number of the document. words is the number of
+	// words of the place c as written, one more for each gap between two names. held is holds for such a place.
+	ranked, words, held string
 	// The types: the number of a document, a whole number, a text that is compared byte by byte, and bytes.
 	key, integer, text, bytes string
 	// after ends the tables, those of Tables. It may be nil.
@@ -129,7 +132,16 @@ func SQLite() *Dialect {
 		// SQLite takes the key (doc, v) with every value of the set for each document otherwise.
 		byDocument: `+`,
 		place:      `p.n = r.first`,
-		key:        `integer primary key`, integer: `integer`, text: `text`, bytes: `blob`, strict: ` strict`, strictKey: ` strict, without rowid`,
+		ranked:     `k cross join part c on c.n >= k.n * 65536 and c.n < (k.n + 1) * 65536`,
+		// + keeps SQLite from looking for each row of the list among the places of each document: it reads the document's places.
+		held: `+c.rowid in (select rowid from words where words match ?)`,
+		// FTS5 keeps beside each row how many words each column has, as its own kind of number: the first is that of the words as
+		// written, and at most 16,383 by the cut, so it takes one byte, or two of which the first has the highest bit.
+		words: `(select case when b < 128 then b else (b - 128) * 128 + n end from (select
+			instr('123456789ABCDEF', substr(h, 1, 1)) * 16 + instr('123456789ABCDEF', substr(h, 2, 1)) as b,
+			instr('123456789ABCDEF', substr(h, 3, 1)) * 16 + instr('123456789ABCDEF', substr(h, 4, 1)) as n
+			from (select hex(sz) as h from words_docsize where id = c.n)))`,
+		key: `integer primary key`, integer: `integer`, text: `text`, bytes: `blob`, strict: ` strict`, strictKey: ` strict, without rowid`,
 	}
 }
 
@@ -169,6 +181,11 @@ func Postgres() *Dialect {
 		// Both indexes of the table look for each value of the set otherwise, for every document (offset 0: the two selects stay two).
 		own:   `(select * from {t} w where w.doc = d.n offset 0)`,
 		place: `p.doc = r.n and p.ord = r.first`,
+		// offset 0: by the number of the document, never by the word index.
+		ranked: `k cross join lateral (select * from part x where x.doc = k.n offset 0) c`,
+		held:   `c.words @@ cast(cast(? as text) as tsquery)`,
+		// The last position of a word as written is the number of words and gaps. The positions of a word are in their order.
+		words: `(select max(u.positions[cardinality(u.positions)]) from unnest(ts_filter(c.words, '{a}')) u)`,
 		// PostgreSQL's statistics of a column are samples of what it holds, in a catalogue that no Erase of these tables reaches: only the
 		// numbers of the documents and the places have them.
 		// The schema may hold tables of others: only those of the search are changed. Their names are words and numbers of ours.

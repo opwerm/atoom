@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -112,7 +113,8 @@ func (m *Model) build() []byte {
 // Capabilities implements the port.
 func (m *Model) Capabilities(context.Context, *connect.Request[searchv1alpha1.CapabilitiesRequest]) (*connect.Response[searchv1alpha1.CapabilitiesResponse], error) {
 	return connect.NewResponse(&searchv1alpha1.CapabilitiesResponse{Engine: "memory", Build: m.build(), Erase: true, Languages: m.schema.Languages(),
-		DocumentBesideBytes: search.BesideBytes, RequestBytes: search.RequestBytes}), nil
+		DocumentBesideBytes: search.BesideBytes, RequestBytes: search.RequestBytes,
+		RankedDocuments: search.MaxRanked}), nil
 }
 
 // GetCursor implements the port.
@@ -619,28 +621,50 @@ func (m *Model) Search(_ context.Context, r *connect.Request[searchv1alpha1.Sear
 	if err != nil {
 		return nil, search.Refuse("query")
 	}
+	e, err := m.read(r.Msg.GetQuery().GetText(), r.Msg.GetQuery().GetLanguages())
+	if err != nil {
+		return nil, search.Refuse("query.text")
+	}
+	ranked := r.Msg.GetOrder() == searchv1alpha1.Order_ORDER_BEST_MATCH && len(e.All) > 0
+	if ranked {
+		b = append(b, "best match"...)
+	}
 	digest := sha256.Sum256(append(m.build(), b...))
 	all, err := m.find(r.Msg.GetQuery())
 	if err != nil {
 		return nil, err
 	}
+	var t pageToken
 	if len(r.Msg.GetPageToken()) > 0 {
-		var t pageToken
 		if json.Unmarshal(r.Msg.GetPageToken(), &t) != nil || !slices.Equal(t.Query, digest[:]) {
 			return nil, search.Refuse("page_token")
 		}
-		all = slices.DeleteFunc(all, func(h hit) bool { return h.d.compare(t.Time, t.Scope, t.ID) >= 0 })
+		if !ranked {
+			all = slices.DeleteFunc(all, func(h hit) bool { return h.d.compare(t.Time, t.Scope, t.ID) >= 0 })
+		}
+	}
+	cut := false
+	if ranked {
+		if len(all) > search.MaxRanked {
+			all, cut = all[:search.MaxRanked], true
+		}
+		best(all, slices.Concat(e.All...))
+		all = all[min(int(t.Time), len(all)):]
 	}
 	size := int(r.Msg.GetPageSize())
 	if size == 0 {
 		size = 50
 	}
 	size = min(size, 200)
-	out := &searchv1alpha1.SearchResponse{}
+	out := &searchv1alpha1.SearchResponse{RankingCut: cut}
 	for i, h := range all {
 		if i == size {
 			last := all[i-1].d
-			if out.NextPageToken, err = json.Marshal(pageToken{digest[:], last.time, last.scope, last.id}); err != nil {
+			next := pageToken{digest[:], last.time, last.scope, last.id}
+			if ranked {
+				next = pageToken{Query: digest[:], Time: t.Time + int64(size)}
+			}
+			if out.NextPageToken, err = json.Marshal(next); err != nil {
 				return nil, connect.NewError(connect.CodeInternal, err)
 			}
 			break
@@ -648,6 +672,49 @@ func (m *Model) Search(_ context.Context, r *connect.Request[searchv1alpha1.Sear
 		out.Hits = append(out.Hits, &searchv1alpha1.Hit{Scope: h.d.scope, Id: h.d.id, Tenant: h.d.tenant, TimeMs: h.d.time, First: h.first, Places: h.places, PartlySearchable: h.d.partly})
 	}
 	return connect.NewResponse(out), nil
+}
+
+// best sorts documents that match, newest first, by how well they match (the port's page, "The order"): BM25 with k1 = 1.2 and b = 0.75,
+// where a thing of the query counts the places that hold it in their own words, and the length of a document is the words, and the gaps
+// between names, of the places that hold any thing. Equal scores keep their order.
+func best(all []hit, things []words.Term) {
+	held := make([][]int, len(all))
+	long := make([]int, len(all))
+	have := make([]int, len(things))
+	total := 0
+	for i, h := range all {
+		held[i] = make([]int, len(things))
+		for _, p := range h.d.places {
+			found := false
+			for k, t := range things {
+				if in(t, p) {
+					held[i][k]++
+					found = true
+				}
+			}
+			if found {
+				long[i] += len(p.words()) + len(p.runs) - 1
+			}
+		}
+		total += long[i]
+		for k := range things {
+			if held[i][k] > 0 {
+				have[k]++
+			}
+		}
+	}
+	n := float64(len(all))
+	scores := map[*document]float64{}
+	for i, h := range all {
+		against := float64(1.2 * float64(0.25+float64(0.75*float64(long[i])/max(float64(total)/n, 1))))
+		for k, f := range held[i] {
+			if f > 0 {
+				weight := math.Log(1 + (n-float64(have[k])+0.5)/(float64(have[k])+0.5))
+				scores[h.d] += float64(weight * float64(f) * (1.2 + 1) / (float64(f) + against))
+			}
+		}
+	}
+	slices.SortStableFunc(all, func(a, b hit) int { return cmp.Compare(scores[b.d], scores[a.d]) })
 }
 
 // Facets implements the port.

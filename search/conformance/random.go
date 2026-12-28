@@ -202,6 +202,9 @@ func random(r *run) {
 		}
 		before := len(r.errs)
 		n := len(r.same(q, []int32{3, 0, 200}[g.IntN(3)]))
+		if g.IntN(2) == 0 {
+			r.same(q, []int32{7, 0, 200}[g.IntN(3)], bestOrder)
+		}
 		f := r.sameFacets(&searchv1alpha1.FacetsRequest{Query: q, Limit: []int32{0, 2, 100}[g.IntN(3)], Fields: []*searchv1alpha1.FacetField{{Field: "kind"}, {Field: "size"}, {Field: "label"},
 			{Field: "number"}, {Field: "membership", Member: "folder"}, {Field: "membership", Member: "seen"}}})
 		r.sameMark(&searchv1alpha1.MarkRequest{Query: q.GetText(), Languages: q.GetLanguages(), Text: some(30), Language: pick("", "en", "nl"), Part: pick("", "page", "from")})

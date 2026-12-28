@@ -12,7 +12,7 @@ Two services, which a host puts on two sockets, so that a driver serves the read
 | `SearchWriteService` | `GetCursor` | the feeder | where the feeder stands in one scope |
 | `SearchWriteService` | `Apply` | the feeder | changes of one scope and, in the same transaction, the next cursor |
 | `SearchWriteService` | `Erase` | the host | frees what removed and replaced documents left in the driver's storage (optional) |
-| `SearchReadService` | `Search` | the reader | documents that match, newest first |
+| `SearchReadService` | `Search` | the reader | documents that match, newest first or [best match first](#the-order) |
 | `SearchReadService` | `Facets` | the reader | how many match, in all and for each value of a field |
 | `SearchReadService` | `Mark` | the reader | where the words of a query are in a text the caller has (`part` names the part it is); reads no data |
 
@@ -97,7 +97,7 @@ The host declares its fields and its languages when it starts the driver (`atoom
 ## Reading
 
 - **A query names its scopes and its tenants.** Both are mandatory, from 1 to 100: they are the reader's grant, a filter that no query can leave out. `*` as a tenant means every tenant and stands alone. A document of another scope or tenant is never returned, never counted and never told by a page token.
-- **Answers are newest first:** by time, then by scope, then by id, each from the largest down, and names compared byte by byte. There is no order by best match.
+- **Answers are newest first** unless the request asks for the best match ([the order](#the-order)): by time, then by scope, then by id, each from the largest down, and names compared byte by byte.
 - **The port returns no text.** A hit is a document's scope, id, tenant and time, its first matching place, how many places match, and whether it is partly searchable. The host reads the document in its own store, where its own rules hold.
 - **A matching place** is one that the whole query holds for, with its own words and those beside it, and that has at least one thing of the query in its own words. `first` is the first of them in the order of the parts, and `count` is their number. A hit in the names counts once, however many names have the words: the names are one place (more only when they do not fit one), told as the first name part of the document.
 
@@ -110,6 +110,27 @@ The host declares its fields and its languages when it starts the driver (`atoom
 - **Pages:** at most `page_size` hits (0 is 50, and no page is larger than 200). The token of the next page is empty on the last one. A token is good for the same query on the same build only. A list by pages over data that changes can miss or repeat a document whose time changed between two pages.
 - **Filters**, at most 16, must all hold. `any_of` (from 1 to 2,000 values, and at most 25,600 in all filters of a query together; a longer list is refused, never cut), `range` (an int; from `at_least` up to and without `below`), and `element` (a group). A field without a value satisfies none of them. `none` turns a filter round: no value satisfies it, so a document without the field passes. "Unread in `inbox`" and "not in `trash`" are both plain filters.
 - **Facets** count the documents that match, and for each field asked the documents that have each value, a document once per value. The largest counts come first, then the smaller value; at most `limit` values (0 is 20, and never more than 100).
+
+## The order
+
+`SearchRequest.order` is `ORDER_NEWEST` (the default, also when it is not set) or `ORDER_BEST_MATCH`. The order changes no answer to the question which documents match, and no hit: only which comes first. `Facets` counts the same.
+
+**What the best match is.** The things of a query are its words, phrases and beginnings that are not hidden, each side of an `OR` on its own. A document scores by [BM25](https://doi.org/10.1561/1500000019), with k1 = 1.2 and b = 0.75:
+
+| Part | What it is |
+| --- | --- |
+| how rare a thing is | ln(1 + (N - n + 0.5) / (n + 0.5)), where N documents are ranked and n of them have it. A rarer word counts more |
+| how often a document has it | the number of its places that hold it in their own words. A text is one place, or several when it is cut; so a word said twice in a short text counts once, and a word on three pages three times. More places add less and less |
+| how long the document is | the words of its places that hold any thing (one more for each gap between two names), beside the mean of the ranked ones. A longer text counts each thing less |
+
+The score is the sum over the things. **Equal scores are newest first,** as above.
+
+- **The score is not in the answer, and means nothing but an order inside one answer.** It is made from the documents that are ranked, so the same document scores differently in another query, under another filter and after another write. Do not compare two answers, and set no threshold by it.
+- **Nothing that the reader may not see is in it.** N, n and the mean are counted over the documents that match under the query's scopes, tenants, filters and time. A word that is common in another tenant's documents weighs nothing less.
+- **The bound.** At most `Capabilities.ranked_documents` are ranked (10,000): the newest that match. When more match, the answer has `ranking_cut`, the pages end with the ranked ones, and the older ones are found newest first, or with a narrower query. So a very old document can be missing from the first pages although it matches best.
+- **A query without words has no better match** and is answered newest first, with no bound.
+- **Pages.** The token of a page in this order says how many hits came before. A write between two pages can change the order, so a later page can miss or repeat a document. A token is for its order.
+- **Names and texts are one document.** A word in a subject counts like one on a page. There are no weights for parts.
 
 ## The words of a query
 
@@ -196,7 +217,7 @@ Nothing of a text, a query or a word is logged.
 
 The SQL of the drivers is in one place, [`search/engine`](../engine/README.md): a driver gives it a database that runs a list of statements in one transaction.
 
-A very common word is slow in a large search: newest first means that every match is read before the first page. The drivers' pages have measurements.
+A very common word is slow in a large search: every match is read before the first page, in both orders. The best match then reads the places of the ranked documents once more, at most 10,000 of them, and sorts them anew for every page. The drivers' pages have measurements.
 
 **What a reader can learn from the time of an answer:** the word index is one for all tenants, so the time of a query grows with the matches of every tenant, also of those the query may not see. Their number is never answered, but a reader who measures many queries can tell a word that is common elsewhere from one that is not. A host for which that matters gives each such tenant a search of its own: a file, a schema.
 

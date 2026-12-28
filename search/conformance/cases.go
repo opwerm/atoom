@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"atoom.id/common/refusal"
 	"atoom.id/search"
@@ -56,6 +57,8 @@ var cases = []testCase{
 	{"pages_hold_every_document_once", pagesCase},
 	{"a_page_token_is_for_its_query", tokens},
 	{"marks_are_in_the_text_as_sent", marks},
+	{"the_best_match_comes_first", bestMatch},
+	{"the_best_match_ranks_the_newest_that_match", bestMatchIsBounded},
 	{"erase_changes_no_answer", erase},
 	{"the_same_answers_as_the_model", random},
 }
@@ -75,6 +78,9 @@ func capabilities(r *run) {
 	}
 	if !slices.Equal(slices.Sorted(slices.Values(c.Msg.GetLanguages())), slices.Sorted(slices.Values(want.Msg.GetLanguages()))) {
 		r.errorf("the languages are %v: is the driver started under the kit's declaration?", c.Msg.GetLanguages())
+	}
+	if got, bound := c.Msg.GetRankedDocuments(), want.Msg.GetRankedDocuments(); got != bound {
+		r.errorf("the best match ranks %d documents, want %d", got, bound)
 	}
 }
 
@@ -1420,5 +1426,102 @@ func erase(r *run) {
 	r.finds("again OR anew", "a b")
 	if c := r.cursor("s"); c.GetRevision() != 3 {
 		r.errorf("the cursor is at %d", c.GetRevision())
+	}
+}
+
+const bestOrder = searchv1alpha1.Order_ORDER_BEST_MATCH
+
+// bestFirst holds a query over scopes of the case, in the order of the best match, to the ids it must find and to the model.
+func (r *run) bestFirst(q *searchv1alpha1.Query, want string) {
+	var ids []string
+	for _, h := range r.same(q, 0, bestOrder) {
+		ids = append(ids, h.GetId())
+	}
+	if got := strings.Join(ids, " "); got != want {
+		r.errorf("%q %v, best match first, finds %q, want %q", q.GetText(), q.GetFilters(), got, want)
+	}
+	for _, size := range []int32{1, 2} {
+		r.same(q, size, bestOrder)
+	}
+}
+
+func bestMatch(r *run) {
+	of := func(id string, time int64, pages ...string) *searchv1alpha1.Change {
+		return put(doc(id, time, fields{"kind": texts("x")}, pages...))
+	}
+	r.apply("s",
+		of("common", 9, "apple and some more words here"),
+		of("rare", 1, "kiwi and some more words here"),
+		of("both", 2, "kiwi apple some more words here"),
+		of("short", 3, "apple"),
+		of("long", 8, "apple "+strings.Repeat("filler ", 60)),
+		of("twice", 4, "apple and some more words here", "apple and some more words here"),
+		of("older", 5, "apple and some more words here"),
+		of("none", 10, "banana"),
+	)
+	q := func(text string) *searchv1alpha1.Query { return r.query(text, []string{"t"}, "s") }
+	// The rarer word counts more; a much shorter text more than a word in two places, which counts more than one; equal ones are newest first.
+	r.bestFirst(q("apple OR kiwi"), "both rare short twice common older long")
+	r.bestFirst(q("apple"), "short twice common older both long")
+	r.bestFirst(q("apple kiwi"), "both")
+	r.bestFirst(q("apple -kiwi"), "short twice common older long")
+	r.bestFirst(q(`"some more" OR kiwi`), "both rare twice common older")
+	// Without words there is no better match.
+	r.bestFirst(q(""), "none common long older twice short both rare")
+
+	// Only what the query admits is weighed: documents of another tenant and of another scope change nothing, though they make the rare
+	// word the common one.
+	var other []*searchv1alpha1.Change
+	for i := range 30 {
+		d := doc(fmt.Sprint("o", i), int64(i), nil, "kiwi")
+		d.Tenant = "u"
+		other = append(other, put(d))
+	}
+	r.apply("s", other...)
+	r.apply("s2", of("k", 1, "kiwi"))
+	r.bestFirst(q("apple OR kiwi"), "both rare short twice common older long")
+	filtered := q("apple OR kiwi")
+	filtered.Filters = []*searchv1alpha1.Filter{anyOf("kind", text("x"))}
+	r.bestFirst(filtered, "both rare short twice common older long")
+
+	// A token is for its order.
+	for _, orders := range [][2]searchv1alpha1.Order{{0, bestOrder}, {bestOrder, 0}} {
+		p, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: q("apple"), PageSize: 1, Order: orders[0]}))
+		r.must("Search", err)
+		_, err = r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: q("apple"), PageSize: 1, Order: orders[1], PageToken: p.Msg.GetNextPageToken()}))
+		r.refused("the token of another order", err, connect.CodeInvalidArgument, search.ReasonArgument, "page_token")
+	}
+	_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: q("apple"), Order: 99}))
+	r.refused("an order that is not one", err, connect.CodeInvalidArgument, search.ReasonArgument, "order")
+}
+
+func bestMatchIsBounded(r *run) {
+	// The oldest is the shortest, so it would be first; it is one more than is ranked.
+	cs := []*searchv1alpha1.Change{put(doc("old", 0, fields{"kind": texts("old")}, "word"))}
+	for i := range search.MaxRanked {
+		cs = append(cs, put(doc(fmt.Sprint("d", i), int64(i+1), nil, "word and more")))
+	}
+	for part := range slices.Chunk(cs, search.MaxChanges) {
+		r.apply("s", part...)
+	}
+	ask := func(q *searchv1alpha1.Query) *searchv1alpha1.SearchResponse {
+		req := &searchv1alpha1.SearchRequest{Query: q, PageSize: 3, Order: bestOrder}
+		want, err := r.m.Search(r.ctx, connect.NewRequest(req))
+		r.must("the model's Search", err)
+		got, err := r.c.Read.Search(r.ctx, connect.NewRequest(req))
+		r.must("Search", err)
+		same := slices.EqualFunc(got.Msg.GetHits(), want.Msg.GetHits(), func(a, b *searchv1alpha1.Hit) bool { return proto.Equal(a, b) })
+		if !same || got.Msg.GetRankingCut() != want.Msg.GetRankingCut() {
+			r.errorf("Search %v, best match first:\n   got %s cut=%v\n  want %s cut=%v", q, brief(got.Msg.GetHits()), got.Msg.GetRankingCut(), brief(want.Msg.GetHits()), want.Msg.GetRankingCut())
+		}
+		return got.Msg
+	}
+	q := r.query("word", []string{"*"}, "s")
+	if a := ask(q); !a.GetRankingCut() || len(a.GetHits()) != 3 || a.GetHits()[0].GetId() == "old" {
+		r.errorf("more documents than are ranked: %s, cut=%v", brief(a.GetHits()), a.GetRankingCut())
+	}
+	q.Filters = []*searchv1alpha1.Filter{anyOf("kind", text("old"))}
+	if a := ask(q); a.GetRankingCut() || len(a.GetHits()) != 1 || a.GetHits()[0].GetId() != "old" {
+		r.errorf("a filter that admits the oldest alone: %s, cut=%v", brief(a.GetHits()), a.GetRankingCut())
 	}
 }
