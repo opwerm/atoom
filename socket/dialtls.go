@@ -37,11 +37,19 @@ type DialConfig struct {
 	// atomically). It is read at each call; a file that is missing or empty fails the call on the client, before anything is sent.
 	// Required unless CertFile and KeyFile are set.
 	TokenFile string
+	// CheckToken, when set, is asked about the token of TokenFile before each request that would carry it. An error fails the call on
+	// the client, nothing is sent, and errors.Is sees it. A caller uses it to hold the token to what it may show this server, such as its
+	// audience, so that a wrong mount never gives the server a token of something else. The error must not hold the token.
+	CheckToken func(token string) error
 	// CertFile and KeyFile, when set, are the PEM files of the client's workload certificate and key (a SPIFFE certificate that
 	// csi-driver-spiffe writes), presented when the server asks for one. They are read at the start and again every 30 seconds, at the
 	// next dial; a new pair is taken only when the two match, otherwise the old one is kept and the failure logged.
 	CertFile, KeyFile string
 }
+
+// ErrTokenFile is what errors.Is finds in the error of a call that a client of [DialTLS] did not send because its token file is
+// missing, unreadable or empty.
+var ErrTokenFile = errors.New("socket: the token file")
 
 // DialTLS returns an http.Client of a server on the network listener ([ServeTLS]): TLS 1.3 only, the server's certificate verified
 // against cfg.CAFile and the server name, HTTP/2 (or HTTP/1.1 when the server offers only that), the token of cfg.TokenFile on every
@@ -108,7 +116,7 @@ func DialTLS(cfg DialConfig) (*http.Client, error) {
 	if cfg.TokenFile == "" {
 		return &http.Client{Transport: httpsOnly{next: tr}}, nil
 	}
-	return &http.Client{Transport: tokenTransport{file: cfg.TokenFile, next: tr}}, nil
+	return &http.Client{Transport: tokenTransport{file: cfg.TokenFile, check: cfg.CheckToken, next: tr}}, nil
 }
 
 // CloseIdleConnections closes the idle connections, so that the next call dials again (and presents the client certificate as it is
@@ -139,8 +147,9 @@ func (t httpsOnly) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // tokenTransport reads the token file at each request and sends it as a bearer token, over https only.
 type tokenTransport struct {
-	file string
-	next http.RoundTripper
+	file  string
+	check func(string) error
+	next  http.RoundTripper
 }
 
 func (t tokenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -155,11 +164,16 @@ func (t tokenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	raw, err := secretfile.Read(t.file, maxTokenBytes)
 	if err != nil && !errors.Is(err, secretfile.ErrEmpty) {
-		return fail(fmt.Errorf("socket: the token file: %w", err))
+		return fail(fmt.Errorf("%w: %w", ErrTokenFile, err))
 	}
 	token := strings.TrimSpace(string(raw))
 	if token == "" {
-		return fail(errors.New("socket: the token file is empty"))
+		return fail(fmt.Errorf("%w is empty", ErrTokenFile))
+	}
+	if t.check != nil {
+		if err := t.check(token); err != nil {
+			return fail(fmt.Errorf("socket: the token is not sent: %w", err))
+		}
 	}
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+token)
