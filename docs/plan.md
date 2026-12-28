@@ -57,6 +57,10 @@ Built since 0.2.0, by release:
 
 Built, not released: a log of files that never change is copied in order, with [`blob/copies`](../blob/copies/README.md) and [`blob/receiver`](../blob/receiver/README.md) ([record 0089](decisions/0089-a-log-of-files-that-never-change-is-copied-in-order.md)).
 
+Built, not released: [`convert/office`](../convert/office/README.md) reads the text of docx, xlsx, pptx and OpenDocument files ([record 0091](decisions/0091-office-files-are-read-with-a-reader-of-our-own.md)).
+
+Built, not released: the [search port](../search/docs/search-port.md) answers with the best match first when asked, and [`search/postgres`](../search/postgres/README.md) holds vectors and finds the nearest documents ([record 0090](decisions/0090-vectors-beside-the-word-search-in-postgresql.md)). Open: a conformance kit for the vectors, with a second driver, and a query of many word forms joined by OR on PostgreSQL, which reads every place.
+
 Decided, not built: a promise that the key and seal contracts do not break ([record 0079](decisions/0079-the-key-and-seal-contracts-do-not-break.md)), sealing that a host does not notice ([record 0082](decisions/0082-encryption-that-a-host-does-not-notice.md)) and the root of an installation without a cloud key service ([record 0083](decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md)).
 
 Not built: the block `export`, the rest of the block `state`, the rest of `key/yubikey`, and the drivers marked planned. `ConfigBinding::trusted_source` and `config::check_dir_with_trust` of the state block remain as deprecated names of the plain path.

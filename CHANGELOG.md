@@ -16,6 +16,11 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - **`embed/openai` takes pictures with llama.cpp** (`--pictures llama.cpp --picture-tokens N`), off unless set. The build of a driver without it is as before. A card may hold reference pictures.
 - **`model/openai`: `PictureEmbedder`**, and `model/modeltest` speaks llama.cpp's form of it.
 - **`embed/conformance`** has the cases of pictures, and `--failed-picture-check`.
+- **`search`: the best match first.** A query can ask for `ORDER_BEST_MATCH`; newest first stays the default. Both drivers serve it, with no change of the tables and no new build. At most the newest 10,000 matches are ranked, and the answer says when there were more.
+- **`search/postgres`: vectors of documents, and the nearest ones** ([record 0090](docs/decisions/0090-vectors-beside-the-word-search-in-postgresql.md)): two services beside the search (`vector.proto`), under the same grant and filters. They need the extension pgvector, which stays optional; `--approximate-vectors` adds an approximate index. `search/sqlite` has none and says so in `Capabilities.vectors`. In Go: `search.Fuse` joins two lists of hits.
+- **`convert/office`**: a driver of the convert port for docx, dotx, xlsx, pptx, odt, ods and odp, with a reader of its own ([record 0091](docs/decisions/0091-office-files-are-read-with-a-reader-of-our-own.md)). `Section` has the new field `hidden`, for a hidden sheet or slide.
+- **`convert/confine`**: the walls around a child process that reads hostile files, moved out of `convert/pdf`.
+- **`common/secretfile`**: one reader for a secret in a file. Errors about token and password files no longer repeat the path, and files that had no bound stop at 64 KiB.
 
 ## v0.36.0 - 2026-12-28
 
