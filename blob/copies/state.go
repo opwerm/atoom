@@ -40,6 +40,14 @@ func (s *MemoryState) Put(_ context.Context, store, line string, marks []Mark) e
 	return nil
 }
 
+// Forget drops the marks of a line in a store.
+func (s *MemoryState) Forget(_ context.Context, store, line string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.m, key{store, line})
+	return nil
+}
+
 // FileState keeps the marks in one local JSON file, which each Put replaces whole: a new file, synced, renamed over the old one. It
 // is for one process; a second one that writes the same file loses marks, which costs a second look. A host with a great many lines
 // keeps its state in a database instead.
@@ -92,6 +100,20 @@ func (s *FileState) Put(_ context.Context, store, line string, marks []Mark) err
 		s.m.Stores[store] = map[string][]Mark{}
 	}
 	s.m.Stores[store][line] = slices.Clone(marks)
+	if err := s.write(); err != nil {
+		return fmt.Errorf("copies: write the state file: %w", err)
+	}
+	return nil
+}
+
+// Forget drops the marks of a line in a store and writes the file, when it held any.
+func (s *FileState) Forget(_ context.Context, store, line string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.m.Stores[store][line]; !ok {
+		return nil
+	}
+	delete(s.m.Stores[store], line)
 	if err := s.write(); err != nil {
 		return fmt.Errorf("copies: write the state file: %w", err)
 	}

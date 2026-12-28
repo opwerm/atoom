@@ -71,9 +71,10 @@ func (c *Copier) readLine(ctx context.Context, s *store, l Line) (err error) {
 
 // look reads one copy and writes what it found into its mark.
 func (c *Copier) look(ctx context.Context, s *store, l Line, f File, m *Mark) error {
-	ctx, cancel := context.WithTimeout(ctx, c.o.Timeout)
-	defer cancel()
-	right, err := c.compare(ctx, s, f)
+	w := c.watch(ctx)
+	defer w.stop()
+	right, err := c.compare(w, s, f)
+	err = w.why(err)
 	switch {
 	case errors.Is(err, ErrAbsent):
 		m.Bad, m.Missing = true, true
@@ -119,9 +120,9 @@ func (c *Copier) LookAgain(ctx context.Context, name string, l Line, file string
 }
 
 func (c *Copier) sendAgain(ctx context.Context, s *store, l Line, f File, m *Mark) error {
-	ctx, cancel := context.WithTimeout(ctx, c.o.Timeout)
-	defer cancel()
-	switch err := c.send(ctx, s, f); {
+	w := c.watch(ctx)
+	defer w.stop()
+	switch err := w.why(c.send(w, s, f)); {
 	case err == nil, errors.Is(err, ErrThere):
 		m.Bad, m.Missing, m.Put = false, false, c.o.Now()
 		return nil

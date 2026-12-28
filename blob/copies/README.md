@@ -16,6 +16,8 @@ c, err := copies.New(copies.Options{
 err = c.Copy(ctx, lines)               // one pass, every store side by side
 err = c.ReadBack(ctx, "vault", lines)  // read the copies that are due
 err = c.LookAgain(ctx, "vault", line, name)
+at, err = c.FindGone(ctx, "vault", at, linesInRange) // one page of the listing: what is gone, with nothing read
+err = c.Forget(ctx, line.Name)         // a line the host does not have any more
 report, err := c.Report(ctx, lines)    // words, dates, the age of the oldest file not yet outside
 ```
 
@@ -39,9 +41,19 @@ report, err := c.Report(ctx, lines)    // words, dates, the age of the oldest fi
 - **Lost state.** When the marks of a line are empty, the store is listed, and what is there is compared and not sent. A receiver cannot be listed: the files are sent again, and it says which are there.
 - **A finished line** costs the reading of its marks: no call to a store, no open file, no goroutine.
 
+## What is gone, without reading
+
+`ReadBack` reads, and so it is slow to notice a copy that is lost. `FindGone` uses the store's listing, one page at a time, in the order of the names.
+
+- The host gives the lines with a file in the range of the page, through a `Lines` function: every file it knows there, also one that is on its way.
+- A file that was put before the listing began, is not in the page, and is not found when asked for by name, loses its word. The next `Copy` adds it.
+- A copy of another size is damaged: it loses its word and stays. A store of the blob port says no sizes.
+- A name the host does not know raises `unknown in a store`, and stays.
+- The call returns where it came to. The host keeps that one string; a lost one starts from the beginning, and `""` comes back after the last page.
+
 ## Alerts
 
-`differs`, `bad at the source`, `bad in a copy`, `source missing`. An alert names the store, the line and the file. It is repeated by each pass that finds the same. An alert is not an error: `Copy` returns the failures of stores, the source and the state.
+`differs`, `bad at the source`, `bad in a copy`, `source missing`, `unknown in a store`. An alert names the store, the line and the file; `unknown in a store` has no line. It is repeated by each pass that finds the same. An alert is not an error: the calls return the failures of stores, the source and the state.
 
 ## Stores
 
@@ -50,7 +62,8 @@ report, err := c.Report(ctx, lines)    // words, dates, the age of the oldest fi
 | `Port(client)` | a driver of the [blob port](../docs/blob-port.md). A message holds a whole file: a file is in memory while it is sent or read, and one over the message limit of the other end stays stuck, with an error |
 | `Receiver(client)` | a [receiver](../receiver/README.md): takes and compares, and cannot be read |
 | `Dir(path)` | a directory, only read: the source, or with `LookOnly` the directory of a receiver |
-| your own | `Store`: `Open`, `Create`, `List`. `Create` keeps nothing when its reader returns an error |
+| [`keep.Store`](../../largefile/keep/README.md) | a driver of the [large file port](../../largefile/docs/largefile-port.md): files of any size, as streams |
+| your own | `Store`: `Open`, `Create`, `List`, and `Finder` when it can say a size without reading. `Create` gets the file's name, size and hash, and keeps nothing when its reader returns an error. `List` answers one page in the order of the names |
 
 ## Beside a receiver
 
@@ -59,8 +72,9 @@ The sender learns only that a file arrived. On the receiver's machine, run a sec
 ## What to know
 
 - A store that comes back empty or older is **not noticed until the copies are read back**. Until then the words stand. Give each store that can be read an interval. A receiver cannot be read by its sender: the library beside it notices, and the host then calls `LookAgain` on the sender, or drops the sender's marks.
-- The work on one store is done by one caller at a time: `ReadBack` and `LookAgain` wait for a running `Copy` of that store. `Report` does not.
-- One call for one file is bounded by `Options.Timeout`, five minutes by default.
+- The work on one store is done by one caller at a time: `ReadBack`, `LookAgain`, `FindGone` and `Forget` wait for a running `Copy` of that store. `Report` does not.
+- The work on one file ends when **no byte has moved** for `Options.Idle`, five minutes by default. A large file and a slow store take what they take.
+- A pass that the host ends (to pause a store, for one) keeps what it did and raises no alert.
 - The state file is for one process.
 - The library holds no key and opens nothing. Seal the files before they become a log.
 

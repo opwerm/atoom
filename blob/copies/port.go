@@ -59,8 +59,8 @@ func (p port) create(ctx context.Context, name string, size int64, r io.Reader) 
 	}
 }
 
-func (p port) Create(ctx context.Context, name string, size int64, r io.Reader) error {
-	_, _, err := p.create(ctx, name, size, r)
+func (p port) Create(ctx context.Context, f File, r io.Reader) error {
+	_, _, err := p.create(ctx, f.Name, f.Size, r)
 	return err
 }
 
@@ -75,33 +75,22 @@ func (p port) Open(ctx context.Context, name string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(res.Msg.GetData())), nil
 }
 
-func (p port) List(ctx context.Context, yield func(string) error) error {
-	token := ""
-	for {
-		res, err := p.c.List(ctx, connect.NewRequest(&blobv1alpha1.BlobListRequest{PageToken: token}))
-		if err != nil {
-			return err
-		}
-		for _, name := range res.Msg.GetPaths() {
-			if err := yield(name); err != nil {
-				return err
-			}
-		}
-		next := res.Msg.GetNextPageToken()
-		switch next {
-		case "":
-			return nil
-		case token:
-			return errors.New("copies: the store answered the same page token twice")
-		}
-		token = next
+func (p port) List(ctx context.Context, token string) ([]Entry, string, error) {
+	res, err := p.c.List(ctx, connect.NewRequest(&blobv1alpha1.BlobListRequest{PageToken: token}))
+	if err != nil {
+		return nil, "", err
 	}
+	page := make([]Entry, 0, len(res.Msg.GetPaths()))
+	for _, name := range res.Msg.GetPaths() {
+		page = append(page, Entry{Name: name, Size: UnknownSize})
+	}
+	return page, res.Msg.GetNextPageToken(), nil
 }
 
 type receiver struct{ port }
 
-func (p receiver) Create(ctx context.Context, name string, size int64, r io.Reader) error {
-	data, tag, err := p.create(ctx, name, size, r)
+func (p receiver) Create(ctx context.Context, f File, r io.Reader) error {
+	data, tag, err := p.create(ctx, f.Name, f.Size, r)
 	switch {
 	case errors.Is(err, ErrTaken):
 		return ErrThere // the receiver compared: taken is the same bytes, and other bytes are differs
@@ -116,4 +105,4 @@ func (p receiver) Create(ctx context.Context, name string, size int64, r io.Read
 
 func (receiver) Open(context.Context, string) (io.ReadCloser, error) { return nil, ErrAddOnly }
 
-func (receiver) List(context.Context, func(string) error) error { return ErrAddOnly }
+func (receiver) List(context.Context, string) ([]Entry, string, error) { return nil, "", ErrAddOnly }
