@@ -1,6 +1,6 @@
 # 0093. Large files in several stores: a port of their own
 
-Status: proposed, 2026-12-28. Step 1 built, not released ([what it holds](#built-in-step-1)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
+Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
 
 ## Context
 

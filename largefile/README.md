@@ -19,6 +19,6 @@ err := largefile.Put(ctx, client, sums.File("files/7f3a"), source) // one chunk 
 r, size, err := largefile.Open(ctx, client, "files/7f3a", 0, 0)    // or a range
 ```
 
-**Built is step 1 of the record**, and it is not released: `Capabilities`, `Create`, `Read`, `Stat` and `List`. There is no upload in pieces (a break starts the file again), no delete and no cache.
+**Built is step 1 of the record**, released in 0.37.0: `Capabilities`, `Create`, `Read`, `Stat` and `List`. There is no upload in pieces (a break starts the file again), no delete and no cache.
 
 Status: v1alpha1. A field may change until the contract becomes v1beta1; a breaking change raises the minor version of the repository.

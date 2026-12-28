@@ -1,6 +1,6 @@
 # 0090. Vectors beside the word search, in PostgreSQL
 
-Status: proposed, 2026-12-28. Built, not released. It adds to [0067](0067-search-is-a-port-of-its-own-beside-index.md) and [0078](0078-embed-and-rerank-are-two-ports.md), and changes one rule of 0078: its section 2 left the vectors to each host's own query, "if two hosts write the same query, a later record can move it into atoom". This is that move, for PostgreSQL.
+Status: accepted, 2026-12-28 (the owner's decision). Built, in 0.37.0. It adds to [0067](0067-search-is-a-port-of-its-own-beside-index.md) and [0078](0078-embed-and-rerank-are-two-ports.md), and changes one rule of 0078: its section 2 left the vectors to each host's own query, "if two hosts write the same query, a later record can move it into atoom". This is that move, for PostgreSQL.
 
 ## Context
 

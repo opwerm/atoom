@@ -1,6 +1,6 @@
 # 0092. A program opens its sealed keys once, at its start
 
-Status: proposed, 2026-12-28. Built, not released ([`key/sealed`](../../key/sealed/README.md), [`key/software`](../../key/software/README.md#sealed-keys-and-the-thin-main)). It builds way B of [0083](0083-the-root-of-an-installation-without-a-cloud-key-service.md) and the own block with a locked key of [0082](0082-encryption-that-a-host-does-not-notice.md), for a key service that speaks `atoom.seal.v1alpha1`. No contract changes.
+Status: accepted, 2026-12-28 (the owner's decision). It amends [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) in one point: when a software root counts as sealed to hardware ([below](#a-seal-by-a-service)). Built, in 0.37.0 ([`key/sealed`](../../key/sealed/README.md), [`key/software`](../../key/software/README.md#sealed-keys-and-the-thin-main)). It builds way B of [0083](0083-the-root-of-an-installation-without-a-cloud-key-service.md) and the own block with a locked key of [0082](0082-encryption-that-a-host-does-not-notice.md), for a key service that speaks `atoom.seal.v1alpha1`. No contract changes.
 
 ## Context
 
@@ -158,9 +158,14 @@ A request also carries the address of each item, under 200 octets with names of 
 - A stop on a refusal means that a supervisor starts the program again, and it asks again. The supervisor's own delay bounds the calls, and the refusal stays in the log.
 - 0083 said "the software root" for this. A root that lies sealed and comes from the host is a **sealed root**: it needs no `LabRoot`, and it is not a lab root.
 
-## Open
+## A seal by a service
 
-- [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) allows a software root on a production host when its key set is sealed **to hardware**. Whether a seal by a service whose own key is in hardware counts, or whether it needs a change of 0049, is the owner's decision. A rule would have to ask for the hardware and not for the service: the same service can run with a wrapping key in software, on a test host.
+[0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) allows a software root on a production host when its key set is sealed to hardware. **A seal by a key service counts when the service's own key, the one that wraps, is in hardware.** (The owner's decision, 2026-12-28.)
+
+- **The rule asks for the hardware and not for the service.** The same service can run with a wrapping key in software, on a test host, and a seal by that one does not count.
+- **The library cannot see it.** The contract of the service does not say where its key is, so the deployment checks it.
+- **The cost:** the service is trusted as well as the hardware. Whoever may ask it to open gets the keys while that right lasts.
+- **Anchor purposes stay as they are:** they never take a wrapped key, whoever sealed it.
 
 ## To be tried
 

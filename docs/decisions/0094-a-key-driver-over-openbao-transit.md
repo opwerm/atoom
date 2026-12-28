@@ -1,6 +1,6 @@
 # 0094. A key driver over OpenBao's Transit engine
 
-Status: proposed, 2026-12-28. Built, not released: [`key/openbao`](../../key/openbao/README.md). It adds a driver to the [key port](../../key/README.md) and does not change its calls.
+Status: accepted, 2026-12-28 (the owner's decision). Built, in 0.37.0: [`key/openbao`](../../key/openbao/README.md). It adds a driver to the [key port](../../key/README.md) and does not change its calls.
 
 ## Context
 
