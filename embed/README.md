@@ -1,6 +1,6 @@
 # embed
 
-The embed port: texts go in, a vector for each comes out, for a search by meaning ([record 0078](../docs/decisions/0078-embed-and-rerank-are-two-ports.md)). As a ConnectRPC contract (`atoom.embed.v1alpha1.EmbedService`), its Go stubs, the Go library a driver sits on, its documentation and a conformance kit.
+The embed port: texts go in, a vector for each comes out, for a search by meaning ([record 0078](../docs/decisions/0078-embed-and-rerank-are-two-ports.md)). A driver may also take a picture into the same space ([record 0088](../docs/decisions/0088-a-picture-is-an-input-of-embed.md)). As a ConnectRPC contract (`atoom.embed.v1alpha1.EmbedService`), its Go stubs, the Go library a driver sits on, its documentation and a conformance kit.
 
 | Module | What it is |
 | --- | --- |

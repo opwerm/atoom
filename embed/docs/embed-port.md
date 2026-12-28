@@ -1,6 +1,6 @@
 # The embed port
 
-Texts go in, a vector for each comes out, for a search by meaning. The contract is [`atoom.embed.v1alpha1.EmbedService`](../proto/atoom/embed/v1alpha1/embed.proto), the decision [record 0078](../../docs/decisions/0078-embed-and-rerank-are-two-ports.md). The contract is `v1alpha1`: it may change.
+Texts go in, a vector for each comes out, for a search by meaning. A driver may also take pictures into the same space. The contract is [`atoom.embed.v1alpha1.EmbedService`](../proto/atoom/embed/v1alpha1/embed.proto), the decisions are [record 0078](../../docs/decisions/0078-embed-and-rerank-are-two-ports.md) and [record 0088](../../docs/decisions/0088-a-picture-is-an-input-of-embed.md). The contract is `v1alpha1`: it may change.
 
 A driver keeps nothing between calls. **The host keeps the vectors**, cuts its long texts into parts, owns the queue and the search, and guards a vector as it guards the text: a vector gives back much of its text.
 
@@ -10,8 +10,28 @@ A driver keeps nothing between calls. **The host keeps the vectors**, cuts its l
 | --- | --- |
 | `Capabilities` | engine, `build`, `space`, `dimensions`, `space_check`, limits, where the texts go, price |
 | `Embed` | `texts`, their `role` (question or document), `allowed_reach` and `allowed_regions`; one item for each text, the `space`, `dimensions`, engine, `build`, usage |
+| `EmbedPicture` | a stream: the source (size, media type, `allowed_reach`, `allowed_regions`), then the bytes in chunks; one item, and the same as `Embed` beside it, with `shrunk` |
 
 `role` and `allowed_reach` are required, and so is at least one text. **Item `i` belongs to text `i`.** A vector has `dimensions` finite values and length 1, so the inner product is the cosine. The driver adds the prefix the model wants for the role.
+
+## Pictures
+
+A driver that takes pictures says so: `Capabilities.picture_types` is not empty. A driver that takes none answers `EmbedPicture` with `unimplemented`. So does a driver that is older than this call.
+
+- **The space is the one of the texts.** Compare the vector of a question with vectors of texts and of pictures. Keep apart what a vector was made of: the cosines of the two kinds need not lie in the same range, so one threshold does not fit both. Ranking by place in each list avoids the question.
+- **One picture for each call.** A picture does not fit one message of 4 MiB, and takes far longer than a text. A host that wants more at once makes more calls.
+- **A picture is a document.** It takes a place of `concurrency`, never one of `question_concurrency`. It has no role and gets no prefix.
+- **The driver prepares it** ([`model/picture`](../../model/README.md)): it checks the bytes, turns the picture upright, takes the metadata off and makes it smaller. The longest side it sends is `send_pixels_side`, 1,024 unless set. What it did is in `shrunk`. The side is part of `build`, since the vector changes a little with it.
+- `embed.SendPicture` sends one picture from a reader, for a host in Go.
+
+| The picture | What the host gets |
+| --- | --- |
+| is not a JPEG or PNG, or is damaged | the item is `broken` |
+| is under 16 pixels in width or height | the item is `broken`: a model gives a vector for one pixel too, and it means nothing |
+| has over `picture_pixels` | the item is `bound` |
+| has over `picture_bytes` | the call is `bound`, before a byte of it is taken |
+| has a media type that is not in `picture_types`, a size of 0, or bytes that do not match `size` | the call is `schema` |
+| is refused by the model | the item says so, as for a text |
 
 ## One bad text
 
@@ -32,7 +52,8 @@ A text the server's tokenizer fails on is refused `killed` in its item only afte
 | `texts`, `call_bytes` of a call | the call is `bound`, and nothing is done |
 | `text_bytes`, `text_tokens` of one text (0 tokens: the driver cannot count) | the item is `bound` |
 | `wall_ms` | `slow`, or `engine` when nothing was sent |
-| `concurrency` calls with documents, `question_concurrency` with questions | `busy` |
+| `concurrency` calls with documents or pictures, `question_concurrency` with questions | `busy` |
+| `picture_bytes`, `picture_pixels` of one picture | see [pictures](#pictures) |
 
 A question has places of its own, and the driver sends documents to its server in small pieces, one at a time, so a question waits behind one piece at most.
 
@@ -59,6 +80,15 @@ A call at work when that happens checks once more before it answers, and is refu
 
 A vector of another length than `dimensions` is a wrong model, not a bad text: the call is `denied`. With no reference vectors only that call is denied, since nothing could check the server again. The log has one line when a check fails or cannot run, and no more while the reason stays the same.
 
+### The picture check
+
+The part of a model that reads pictures is often a file of its own. So pictures have a check of their own, `picture_check`, with fixed pictures and their vectors. The pictures are sent as they are, never shrunk or written again. A check of texts runs before a check of pictures.
+
+- A failed picture check denies **pictures only**. A failed check of the texts denies both.
+- With no reference pictures `picture_check` stays `unchecked`.
+- Both checks run again after anything that may mean another server now answers.
+- A server that reads no pictures is `denied` for pictures. Its texts work.
+
 ## Outcomes of a call
 
 | Reason | Code | What the host does |
@@ -74,7 +104,7 @@ A vector of another length than `dimensions` is a wrong model, not a bad text: t
 | `killed` | `aborted` | sends a small sample it knows is good; if that fails too, it was the server. Else counts it and tries a limited number of times |
 | `reach`, `schema` | `failed_precondition`, `invalid_argument` | a bug of the host, or of its wiring |
 
-No refusal and no log holds a text, a vector or a message of the server. When the request left the driver for the model, the error has an `Attempt` detail (`embed.AttemptOf`): the service may bill it. `embed.Classify` sorts an error, and the word of a refused item too.
+No refusal and no log holds a text, a picture, a vector or a message of the server. When the request left the driver for the model, the error has an `Attempt` detail (`embed.AttemptOf`): the service may bill it. `embed.Classify` sorts an error, and the word of a refused item too.
 
 ## Build
 
@@ -92,7 +122,7 @@ svc, err := embed.New(embed.Config{
 path, handler := svc.Handler()
 ```
 
-The service holds the request, the reach, the limits, the places, the space and its check, and the form of the vectors. A backend whose server counts tokens is also a `TokenCounter`. The errors of a backend are made with `model.Refuse`.
+The service holds the request, the reach, the limits, the places, the space and its checks, the preparation of a picture and the form of the vectors. A backend whose server counts tokens is also a `TokenCounter`. A backend whose server takes pictures is also a `PictureBackend`; its reference pictures are `Config.PictureReference`. The errors of a backend are made with `model.Refuse`.
 
 ## Conformance
 
