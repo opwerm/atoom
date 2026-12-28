@@ -44,7 +44,7 @@ Paths follow the rules of the blob port. There are two services:
 
 A file is: its **name**, its **size** and the **SHA-256 of the bytes as they are stored**, and the **SHA-256 of each piece**. A piece has one size in a file: 8 MiB, or more for a file that would have over 10,000 pieces. The host computes all of them in one pass, with a writer that the library gives.
 
-**The port and the library never see a key, and never the hash of the readable content.** So old objects in a host's own form stay possible: the library sees their bytes only, and without piece hashes proves them at the end. A sealed file ([0081](0081-sealed-files.md)) is sealed first; `Sum` gives its size and hash, and the piece hashes are of the sealed octets. A name must not be a hash of the content.
+**The port and the library never see a key, and never the hash of the readable content.** So old objects in a host's own form stay possible: the library sees their bytes only, and without piece hashes proves them at the end. A sealed file ([0081](0081-sealed-files.md)) is sealed first; `Sum` gives its size and hash, and the piece hashes are of the sealed octets. A name is random and says nothing: never a hash of the content.
 
 **The source can be read again from any place.** A stream that comes once is first written to a local file, which the host needs anyway to know the hash. A sealed file is sealed once: sealing again gives other octets, so an upload that is resumed reads the file that was spooled.
 
@@ -126,7 +126,7 @@ A whole read also checks the SHA-256 of the file and gives an error in place of 
 
 **Repair.** A copy that is found bad loses its word. When the store has the delete service: a good copy is read to its end just then, the bad one is deleted, and the next pass of `copies` adds it again. Without the service, or under a lock, it stays, with an alert. **Never because two stores differ.**
 
-**Deleting.** The host records an **order** in the same transaction that removes its own rows: from that commit the file is gone for the host, and the order survives a crash. The library then deletes in each store and marks the order done; `absent` is done, `locked` waits, and `permission_denied` waits with an alert. Done orders are kept. A name that was recorded and has an order is never used again. An object that a listing finds under a done order is deleted again. An object that nobody knows stays, with an alert.
+**Deleting.** The host records an **order** in the same transaction that removes its own rows: from that commit the file is gone for the host, and the order survives a crash. The library then deletes in each store and marks the order done; `absent` is done, `locked` waits, and `permission_denied` waits with an alert. Done orders are kept. A name that has an order is never used again. An object that a listing finds under a done order is deleted again. An object that nobody knows stays, with an alert.
 
 **Retiring a store** that is destroyed or given up: only a paused one. In one transaction of the host its open orders are closed as "store destroyed", and it stops being a target. Its name is never used again.
 
@@ -152,7 +152,7 @@ Unlike a log, the list of files cannot be made again from the stores: which mess
 | A running upload | renews its row, by the database's clock, well within the row's time. When it cannot, it ends its own call. A row in time is never given up and never deleted |
 | Given up | the uploader says so; or the row's time has passed, and after it a further wait that the host sets, longer than the driver's largest time for an upload |
 | Before that wait ends | a new upload of the same name, size and hash takes the row over, and the object if it is there |
-| Then | in one transaction the row becomes an order to delete. A later record of it is refused. A name that was never recorded is free again when its order is done in every store |
+| Then | in one transaction the row becomes an order to delete. A later record of it is refused. The next try takes a new name |
 
 Until the ready implementation is there (step 3), the host keeps this row itself.
 
