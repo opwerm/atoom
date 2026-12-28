@@ -5,7 +5,31 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.35.0 - 2026-12-28
+
+One version for the whole repository: every library is tagged 0.35.0, changed or not.
+
+Libraries that changed since v0.34.0:
+- `ask/telegram`
+- `blocks/token`
+- `common`
+- `convert/pdf`
+- `convert/scan-openai`
+- `describe/openai`
+- `driver`
+- `embed/openai`
+- `key`
+- `key/awskms`
+- `policy`
+- `programs/aws`
+- `search`
+- `search/conformance`
+- `search/engine`
+- `search/postgres`
+- `socket`
+- `store`
+- `store/memory`
+- `transcribe/openai`
 
 ### Added
 
