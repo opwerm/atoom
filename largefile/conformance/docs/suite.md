@@ -1,0 +1,24 @@
+# The cases of the large file suite
+
+The rules the cases hold a driver to are on the [port's page](../../docs/largefile-port.md).
+
+| Case | What it holds |
+| --- | --- |
+| `capabilities_name_the_largest_file` | the largest file is over a few messages |
+| `a_file_larger_than_a_message_goes_in_and_comes_out` | 12 MiB and some bytes; `Stat` says its size and time, and a hash only if it is the file's |
+| `an_empty_file_is_a_file` | written, read and listed |
+| `a_name_is_never_replaced` | the same bytes, others and none are `taken`, and the file stays |
+| `of_many_writers_of_one_name_exactly_one_wins` | 8 writers at once, three times; the winner's bytes are there |
+| `a_body_that_is_short_long_or_another_leaves_nothing` | `digest`; nothing is read, stated or listed; the name stays free |
+| `a_stream_that_breaks_leaves_nothing` | the source fails at the start, in the middle, before and after the last byte; the caller's context ends |
+| `a_stream_out_of_order_is_refused` | no message, a chunk first, two headers, a short hash: `schema` |
+| `a_file_over_the_largest_is_refused_before_its_bytes` | `bound` from the header alone |
+| `a_range_is_read` | the start, across chunks, the end, past the end, at the end (no bytes); an offset past it is `out_of_range` / `bound` |
+| `a_file_that_is_not_there_is_absent` | also a directory's name and a name below a file |
+| `a_path_that_is_not_one_is_refused` | `path`, for every call |
+| `a_listing_is_in_byte_order_over_pages_with_sizes` | `a-b` before `a/b`; page sizes of 1, 3, 8 and the default; prefixes that end in the middle of a segment |
+| `a_refusal_holds_no_value` | no refusal holds a path or the content |
+
+`largefile-conformance` adds one check of its own: a malformed request is not echoed.
+
+What cannot be ordered through the contract (a process that is killed in a write, the memory, the times, what a backend answers) is held by a driver's own tests.

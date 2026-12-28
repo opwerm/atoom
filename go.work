@@ -49,6 +49,11 @@ use (
 	./key/usbccid
 	./key/yubikey
 	./key/yubikeypiv
+	./largefile
+	./largefile/conformance
+	./largefile/fs
+	./largefile/keep
+	./largefile/s3
 	./model
 	./notify
 	./notify/conformance
@@ -177,6 +182,16 @@ replace atoom.id/key/usbccid v0.36.0 => ./key/usbccid
 replace atoom.id/key/yubikey v0.36.0 => ./key/yubikey
 
 replace atoom.id/key/yubikeypiv v0.36.0 => ./key/yubikeypiv
+
+replace atoom.id/largefile v0.36.0 => ./largefile
+
+replace atoom.id/largefile/conformance v0.36.0 => ./largefile/conformance
+
+replace atoom.id/largefile/fs v0.36.0 => ./largefile/fs
+
+replace atoom.id/largefile/keep v0.36.0 => ./largefile/keep
+
+replace atoom.id/largefile/s3 v0.36.0 => ./largefile/s3
 
 replace atoom.id/model v0.36.0 => ./model
 

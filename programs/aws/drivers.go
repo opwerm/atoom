@@ -12,6 +12,7 @@ import (
 
 	"atoom.id/blob/s3"
 	"atoom.id/key/awskms"
+	largefiles3 "atoom.id/largefile/s3"
 	"atoom.id/source/appconfig"
 	"atoom.id/source/ssm"
 	"atoom.id/store/dynamodb"
@@ -134,6 +135,17 @@ var drivers = map[string]driverSpec{
 			readMax: s3.ReadMaxBytes,
 			open: func(_ context.Context, cfg aws.Config, log *slog.Logger) (service, error) {
 				return s3.Open(cfg, s, log)
+			},
+		}, s.Check()
+	}},
+	"largefile-s3": {aws: s3Service, load: func(decode func(any) error) (loaded, error) {
+		var s largefiles3.Settings
+		if err := decode(&s); err != nil {
+			return loaded{}, err
+		}
+		return loaded{
+			open: func(_ context.Context, cfg aws.Config, log *slog.Logger) (service, error) {
+				return largefiles3.Open(cfg, s, log)
 			},
 		}, s.Check()
 	}},
