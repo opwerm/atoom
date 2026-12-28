@@ -14,6 +14,8 @@ use tokio::net::UnixStream;
 
 use atoom_common::refusal::new as refusal;
 
+use crate::observe;
+
 /// The reason of the refusal of a caller the guard does not admit (`atoom.common.v1alpha1.Refusal`).
 pub const REASON_CALLER: &str = "caller";
 
@@ -477,7 +479,8 @@ impl hyper::body::Body for OneChunk {
 }
 
 /// The first interceptor of a server: it answers a request that carries a [`Refuse`] with its refusal, before any other interceptor
-/// and before the handler, and lets every other request pass.
+/// and before the handler, and lets every other request pass. An admitted call goes on under the telemetry hook
+/// ([`crate::observe`]): the one place every server of a port passes. The host's own interceptors run inside it.
 pub(crate) struct Refuser;
 
 impl Refuser {
@@ -497,7 +500,10 @@ impl Interceptor for Refuser {
         next: Next<'_>,
     ) -> Result<UnaryResponse, ConnectError> {
         Self::check(&req.ctx)?;
-        next.run(req).await
+        match observe::start_server(&req.ctx, false) {
+            None => next.run(req).await,
+            Some(call) => Box::pin(observe::followed_unary(call, req, next)).await,
+        }
     }
 
     async fn intercept_streaming(
@@ -507,6 +513,9 @@ impl Interceptor for Refuser {
         next: NextStream<'_>,
     ) -> Result<StreamResponse, ConnectError> {
         Self::check(&req.ctx)?;
-        next.run(req, inbound).await
+        match observe::start_server(&req.ctx, true) {
+            None => next.run(req, inbound).await,
+            Some(call) => Box::pin(observe::followed_streaming(call, req, inbound, next)).await,
+        }
     }
 }

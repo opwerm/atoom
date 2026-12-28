@@ -23,6 +23,7 @@ use sync_wrapper::SyncWrapper;
 
 use crate::call::Inherit;
 use crate::noecho::NoEcho;
+use crate::observe::client::{self as observe, Watch};
 use crate::server::DEFAULT_DEADLINE;
 
 /// The base URI of every call: the authority is a name only, the socket is the address.
@@ -174,7 +175,20 @@ pub(crate) enum Inner {
 
 /// The body of a response, from a socket or from the router of this process. It is `Send + Sync + 'static`, so a response stream
 /// (`connectrpc`'s `ServerStream<ResponseBody, _>`) can sit in a struct that a spawned task borrows across an await.
-pub struct ResponseBody(Source);
+pub struct ResponseBody {
+    source: Source,
+    /// The call, when an observer follows it ([`crate::observe`]) and it has not ended.
+    watch: Option<Box<Watch>>,
+}
+
+impl ResponseBody {
+    fn new(source: Source) -> Self {
+        Self {
+            source,
+            watch: None,
+        }
+    }
+}
 
 enum Source {
     /// From a socket: hyper's body, which is `Send + Sync` already.
@@ -193,25 +207,31 @@ impl Body for ResponseBody {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
-        match &mut self.get_mut().0 {
+        let this = self.get_mut();
+        let polled = match &mut this.source {
             Source::Socket(b) => Pin::new(b).poll_frame(cx),
             Source::InProcess(b) => Pin::new(b.get_mut())
                 .poll_frame(cx)
                 .map(|o| o.map(|r| r.map_err(|e: Infallible| match e {}))),
+        };
+        if this.watch.is_some() {
+            let at_end = matches!(&this.source, Source::Socket(b) if b.is_end_stream());
+            Watch::polled(&mut this.watch, &polled, at_end);
         }
+        polled
     }
 
     // The two hints take `&self`, which the wrapper does not reach through. `ConnectRpcBody` does not override them either, so the
     // defaults below are the answers it gives itself: nothing is lost.
     fn is_end_stream(&self) -> bool {
-        match &self.0 {
+        match &self.source {
             Source::Socket(b) => b.is_end_stream(),
             Source::InProcess(_) => false,
         }
     }
 
     fn size_hint(&self) -> SizeHint {
-        match &self.0 {
+        match &self.source {
             Source::Socket(b) => b.size_hint(),
             Source::InProcess(_) => SizeHint::default(),
         }
@@ -226,7 +246,49 @@ impl ClientTransport for Transport {
         &self,
         mut request: Request<ClientBody>,
     ) -> BoxFuture<'static, Result<Response<Self::ResponseBody>, Self::Error>> {
+        // What a handler's calls inherit, then the one place every client of a port passes: the hook of the client side.
         crate::call::pass_on(&mut request);
+        let watch = observe::start(&request);
+        let sent = self.send_to(request);
+        match watch {
+            None => sent,
+            Some(watch) => Box::pin(followed(sent, watch)),
+        }
+    }
+}
+
+/// A response of the transport on its way.
+type Sent = BoxFuture<
+    'static,
+    Result<Response<ResponseBody>, <SharedHttp2Connection as ClientTransport>::Error>,
+>;
+
+/// The answer of `sent`, followed for the observer: the call ends here, or goes on with the body.
+async fn followed(
+    sent: Sent,
+    watch: Watch,
+) -> Result<Response<ResponseBody>, <SharedHttp2Connection as ClientTransport>::Error> {
+    match sent.await {
+        Ok(mut r) => {
+            let mut watch = watch.answered(r.status(), r.headers());
+            if r.body().is_end_stream()
+                && let Some(w) = watch.take()
+            {
+                w.end();
+            }
+            r.body_mut().watch = watch.map(Box::new);
+            Ok(r)
+        }
+        Err(e) => {
+            watch.failed(&e);
+            Err(e)
+        }
+    }
+}
+
+impl Transport {
+    /// Sends a request on the way this transport has.
+    fn send_to(&self, mut request: Request<ClientBody>) -> Sent {
         match &self.inner {
             Inner::Socket { socket, conn } => {
                 // `shared` starts a worker task, so the connection is made here, inside the runtime.
@@ -242,7 +304,7 @@ impl ClientTransport for Transport {
                 Box::pin(async move {
                     conn.send(request)
                         .await
-                        .map(|r| r.map(|b| ResponseBody(Source::Socket(b))))
+                        .map(|r| r.map(|b| ResponseBody::new(Source::Socket(b))))
                 })
             }
             Inner::Tls(t) => {
@@ -255,16 +317,16 @@ impl ClientTransport for Transport {
                         .insert(http::header::AUTHORIZATION, bearer?);
                     conn.send(request)
                         .await
-                        .map(|r| r.map(|b| ResponseBody(Source::Socket(b))))
+                        .map(|r| r.map(|b| ResponseBody::new(Source::Socket(b))))
                 })
             }
             Inner::InProcess(service) => {
                 let sent = service.send(request);
                 Box::pin(async move {
                     match sent.await {
-                        Ok(r) => {
-                            Ok(r.map(|b| ResponseBody(Source::InProcess(SyncWrapper::new(b)))))
-                        }
+                        Ok(r) => Ok(
+                            r.map(|b| ResponseBody::new(Source::InProcess(SyncWrapper::new(b))))
+                        ),
                         Err(never) => match never {},
                     }
                 })
