@@ -56,7 +56,7 @@ More text than `--text-bytes` is no refusal: the answer is cut and has `text_cut
 | `--text-bytes` | 256 KiB | the text that is kept (at most 16 MiB) |
 | `--wall` | 20s | the longest one file may take |
 | `--cpu` | 15s | the CPU time of one child, in whole seconds |
-| `--memory-bytes` | 400 MiB | the data memory of one child; 64 MiB to 3 GiB |
+| `--memory-bytes` | 400 MiB | the data memory of one child; 128 MiB to 3 GiB ([memory](#memory)) |
 | `--concurrency` | 2 | the files read at once |
 | `--service` | `local` | the `service` of every answer |
 | `--allow-unconfined` | off | start on a host that has neither Landlock nor seccomp |
@@ -75,6 +75,8 @@ The log has one line for each file: the outcome, the size and the time. Never a 
 ## Memory
 
 At least *files at once* × (`memory_bytes` + `input_bytes` + 8 × `text_bytes`) + 128 MiB: with the defaults 1 GiB is enough. A child needs far less than its bound for ordinary files: see the measurements in [record 0091](../../docs/decisions/0091-office-files-are-read-with-a-reader-of-our-own.md#measured).
+
+The bound of a child (`RLIMIT_DATA`) counts what the Go program reserves and never touches, some 76 MiB before a file is looked at. So the least `--memory-bytes` is 128 MiB.
 
 ## Tests
 
