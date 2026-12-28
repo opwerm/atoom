@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"atoom.id/convert/confine"
 )
 
 // prepareTime is the longest the compiling of PDFium may take.
@@ -59,7 +61,7 @@ func (d *Driver) build(ctx context.Context) (e *engineDir, err error) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, prepareTime)
 	defer cancel()
-	if err := d.command(cctx, prepareArg, e.cache).Run(); err != nil {
+	if err := confine.Command(cctx, d.command(prepareArg, e.cache), d.orphans).Run(); err != nil {
 		return e, fmt.Errorf("pdf: PDFium cannot be compiled: %w", err)
 	}
 	if err := writable(e.cache, false); err != nil {

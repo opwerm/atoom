@@ -1,6 +1,6 @@
 //go:build linux
 
-package child
+package confine
 
 import (
 	"errors"
@@ -11,8 +11,12 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+)
 
-	"atoom.id/convert/pdf/internal/wire"
+// The walls of a child beyond its limits, as [Lock] reports them.
+const (
+	WallLandlock = 1 << iota
+	WallSeccomp
 )
 
 // Bounds are what a process may use before it touches a file.
@@ -72,7 +76,7 @@ func setLimit(which int, value uint64) error {
 }
 
 // Lock confines the process for good, with what the host has of Landlock ([Sandbox], which may read below readDir) and seccomp
-// ([Seccomp]). It returns the bits of [wire.Ready].
+// ([Seccomp]). It returns the walls that hold: [WallLandlock] and [WallSeccomp].
 func Lock(readDir string) (uint32, error) {
 	var bits uint32
 	landlocked, err := Sandbox(readDir)
@@ -80,10 +84,10 @@ func Lock(readDir string) (uint32, error) {
 		return 0, err
 	}
 	if landlocked {
-		bits |= wire.Landlock
+		bits |= WallLandlock
 	}
 	if Seccomp() {
-		bits |= wire.Seccomp
+		bits |= WallSeccomp
 	}
 	return bits, nil
 }
