@@ -273,10 +273,11 @@ async fn a_dropped_serve_leaves_no_sweeper_behind() {
 async fn expired_items_are_freed_with_no_tail_open() {
     let engine = MemoryEngine::new().with_sweep_interval(Duration::from_millis(100));
     let (_dir, rpc) = served(&engine).await;
+    // The item that expires is the last one written, so on a slow machine too nothing follows its delete row.
+    rpc.transact(logged_put("sweep/b", None)).await.unwrap();
     rpc.transact(logged_put("sweep/a", Some(now_ms() + 100)))
         .await
         .unwrap();
-    rpc.transact(logged_put("sweep/b", None)).await.unwrap();
     assert!(
         eventually(|| !engine.lock().items.contains_key(b"sweep/a".as_slice())).await,
         "an expired item stayed in memory with no tail open"
