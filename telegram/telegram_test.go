@@ -59,4 +59,7 @@ func TestLengthAndSecrets(t *testing.T) {
 			t.Error("the error holds the file")
 		}
 	}
+	if _, err := telegram.ReadSecret("123:not-a-file-but-a-token"); err == nil || strings.Contains(err.Error(), "token") {
+		t.Errorf("the error holds the path: %v", err)
+	}
 }

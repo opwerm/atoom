@@ -39,6 +39,7 @@ import (
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"atoom.id/common/secretfile"
 	atoomsocket "atoom.id/socket"
 	"atoom.id/transport/nats"
 )
@@ -134,7 +135,7 @@ func serve(args []string, stderr io.Writer) int {
 		// Read at every connect, so that a token the deployment renews (a projected workload token) is the current one.
 		path := *tokenFile
 		copts = append(copts, natsgo.TokenHandler(func() string {
-			b, err := os.ReadFile(path) //nolint:gosec // the path is the operator's flag
+			b, err := secretfile.Read(path, 64<<10)
 			if err != nil {
 				return ""
 			}

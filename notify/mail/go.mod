@@ -5,6 +5,7 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
+	atoom.id/common v0.36.0
 	atoom.id/notify v0.36.0
 	atoom.id/notify/conformance v0.36.0
 	atoom.id/sentence v0.36.0
@@ -12,7 +13,6 @@ require (
 )
 
 require (
-	atoom.id/common v0.36.0 // indirect
 	atoom.id/strictjson v0.36.0 // indirect
 	connectrpc.com/connect v1.21.1 // indirect
 	golang.org/x/sys v0.43.0 // indirect

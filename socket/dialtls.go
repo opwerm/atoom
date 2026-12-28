@@ -13,7 +13,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"atoom.id/common/secretfile"
 )
+
+// maxTokenBytes is far above any token; a larger file is the wrong file.
+const maxTokenBytes = 64 << 10
 
 // DialConfig is the configuration of a client of the network listener ([DialTLS]).
 type DialConfig struct {
@@ -148,8 +153,8 @@ func (t tokenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.URL.Scheme != "https" {
 		return fail(fmt.Errorf("socket: a client of DialTLS sends https URLs only, not %q", r.URL.Scheme))
 	}
-	raw, err := os.ReadFile(t.file)
-	if err != nil {
+	raw, err := secretfile.Read(t.file, maxTokenBytes)
+	if err != nil && !errors.Is(err, secretfile.ErrEmpty) {
 		return fail(fmt.Errorf("socket: the token file: %w", err))
 	}
 	token := strings.TrimSpace(string(raw))

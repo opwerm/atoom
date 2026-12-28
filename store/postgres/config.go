@@ -12,7 +12,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"atoom.id/common/secretfile"
 )
+
+// maxPasswordBytes is far above any password; a larger file is the wrong file.
+const maxPasswordBytes = 64 << 10
 
 // Settings say how the driver reaches PostgreSQL. The host gives a connection string, explicit values, or both (an explicit value wins
 // over the string). Nothing here names an installation: the host decides every value (record 0021).
@@ -103,8 +108,8 @@ func (s Settings) PoolConfig() (*pgxpool.Config, error) {
 }
 
 func readPassword(file string) (string, error) {
-	b, err := os.ReadFile(file) //nolint:gosec // the host names the file
-	if err != nil {
+	b, err := secretfile.Read(file, maxPasswordBytes)
+	if err != nil && !errors.Is(err, secretfile.ErrEmpty) { // an empty file is an empty password, which the server judges
 		return "", fmt.Errorf("postgres: read the password file: %w", err)
 	}
 	return strings.TrimRight(string(b), "\r\n"), nil

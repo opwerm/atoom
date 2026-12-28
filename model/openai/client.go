@@ -21,7 +21,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +28,7 @@ import (
 	"syscall"
 	"time"
 
+	"atoom.id/common/secretfile"
 	"atoom.id/model"
 	"atoom.id/model/picture"
 )
@@ -163,13 +163,9 @@ func (d *Client) GateConfig() model.GateConfig {
 }
 
 func readToken(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // the host's own setting
-	if err != nil {
-		return "", fmt.Errorf("openai: the token file: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	b, err := io.ReadAll(io.LimitReader(f, maxTokenBytes+1))
-	if err != nil {
+	// The file may hold space around the token: its bound is wider than the token's.
+	b, err := secretfile.Read(path, 8*maxTokenBytes)
+	if err != nil && !errors.Is(err, secretfile.ErrEmpty) {
 		return "", fmt.Errorf("openai: the token file: %w", err)
 	}
 	return checkToken(string(b))
