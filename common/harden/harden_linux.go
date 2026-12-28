@@ -45,15 +45,22 @@ func Process() (Report, error) { return ProcessWith(Options{}) }
 // of them watched). It is called once, first thing in main, before any key is opened, and a host that gets an error does not start. Every
 // step is always tried. The Report names the steps that were applied, those that are missing by the leave of o, and the memory path; when
 // ProcessWith fails, it names those that were applied before the step that failed.
+//
+// In a program that links expvar it replaces http.DefaultServeMux, and only when every step has succeeded (the package comment says
+// what that means for the host).
 func ProcessWith(o Options) (Report, error) {
 	var r Report
+	var newDefaultMux *http.ServeMux
 	steps := []struct {
 		name string
 		do   func() (string, error)
 	}{
 		{StepDumpable, setNonDumpable},
 		{StepCoreLimit, setNoCoreFile},
-		{StepNoDebug, setNoDebug},
+		{StepNoDebug, func() (what string, err error) {
+			what, newDefaultMux, err = setNoDebug()
+			return what, err
+		}},
 	}
 	for _, s := range steps {
 		what, err := s.do()
@@ -78,6 +85,10 @@ func ProcessWith(o Options) (Report, error) {
 		// Not reachable: keepOutOfSwap returns a path with every nil error. The check is here so that a later change cannot turn it into a
 		// Process that succeeds with the memory neither locked nor known to be out of swap.
 		return r, &StepError{Step: StepMemoryLock, Err: errors.New("neither locked nor out of swap")}
+	}
+	// Last, so that a Process that refuses leaves the default mux of the program as it was.
+	if newDefaultMux != nil {
+		http.DefaultServeMux = newDefaultMux
 	}
 	return r, nil
 }
@@ -119,16 +130,22 @@ func setNoCoreFile() (string, error) {
 	return "RLIMIT_CORE 0/0", nil
 }
 
-// setNoDebug stops the heap profile and refuses a default mux that serves a debug endpoint.
-func setNoDebug() (string, error) {
+// setNoDebug stops the heap profile and refuses a default mux that serves a debug endpoint. When the only one is /debug/vars of
+// expvar, it also returns the mux that ProcessWith puts in the place of the default mux.
+func setNoDebug() (string, *http.ServeMux, error) {
 	runtime.MemProfileRate = 0
 	if runtime.MemProfileRate != 0 {
-		return "", errors.New("the heap profile rate is not 0")
+		return "", nil, errors.New("the heap profile rate is not 0")
 	}
-	if err := CheckNoDebug(http.DefaultServeMux); err != nil {
-		return "", fmt.Errorf("http.DefaultServeMux: %w", err)
+	replacement, err := judgeDefaultMux(http.DefaultServeMux)
+	if err != nil {
+		return "", nil, fmt.Errorf("http.DefaultServeMux: %w", err)
 	}
-	return "MemProfileRate 0, no debug endpoint on the default mux", nil
+	what := "MemProfileRate 0, no debug endpoint on the default mux"
+	if replacement != nil {
+		what += " (" + varsPath + " of expvar hidden)"
+	}
+	return what, replacement, nil
 }
 
 // keepOutOfSwap locks every page of the process, present and future, into RAM; or, when mlockall is refused for want of a privilege or a

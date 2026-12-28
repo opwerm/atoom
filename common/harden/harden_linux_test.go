@@ -33,6 +33,9 @@ func TestHelperProcess(*testing.T) {
 	if what, ok := strings.CutPrefix(mode, "locked:"); ok {
 		lockedChild(what)
 	}
+	if mode == "memory-refused-with-vars" {
+		memoryRefusedWithVarsChild()
+	}
 	raiseMemlockToItsHardLimit()
 	r, err := Process()
 	fmt.Println("REPORT", r.String())
@@ -72,6 +75,18 @@ type child map[string]string
 
 func runChild(t *testing.T, mode string) child {
 	t.Helper()
+	c := runChildOutput(t, mode)
+	for _, k := range []string{"REPORT", "RESULT", "DUMPABLE", "CORE", "MEMPROFILE"} {
+		if _, ok := c[k]; !ok {
+			t.Fatalf("the child (%s) printed no %s line: %v", mode, k, c)
+		}
+	}
+	return c
+}
+
+// runChildOutput runs a child that prints its own lines.
+func runChildOutput(t *testing.T, mode string) child {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$") //nolint:gosec // this test binary again, as its own child
 	cmd.Env = append(os.Environ(), childEnv+"="+mode)
 	var out, errb bytes.Buffer
@@ -83,11 +98,6 @@ func runChild(t *testing.T, mode string) child {
 	for _, line := range strings.Split(out.String(), "\n") {
 		if k, v, ok := strings.Cut(line, " "); ok {
 			c[k] = v
-		}
-	}
-	for _, k := range []string{"REPORT", "RESULT", "DUMPABLE", "CORE", "MEMPROFILE"} {
-		if _, ok := c[k]; !ok {
-			t.Fatalf("the child (%s) printed no %s line:\n%s", mode, k, out.String())
 		}
 	}
 	return c
@@ -153,7 +163,8 @@ func TestProcessClosesTheProcessToDumpsAndLocksItsMemory(t *testing.T) {
 }
 
 func TestProcessRefusesAProgramThatServesADebugEndpoint(t *testing.T) {
-	for _, path := range []string{"/debug/pprof/", "/debug/vars"} {
+	// "GET /debug/vars" is expvar's pattern under a handler that is not expvar's.
+	for _, path := range append([]string{"/debug/vars", "GET /debug/vars"}, pprofPaths...) {
 		c := runChild(t, "debug:"+path)
 		if !strings.HasPrefix(c["RESULT"], StepNoDebug+" ") || !strings.Contains(c["RESULT"], path) {
 			t.Errorf("%s: Process in the child: %s, want a refusal of step %s that names the path", path, c["RESULT"], StepNoDebug)
