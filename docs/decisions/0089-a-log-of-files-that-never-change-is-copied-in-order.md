@@ -18,8 +18,8 @@ Two things are missing in atoom: a library that copies such files and says how f
 6. **It adds, and never deletes or replaces.** A damaged copy stays; its word is taken back and the host is told. That is not final: a host that may repair a store does so itself, asks the library to look at the file again, and the word comes back with a new date.
 7. **The host gives the place where the state is kept:** how far each store has come. For a log a small local file is enough. When it is lost, the library lists the store, compares, and goes on. Another host can keep the state in its database, in the transaction that records the file. A line that is finished costs nothing but its record.
 8. **Each store runs by itself.** A slow or missing one never holds up another. The age of the oldest file that is not yet outside is a number the host can raise an alert on.
-9. **The receiver is a program that takes files from another machine and lets it only add.** It serves the file port over the network. A machine proves itself with its own certificate and writes below its own folder. `Put`, `Get` and `List` are refused with `rule`. So a sender learns that a file has arrived, and no more. The library runs beside the receiver and reads its disk directly: it sets the second date. A sender that lost its state sends its files again, and is told which are there.
-10. **The receiver tells two cases apart that are one today.** A file that is there with the same bytes stays `taken`. The same name with other bytes is the new reason `differs`. A sender may count the first as copied, never the second.
+9. **The receiver is a program that takes files from another machine and lets it only add.** It serves the file port over the network. A machine proves itself with its own certificate, which has exactly one SPIFFE id, such as `spiffe://<trust domain>/host/<name>`. The receiver checks the trust domain and the whole path, and the machine writes below the folder `<name>`. A certificate with no such id, or with more than one, is refused. `Put`, `Get` and `List` are refused with `rule`: a stolen machine must not be able to read its old log from the copy. So a sender learns that a file has arrived, and no more. The library runs beside the receiver and reads its disk directly: it sets the second date. A sender that lost its state sends its files again, and is told which are there.
+10. **The receiver tells two cases apart that are one today.** A file that is there with the same bytes stays `already_exists` with `taken`. The same name with other bytes is the new reason `differs`, and its code is `failed_precondition`: a sender that looks only at the code counts every `already_exists` as copied, and this one never is. An accepted file is answered with the `etag` of the drivers of today, the SHA-384 of the bytes in lower-case hex, so that a sender can compare it.
 11. **The files are copied as they are.** The library holds no key and opens nothing. Who writes the log seals it first.
 
 ## Consequences
@@ -29,6 +29,7 @@ Two things are missing in atoom: a library that copies such files and says how f
 - What was not yet copied when a machine dies is lost. The host chooses how often it copies.
 - A copy does not show by itself that a history was changed before it was copied. That is the work of the log's own check, and of witnesses.
 - Large files, reading a part of one, and deleting are a contract of their own. It can stand on the same library, with a line for each file, so that one bad file holds up nothing. There a store may also answer "locked, ask again later"; a log never deletes, so it does not need that.
+- `socket/spiffe` knows only the ids of a Kubernetes workload today. The form for a machine is new work in it.
 
 ## To be tried before this is accepted
 
@@ -36,6 +37,7 @@ Two things are missing in atoom: a library that copies such files and says how f
 - a target that goes away in the middle, and comes back empty, or older than before
 - 100,000 small files: the time to list and compare them after the local state is lost
 - a file that goes bad at the source before it is copied, and one that goes bad in a copy
+- a sender that lost its state and sends a finished log of some thousand small files again, without being slowed down until it fails
 - a machine that uses another machine's folder, or an expired certificate
 
 ## Roads not taken
