@@ -60,6 +60,8 @@ type Embedded struct {
 	// Usage is the sum over the requests, also of a call that failed.
 	Usage    model.Usage
 	Requests int // the requests that left for the server
+	// Restarted says, of [PictureEmbedder.Embed], that the server was found started again while it was asked.
+	Restarted bool
 }
 
 type embedRequest struct {

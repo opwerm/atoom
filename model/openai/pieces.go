@@ -128,6 +128,8 @@ type pieces[T any] struct {
 	refused func(reason string) T
 	// question says that each request holds a question, which alone may be too long.
 	question bool
+	// uncounted says that an answer is no object with a usage: the server counts nothing that is told.
+	uncounted bool
 
 	spent      tally
 	answered   bool // a request succeeded
@@ -287,17 +289,19 @@ func (k *pieces[T]) post(ctx context.Context, body []byte, at []int, got *[]T) o
 		o.cause = "size"
 		return o
 	}
-	var counted struct {
-		Usage json.RawMessage `json:"usage"`
-	}
 	o.cause = "body"
-	if json.Unmarshal(raw, &counted) != nil {
-		return o
-	}
-	o.usage = usage(counted.Usage)
-	// Nothing is generated: a server that counts the input does not count an output.
-	if o.usage.InputTokens != nil && o.usage.OutputTokens == nil {
-		o.usage.OutputTokens = new(uint64)
+	if !k.uncounted {
+		var counted struct {
+			Usage json.RawMessage `json:"usage"`
+		}
+		if json.Unmarshal(raw, &counted) != nil {
+			return o
+		}
+		o.usage = usage(counted.Usage)
+		// Nothing is generated: a server that counts the input does not count an output.
+		if o.usage.InputTokens != nil && o.usage.OutputTokens == nil {
+			o.usage.OutputTokens = new(uint64)
+		}
 	}
 	values, reason := k.read(raw, at)
 	if reason != "" {
