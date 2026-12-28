@@ -5,7 +5,20 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.36.0 - 2026-12-28
+
+One version for the whole repository: every library is tagged 0.36.0, changed or not.
+
+Libraries that changed since v0.35.0:
+- `convert`
+- `convert/conformance`
+- `convert/scan-openai`
+- `model`
+- `policy`
+- `rerank`
+- `rerank/conformance`
+- `rerank/openai`
+- `store/memory`
 
 ### Added
 
