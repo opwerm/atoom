@@ -1,0 +1,193 @@
+# 0093. Large files in several stores: a port of their own
+
+Status: proposed, 2026-12-28. Design only: nothing is built, and no contract changes. It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
+
+## Context
+
+Some programs keep large files that are written once, in one or several stores: an archive of messages, mail and files is the first, and others can follow. They must put a file as a stream, go on after a break, read a part, go on from another store when one fails, and prove the hash at the end. They must repair a damaged copy, and sometimes delete a file for good.
+
+The [blob port](../../blob/docs/blob-port.md) cannot do this: a message holds a whole object, and there is no stream, no offset, no size and no delete ([0082](0082-encryption-that-a-host-does-not-notice.md), section 3).
+
+## Decision
+
+### 1. A new port beside `blob`
+
+**The contract is `atoom.largefile.v1alpha1`, in the module `atoom.id/largefile`. The blob port does not change.**
+
+| Why not more calls on `blob` | |
+| --- | --- |
+| its promise | whoever holds it cannot change history: it has no delete |
+| its drivers | `fs`, `fsreadonly` and `s3` would each need every new call, or answer "unimplemented" |
+| rules that refuse calls by name | the [receiver](../../blob/receiver/README.md) refuses `Put`, `Get` and `List` and admits the rest. A new call on the same service would pass that rule |
+| its objects | a tile of a log and a file of some GB have other limits, deadlines and errors |
+
+`just proto-breaking` allows new calls, and `blob` is not a contract that must never break ([0079](0079-the-key-and-seal-contracts-do-not-break.md)). So the reason is not the check. A new module breaks nothing.
+
+Paths follow the rules of the blob port. There are two services:
+
+| `LargeFileService` | |
+| --- | --- |
+| `Capabilities` | the largest file of one `Create`, the bounds of a piece, whether an upload can be resumed |
+| `Create` | a stream of requests: first path, size and SHA-256, then chunks. Writes when the name is free, else `already_exists` / `taken` |
+| `Begin`, `Part`, `Commit`, `Abort` | the same in pieces, for an upload that can go on after a break (section 4) |
+| `Read` | path, offset and length (0: to the end); a stream of answers: the size first, then chunks |
+| `Stat` | the size, the time, and the hash the store itself has checked, when it keeps one |
+| `List` | names with size and time, one page at a time |
+
+| `LargeFileDeleteService` | |
+| --- | --- |
+| `Delete` | one path. It succeeds only when the bytes are gone, or were not there |
+
+**Deleting is a service of its own, mounted only when the host asks for it.** So it is off by default in every shape, and a rule that admits a caller to the first service admits nothing of the second. A file is never replaced, and there is no rename and no append.
+
+### 2. The host says what a file is, before it is sent
+
+A file is: its **name**, its **size** and the **SHA-256 of the bytes as they are stored**, and the **SHA-256 of each piece**. A piece has one size in a file: 8 MiB, or more for a file that would have over 10,000 pieces. The host computes all of them in one pass, with a writer that the library gives.
+
+**The port and the library never see a key, and never the hash of the readable content.** A sealed file ([0081](0081-sealed-files.md)) is sealed first; `Sum` gives its size and hash, and the piece hashes are of the sealed octets. A name must not be a hash of the content.
+
+**The source can be read again from any place.** A stream that comes once is first written to a local file, which the host needs anyway to know the hash. A sealed file is sealed once: sealing again gives other octets, so an upload that is resumed reads the file that was spooled.
+
+The pieces cost 32 octets for each 8 MiB, and buy three things: a part can be read and proven, a bad store is found at the piece where it is bad, and an upload that goes on is proven without reading the store.
+
+### 3. Streams, over ConnectRPC
+
+The contract is used in one process too ([0009](0009-connectrpc-in-process.md)): a Go host mounts a driver's handler over the in-memory transport, and no second Go interface is made. That is enough for the first user, and the same driver can run as a process of its own, which then alone holds the store's credentials and the delete service.
+
+- **In:** a client stream as in [`convert`](../../convert/README.md): one header, then chunks of 1 MiB. `socket.Serve` bounds each message (4 MiB) and not the stream, so a file of any size passes and one chunk is in memory.
+- **Out:** a server stream of chunks of 1 MiB. No bidirectional stream is needed, so HTTP/1.1 works too.
+- **Time:** an upload is bounded by an idle time and a largest time that the driver is given, and a download by an idle time for each write. The largest time of today's `model.LimitUpload`, ten minutes, is too short here. No server of this port sets a default deadline on these calls.
+- **A stream that breaks keeps nothing:** of a `Create` no file, of a `Part` no piece.
+- **Nothing is compressed.**
+
+The cost of the in-process road (framing and copies) is measured in the first step. 0009 allows a direct call only where a measurement shows that it is needed.
+
+### 4. Going on after a break
+
+```text
+Begin(path, size, sha256, piece size, token or none) -> token, pieces the store holds
+Part(token, number, size, sha256) <- chunks
+Commit(token, the list of piece hashes) -> the name appears
+```
+
+- The token is opaque. The library keeps it through a small interface. A token that is lost or unknown starts a new upload, so nothing depends on it.
+- The store checks each piece against its hash.
+- **The sender checks the whole.** It reads the source from the start also when it skips pieces, compares each with the host's list and the store's, and checks the SHA-256 of all of it before `Commit`. A source that changed is an `Abort`.
+- `Commit` says what the store itself has checked: **the whole**, or **the pieces**. `fs` reads the file again and checks the whole. S3 cannot: for a multipart upload it offers a whole-object checksum only for CRC kinds, not SHA-256 ([AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html), read 2026-12-28). The date "found" of 0089 is still set only by reading back.
+- An unfinished upload is never read or listed. It is removed after a time the host sets.
+
+### 5. The drivers
+
+**Two drivers, `largefile/fs` and `largefile/s3`, both in Go:** the library and its first users are Go, and the S3 client and the receiver's way of writing a file are Go already. A Rust driver comes when a Rust host needs one. Each is offered in every [installation shape](../installation-shapes.md) ([0085](0085-one-program-for-every-installation-shape.md)), with one exception: `fs` not on Lambda, which has no disk of its own that lasts.
+
+| `fs` | |
+| --- | --- |
+| the root and the paths | checked as for the `blob` drivers; no name leaves the root |
+| a file on its way | a temporary name that starts with a dot, in the target's directory. No path of a caller can be such a name |
+| a piece | written at its place, the file synced, then noted in a small file beside it, synced too. So no file is stored twice |
+| the end | the whole is read and checked, synced, then `link()`ed to the name, which fails when the name is taken, and the directory is synced |
+| `Delete` | removes the name and syncs the directory |
+
+| `s3` | |
+| --- | --- |
+| `Create` | one `PutObject` with `If-None-Match: *` and the SHA-256 of the whole, so S3 checks it; up to 5 GiB. The body is passed through, one attempt |
+| in pieces | multipart upload: a piece is a part, each part with its SHA-256; `CompleteMultipartUpload` with `If-None-Match: *` ([AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)). A `409` there means the whole upload again |
+| limits | 10,000 parts, each 5 MiB to 5 GiB but the last ([AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html)) |
+| left-overs | a lifecycle rule of the bucket ends incomplete uploads |
+| `Delete` in a bucket with versions | a delete without a version only hides the object and succeeds, also under a lock ([AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html)). So the driver deletes each version, and needs the rights for that |
+| a lock | `failed_precondition` / `locked`: ask again later. It is told apart from a missing right |
+
+`digest` (the bytes do not have the hash that was said) and `locked` are new reason words.
+
+### 6. The library
+
+`atoom.id/largefile/keep`. Like `copies` it opens no address and starts no timer.
+
+**Copying stays [`blob/copies`](../../blob/copies/README.md).** Each file is a line of its own, so one bad file holds up nothing, and `home` and `outside` mean what they mean for a log. `keep` gives `copies` a store that streams over the new port. Three small changes to `copies`, while it is not released: `Store.Create` gets the file and not only its size (S3 wants the hash before the bytes), its bound for one file becomes an idle time, and the state can forget a line. The host gives `copies` only the files that are not finished.
+
+**Reading.** From the nearest store, and when it fails, from the next one at the same place. Two ways for a part:
+
+| Way | What it does |
+| --- | --- |
+| checked (the default) | asks for whole pieces, checks each against its hash, and only then gives out its bytes. A wrong piece is read from another store |
+| as it is | gives the exact range. For a caller that proves the bytes itself |
+
+A whole read also checks the SHA-256 of the file and gives an error in place of the end when it is wrong. A sealed file is read as it is: `age` proves each of its 64 KiB chunks, the library's `Span` says which octets to ask for ([0081](0081-sealed-files.md), section 5), and a chunk that does not open makes the host ask the next store. The chunks and the pieces need not line up. A file recorded without piece hashes is proven only at its end.
+
+**A cache,** when a store is far: a directory of one process with a largest size, holding pieces as they are stored, the one used longest ago first to go. A piece is checked each time it is served. So a large file takes no more room than what is read of it, and nothing readable lies there for a sealed file.
+
+**Repair.** A copy that is found bad loses its word. When the store has the delete service: a good copy is read to its end just then, the bad one is deleted, and the next pass of `copies` adds it again. Without the service, or under a lock, it stays, with an alert. **Never because two stores differ.**
+
+**Deleting.** The host records an **order** in the same transaction that removes its own rows: from that commit the file is gone for the host, and the order survives a crash. The library then deletes in each store and marks the order done; `absent` is done, `locked` waits. Done orders are kept. A name that has an order is never used again. An object that a listing finds under a done order is deleted again. An object that nobody knows stays, with an alert.
+
+**One loop for each store, in one process, copies, repairs and deletes, one after the other.** So a late copy cannot bring back what a delete just removed.
+
+### 7. The state is in the host's database
+
+Unlike a log, the list of files cannot be made again from the stores: which message a file belongs to, and what was ordered to go. So **a file is recorded in the host's own transaction, together with its message.**
+
+| | |
+| --- | --- |
+| **Interfaces** (in `keep`) | what the library reads and writes in the background: `copies.State`; the files not finished, or due to be read; the open orders; the tokens of uploads |
+| **Not an interface** | recording a file and ordering a deletion: these are calls of the implementation that take the host's transaction |
+| **Ready implementation** | the module `atoom.id/largefile/postgres` |
+| **Migrations** | numbered SQL files inside that module, for a schema the host names, with a version table of their own. The host calls `Migrate`, or takes the script into its own tool; a start with other tables is refused. They go forward and keep the data, unlike `store/postgres`, whose tables can be filled again |
+
+A file is **stored** when the first store took it and the host's transaction is committed. What was uploaded and never recorded is an object that nobody knows.
+
+### 8. What the kit holds a driver to
+
+- A body that is shorter, longer or has another hash than said leaves nothing; so does a broken stream.
+- Of any number of writers of one name exactly one wins, `Create` and `Commit` alike, and nothing replaces a file.
+- A file much larger than a message goes in and comes out; ranges at the start, across pieces, at the end and past it.
+- An unfinished upload is not seen; a resumed one holds what it said; a piece sent again is taken; a `Commit` with another list is refused.
+- With no delete service every delete is refused. With it: absent is success, and a locked file stays readable and answers `locked`.
+- Refusals carry no value of the request and no text of the backend.
+
+Each driver's own tests add: the process is killed in the middle and what was acknowledged is there; memory stays bounded for a large file.
+
+## Steps
+
+| | What | Useful by itself | Size |
+| --- | --- | --- | --- |
+| 1 | the port with `Capabilities`, `Create`, `Read`, `Stat`, `List`; `fs` and `s3`; the kit; the store for `copies` | large files go home and outside as streams, with words and reading back. A break starts the file again; up to 5 GiB | medium |
+| 2 | reading in `keep`: pieces, another store in the middle, ranges | a host reads through it | small |
+| 3 | `postgres`, the delete service, orders and repair | the whole life of a file | medium, the most care |
+| 4 | `Begin`, `Part`, `Commit`, `Abort` | going on after a break; over 5 GiB | medium |
+| 5 | the cache | a far store is cheap to read | small |
+
+Step 4 moves before step 3 when a host's files are large or its line is slow.
+
+## Left out
+
+- **A queue of work** in general: it needs a second product first.
+- **Search,** and **sealing** itself.
+- A receiver for large files that lets a machine only add.
+- Links for a browser that go straight to a store; a copy inside one store; storing equal parts of two files once.
+- Names with meaning, folders, metadata of a file: the host's database has them.
+
+## Consequences
+
+- A second port for bytes, with its own drivers and kit.
+- A program that has a log and large files mounts both, under different prefixes. It must not give the delete service a prefix that holds a log.
+- A host without PostgreSQL implements the interfaces, or waits.
+- `copies` reads a source once to check it and once to send it. For a large file whose source is far this costs, and may get a setting.
+
+## Not tried
+
+A real S3 bucket with multipart and `If-None-Match`; SHA-256 on parts and conditional completion on other S3-compatible stores (Cloudflare R2's compatibility page names the condition, not the part checksum); how a lock of each of them answers a delete; the speed and memory of streams over the in-memory transport; a small board.
+
+## Roads not taken
+
+| Way | Pro | Why not |
+| --- | --- | --- |
+| more calls on `blob` | one port | section 1 |
+| a Go library with `io.Reader` and no contract | less code, no framing | 0009: no second road; a driver could not run apart with the credentials |
+| one stream with an offset to resume | fewer calls | S3 takes parts, not an offset; the sender could not tell which bytes the store holds |
+| unary calls with larger messages | no streams | memory for each piece, and every server's limit raised |
+| no piece hashes, only the whole | a smaller record | a part cannot be proven, and a bad store is found only at the end |
+| the driver reads the whole back at `Commit` on S3 | checked by the store side | reading from a store outside costs money and time; reading back has its own dates |
+| a delete call on the same service, behind a setting | one service | one mistake in a rule opens it |
+| the state in a file of the library, or in the stores | no database | a file and its message could disagree; a deletion could be lost |
+| a row only for exceptions, and one cursor for each store | a small table | it needs one order of all files, and `copies` has lines. To be measured with the first large archive |
+| a cache of whole files | simple | a range of a large file would fetch all of it |
