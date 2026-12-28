@@ -2,6 +2,8 @@ package yubikeypiv_test
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -204,4 +206,45 @@ func TestTheLogLinesAreWhatTheCodeAtMasterWrote(t *testing.T) {
 	wantLine(t, mine.line(t, "refused"), slog.LevelWarn, "method", "code", "reason", "field", "caller")
 	wantLine(t, mine.line(t, "the PIN release stop cannot be removed: it holds again after a restart"), slog.LevelError, "error")
 	wantLine(t, mine.line(t, "unlocked: the driver holds the PIN in locked memory"), slog.LevelInfo)
+}
+
+// A key operation that went well writes no line, at any level: a line with a time for each one is the time of each signature, for
+// everyone who reads the log. The refusal at the end shows that the recorder would have seen a line.
+func TestAKeyOperationThatWentWellWritesNoLine(t *testing.T) {
+	r := &logRecorder{}
+	asDefaultLogger(t, r)
+	d := start(t, factoryDefaults)
+	d.unlock(t, "123456")
+	peer, err := ecdh.P384().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ensure(t, d.key, rsPurpose, "RS256")
+	ensure(t, d.key, "token-signing", "ES384")
+	ensure(t, d.key, "audit-log", "ES256")
+	ensure(t, d.key, "wrapping", "ECDH-P384")
+	before := len(r.got())
+	for range 3 {
+		if _, err := sign(d.key, rsPurpose, "RS256", digest256()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sign(d.key, "token-signing", "ES384", digest384()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sign(d.key, "audit-log", "ES256", digest256()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.key.Ecdh(context.Background(), connect.NewRequest(&keyv1alpha1.EcdhRequest{Purpose: "wrapping", PeerPublic: peer.PublicKey().Bytes()})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := r.messages()[before:]; len(after) != 0 {
+		t.Fatalf("12 good operations wrote %d lines: %v", len(after), after)
+	}
+	if _, err := sign(d.key, rsPurpose, "ES384", digest384()); err == nil {
+		t.Fatal("a wrong algorithm was accepted")
+	}
+	if after := r.messages()[before:]; !slices.Equal(after, []string{"refused"}) {
+		t.Fatalf("a refusal wrote %v, want one line", after)
+	}
 }

@@ -710,12 +710,10 @@ func (s *Service) Sign(ctx context.Context, req *connect.Request[keyv1alpha1.Sig
 	if !s.usable(k) {
 		return nil, s.refuse(ctx, "Sign", connect.CodeFailedPrecondition, reasonLocked, "")
 	}
-	start := time.Now()
 	sig, err := s.card.Sign(k.slot, k.pub, k.spec.PIN, s.pinSource, digest)
 	if err != nil {
 		return nil, s.failed(ctx, "Sign", err)
 	}
-	s.log().Debug("signed on the card", "purpose", purpose, "ms", time.Since(start).Milliseconds())
 	// A card that signs wrongly is caught here, before the signature leaves the driver.
 	if !ecdsa.VerifyASN1(k.pub, digest, sig) {
 		s.log().Error("the card's signature does not verify with its public key", "purpose", purpose)
@@ -775,12 +773,10 @@ func (s *Service) signRS256(ctx context.Context, purpose string, digest []byte) 
 	if !s.usable(k) {
 		return nil, s.refuse(ctx, "Sign", connect.CodeFailedPrecondition, reasonLocked, "")
 	}
-	start := time.Now()
 	sig, err := s.card.SignRSA(k.slot, k.rsaPub, k.spec.PIN, s.pinSource, digest)
 	if err != nil {
 		return nil, s.failed(ctx, "Sign", err)
 	}
-	s.log().Info("signed on the card", "purpose", purpose, "algorithm", RS256, "ms", time.Since(start).Milliseconds())
 	// A card that signs wrongly is caught here, before the signature leaves the driver.
 	if len(sig) != 256 || rsa.VerifyPKCS1v15(k.rsaPub, crypto.SHA256, digest, sig) != nil {
 		s.log().Error("the card's RSA signature does not verify with its public key", "purpose", purpose)
