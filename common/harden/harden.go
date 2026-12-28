@@ -58,6 +58,14 @@ const ExitCodeSwapLoss = 70
 // swapLossWait bounds the time that the hook of OnSwapLoss has before the process exits.
 const swapLossWait = 5 * time.Second
 
+// What keeps a Locked out of core dumps (Locked.DumpGuard).
+const (
+	// DumpGuardPage: the kernel leaves the mapping out of every core dump of the process (MADV_DONTDUMP).
+	DumpGuardPage = "page"
+	// DumpGuardProcess: the kernel has no madvise, and the process was found closed to dumps when the mapping was made.
+	DumpGuardProcess = "process"
+)
+
 // Report names the steps that Process applied, in the order it applied them, for one start line of the host's log, and the path by which the
 // memory was kept out of swap. It is plain data: a host puts the whole of String in its start log, and MemoryPath in a metric.
 type Report struct {

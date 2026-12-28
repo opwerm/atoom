@@ -50,7 +50,7 @@ These are deployment rules. Drivers know no deployment shapes ([record 0021](002
 A process that holds opened working keys, or a software root key set, does this at its start:
 
 - **`prctl` `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0.** No core file, and no read of its memory by another process of the same user.
-- Key pages are locked (mlockall), or the process runs only on a host with no swap, checked at start and re-checked while running; page-sized secrets are always mlocked and excluded from dumps.
+- Key pages are locked (mlockall), or the process runs only on a host with no swap, checked at start and re-checked while running; page-sized secrets are always mlocked and excluded from dumps. (Added 2026-12-28: on a kernel that is built without `madvise`, a page counts as excluded when the process itself cannot be dumped, checked as the page is made: `PR_GET_DUMPABLE` 0 and `RLIMIT_CORE` 0 and 0.)
 - **No heap-profiling and no debug endpoint on any listener.**
 
 One shared package does this for all thin mains and hosts. It is moved out of the card driver's PIN memory code (`pinmem_linux.go`), which then uses it. A process that cannot do one of these steps does not start.

@@ -4,10 +4,13 @@ package harden
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"unsafe"
 )
@@ -125,5 +128,81 @@ func TestALockedMappingNeedsASize(t *testing.T) {
 			l.Release()
 			t.Errorf("NewLocked(%d) succeeded", size)
 		}
+	}
+}
+
+// lockedChild is a child of TestAKernelWithoutMadvise: it closes itself to dumps as far as the mode says, with a madvise that answers as
+// the mode says, and prints what NewLocked did. It ends the process.
+func lockedChild(mode string) {
+	closed, answer, _ := strings.Cut(mode, "/")
+	switch answer {
+	case "ENOSYS":
+		madvise = func([]byte, int) error { return syscall.ENOSYS }
+	case "EINVAL":
+		madvise = func([]byte, int) error { return syscall.EINVAL }
+	}
+	var err error
+	if closed == "both" || closed == "dumpable" {
+		_, err = setNonDumpable()
+	}
+	if err == nil && (closed == "both" || closed == "core") {
+		_, err = setNoCoreFile()
+	}
+	if err == nil && closed == "soft-core" {
+		if _, err = setNonDumpable(); err == nil {
+			err = syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{Cur: 0, Max: 4096})
+		}
+	}
+	if err != nil {
+		fmt.Println("SETUP", err)
+		os.Exit(0)
+	}
+	l, err := NewLocked(64)
+	if err != nil {
+		fmt.Println("REFUSED", err)
+		os.Exit(0)
+	}
+	copy(l.Bytes(), "a secret")
+	fmt.Println("GUARD", l.DumpGuard())
+	l.Release()
+	os.Exit(0)
+}
+
+func TestAKernelWithoutMadvise(t *testing.T) {
+	newLockedOrSkip(t, 64).Release() // mlock is required in every case
+	for _, c := range []struct{ mode, want string }{
+		{"both/ENOSYS", "GUARD " + DumpGuardProcess},
+		{"none/ENOSYS", "REFUSED harden: madvise(MADV_DONTDUMP): function not implemented: this kernel has no madvise, and the process can be dumped (PR_GET_DUMPABLE is 1): call Process first"},
+		{"core/ENOSYS", "(PR_GET_DUMPABLE is 1)"},
+		{"dumpable/ENOSYS", "(RLIMIT_CORE is "},
+		{"soft-core/ENOSYS", "(RLIMIT_CORE is 0 and 4096)"},
+		{"both/EINVAL", "REFUSED harden: madvise(MADV_DONTDUMP): invalid argument"},
+		{"both/real", "GUARD " + DumpGuardPage},
+		{"none/real", "GUARD " + DumpGuardPage},
+	} {
+		t.Run(c.mode, func(t *testing.T) {
+			t.Parallel() // each case is a process of its own
+			if c.mode == "dumpable/ENOSYS" {
+				var core syscall.Rlimit
+				if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &core); err != nil || core.Max == 0 {
+					t.Skipf("SKIP: the hard limit of core files is 0 here already (%v)", err)
+				}
+			}
+			if c.mode == "soft-core/ENOSYS" {
+				var core syscall.Rlimit
+				if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &core); err != nil || core.Max < 4096 {
+					t.Skipf("SKIP: the hard limit of core files is below 4096 here already (%v)", err)
+				}
+			}
+			cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$") //nolint:gosec // this test binary again, as its own child
+			cmd.Env = append(os.Environ(), childEnv+"=locked:"+c.mode)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			if got := strings.TrimSpace(string(out)); !strings.Contains(got, c.want) || strings.HasPrefix(c.want, "GUARD") && got != c.want {
+				t.Errorf("the child printed %q, want %q", got, c.want)
+			}
+		})
 	}
 }

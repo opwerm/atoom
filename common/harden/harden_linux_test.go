@@ -30,6 +30,9 @@ func TestHelperProcess(*testing.T) {
 		// A program that links net/http/pprof or expvar has a handler for the path on the default mux when main starts.
 		http.DefaultServeMux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	}
+	if what, ok := strings.CutPrefix(mode, "locked:"); ok {
+		lockedChild(what)
+	}
 	raiseMemlockToItsHardLimit()
 	r, err := Process()
 	fmt.Println("REPORT", r.String())

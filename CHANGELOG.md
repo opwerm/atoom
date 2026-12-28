@@ -7,6 +7,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Changed
+
+- **`common/harden`: `NewLocked` works on a kernel that is built without `madvise`**, when the process itself cannot be dumped, as `Process` leaves it; otherwise it refuses, as before. `Locked.DumpGuard` says what keeps the page out of dumps. Nothing changes on a kernel with `madvise`.
+
 ### Added
 
 - **`socket/spiffe` reads the certificate of a machine**, `spiffe://<trust-domain>/host/<name>`, when the host says so (`Options.Forms`; the default stays the Kubernetes form alone). `socket.Workload` has `Host`, and its name is then `host:<name>` ([record 0089](docs/decisions/0089-a-log-of-files-that-never-change-is-copied-in-order.md)).

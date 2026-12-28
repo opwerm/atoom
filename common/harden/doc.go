@@ -125,7 +125,15 @@
 // place of a small secret that a driver keeps for a long time, such as the PIN of a card, and, unlike mlockall, it can be wiped
 // and given back. It is always mlocked and excluded from dumps, whatever path the memory step took, and NewLocked refuses when its
 // mlock fails: a page-sized secret never relies on "no swap". A page fits the default RLIMIT_MEMLOCK (8 MiB), so it needs no
-// privilege. It is not a way to lock a Go value: a copy that is made on the Go heap is protected only by the memory step of Process,
+// privilege.
+//
+// A kernel that is built without madvise (some small systems made for work with keys) answers ENOSYS. There, and only there, NewLocked
+// accepts the mapping when the process itself is closed to dumps as steps 1 and 2 leave it, read at that moment, and refuses it otherwise:
+// so call Process before the first NewLocked. Locked.DumpGuard says which of the two it was. This is the same protection against a core
+// file with one difference: the mark on a page stays, and the flag of the process can be lost when the process changes its user or group or
+// sets the flag back. A host on such a kernel does neither after Process.
+//
+// It is not a way to lock a Go value: a copy that is made on the Go heap is protected only by the memory step of Process,
 // and Go cannot wipe every copy of a value it has moved.
 //
 // # Platforms
