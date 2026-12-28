@@ -34,7 +34,10 @@ import (
 
 // rules is the version of what the driver itself does to a question and to an answer. A change that can change an answer changes
 // it, and with it the build.
-const rules = "1"
+const (
+	rules      = "2"
+	rulesLoops = "1" // with KeepLoops: as before loops were ended
+)
 
 // The built-in instructions and the name of their version. A change of one word of them changes the name.
 const (
@@ -67,6 +70,9 @@ type Options struct {
 	OutputTokens uint32
 	// TextBytes is the text that is kept; more is cut and marked.
 	TextBytes uint64
+	// KeepLoops takes the answer in one piece and keeps all of it, for a server that cannot answer in pieces. Without it an answer
+	// that only repeats itself is ended, its start is kept, and the extent says text_unread.
+	KeepLoops bool
 }
 
 // DefaultLimits are the limits of a driver whose host sets none. A small model on a processor is slow: a full page takes minutes.
@@ -86,6 +92,7 @@ type Driver struct {
 	version      string
 	build        string
 	limits       *convertv1alpha1.Limits
+	keepLoops    bool
 }
 
 var _ convertv1alpha1connect.ConvertServiceHandler = (*Driver)(nil)
@@ -126,7 +133,7 @@ func New(o Options) (*Driver, error) {
 	if o.Client.TextOnly {
 		return nil, errors.New("scan-openai: a model that takes no pictures cannot read one")
 	}
-	d := &Driver{instructions: scanText, version: builtInVersion}
+	d := &Driver{instructions: scanText, version: builtInVersion, keepLoops: o.KeepLoops}
 	if o.InstructionsFile != "" {
 		var err error
 		if d.instructions, d.version, err = readInstructions(o.InstructionsFile); err != nil {
@@ -155,6 +162,10 @@ func New(o Options) (*Driver, error) {
 	}
 	if d.files, err = convert.NewGate(info.PictureTypes, d.limits, convert.WithData(dataFlow(info.Data))); err != nil {
 		return nil, err
+	}
+	rules := rules
+	if d.keepLoops {
+		rules = rulesLoops
 	}
 	made, err := json.Marshal([]any{rules, info.Build, d.version})
 	if err != nil {
@@ -228,8 +239,8 @@ func (j *job) Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, er
 	task := &model.Task{
 		Instructions: d.instructions, Version: d.version,
 		Inputs:          []model.Input{{Picture: &model.PictureInput{Size: uint64(j.Len()), MediaType: j.src.GetMediaType()}}}, //nolint:gosec // a length
-		MaxOutputTokens: d.client.GateConfig().Limits.OutputTokens,
-		AllowedReach:    reach, AllowedRegions: j.src.GetAllowedRegions(),
+		MaxOutputTokens: d.client.GateConfig().Limits.OutputTokens, EndLoops: !d.keepLoops,
+		AllowedReach: reach, AllowedRegions: j.src.GetAllowedRegions(),
 	}
 	res, err := model.Do(ctx, d.model, task, &whole{data: j.Bytes()}, func(ctx context.Context, q *model.Question) (*model.Result, error) {
 		return d.client.Ask(ctx, q)
@@ -241,7 +252,7 @@ func (j *job) Convert(ctx context.Context) (*convertv1alpha1.ConvertResponse, er
 	if strings.EqualFold(strings.Trim(text, " .\"'"), noText) {
 		text = ""
 	}
-	return d.response(text, res.Cut, res.Engine, res.Usage), nil
+	return d.response(text, res.Cut, res.Looped, res.Engine, res.Usage), nil
 }
 
 // refused is what the job says for a call of the model that gave no result.
@@ -252,7 +263,7 @@ func (d *Driver) refused(err error) (*convertv1alpha1.ConvertResponse, error) {
 	case model.ReasonCut:
 		// The token limit ended the answer before any text: a page that was read in part, with nothing to keep.
 		if sent {
-			return d.response("", true, a.Engine, a.Usage), nil
+			return d.response("", true, false, a.Engine, a.Usage), nil
 		}
 		reason = model.ReasonKilled
 	case model.ReasonBusy:
@@ -273,14 +284,14 @@ func (d *Driver) refused(err error) (*convertv1alpha1.ConvertResponse, error) {
 	return nil, convert.RefuseSent(reason, made)
 }
 
-func (d *Driver) response(text string, cut bool, engine model.Engine, u model.Usage) *convertv1alpha1.ConvertResponse {
+func (d *Driver) response(text string, cut, looped bool, engine model.Engine, u model.Usage) *convertv1alpha1.ConvertResponse {
 	var pieces []*convertv1alpha1.Piece
 	if text = convert.Clean(text); text != "" {
 		pieces = []*convertv1alpha1.Piece{{Text: text, Place: &convertv1alpha1.Piece_Page{Page: 1}}}
 	}
 	pieces, over := convert.Cut(pieces, d.limits.GetTextBytes())
 	return &convertv1alpha1.ConvertResponse{
-		Pieces: pieces, Extent: &convertv1alpha1.Extent{PagesTotal: 1, PagesRead: 1, TextCut: cut || over},
+		Pieces: pieces, Extent: &convertv1alpha1.Extent{PagesTotal: 1, PagesRead: 1, TextCut: cut || over, TextUnread: looped},
 		Engine: d.engine(engine), Build: d.build, Usage: usage(u),
 	}
 }

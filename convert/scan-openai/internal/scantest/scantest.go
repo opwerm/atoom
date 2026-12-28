@@ -146,6 +146,7 @@ type Request struct {
 	MediaType string
 	Text      string // read back from the picture
 	MaxTokens uint64
+	Stream    bool // the answer was asked for in pieces
 }
 
 // Server is the stand-in.
@@ -165,6 +166,7 @@ func (s *Server) Seen() []Request {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		MaxTokens uint64 `json:"max_tokens"`
+		Stream    bool   `json:"stream"`
 		Messages  []struct {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
@@ -175,7 +177,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	seen := Request{MaxTokens: req.MaxTokens}
+	seen := Request{MaxTokens: req.MaxTokens, Stream: req.Stream}
 	for _, m := range req.Messages {
 		if m.Role == "system" {
 			_ = json.Unmarshal(m.Content, &seen.System)
@@ -202,10 +204,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.seen = append(s.seen, seen)
 	s.mu.Unlock()
-	answer(w, r, seen.Text)
+	answer(w, r, seen.Text, seen.Stream)
 }
 
-func answer(w http.ResponseWriter, r *http.Request, text string) {
+func answer(w http.ResponseWriter, r *http.Request, text string, stream bool) {
 	message := map[string]any{"role": "assistant", "content": text}
 	finish := "stop"
 	if text == "" {
@@ -215,6 +217,8 @@ func answer(w http.ResponseWriter, r *http.Request, text string) {
 	switch behaviour {
 	case "!cut":
 		finish, message["content"] = "length", rest
+	case "!loop":
+		finish, message["content"] = "length", rest+strings.Repeat("the same line again\n", 500)
 	case "!filtered":
 		finish, message["content"] = "content_filter", ""
 	case "!empty":
@@ -240,10 +244,28 @@ func answer(w http.ResponseWriter, r *http.Request, text string) {
 		}
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{ //nolint:errchkjson // a test
-		"object":  "chat.completion",
-		"choices": []any{map[string]any{"index": 0, "finish_reason": finish, "message": message}},
-		"usage":   map[string]any{"prompt_tokens": 100, "completion_tokens": 20},
-	})
+	usage := map[string]any{"prompt_tokens": 100, "completion_tokens": 20}
+	if !stream {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{ //nolint:errchkjson // a test
+			"object":  "chat.completion",
+			"choices": []any{map[string]any{"index": 0, "finish_reason": finish, "message": message}},
+			"usage":   usage,
+		})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	content, _ := message["content"].(string)
+	for _, line := range strings.SplitAfter(content, "\n") {
+		piece(w, map[string]any{"choices": []any{map[string]any{"index": 0, "finish_reason": nil, "delta": map[string]any{"content": line}}}})
+	}
+	piece(w, map[string]any{"choices": []any{map[string]any{"index": 0, "finish_reason": finish, "delta": map[string]any{}}}})
+	piece(w, map[string]any{"choices": []any{}, "usage": usage})
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
+}
+
+func piece(w http.ResponseWriter, v map[string]any) {
+	raw, _ := json.Marshal(v) //nolint:errchkjson // a test
+	_, _ = io.WriteString(w, "data: "+string(raw)+"\n\n")
+	_ = http.NewResponseController(w).Flush()
 }

@@ -78,6 +78,9 @@ type Task struct {
 	// Schema is a JSON Schema document ([ParseSchema]). Empty: the answer is free text.
 	Schema          string
 	MaxOutputTokens uint32 // required; thinking tokens count
+	// EndLoops asks the client to end an answer that only repeats itself, and to give back what came before ([Result.Looped]). The
+	// answer then comes in pieces. It is for free text: with a Schema it does nothing.
+	EndLoops bool
 	// AllowedReach is required: the widest reach the host allows for this input.
 	AllowedReach Reach
 	// PictureSide is the longest side a picture of this task may have when it leaves the driver. 0: [Limits.SendPixelsSide].
@@ -100,8 +103,11 @@ type PictureInput struct {
 
 // Result is one answer. Its text is never empty.
 type Result struct {
-	Text   string // free text, or one JSON value checked against Task.Schema; cleaned ([Clean])
-	Cut    bool   // the token limit ended the text; never set with a schema
+	Text string // free text, or one JSON value checked against Task.Schema; cleaned ([Clean])
+	Cut  bool   // the token limit ended the text; never set with a schema
+	// Looped says that the model repeated itself until it was stopped or reached its token limit. Text is what came before, with the
+	// first of the repeats when that holds a letter or a digit, and may be empty. Only with [Task.EndLoops]; Cut is then not set.
+	Looped bool
 	Engine Engine
 	Build  string
 	Usage  Usage

@@ -5,6 +5,17 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Added
+
+- **`convert/scan-openai` ends a page on which the model got stuck** ([record 0087](docs/decisions/0087-an-answer-that-only-repeats-itself-is-ended.md)): when the answer only repeats itself, the driver hangs up, the server stops, and the good start is kept with `text_unread`. The driver now asks for its answers in pieces (`stream`); `--keep-loops` takes them in one piece as before, for a server that cannot do that.
+- **`model`: `Task.EndLoops` and `Result.Looped`**, the same for any driver that asks for free text.
+
+### Changed
+
+- **`convert/scan-openai`: a page that ends in a loop says `text_unread`, and no longer `text_cut`.** A host that looks for a missing part looks for both. The `build` changes. After a hang-up `usage` is unset: the server gives its count only at the end.
+
 ## v0.35.0 - 2026-12-28
 
 One version for the whole repository: every library is tagged 0.35.0, changed or not.

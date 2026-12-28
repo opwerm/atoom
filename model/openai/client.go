@@ -17,6 +17,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -223,6 +224,7 @@ type outcome struct {
 	reason     string // "" is an answer
 	text       string
 	cut        bool
+	looped     bool
 	usage      *model.Usage
 	retryAfter time.Duration
 }
@@ -267,7 +269,7 @@ func (d *Client) Ask(ctx context.Context, q *model.Question) (*model.Result, err
 		}
 		return nil, model.Refuse(o.reason, attempt)
 	}
-	return &model.Result{Text: o.text, Cut: o.cut, Engine: engine, Build: d.build, Usage: *o.usage, Shrunk: q.Shrunk}, nil
+	return &model.Result{Text: o.text, Cut: o.cut, Looped: o.looped, Engine: engine, Build: d.build, Usage: *o.usage, Shrunk: q.Shrunk}, nil
 }
 
 func (d *Client) log(ctx context.Context, q *model.Question, o outcome, sent int, took time.Duration) {
@@ -285,7 +287,8 @@ func (d *Client) log(ctx context.Context, q *model.Question, o outcome, sent int
 		reason = "ok"
 	}
 	d.o.Logger.LogAttrs(ctx, slog.LevelInfo, "model: a call",
-		slog.String("outcome", reason), slog.Bool("cut", o.cut), slog.Bool("sent", o.sent), slog.Int("status", o.status),
+		slog.String("outcome", reason), slog.Bool("cut", o.cut), slog.Bool("looped", o.looped), slog.Bool("sent", o.sent),
+		slog.Int("status", o.status),
 		slog.String("failed_at", o.cause), slog.Int("pictures", pictures), slog.Int("request_bytes", sent),
 		slog.Uint64("input_tokens", count(o.usage.InputTokens)), slog.Uint64("output_tokens", count(o.usage.OutputTokens)),
 		slog.Int64("ms", took.Milliseconds()))
@@ -300,6 +303,8 @@ type (
 		Temperature    float64         `json:"temperature"`
 		ResponseFormat *responseFormat `json:"response_format,omitempty"`
 		TemplateKwargs map[string]any  `json:"chat_template_kwargs,omitempty"`
+		Stream         bool            `json:"stream,omitempty"`
+		StreamOptions  *streamOptions  `json:"stream_options,omitempty"`
 	}
 	chatMessage struct {
 		Role    string `json:"role"`
@@ -346,6 +351,9 @@ func (d *Client) request(q *model.Question) *chatRequest {
 	if d.o.Thinking != ThinkingServer {
 		r.TemplateKwargs = map[string]any{"enable_thinking": d.o.Thinking == ThinkingOn}
 	}
+	if endLoops(q) {
+		r.Stream, r.StreamOptions = true, &streamOptions{IncludeUsage: true}
+	}
 	return r
 }
 
@@ -366,11 +374,24 @@ func (d *Client) jsonPost(ctx context.Context, body []byte, token string) (*http
 	return req, wrote, nil
 }
 
+const eventStream = "text/event-stream"
+
+// endLoops says whether the question is one whose loops are ended: a cut answer with a schema is none, so there is nothing to keep.
+func endLoops(q *model.Question) bool { return q.Task.EndLoops && q.Schema == nil }
+
+// answerRoom is the most bytes of an answer that are read.
+func (d *Client) answerRoom() int64 {
+	return int64(6*d.o.Limits.AnswerBytes) + responseRoom //nolint:gosec // answer_bytes is at most 3 MiB
+}
+
 // post sends the request once and sorts what came back.
 func (d *Client) post(ctx context.Context, body []byte, token string, q *model.Question) outcome {
 	req, wrote, err := d.jsonPost(ctx, body, token)
 	if err != nil {
 		return outcome{reason: model.ReasonKilled, cause: "request"}
+	}
+	if endLoops(q) {
+		req.Header.Set("Accept", eventStream+", application/json")
 	}
 	res, err := d.client.Do(req)
 	if err != nil {
@@ -382,7 +403,12 @@ func (d *Client) post(ctx context.Context, body []byte, token string, q *model.Q
 		d.status(&o, res)
 		return o
 	}
-	limit := int64(6*d.o.Limits.AnswerBytes) + responseRoom //nolint:gosec // answer_bytes is at most 3 MiB
+	// A server that does not know the field answers in one piece.
+	if kind, _, err := mime.ParseMediaType(res.Header.Get("Content-Type")); err == nil && kind == eventStream && endLoops(q) {
+		d.stream(&o, res.Body, q)
+		return o
+	}
+	limit := d.answerRoom()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	switch {
 	case err != nil:
@@ -483,24 +509,39 @@ func (d *Client) answer(o *outcome, raw []byte, q *model.Question) {
 		return
 	}
 	c := res.Choices[0]
-	if c.Message.Refusal != nil && *c.Message.Refusal != "" || c.FinishReason == "content_filter" {
+	if c.Message.Refusal != nil && *c.Message.Refusal != "" {
+		c.FinishReason = "content_filter"
+	}
+	var content string
+	if c.Message.Content != nil {
+		content = *c.Message.Content
+	}
+	d.end(o, c.FinishReason, content, q)
+}
+
+// end judges the whole text of an answer by how it ended.
+func (d *Client) end(o *outcome, finish, content string, q *model.Question) {
+	switch finish {
+	case "stop":
+	case "content_filter":
 		o.reason, o.cause = model.ReasonDeclined, ""
 		return
-	}
-	switch c.FinishReason {
-	case "stop":
 	case "length":
 		o.cut = true
 	default: // an ending that is not known is never an answer
 		o.cause = "finish_reason"
 		return
 	}
-	var content string
-	if c.Message.Content != nil {
-		content = *c.Message.Content
+	if o.cut && endLoops(q) {
+		if content, o.looped = unlooped([]byte(content)); o.looped {
+			o.cut = false
+		}
 	}
-	o.text, o.reason = model.Answer(q.Schema, content, o.cut, d.o.Limits.AnswerBytes)
 	o.cause = ""
+	o.text, o.reason = model.Answer(q.Schema, content, o.cut || o.looped, d.o.Limits.AnswerBytes)
+	if o.looped && o.reason == model.ReasonCut { // nothing before the loop
+		o.reason = ""
+	}
 }
 
 // usage reads what the server counted. A count that cannot be read, or that is beyond any model, is not known.

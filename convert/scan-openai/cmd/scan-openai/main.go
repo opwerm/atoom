@@ -105,6 +105,7 @@ func settings(args []string, accepts *nodump.Options, stderr io.Writer) (scanope
 
 	fs.StringVar(&o.InstructionsFile, "instructions", "", "a text file that replaces the built-in instructions")
 	fs.Uint64Var(&o.TextBytes, "text-bytes", scanopenai.DefaultTextBytes, "the text that is kept; more is cut and marked")
+	fs.BoolVar(&o.KeepLoops, "keep-loops", false, "take the answer in one piece and keep one that repeats itself, for a server that cannot answer in pieces")
 	output := fs.Uint("output-tokens", scanopenai.DefaultOutputTokens, "the most tokens one question may use")
 	fs.Uint64Var(&l.PictureBytes, "picture-bytes", l.PictureBytes, "one picture as it comes")
 	fs.Uint64Var(&l.PicturePixels, "picture-pixels", l.PicturePixels, "width times height of one picture as it comes")
