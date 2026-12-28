@@ -5,12 +5,12 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.35.0
-	atoom.id/embed v0.35.0
-	atoom.id/embed/conformance v0.35.0
-	atoom.id/model v0.35.0
-	atoom.id/socket v0.35.0
-	atoom.id/strictjson v0.35.0
+	atoom.id/common v0.36.0
+	atoom.id/embed v0.36.0
+	atoom.id/embed/conformance v0.36.0
+	atoom.id/model v0.36.0
+	atoom.id/socket v0.36.0
+	atoom.id/strictjson v0.36.0
 	connectrpc.com/connect v1.21.1
 )
 
