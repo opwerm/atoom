@@ -50,7 +50,7 @@ It needs the generated client of the seal contract. A library may not require a 
 
 A process opens **the keys of its own declaration and no other**. An installation has several processes with several declarations. A job that needs one root declares that root alone and opens that alone. The driver's rule stays: every declared purpose needs its key.
 
-**The right to open is given for each key, by the service.** The contract already allows it: `Open` takes up to 64 items, and the block asks its host's rules for **every item**, with the caller, the purpose, the scope and the address. So the service's rules say who may open the key of which name of which installation. Three rights are apart: a server opens, the job that only makes pairs opens its root, and the person who makes and changes keys seals.
+**The right to open is given for each key, by the service.** The contract already allows it: `Open` takes up to 64 items, and the block asks its host's rules for **every item**, with the caller, the purpose, the scope and the address. So the service's rules say who may open the key of which name of which installation. Three rights are apart: a server opens, the job that only makes pairs opens its root, and the person who makes and changes keys seals. **Rights for each key need an identity for each process:** a server and a job that share one have the same rights.
 
 **One call for all the keys of a start.** `Open` is all or none: a right that is missing for one key refuses the whole call. That is what a start wants, since a program with half its keys does not serve. The refusal does not say which item failed, so the program's log names all the keys it asked for. More than 64 keys for one process is refused when the settings are read.
 
@@ -68,7 +68,7 @@ A process opens **the keys of its own declaration and no other**. An installatio
 
 - **A service that cannot record a call must refuse it with `unavailable`**, so that the program waits and does not stop. This is a duty of the service.
 - **A server waits without end.** After a power cut a start can take hours, until a person unlocks a machine. The tries are 1 second apart at first, then twice as far, up to 30 seconds, with jitter. Each try has 30 seconds.
-- **A job sets `maxWait`**, the longest wait, and then ends with status 1. `0` is no end. A stop signal ends a wait in both.
+- **A job sets `maxWait`**, the longest wait, and then ends with status 1. It is shorter than the time that the job may take: 5 minutes for a job that runs each hour. `0` is no end. A stop signal ends a wait in both.
 - **The log** says the first failure at once, again when the code or the reason changes, and otherwise every 5 minutes: since when it waits, how many tries, the code and the reason. It never holds a message of the other side, a token or a path of a secret. One line says that the keys are open and how long it took.
 - **A start never makes a key.** Not on any path above, and not because a file is missing.
 
@@ -90,7 +90,7 @@ software seal-root-version --settings FILE --purpose NAME                  --out
 | --- | --- |
 | a new **root version** | make it; give the new file and the new `rootVersion` to the processes that **decrypt** first, and restart them; then to the one that encrypts. A blob of a version that a process does not have does not open there |
 | a new **signing key** | make it under a new file (and a second purpose name, where both must sign for a while); register its public half beside the old one; change the settings and restart; remove the old public half when nothing signed with it is still accepted |
-| a new **wrapping key** | add its public half to the recipients of the seal block, `Rewrap`, then change the settings ([recipients](../../blocks/seal/docs/seal-block.md#removing-a-recipient)) |
+| a new **wrapping key** | where the host has a way to call `Rewrap`: add its public half to the recipients of the seal block, `Rewrap`, then change the settings ([recipients](../../blocks/seal/docs/seal-block.md#removing-a-recipient)). A host without one starts with a new store: what its data keys sealed under the old key is lost, such as every session |
 | a new **root** (another `key_id`) | as 0083, section 4: revoke the rings and make new pairs. A host with data keys under a root keeps the old one until the last value is gone |
 
 A program reads its keys at its start only. Every change takes a restart.
@@ -119,7 +119,7 @@ Where the two sides must be apart by force, the root does not come to the progra
 **A key that lay in a readable file is replaced, not sealed:** a copy of the file may exist, in a backup too.
 
 1. Make new sealed keys beside the old files, which stay in use.
-2. Register the new public halves beside the old ones. For a wrapping key, add the new recipient and `Rewrap`.
+2. Register the new public halves beside the old ones. For a wrapping key, add the new recipient and `Rewrap`, or start with a new store (section 5).
 3. Switch the settings from the state directory to the sealed keys, and restart. A driver takes one source, never both. A new root cannot open the old blobs, so the pairs are made new (0083, section 4).
 4. When the way back is no longer needed, delete the files and remove the old public halves. Take out of the recipients the old wrapping key.
 
