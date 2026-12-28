@@ -25,6 +25,7 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 | `convert/scan-openai` | `atoom-convert-scan-openai` | `atoom-driver-convert-scan-openai` | `atoom-convert-scan-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
 | `describe/openai` | `atoom-describe-openai` | `atoom-driver-describe-openai` | `atoom-describe-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
 | `embed/openai` | `atoom-embed-openai` | `atoom-driver-embed-openai` | `atoom-embed-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
+| `rerank/openai` | `atoom-rerank-openai` | `atoom-driver-rerank-openai` | `atoom-rerank-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
 | `transcribe/openai` | `atoom-transcribe-openai` | `atoom-driver-transcribe-openai` | `atoom-transcribe-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
 | `notify/mail` | `atoom-notify-mail` | `atoom-driver-notify-mail` | `atoom-notify-mail` | linux, darwin | extension zip, untested; the heartbeat and the expected templates do not work there |
 | `notify/telegram` | `atoom-notify-telegram` | `atoom-driver-notify-telegram` | `atoom-notify-telegram` | linux, darwin | extension zip, untested; as `notify/mail` |
@@ -58,13 +59,13 @@ The thin main is the extension ([record 0038](decisions/0038-how-a-driver-runs-a
 
 ### A program whose memory Lambda leaves open
 
-Lambda does not let a process close its memory to the other processes of its user ([record 0085](decisions/0085-one-program-for-every-installation-shape.md)). So these programs stop there with an error, unless their flags hold **`--allow-memory-read-by-same-user`**: `atoom-aws` with a key that decrypts, encrypts under a root or agrees, and the drivers that work on files, pictures, speech and texts, `convert/pdf`, `convert/scan-openai`, `describe/openai`, `embed/openai` and `transcribe/openai`.
+Lambda does not let a process close its memory to the other processes of its user ([record 0085](decisions/0085-one-program-for-every-installation-shape.md)). So these programs stop there with an error, unless their flags hold **`--allow-memory-read-by-same-user`**: `atoom-aws` with a key that decrypts, encrypts under a root or agrees, and the drivers that work on files, pictures, speech and texts, `convert/pdf`, `convert/scan-openai`, `describe/openai`, `embed/openai`, `rerank/openai` and `transcribe/openai`.
 
 - With the flag, every other process of the same function can read what the program holds: the opened keys, or the files, and a token for the model server. That is the function itself and every extension, whoever wrote it. The start line says `MISSING dumpable`.
 - In every other place the flag changes nothing.
 - `convert/pdf` starts a process for each file, and that process reads a file from a stranger. On Lambda it cannot close itself to the driver, nor the driver to it, and Lambda gives neither Landlock nor seccomp (seen on real Lambda, 2026-12-27). What still holds it is its limits and WebAssembly. So it needs `--allow-unconfined` there too ([its page](../convert/pdf/README.md#a-host-that-lacks-a-part)).
 - It compiles PDFium at each start. On real Lambda (arm64, 2026-12-27) that took about 4.2 seconds, with 512 MB of memory as with 2048 MB, and Lambda gives an extension 10 seconds. It used 380 MB.
-- The picture, embedding and speech drivers were **not tried on real Lambda**; CI starts them beside a stand-in that refuses the same.
+- The picture, embedding, re-ranking and speech drivers were **not tried on real Lambda**; CI starts them beside a stand-in that refuses the same.
 
 Started with arguments, or in any other place, the same executable runs as it always did. A function that needs a driver in another language sets the variable, for example `ATOOM_SOURCE_FILE_ARGS=["--dir","/opt/<project>/config"]`, and dials the socket. Merging the zips a function needs into **one layer** is the consumer's: each zip holds one file under `extensions/`, so unpacking them into one tree and zipping it makes the layer. atoom ships no layer tool.
 

@@ -62,6 +62,7 @@ atoom/
   convert/               port: a document in, its text out: conformance/ with a driver for tests only, the drivers pdf/ (record 0068) and scan-openai/ (record 0071)
   describe/              port: a picture in, a description out: conformance/ with a driver for tests only, the driver openai/ (record 0071)
   embed/                 port: texts in, a vector for each out: conformance/ with a driver for tests only, the driver openai/ (record 0078)
+  rerank/                port: a question and candidates in, a score for each out: conformance/ with a driver for tests only, the driver openai/ (record 0078)
   transcribe/            port: a recording in, what is said out: conformance/ with a driver for tests only, the driver openai/ (record 0074)
   model/                 what the drivers of AI tasks share: the gate of a model call, picture/, the client openai/ and the stand-in modeltest/; no port (record 0071)
   notify/  ask/          ports: a notice of a configured sentence, and a question with one answer: conformance/ with a driver for tests only; the drivers mail/ (notify) and telegram/ (both) (record 0073)
@@ -129,6 +130,7 @@ Every port has one page, `<port>/docs/<port>-port.md`, in the same shape: the ca
 | `convert` | [convert port](../convert/docs/convert-port.md) | a document in, its text out, with where each piece is | `pdf`, `scan-openai` |
 | `describe` | [describe port](../describe/docs/describe-port.md) | a picture in, a description of it for search out | `openai` |
 | `embed` | [embed port](../embed/docs/embed-port.md) | texts in, a vector for each out, for a search by meaning | `openai` |
+| `rerank` | [rerank port](../rerank/docs/rerank-port.md) | a question and candidate texts in, a score for each out, to order the hits of a search | `openai` |
 | `transcribe` | [transcribe port](../transcribe/docs/transcribe-port.md) | a recording in, what is said out, by time and language | `openai` |
 | `notify` | [notify port](../notify/docs/notify-port.md) | a short notice of a configured sentence to a configured destination; send only | `mail`, `telegram` |
 | `ask` | [ask port](../ask/docs/ask-port.md) | a question with 2 to 4 fixed answers and one answer; never a proof | `telegram` |
