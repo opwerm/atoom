@@ -49,3 +49,18 @@ The figures above were taken before a query held for a text together with the na
 | a common phrase and a common word | 34, 35 | 127, 129 |
 
 A large document takes more room than before: 67 KB and not 45 KB for a mail to 1,000 people, 258 KB and not 145 KB for a text of 30 pages (12,000 words).
+
+## The best match
+
+Measured on 2026-12-28, one run, on a shared computer of 32 cores under a load of 5 to 15.
+
+**The data:** the public [Belebele](https://github.com/facebookresearch/belebele) passages in English, Dutch and Russian with their questions (903), and the same with 10,299 more passages of Wikipedia that answer none of them. A query is the words of a question without the common ones, joined by `OR`; languages en, nl and ru with word lists; each language a scope of its own. "Three" asks all three scopes at once and names no language. The place is that of the passage the question was written for, in a page of ten.
+
+| Texts, scopes | Order | Right text first | In the first ten | Median | 95 of 100 below |
+| --- | --- | --- | --- | --- | --- |
+| 1,464, one | newest | 3.9 % | 32.1 % | 0.7 ms | 1.3 ms |
+| 1,464, one | best match | 89.9 % | 97.6 % | 2.6 ms | 5.1 ms |
+| 1,464, three | best match | 86.5 % | 97.3 % | 3.2 ms | 6.4 ms |
+| 11,763, one | newest | 0.6 % | 5.9 % | 1.4 ms | 3.3 ms |
+| 11,763, one | best match | 85.9 % | 95.5 % | 7.3 ms | 24 ms |
+| 11,763, three | best match | 83.3 % | 95.2 % | 8.2 ms | 26 ms |
