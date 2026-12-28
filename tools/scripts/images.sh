@@ -4,6 +4,8 @@
 
 dynamodb_digest=sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86 # 3.3.2
 dynamodb_image=("public.ecr.aws/aws-dynamodb-local/aws-dynamodb-local@$dynamodb_digest" "docker.io/amazon/dynamodb-local@$dynamodb_digest")
+openbao_digest=sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908 # 2.7.4
+openbao_image=("quay.io/openbao/openbao@$openbao_digest" "docker.io/openbao/openbao@$openbao_digest")
 postgres_version=18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
 postgres_image=("public.ecr.aws/docker/library/postgres:$postgres_version" "docker.io/library/postgres:$postgres_version")
 
