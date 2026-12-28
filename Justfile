@@ -203,6 +203,8 @@ gen-check: gen
 conformance: conformance-key conformance-store conformance-source conformance-blob conformance-transport conformance-index conformance-destination conformance-seal conformance-token conformance-state conformance-lambda conformance-shapes
     #!/usr/bin/env bash
     set -euo pipefail
+    # On Linux the drivers of a real server must meet it: a missing container runtime is a failure there and not a skip.
+    if [ "$(uname -s)" = Linux ]; then export ATOOM_REQUIRE_POSTGRES=1 ATOOM_REQUIRE_OPENBAO=1; fi
     kits=$(git ls-files -- '*/conformance/go.mod' | sed 's#/go.mod$##')
     if [ -z "$kits" ]; then
         echo "conformance: no Go conformance kit yet"
