@@ -104,7 +104,7 @@ What does protect:
 - **who may open the sealed root** at the service, for each identity, and that the service records each time;
 - **hardened processes**, one for each side, and the socket guard before them;
 - **who may write the store of blobs**, so that a forged blob has nowhere to go;
-- **the published public keys**: a pair that a thief makes under the root has a `kid` that nobody trusts. This does not help against a thief who also reads the blobs: he opens the real pairs and signs with them.
+- **the published public keys**: a pair that a thief makes under the root has a `kid` that nobody trusts. This does not help against a thief who also reads the blobs, opens the real pairs and signs with them.
 
 Where the two sides must be apart by force, the root does not come to the program: a key service does `Encrypt` and `Decrypt` itself (KMS, or way A of 0083).
 
