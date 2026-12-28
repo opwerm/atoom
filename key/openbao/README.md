@@ -26,7 +26,7 @@ The OpenBao key driver of atoom: the [key port](../README.md) over keys of [Open
 | `Encrypt` (root) | `encrypt/<key>` with the context as `associated_data` | `Encrypt` with an `EncryptionContext` |
 | `Decrypt` (root) | `decrypt/<key>` | `Decrypt` |
 | `GenerateDataKey` | `datakey/plaintext/<key>` | `GenerateDataKey` |
-| `GenerateDataKeyPairWithoutPlaintext` | **no call**: the driver makes the pair in its process and encrypts the private key with `encrypt/<key>` ([record 0048](../../docs/decisions/0048-a-root-layer-and-the-rest-under-it.md) allows it) | KMS makes the pair; the private key never reaches the process |
+| `GenerateDataKeyPairWithoutPlaintext` | **no call**: the driver makes the pair in its process and encrypts the private key with `encrypt/<key>` ([record 0048](../../docs/decisions/0048-a-root-layer-encrypt-and-decrypt-with-an-encryption-context.md) allows it) | KMS makes the pair; the private key never reaches the process |
 | `Attest`, `VerifyAttestation`, the PIN release | `unimplemented` | the same |
 
 Nothing that Transit cannot do is imitated with something weaker.
@@ -87,7 +87,7 @@ openbao serve --socket /run/atoom/key.sock --address https://bao.example:8200 \
   --purposes /etc/atoom/purposes.json
 ```
 
-- **The context of a root** is the `associated_data`: `domain`, `installation`, `scope`, `purpose` and `generation` (in decimal), in this order, each as a 32-bit big-endian length and the name, then a length and the value. The form is part of every stored blob and does not change ([record 0079](../../docs/decisions/0079-the-key-contract-does-not-break.md)).
+- **The context of a root** is the `associated_data`: `domain`, `installation`, `scope`, `purpose` and `generation` (in decimal), in this order, each as a 32-bit big-endian length and the name, then a length and the value. The form is part of every stored blob and does not change ([record 0079](../../docs/decisions/0079-the-key-and-seal-contracts-do-not-break.md)).
 - **A blob** is Transit's ciphertext, `vault:v<N>:...`, at most 8 KiB. A plaintext is 1 to 4096 octets.
 - **Refusals.** `403` and a failed login: `permission_denied`, `denied`. Sealed, standby, rate limited, unreachable, a token file that cannot be read: `unavailable`. A wrong context or a changed blob: `invalid_argument`, `blob`. No refusal and no log line carries OpenBao's text, a path, a token or a value. A refusal after an answer carries the request id of OpenBao, which its audit log has too.
 - **An answer with an ignored parameter is refused.** A server that does not know `associated_data` would encrypt without it and only warn.
