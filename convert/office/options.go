@@ -18,9 +18,11 @@ const (
 	DefaultService = "local"
 )
 
-// The bounds of memory_bytes.
+// The bounds of memory_bytes. A child holds some 76 MiB of data memory before it looks at a file (on 64 bits: the Go runtime's map
+// of its heap and a buffer of Go's cryptography, 32 MiB each and never touched, and the program). RLIMIT_DATA counts them, and a
+// limit below them lets the child take no more memory at all: it then fails or not by chance.
 const (
-	MinMemoryBytes = 64 << 20
+	MinMemoryBytes = 128 << 20
 	maxMemoryBytes = 3 << 30
 )
 

@@ -213,6 +213,20 @@ func TestMemory(t *testing.T) {
 	d.answers(t, officetest.Of(read.DOCX, "after"), "after")
 }
 
+// The smallest memory limit leaves room beside what a child holds before it looks at a file: an answer of some size is read. With
+// no such room the child gets no more memory at all, and even a tiny file fails now and then.
+func TestLeastMemory(t *testing.T) {
+	d := start(t, driverBin, func(o *office.Options) { o.Limits.MemoryBytes = office.MinMemoryBytes; o.Limits.TextBytes = 4 << 20 })
+	text := strings.Repeat("0123456789abcdef", 1<<17) // 2 MiB
+	res, err := d.convert(t, officetest.Of(read.DOCX, text))
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if got := res.GetPieces(); len(got) != 1 || got[0].GetText() != text {
+		t.Fatalf("got %d pieces, want the text of %d bytes in one", len(got), len(text))
+	}
+}
+
 // standIn is a child that misbehaves for a file that names a way to, and is the real child for every other.
 func standIn(t *testing.T) string {
 	t.Helper()
