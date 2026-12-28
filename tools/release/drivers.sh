@@ -66,6 +66,11 @@ read_driver() {
     done
 }
 
+# go_tags BUILD: the build tags of a released Go executable, by the build column of its row. Every one has grpcnotrace, gRPC's own tag:
+# without it a program that links gRPC (the exporter of traces brings it) links golang.org/x/net/trace, which registers two debug pages
+# on http.DefaultServeMux, and is some megabytes larger. tools/release/check-table.sh holds that no released program links it.
+go_tags() { case "$1" in native:*) echo "grpcnotrace,${1#native:}" ;; *) echo grpcnotrace ;; esac; }
+
 # The names of one driver, as docs/packages.md has them.
 binary_name() { echo "atoom-$1"; }          # the executable in the tarball, the package and the image: /usr/bin/atoom-<id>
 package_name() {                            # the .deb and the .rpm: atoom-driver-<id> for a driver, atoom-<id> for a block and a program

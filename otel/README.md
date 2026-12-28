@@ -91,9 +91,9 @@ A collector that is away, refuses or never answers makes nothing fail and no cal
 
 | Shape | Here |
 | --- | --- |
-| One machine, boards, containers | as above. A process that [hardens itself](../common/README.md) starts: `harden.Process` hides the `/debug/vars` that the libraries register |
+| One machine, boards, containers | as above. A process that [hardens itself](../common/README.md) starts: `harden.Process` hides the debug pages that the libraries register |
 | AWS Lambda | starts, but nothing sends at the end of an invocation: what is waiting goes at the next interval, when the environment runs again, or with `Shutdown`. A page of metrics cannot be read there. Not tested |
 
-**Build with `-tags grpcnotrace`.** The exporter of traces brings gRPC. Without the tag, gRPC's `golang.org/x/net/trace` puts `/debug/requests` and `/debug/events` on `http.DefaultServeMux`, which `harden.Process` does not look at, and the executable is some megabytes larger.
+**Build with `-tags grpcnotrace`**, as every released Go program of atoom is (`just release-check-table` holds that none links the package). The exporter of traces brings gRPC. Without the tag, gRPC's `golang.org/x/net/trace` puts `/debug/requests` and `/debug/events` on `http.DefaultServeMux` (`harden.Process` hides them), and the executable is some megabytes larger.
 
 A program that holds opened keys and is atoom's own does not take this module.

@@ -4,7 +4,7 @@
 #
 #   tools/release/build.sh <version> [<arch>...]
 #
-# Go: CGO off, -trimpath, the version stamped with -X main.version; linux on both architectures, and darwin on both for a driver whose os
+# Go: CGO off, -trimpath, the tags of go_tags (drivers.sh), the version stamped with -X main.version; linux on both architectures, and darwin on both for a driver whose os
 # column says so. Rust: cargo auditable zigbuild to static musl, one package at a time (so that Cargo resolves the features of that package
 # alone, as the packages of a consumer would), the version in ATOOM_VERSION, the build paths remapped. The architectures default to amd64
 # and arm64; nothing is cross-compiled except through zig and the Go toolchain, and nothing runs under QEMU. The driver that links a C
@@ -59,7 +59,7 @@ for id in $(driver_ids); do
             echo "build: $id ($goos/$arch)"
             if [ "$lang" = go ]; then
                 (cd "$dir" && CGO_ENABLED=0 GOOS=$goos GOARCH=$arch go build -trimpath -buildvcs=false \
-                    -ldflags "-s -w -X main.version=$version" -o "$root/$out/$bin" "$target")
+                    -tags "$(go_tags "$build")" -ldflags "-s -w -X main.version=$version" -o "$root/$out/$bin" "$target")
             else
                 pkg=${target%%:*}
                 cargo_bin=${target##*:}
