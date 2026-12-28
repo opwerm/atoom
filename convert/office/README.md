@@ -29,7 +29,7 @@ Every piece has a section with a unit and a number. There are no pages.
 - `hidden` marks a hidden sheet or slide. Hidden ones are read.
 - Inserted text of tracked changes is read, deleted text is not.
 - `text_unread` is set when the file holds a picture, a chart, a diagram or an embedded object, a chart sheet, or a formula with no stored result. A logo in a header sets it too.
-- Not read, with no mark: the numbers and bullets of lists, what only a layout or a master slide shows, the names of authors, the targets of links, document properties.
+- Not read, with no mark: the numbers and bullets of lists, what only a layout or a master slide shows, the header, footer, date and number of a slide or of its notes, the names of authors, the targets of links, document properties.
 - The engine is `atoom-office`, its version that of Go, and `service` is what `--service` says (`local`). `build` is `atoom-office <go> rules/<number>`; the number goes up when a file can give another answer than before.
 
 ## Outcomes
