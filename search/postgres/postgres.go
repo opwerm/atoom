@@ -47,6 +47,9 @@ type Options struct {
 	// Schema is the host's declaration, and WordLists the directory of the word lists it names; empty when it names none.
 	Schema    *search.Schema
 	WordLists string
+	// ApproximateVectors makes an approximate index (pgvector's HNSW) for each space of vectors of at most 2,000 numbers, and asks it in
+	// Nearest (the driver's page says its limits). It needs pgvector 0.8 or newer. Without it every admitted vector is compared.
+	ApproximateVectors bool
 	// Log gets the SQLSTATE codes of PostgreSQL's errors. Nil is slog.Default.
 	Log *slog.Logger
 }
@@ -54,7 +57,11 @@ type Options struct {
 // Driver is the search over one PostgreSQL schema.
 type Driver struct {
 	*engine.Service
-	db *database
+	db          *database
+	schema      *search.Schema
+	approximate bool
+	// exactUpTo is the constant of that name; a test makes it small.
+	exactUpTo int
 }
 
 // Open connects and makes the tables if the schema has none. A schema of another build is refused with engine.ErrBuild and not changed.
@@ -75,12 +82,21 @@ func Open(ctx context.Context, o Options) (*Driver, error) {
 		db.close()
 		return nil, err
 	}
-	s, err := engine.Open(ctx, engine.Options{Database: db, Dialect: dialect, Words: w, Log: o.Log})
+	if o.ApproximateVectors && !db.vectors.iterative {
+		db.close()
+		return nil, errors.New("postgres: an approximate index needs the extension vector 0.8 or newer in the database")
+	}
+	s, err := engine.Open(ctx, engine.Options{Database: db, Dialect: dialect, Words: w, Log: o.Log, Vectors: db.vectors.schema != ""})
 	if err != nil {
 		db.close()
 		return nil, err
 	}
-	return &Driver{Service: s, db: db}, nil
+	d := &Driver{Service: s, db: db, schema: o.Schema, approximate: o.ApproximateVectors, exactUpTo: exactUpTo}
+	if err := d.makeVectors(ctx); err != nil {
+		db.close()
+		return nil, err
+	}
+	return d, nil
 }
 
 // Close closes the connections.
@@ -92,6 +108,7 @@ type database struct {
 	tables         []string
 	version        int
 	writer, reader *pgxpool.Pool
+	vectors        extension
 }
 
 func (d *database) connect(ctx context.Context, s Settings) error {
@@ -132,6 +149,9 @@ func (d *database) connect(ctx context.Context, s Settings) error {
 	}
 	if d.version < 140000 {
 		return errors.New("postgres: PostgreSQL 14 or newer is needed")
+	}
+	if d.vectors, err = findVectors(ctx, d.writer); err != nil {
+		return fmt.Errorf("postgres: look for the extension vector: %w", err)
 	}
 	if !there {
 		if _, err := d.writer.Exec(ctx, `create schema if not exists `+pgx.Identifier{d.schema}.Sanitize()); err != nil {

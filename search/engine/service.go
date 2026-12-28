@@ -28,6 +28,8 @@ type Options struct {
 	Words *Words
 	// NoErase says that the database cannot erase: Erase is then unimplemented.
 	NoErase bool
+	// Vectors says that the driver serves the vector services beside this one (Capabilities.vectors).
+	Vectors bool
 	// Log gets the code of an error of the database, and nothing of a request. Nil is slog.Default.
 	Log *slog.Logger
 }
@@ -40,6 +42,7 @@ type Service struct {
 	words   *Words
 	build   []byte
 	noErase bool
+	vectors bool
 	log     *slog.Logger
 	// requestBytes is search.RequestBytes and ranked search.MaxRanked; a test makes them small.
 	requestBytes, ranked int
@@ -62,7 +65,7 @@ func Open(ctx context.Context, o Options) (*Service, error) {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	s := &Service{db: o.Database, x: o.Dialect, schema: o.Words.schema, words: o.Words, noErase: o.NoErase, log: o.Log, requestBytes: search.RequestBytes, ranked: search.MaxRanked}
+	s := &Service{db: o.Database, x: o.Dialect, schema: o.Words.schema, words: o.Words, noErase: o.NoErase, vectors: o.Vectors, log: o.Log, requestBytes: search.RequestBytes, ranked: search.MaxRanked}
 	d := sha256.Sum256([]byte(s.x.name + " " + s.x.version + "\n" + s.words.words.Build() + "\n" + s.schema.Canonical()))
 	s.build = d[:]
 
@@ -117,6 +120,22 @@ func (s *Service) ReadHandler(o ...connect.HandlerOption) (string, http.Handler)
 	return searchv1alpha1connect.NewSearchReadServiceHandler(s, codec.HandlerOptions(o...)...)
 }
 
+// Admitted is what a query admits of the documents, for a driver that asks more of the database than the port's words: the condition that
+// the grant, the time and the filters put to a row d of the table doc, with its values. It is the condition of Search and Facets, so that
+// nothing else can reach a document that they would not. The query is one that the schema has checked; its words are not in it.
+func (s *Service) Admitted(of *searchv1alpha1.Query) Statement {
+	q := &sql{}
+	grant(q, of)
+	s.where(q, of, false)
+	return q.statement()
+}
+
+// Failed is what the port answers when the database failed in a call that a driver serves beside this service: it logs the code of the
+// error, and nothing of the request.
+func (s *Service) Failed(ctx context.Context, call string, err error) error {
+	return s.failed(ctx, call, err)
+}
+
 // failed turns an error of the database into the port's. What the database said is not told: it may quote a value.
 func (s *Service) failed(ctx context.Context, call string, err error) error {
 	switch {
@@ -133,7 +152,7 @@ func (s *Service) failed(ctx context.Context, call string, err error) error {
 func (s *Service) Capabilities(context.Context, *connect.Request[searchv1alpha1.CapabilitiesRequest]) (*connect.Response[searchv1alpha1.CapabilitiesResponse], error) {
 	return connect.NewResponse(&searchv1alpha1.CapabilitiesResponse{Engine: s.x.name, Build: s.build, Erase: !s.noErase, Languages: s.schema.Languages(),
 		DocumentBesideBytes: uint64(s.words.besideBytes), RequestBytes: uint64(s.requestBytes), //nolint:gosec // bounds of ours
-		RankedDocuments: uint64(s.ranked)}), nil //nolint:gosec // a bound of ours
+		RankedDocuments: uint64(s.ranked), Vectors: s.vectors}), nil //nolint:gosec // a bound of ours
 }
 
 // GetCursor implements the port.

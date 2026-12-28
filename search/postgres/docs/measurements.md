@@ -65,3 +65,20 @@ Measured on 2026-12-28 with PostgreSQL 18 in a container on a shared computer of
 | 11,763, three | best match | 85.1 % | 94.1 % | 295 ms | 507 ms |
 
 **Most of the time is the match itself,** which both orders pay: for a question of many words and their forms PostgreSQL, which has no statistics of the contents, reads all places rather than the word index.
+
+## Vectors
+
+The same computer and day, PostgreSQL 18 with pgvector 1.0.0, `shared_buffers` 1 GB. 20,000 documents with one made-up vector of 768 numbers each, 100 questions, the ten nearest. "Clustered" vectors lie around 200 centres; "uniform" ones have no structure, which is the worst case of an approximate index and unlike the vectors of a model. The filters admit 2,000 and 200 documents.
+
+| Vectors | Filter | Exact, median and 95 of 100 below | HNSW, median and 95 of 100 below | Of the true ten, HNSW found |
+| --- | --- | --- | --- | --- |
+| clustered | none | 106, 122 ms | 22, 25 ms | 100 % |
+| clustered | 10 % | 16, 19 ms | 36, 45 ms | 98 % |
+| clustered | 1 % | 6, 8 ms | 62, 87 ms | 83 % |
+| uniform | none | 109, 125 ms | 23, 31 ms | 33 % |
+| uniform | 10 % | 17, 19 ms | 48, 60 ms | 28 % |
+| uniform | 1 % | 6, 7 ms | 67, 80 ms | 52 % |
+
+The HNSW columns were measured with the index asked for every query, to show what it costs. The driver asks it only when more than 5,000 documents are admitted, so the two filtered cases here are answered exactly.
+
+Writing the 20,000 vectors, 1,000 to a call, took 11 to 57 s. The table took 160 MB and the index of one space 78 MB; making it took 10 s (clustered) and 24 s (uniform).

@@ -160,6 +160,32 @@ The language work is done before the database, in [a words library](../words/REA
 - **`Query.languages`** names the languages the words of a query may be in; empty is every declared one. **Name them when you know them:** a query is too short to tell its language, so a word is looked for in each. With 23 languages declared that is dozens of keys a word: slower, and it meets more words of other languages.
 - **The word lists** find `gekocht` for `kopen`, where rules cannot. They are a release of their own, with their own licences, and not in this repository. Without lists the library works by stemming rules alone, and a text without a hint is taken to be in every declared language.
 
+## Vectors
+
+A driver can keep, beside the words, the vectors of documents, as [`embed`](../../embed/README.md) makes them, and find the documents nearest to the vector of a question ([record 0090](../../docs/decisions/0090-vectors-beside-the-word-search-in-postgresql.md)). It is optional (`Capabilities.vectors`): [search/postgres](../postgres/README.md#vectors) serves it in a database with pgvector; search/sqlite does not. The contract is [vector.proto](../proto/atoom/search/v1alpha1/vector.proto): two more services on the same two sockets.
+
+| Service | Call | Who | What it does |
+| --- | --- | --- | --- |
+| `SearchVectorWriteService` | `Pending` | the embedder | documents of a scope without a vector in a space, each with a stamp |
+| `SearchVectorWriteService` | `PutVectors` | the embedder | the vectors of documents in one space |
+| `SearchVectorWriteService` | `DropSpace` | the host | removes a space and its vectors |
+| `SearchVectorReadService` | `Nearest` | the reader | the documents nearest to a vector |
+
+- **A space and a kind.** Vectors are compared only within one space, the string that `embed` answers with, and one kind, text or picture. A space and kind has one length, that of its first vector. A new model is a new space beside the old one: fill it, ask in it, drop the old one.
+- **Writing:** call `Pending` **before** reading the texts, embed, and write each document with its stamp. A document that was removed or put again since is in `moved_ids` and nothing is written for it; if it is there, it is pending again. A write of a document replaces all its vectors of the space; none takes them away. A removal or a put of a document takes its vectors of every space; a `set` of fields keeps them. The feeder's cursor does not move.
+- **`Pending` goes through the ids in their order:** pass the last one as `after_id`. A document that has nothing of a kind, such as no picture, stays pending, so a walk ends when a page is empty.
+- **Parts:** a document has up to 1,000 vectors in a space, each with the name and position of its part. It counts once in an answer, with its nearest one, which the hit names.
+- **The grant and the filters** of `Nearest` are a `Query` without words, held to the same rules as a word search and put to the documents before the limit: a hidden document takes no place, and is not told by anything in the answer. (An approximate index adds what its driver's page says.)
+- **The answer** is at most `limit` documents (10, never more than 200), the nearest first, equal ones newest first, with the cosine as `similarity`. There are no pages. The similarity orders one answer: between spaces and kinds it does not compare.
+- **Words and meaning together:** ask both and join the two lists by place with `search.Fuse` (reciprocal rank fusion, k = `search.FuseK`). The port joins nothing itself. Measure a way of joining on your own questions before you trust it ([record 0078](../../docs/decisions/0078-embed-and-rerank-are-two-ports.md)).
+- **Protect the vectors as the texts:** much of a text can be guessed from its vector. They are not logged, and `Erase` writes their tables again.
+- **Limits:** 16 spaces and kinds, a space name of 256 bytes, a vector of 1 to 16,000 finite numbers that are not all zero, 1,000 documents in a `PutVectors` and in the answer of `Pending`, and a message of 64 MiB (some 20,000 vectors of 768 numbers).
+
+| Code | Reason | When |
+| --- | --- | --- |
+| `invalid_argument` | `argument` | as for the search; `space` is also a 17th space, `documents.vectors.values` and `vector` another length than the space's |
+| `unimplemented` | `rule` | a database without the extension |
+
 ## Removing for good
 
 **A removal hides a document at once, and frees its words later.** After it no query finds the document, but databases leave deleted bytes in their files. `Erase` takes out what was removed and replaced before it, words, ids and fields, and answers when it is done. It is optional (`Capabilities.erase`; without it the call is `unimplemented`, reason `rule`). It can take long and needs free space for a copy of the data: a host calls it after a purge, not after each change. Each driver's page says what it does.

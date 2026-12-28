@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"runtime/debug"
 
@@ -100,13 +101,37 @@ func (f *Flags) New() (*Host, error) {
 
 // Serve serves the two sides of a driver, each on its socket, until ctx ends or one of them fails.
 func (h *Host) Serve(ctx context.Context, s *engine.Service, o ...connect.HandlerOption) error {
+	return h.ServeWith(ctx, s, nil, nil, o...)
+}
+
+// Side is a service that a driver puts on a socket beside the search's own: the path and the handler, as a Connect package gives them.
+type Side struct {
+	Path    string
+	Handler http.Handler
+}
+
+// ServeWith is Serve with more services on the write socket and on the read socket.
+func (h *Host) ServeWith(ctx context.Context, s *engine.Service, write, read []Side, o ...connect.HandlerOption) error {
+	on := func(path string, handler http.Handler, more []Side) (string, http.Handler) {
+		if len(more) == 0 {
+			return path, handler
+		}
+		mux := http.NewServeMux()
+		mux.Handle(path, handler)
+		for _, x := range more {
+			mux.Handle(x.Path, x.Handler)
+		}
+		return "/", mux
+	}
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		path, handler := s.WriteHandler(o...)
+		path, handler = on(path, handler, write)
 		return socket.Serve(ctx, h.write, path, handler)
 	})
 	g.Go(func() error {
 		path, handler := s.ReadHandler(o...)
+		path, handler = on(path, handler, read)
 		return socket.Serve(ctx, h.read, path, handler)
 	})
 	return g.Wait()

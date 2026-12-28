@@ -74,6 +74,7 @@ message CapabilitiesResponse {
                                      // is refused, and the feeder sends fewer documents. An Apply of one document is not held to it
   uint64 ranked_documents = 7;       // ORDER_BEST_MATCH ranks at most this many documents, the newest that match; 0: the driver
                                      // does not serve that order
+  bool vectors = 8;                  // the driver serves the vector services (vector.proto); false for one without a vector index
 }
 
 // Value is one value.

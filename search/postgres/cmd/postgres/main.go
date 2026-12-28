@@ -2,7 +2,7 @@
 // PostgreSQL schema, each on a UNIX socket, and does nothing else. The library (atoom.id/search/postgres) is the driver; a Go program links
 // it instead and needs no socket.
 //
-//	postgres serve --declaration FILE --socket PATH --read-socket PATH [connection] [--schema NAME]
+//	postgres serve --declaration FILE --socket PATH --read-socket PATH [connection] [--schema NAME] [--approximate-vectors]
 //	               [--allow-uid UID]... [--read-allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
 //	postgres version  (also --version)
 //
@@ -10,7 +10,8 @@
 // and the explicit values that replace what it says: --host, --port, --database, --user, --password-file, --max-conns, and TLS with
 // --tls-ca, --tls-cert, --tls-key and --tls-server-name (verify-full; the certificate and the key are read again at each new connection).
 // The declaration is the JSON form of atoom.search.v1alpha1.Declaration. serve waits up to a minute for the server, makes the tables if
-// they are absent and refuses those of another build (exit 3). The sockets are guarded (atoom.id/socket, docs/socket-guard.md). The exit
+// they are absent and refuses those of another build (exit 3). The two sockets serve the vector services too, which refuse their calls
+// in a database without the extension vector. The sockets are guarded (atoom.id/socket, docs/socket-guard.md). The exit
 // status is 0 on success, 1 on a failure, 2 on a usage error, 3 for a schema of another build.
 package main
 
@@ -74,6 +75,7 @@ func serve(args []string, stderr io.Writer) int {
 	fs.StringVar(&s.TLSServerName, "tls-server-name", "", "the name the server's certificate must hold; empty is the host")
 	conns := fs.Uint("max-conns", 0, "how many queries run at once; 0 is the pool's default")
 	schema := fs.String("schema", postgres.DefaultSchema, "the PostgreSQL schema of the search's tables")
+	approximate := fs.Bool("approximate-vectors", false, "make and ask an approximate index of the vectors (needs pgvector 0.8 or newer)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -94,7 +96,7 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	d, err := open(ctx, postgres.Options{Settings: s, PGSchema: *schema, Schema: h.Schema, WordLists: h.WordLists}, stderr)
+	d, err := open(ctx, postgres.Options{Settings: s, PGSchema: *schema, Schema: h.Schema, WordLists: h.WordLists, ApproximateVectors: *approximate}, stderr)
 	if errors.Is(err, engine.ErrWords) {
 		return fail(2, err)
 	}
@@ -105,7 +107,10 @@ func serve(args []string, stderr io.Writer) int {
 		return fail(1, err)
 	}
 	defer d.Close()
-	if err := h.Serve(ctx, d.Service); err != nil {
+	write, read := host.Side{}, host.Side{}
+	write.Path, write.Handler = d.VectorWriteHandler()
+	read.Path, read.Handler = d.VectorReadHandler()
+	if err := h.ServeWith(ctx, d.Service, []host.Side{write}, []host.Side{read}); err != nil {
 		return fail(1, err)
 	}
 	return 0

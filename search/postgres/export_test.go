@@ -19,3 +19,6 @@ func (d *Driver) PlannerSettings(t testing.TB) (out []string) {
 	}
 	return out
 }
+
+// AlwaysAskTheIndex makes a driver ask the approximate index however few documents a query admits.
+func (d *Driver) AlwaysAskTheIndex() { d.exactUpTo = 0 }
