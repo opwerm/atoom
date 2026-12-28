@@ -26,6 +26,8 @@
 //! - [`call`] is the deadline and the correlation id of a call, handed down to the calls it makes: [`serve`] reads them from each call it
 //!   accepts, a client made by [`dial`] puts them on each call a handler makes, and [`call::scope`] states them for code that is not
 //!   in a handler.
+//! - [`observe`] is the hook for the telemetry of a host, the twin of the Go `common/observe`: every call of a server and of a client
+//!   is told to one observer of the process.
 //! - [`cli`] (feature `cli`) is the same guard as flags of a thin main: `--allow-uid`, `--allow-any-uid`, `--socket-gid`,
 //!   `--socket-mode`, and the `version` command.
 //! - [`lambda`] (feature `cli`) is the Lambda extension mode of a thin main: started by Lambda with no argument, it serves with the
@@ -46,6 +48,7 @@ mod guard;
 pub mod lambda;
 mod net;
 mod noecho;
+pub mod observe;
 pub mod restart;
 pub mod satoken;
 mod server;
