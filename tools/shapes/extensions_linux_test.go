@@ -264,7 +264,7 @@ func TestEveryReleasedExtensionStartsAsLambdaStartsIt(t *testing.T) {
 		{name: "notify-mail", id: "notify-mail", args: append(notify(`"mail": {"host": "127.0.0.1", "tls": "starttls", "from": "a@example.com", "username": "a@example.com", "passwordFile": "`+password+`"}`), "--socket", socket("nm"))},
 		{name: "notify-telegram", id: "notify-telegram", args: append(notify(`"telegram": {"tokenFile": "`+bot+`", "url": "http://127.0.0.1:1"}`), "--socket", socket("nt"))},
 	}
-	for _, id := range []string{"convert-scan-openai", "describe-openai", "embed-openai", "transcribe-openai"} {
+	for _, id := range []string{"convert-scan-openai", "describe-openai", "embed-openai", "rerank-openai", "transcribe-openai"} {
 		cases = append(cases,
 			extension{name: id, id: id, args: model(id, "r"), refused: allow},
 			extension{name: id + " with the setting", id: id, args: model(id, "a", allow), open: true})
