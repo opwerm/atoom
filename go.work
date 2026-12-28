@@ -51,6 +51,9 @@ use (
 	./policy
 	./programs/aws
 	./programs/unseal
+	./rerank
+	./rerank/conformance
+	./rerank/openai
 	./sealedfile
 	./search
 	./search/conformance
@@ -172,6 +175,12 @@ replace atoom.id/policy v0.35.0 => ./policy
 replace atoom.id/programs/aws v0.35.0 => ./programs/aws
 
 replace atoom.id/programs/unseal v0.35.0 => ./programs/unseal
+
+replace atoom.id/rerank v0.35.0 => ./rerank
+
+replace atoom.id/rerank/conformance v0.35.0 => ./rerank/conformance
+
+replace atoom.id/rerank/openai v0.35.0 => ./rerank/openai
 
 replace atoom.id/sealedfile v0.35.0 => ./sealedfile
 

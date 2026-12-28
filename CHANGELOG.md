@@ -9,6 +9,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Added
 
+- **The port `rerank`** (`atoom.rerank.v1alpha1`): a question and candidate texts in, a score for each candidate out, to order the hits of a search, with its conformance kit and its first driver `rerank/openai` for a server with the shape of llama.cpp and vLLM ([record 0078](docs/decisions/0078-embed-and-rerank-are-two-ports.md)).
 - **`convert/scan-openai` ends a page on which the model got stuck** ([record 0087](docs/decisions/0087-an-answer-that-only-repeats-itself-is-ended.md)): when the answer only repeats itself, the driver hangs up, the server stops, and the good start is kept with `text_unread`. The driver now asks for its answers in pieces (`stream`); `--keep-loops` takes them in one piece as before, for a server that cannot do that.
 - **`model`: `Task.EndLoops` and `Result.Looped`**, the same for any driver that asks for free text.
 
