@@ -5,7 +5,46 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.37.0 - 2026-12-28
+
+One version for the whole repository: every library is tagged 0.37.0, changed or not.
+
+Libraries that changed since v0.36.0:
+- `blob`
+- `blob/copies`
+- `blob/receiver`
+- `blob/s3`
+- `common`
+- `convert`
+- `convert/confine`
+- `convert/office`
+- `convert/pdf`
+- `embed`
+- `embed/conformance`
+- `embed/openai`
+- `key`
+- `key/openbao`
+- `key/sealed`
+- `key/software`
+- `largefile`
+- `largefile/conformance`
+- `largefile/fs`
+- `largefile/keep`
+- `largefile/s3`
+- `model`
+- `notify/mail`
+- `programs/aws`
+- `programs/unseal`
+- `search`
+- `search/conformance`
+- `search/engine`
+- `search/postgres`
+- `search/sqlite`
+- `socket`
+- `store/postgres`
+- `telegram`
+- `telegram/bot`
+- `transport/nats`
 
 ### Changed
 
