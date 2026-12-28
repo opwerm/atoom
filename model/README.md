@@ -6,7 +6,7 @@ What the drivers of AI tasks share when they ask a language or vision model ([re
 | --- | --- |
 | `atoom.id/model` | `Task` and `Result`; `Gate` and `Do`, which hold the reach of the data, the limits and the places for calls at once; `ParseSchema`, `Answer`, `Clean`; `Refuse` and `Classify`; `SetCost`; the walls of an upload (`ReadMaxBytes`, `LimitUpload`, `SendChunks`) |
 | `atoom.id/model/picture` | a picture is judged by its own bytes, and made smaller |
-| `atoom.id/model/openai` | the client of a server with the OpenAI shape (llama.cpp, vLLM), `Speech` for its transcripts (a Whisper server), and `Embedder` (which also counts tokens at llama.cpp's `/tokenize`) and `Reranker` for vectors and scores of texts ([record 0078](../docs/decisions/0078-embed-and-rerank-are-two-ports.md)) |
+| `atoom.id/model/openai` | the client of a server with the OpenAI shape (llama.cpp, vLLM), `Speech` for its transcripts (a Whisper server), and `Embedder` (which also counts tokens at llama.cpp's `/tokenize`) and `Reranker` for vectors and scores of texts ([record 0078](../docs/decisions/0078-embed-and-rerank-are-two-ports.md)); `PictureEmbedder` for the vector of a picture, in llama.cpp's own form ([record 0088](../docs/decisions/0088-a-picture-is-an-input-of-embed.md)) |
 | `atoom.id/model/modeltest` | a stand-in for such a server, for tests |
 
 ## The rules

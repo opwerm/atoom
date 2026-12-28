@@ -130,10 +130,15 @@ type Server struct {
 	// BatchBytes is the most bytes of an input of an embedding, or of a question with a candidate; more is refused as the llama.cpp
 	// server refuses it. 0 is no limit. Set it before the first request.
 	BatchBytes int
+	// NoVision is a server started with no picture file: /props says so, and a picture fails. Set it before the first request,
+	// or between a [Server.Restart] and the next.
+	NoVision bool
 
 	shapes map[string]shape // by path
 
 	mu         sync.Mutex
+	starts     int // how often it was started again
+	asked      int // the reads of /props
 	seen       []*Seen
 	redirected int
 	malformed  []string
@@ -148,6 +153,7 @@ func New() *Server {
 		"/v1/embeddings":       texts{s: s},
 		"/v1/rerank":           texts{s: s, rerank: true},
 		"/tokenize":            tokenize{},
+		"/embeddings":          native{s: s},
 	}
 	return s
 }
@@ -217,6 +223,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.redirected++
 		s.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if r.URL.Path == "/props" {
+		s.props(w, r)
 		return
 	}
 	sh, ok := s.shapes[r.URL.Path]
