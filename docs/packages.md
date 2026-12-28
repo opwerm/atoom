@@ -8,6 +8,7 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 | --- | --- | --- | --- | --- | --- |
 | `key/software` | `atoom-key-software` | `atoom-driver-key-software` | `atoom-key-software` | linux | no: its keys are long-lived and lie in files, and it does not start there ([0085](decisions/0085-one-program-for-every-installation-shape.md)) |
 | `key/yubikeypiv` | `atoom-key-yubikeypiv` | `atoom-driver-key-yubikeypiv` | `atoom-key-yubikeypiv` | linux | no: Lambda has no hardware |
+| `key/openbao` | `atoom-key-openbao` | `atoom-driver-key-openbao` | `atoom-key-openbao` | linux, darwin | extension zip; a root that decrypts or encrypts starts only with `--allow-memory-read-by-same-user` ([0085](decisions/0085-one-program-for-every-installation-shape.md)) |
 | `store/postgres` | `atoom-store-postgres` | `atoom-driver-store-postgres` | `atoom-store-postgres` | linux, darwin | no: a Lambda function reaches no PostgreSQL of a cluster, and a Go host links the library instead |
 | `store/rqlite` | `atoom-store-rqlite` | `atoom-driver-store-rqlite` | `atoom-store-rqlite` | linux | no: Lambda runs no rqlite |
 | `store/memory` | `atoom-store-memory` | `atoom-driver-store-memory` | `atoom-store-memory` | linux | extension zip, for tests; a Go function links the library instead |

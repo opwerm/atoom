@@ -113,6 +113,12 @@ From sluis `3f0afea`.
 
 What stayed in sluis: the wrapper `main.go` (socket with peer credentials, registry owner, command line, `--bootstrap`, the signed key plan behind `PeerKeys`), `kits/go/signedconfig`, the reader of the slot map, and `deploy/boards/units/` (deployment is the consumer's).
 
+### key/openbao
+
+<a id="key-openbao"></a>
+
+New code written for atoom; nothing was copied. Its contract is the key port; the order of the checks and the reasons follow `key/awskms`, the socket code of `cmd/openbao/` follows `key/software/cmd/software/main.go`, and [conformance.sh](../key/openbao/conformance.sh) follows the one of `store/postgres`.
+
 ### key/awskms
 
 <a id="key-awskms"></a>

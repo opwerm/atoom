@@ -35,7 +35,7 @@ The store never decides who may ask. The host that serves it decides that (a soc
 
 `Capabilities` is the first call a caller makes and the one the kit makes. It says:
 
-- `store`: the name of the store (`software`, `yubikey-piv`, `aws-kms`);
+- `store`: the name of the store (`software`, `yubikey-piv`, `aws-kms`, `openbao`);
 - `algorithms`: the algorithms the store supports, whether or not a purpose uses them (a card holds all four, so does the software store and KMS; a store that can serve a root, KMS and the software store with its lab root on, lists `ROOT` as well);
 - `purposes`: the purposes the host declared and the store serves, each with its algorithm and operations, and the only names that the other calls accept; a card driver also says `touch`, that every use of the key waits for a person to touch the card, so that a caller can tell the person;
 - `attests`: whether the store can attest where a key lives ([what a store can prove](what-a-store-can-prove.md)).
@@ -155,6 +155,7 @@ The texts and the sealing are [pinrelease](../pinrelease/README.md). The driver 
 | [key/yubikeypiv](../yubikeypiv/README.md) | a YubiKey 5 over PIV and PC/SC (build tag `atoom_card`) | yes | a host with a card: one card, one reader |
 | [key/yubikey](../yubikey/README.md) | a YubiKey 5 (firmware 5.7 or later) over PIV and direct USB, pure Go, Linux; no RSA yet | yes | a host with a card, found by its serial, that declares the PIN and touch policy of each key |
 | [key/awskms](../awskms/README.md) | AWS KMS asymmetric keys, and a symmetric KMS key as a root | no | AWS: Lambda (a key that decrypts or agrees only with a setting: [record 0085](../../docs/decisions/0085-one-program-for-every-installation-shape.md)), Kubernetes, EC2 |
+| [key/openbao](../openbao/README.md) | keys of OpenBao's Transit engine (P-256, P-384, RSA-2048), and an AES-256 key of it as a root; no `ECDH-P384` | no | an installation that runs OpenBao and has no cloud key service |
 
 The stores that could become drivers, and what each can prove, are in [key stores](key-stores.md).
 
