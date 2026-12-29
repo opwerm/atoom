@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -163,6 +164,10 @@ type cargoMetadata struct {
 		Dependencies []struct {
 			Name string `json:"name"`
 		} `json:"dependencies"`
+		// The targets of the crate: one of kind "bin" is a main of its own (src/main.rs, src/bin or [[bin]]).
+		Targets []struct {
+			Kind []string `json:"kind"`
+		} `json:"targets"`
 	} `json:"packages"`
 }
 
@@ -201,6 +206,9 @@ func parseCargoMetadata(root string, data []byte) ([]lib, []string, error) {
 	for _, p := range m.Packages {
 		dir := dirOf[p.Name]
 		l := lib{Dir: dir, Lang: "rust", Name: p.Name}
+		for _, t := range p.Targets {
+			l.Main = l.Main || slices.Contains(t.Kind, "bin")
+		}
 		for _, d := range p.Dependencies {
 			if !strings.HasPrefix(d.Name, cratePrefix) {
 				l.External = append(l.External, d.Name)

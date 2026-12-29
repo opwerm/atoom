@@ -479,7 +479,7 @@ mod tests {
     /// atoom's code logs constant messages: a message put together would take its values to the collector.
     #[test]
     fn every_message_of_atoom_is_constant() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         if !root.join("go.work").exists() {
             return; // not in its repository
         }

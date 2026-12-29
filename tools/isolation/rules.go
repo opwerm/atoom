@@ -47,7 +47,7 @@ type lib struct {
 	Atoom    []string // the directories of the atoom libraries it requires directly
 	External []string // the other direct dependencies, by module path or crate name
 	Replaces []string // the module paths that a replace directive redirects (Go)
-	Main     bool     // the module has a main of its own, in cmd/ (Go)
+	Main     bool     // a main of its own: in cmd/ (Go), src/main.rs or a [[bin]] (Rust)
 }
 
 // keyPort is the port whose drivers use keys: none of them sends telemetry, and no program over one of them.
@@ -93,9 +93,10 @@ func isRegistryLibrary(dir string) bool { return registryLibraries[dir] }
 
 // hostLibraries are the libraries that only a main or a host takes: otel, which connects the OpenTelemetry libraries. One is neither a
 // port nor a driver: it brings the SDK it connects. No port, driver, block or library around an engine requires it, so that a consumer
-// of a library never gets that SDK with it; a program may, and so may a driver module with a main of its own, for that main: a module
-// has one go.mod, so the module requires it, and `just check-telemetry` holds that no library package of it imports it. The drivers
-// of the port key may not, and no program over one of them: their mains use keys (record 0095).
+// of a library never gets that SDK with it; a program may, and so may a driver with a main of its own, for that main: a module has
+// one go.mod and a crate one Cargo.toml, so the library of the driver requires it too, and `just check-telemetry` holds that no
+// library package of a Go module imports it and no library of a Rust crate links it without a feature of its main. The drivers of the
+// port key may not, and no program over one of them: their mains use keys (record 0095).
 var hostLibraries = map[string]bool{"otel": true}
 
 // mayServeTelemetry reports whether l is a driver module whose main may take a library of a main.

@@ -366,10 +366,12 @@ rqlite-fetch:
 check-isolation: rust-toolchain
     go run ./tools/isolation
 
-# No library of atoom links a telemetry SDK: a host connects its own to atoom.id/common/observe. It reads what every package that is
-# not a main links (`go list -deps`, without and with the tag atoom_card), in every module of go.work but atoom.id/otel, the module that
-# is there to connect one.
-check-telemetry:
+# No library of atoom links a telemetry SDK: a host connects its own to atoom.id/common/observe (Rust: atoom_socket::observe). For Go
+# it reads what every package that is not a main links (`go list -deps`, without and with the tag atoom_card), in every module of
+# go.work but atoom.id/otel, the module that is there to connect one. For Rust, where a crate has one list of dependencies for its
+# library and its main, a main takes atoom-otel behind the feature `cli`: every library crate but atoom-otel is read with all its
+# features but `default` and `cli` (`cargo tree`), and no source outside a main names atoom_otel.
+check-telemetry: rust-toolchain
     #!/usr/bin/env bash
     set -euo pipefail
     export CGO_ENABLED=1
@@ -390,7 +392,25 @@ check-telemetry:
         done
     done
     [ "$failed" -eq 0 ] || exit 1
-    echo "check-telemetry: no library links go.opentelemetry.io or github.com/prometheus"
+    meta=$(cargo metadata --locked --no-deps --format-version 1)
+    crates=$(jq -r '.packages[] | select(.name != "atoom-otel") | select(any(.targets[]; .kind | index("lib")))
+        | [.name, ([.features | keys[] | select(. != "default" and . != "cli")] | join(","))] | @tsv' <<<"$meta")
+    while IFS=$'\t' read -r name features; do
+        linked=$(cargo tree --locked -p "$name" --no-default-features --features "$features" -e normal --prefix none)
+        if found=$(grep -E '^(opentelemetry|prometheus|atoom-otel)' <<<"$linked"); then
+            echo "::error::check-telemetry: the library of $name links a telemetry crate:" >&2
+            echo "$found" >&2
+            failed=1
+        fi
+    done <<<"$crates"
+    sources=$(jq -r '.packages[] | select(.name != "atoom-otel") | .manifest_path | sub("Cargo.toml$"; "src")' <<<"$meta")
+    if found=$(grep -rlw atoom_otel --include='*.rs' $sources | grep -vE '/src/(main\.rs$|bin/)'); then
+        echo "::error::check-telemetry: a source that is no main names atoom_otel:" >&2
+        echo "$found" >&2
+        failed=1
+    fi
+    [ "$failed" -eq 0 ] || exit 1
+    echo "check-telemetry: no library links go.opentelemetry.io, github.com/prometheus or an opentelemetry or prometheus crate"
 
 # The blob, transport and index contracts name no product (step B12, record 0025): no message, field or call of their proto files carries
 # audit's vocabulary, and no source names a retired type (tools/scripts/check-vocabulary.sh).
