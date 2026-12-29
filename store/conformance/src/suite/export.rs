@@ -16,7 +16,7 @@ use futures::{StreamExt, TryStreamExt};
 use super::restore::kept;
 use super::{Suite, absent, del, expect_refusal, index, put};
 use crate::rules::{MAX_EXPORT_PREFIXES, MAX_RESTORE, ms_to_ts, now_ms};
-use crate::{Case, run_case, skip_case};
+use crate::{Case, boxed, run_case, skip_case};
 
 const SNAPSHOT: ExportGuarantee = ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT;
 pub(super) const INTERVAL: ExportGuarantee = ExportGuarantee::EXPORT_GUARANTEE_INTERVAL;
@@ -117,7 +117,7 @@ pub(super) async fn cases(
                 "the driver does not declare Export (capabilities.export is unset)",
             ));
         }
-        cases.push(run_case("no_export_is_refused", s.no_export_is_refused()).await);
+        cases.push(run_case("no_export_is_refused", boxed(|| s.no_export_is_refused())).await);
         return cases;
     }
     let tail = caps.is_none_or(|c| c.tail_log);
@@ -126,35 +126,47 @@ pub(super) async fn cases(
     cases.push(
         run_case(
             "export_holds_every_item_once",
-            s.export_holds_every_item_once(tail, counter, keyed),
+            boxed(|| s.export_holds_every_item_once(tail, counter, keyed)),
         )
         .await,
     );
     cases.push(
         run_case(
             "export_guarantee_asked_for",
-            s.export_guarantee_asked_for(guarantee),
+            boxed(|| s.export_guarantee_asked_for(guarantee)),
         )
         .await,
     );
     cases.push(
         run_case(
             "export_is_checked_whole_first",
-            s.export_is_checked_whole_first(),
+            boxed(|| s.export_is_checked_whole_first()),
         )
         .await,
     );
     cases.push(if guarantee == SNAPSHOT {
-        run_case("export_is_one_point_in_time", s.export_is_one_point_in_time()).await
+        run_case("export_is_one_point_in_time", boxed(|| s.export_is_one_point_in_time())).await
     } else {
         skip_case(
             "export_is_one_point_in_time",
             "the driver declares INTERVAL: an export of a store that is written to is not one point in time",
         )
     });
-    cases.push(run_case("export_caller_goes_away", s.export_caller_goes_away()).await);
-    cases.push(run_case("export_two_at_once", s.export_two_at_once()).await);
-    cases.push(run_case("export_of_many_batches", s.export_of_many_batches()).await);
+    cases.push(
+        run_case(
+            "export_caller_goes_away",
+            boxed(|| s.export_caller_goes_away()),
+        )
+        .await,
+    );
+    cases.push(run_case("export_two_at_once", boxed(|| s.export_two_at_once())).await);
+    cases.push(
+        run_case(
+            "export_of_many_batches",
+            boxed(|| s.export_of_many_batches()),
+        )
+        .await,
+    );
     cases
 }
 

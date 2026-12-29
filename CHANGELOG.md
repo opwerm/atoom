@@ -22,6 +22,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Fixed
 
+- **`store/conformance` (Rust) needs far less stack.** The suite held all its cases on the stack; in a debug build the run needed nearly the 2 MiB of a test's thread. Each case is on the heap now.
 - **`convert/office`: the least `memory_bytes` is 128 MiB** (was 64). A child holds some 76 MiB before it looks at a file, so with a low limit it failed by chance or the driver did not start. A host that set less than 128 MiB must raise it. The default of 400 MiB is as before.
 
 ## v0.37.0 - 2026-12-28

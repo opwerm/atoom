@@ -23,7 +23,7 @@ use connectrpc::ConnectError;
 use connectrpc::error::ErrorCode;
 
 use crate::rules::{self, MAX_PAGE, ms_to_ts, now_ms};
-use crate::{Case, run_case, skip_case};
+use crate::{Case, boxed, run_case, skip_case};
 
 mod export;
 mod moving;
@@ -79,37 +79,43 @@ pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
             "the kit cannot crash or restart the engine behind a socket; a driver's own test does, with \
              durability_before_crash and durability_after_restart",
         ),
-        run_case("item_round_trip", s.item_round_trip()).await,
-        run_case("create_if_absent_twice", s.create_if_absent_twice()).await,
-        run_case("update_at_version_and_stale", s.update_versions()).await,
-        run_case("delete_at_version", s.delete_at_version()).await,
-        run_case("transact_all_or_none", s.transact_all_or_none()).await,
-        run_case("one_put_one_condition", s.one_put_one_condition()).await,
+        run_case("item_round_trip", boxed(|| s.item_round_trip())).await,
+        run_case(
+            "create_if_absent_twice",
+            boxed(|| s.create_if_absent_twice()),
+        )
+        .await,
+        run_case("update_at_version_and_stale", boxed(|| s.update_versions())).await,
+        run_case("delete_at_version", boxed(|| s.delete_at_version())).await,
+        run_case("transact_all_or_none", boxed(|| s.transact_all_or_none())).await,
+        run_case("one_put_one_condition", boxed(|| s.one_put_one_condition())).await,
         run_case(
             "expiry",
-            retried_once_on_dynamodb_local("expiry", |n| s.expiry(n)),
+            boxed(|| retried_once_on_dynamodb_local("expiry", |n| s.expiry(n))),
         )
         .await,
         run_case(
             "version_never_decreases",
-            retried_once_on_dynamodb_local("version_never_decreases", |n| {
-                s.version_never_decreases(n)
+            boxed(|| {
+                retried_once_on_dynamodb_local("version_never_decreases", |n| {
+                    s.version_never_decreases(n)
+                })
             }),
         )
         .await,
         run_case(
             "expiry_out_of_range",
-            s.expiry_out_of_range(caps.as_ref().is_none_or(|c| c.counter)),
+            boxed(|| s.expiry_out_of_range(caps.as_ref().is_none_or(|c| c.counter))),
         )
         .await,
-        run_case("prefix_query_order_and_paging", s.prefix_paging()).await,
-        run_case("index_query", s.index_query()).await,
+        run_case("prefix_query_order_and_paging", boxed(|| s.prefix_paging())).await,
+        run_case("index_query", boxed(|| s.index_query())).await,
     ];
     if tail {
-        cases.push(run_case("log_order_and_from_sequence", s.log_order()).await);
-        cases.push(run_case("sequence_expired", s.sequence_expired()).await);
-        cases.push(run_case("query_log_head", s.query_log_head()).await);
-        cases.push(run_case("log_epoch", s.log_epoch()).await);
+        cases.push(run_case("log_order_and_from_sequence", boxed(|| s.log_order())).await);
+        cases.push(run_case("sequence_expired", boxed(|| s.sequence_expired())).await);
+        cases.push(run_case("query_log_head", boxed(|| s.query_log_head())).await);
+        cases.push(run_case("log_epoch", boxed(|| s.log_epoch())).await);
     } else {
         for name in [
             "log_order_and_from_sequence",
@@ -120,47 +126,88 @@ pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
             cases.push(skip_case(name, no_tail));
         }
     }
-    cases.push(run_case("linearizable_query", s.linearizable_query()).await);
+    cases.push(run_case("linearizable_query", boxed(|| s.linearizable_query())).await);
     if tail {
-        cases.push(run_case("expired_delete_is_logged", s.expired_delete_is_logged()).await);
-        cases.push(run_case("transact_logs_atomically", s.transact_logs_atomically()).await);
+        cases.push(
+            run_case(
+                "expired_delete_is_logged",
+                boxed(|| s.expired_delete_is_logged()),
+            )
+            .await,
+        );
+        cases.push(
+            run_case(
+                "transact_logs_atomically",
+                boxed(|| s.transact_logs_atomically()),
+            )
+            .await,
+        );
     } else {
         cases.push(skip_case("expired_delete_is_logged", no_tail));
         cases.push(skip_case("transact_logs_atomically", no_tail));
         // What a driver without the change log owes instead: it says no, and never takes a log row it will not write.
-        cases.push(run_case("no_log_is_refused", s.no_log_is_refused()).await);
+        cases.push(run_case("no_log_is_refused", boxed(|| s.no_log_is_refused())).await);
     }
     cases.push(
         run_case(
             "concurrent_takers_one_winner",
-            s.concurrent_takers_one_winner(),
+            boxed(|| s.concurrent_takers_one_winner()),
         )
         .await,
     );
     if caps.as_ref().is_none_or(|c| c.counter) {
-        cases.push(run_case("counter_add_and_ceiling", s.counter_add_and_ceiling()).await);
-        cases.push(run_case("counter_concurrent_adds", s.counter_concurrent_adds()).await);
-        cases.push(run_case("counter_expiry", s.counter_expiry()).await);
+        cases.push(
+            run_case(
+                "counter_add_and_ceiling",
+                boxed(|| s.counter_add_and_ceiling()),
+            )
+            .await,
+        );
+        cases.push(
+            run_case(
+                "counter_concurrent_adds",
+                boxed(|| s.counter_concurrent_adds()),
+            )
+            .await,
+        );
+        cases.push(run_case("counter_expiry", boxed(|| s.counter_expiry())).await);
         // The idempotency key of an add (record 0044): a driver that declares it is held to it; one that does not owes a refusal.
         // A driver that does not serve Capabilities predates the field and declares nothing.
         cases
             .push(counter_idempotent_declared_case(caps.as_ref(), expect.counter_idempotent).await);
         if caps.as_ref().is_some_and(|c| c.counter_idempotent) {
-            cases.push(run_case("counter_idempotent_repeat", s.counter_idempotent_repeat()).await);
             cases.push(
                 run_case(
-                    "counter_idempotent_concurrent",
-                    s.counter_idempotent_concurrent(),
+                    "counter_idempotent_repeat",
+                    boxed(|| s.counter_idempotent_repeat()),
                 )
                 .await,
             );
-            cases.push(run_case("counter_idempotent_keys", s.counter_idempotent_keys()).await);
-            cases
-                .push(run_case("counter_idempotent_refusal", s.counter_idempotent_refusal()).await);
+            cases.push(
+                run_case(
+                    "counter_idempotent_concurrent",
+                    boxed(|| s.counter_idempotent_concurrent()),
+                )
+                .await,
+            );
+            cases.push(
+                run_case(
+                    "counter_idempotent_keys",
+                    boxed(|| s.counter_idempotent_keys()),
+                )
+                .await,
+            );
+            cases.push(
+                run_case(
+                    "counter_idempotent_refusal",
+                    boxed(|| s.counter_idempotent_refusal()),
+                )
+                .await,
+            );
             cases.push(
                 run_case(
                     "counter_idempotent_forgotten",
-                    s.counter_idempotent_forgotten(),
+                    boxed(|| s.counter_idempotent_forgotten()),
                 )
                 .await,
             );
@@ -169,7 +216,7 @@ pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
                 cases.push(
                     run_case(
                         "counter_idempotent_newest",
-                        s.counter_idempotent_newest(declared),
+                        boxed(|| s.counter_idempotent_newest(declared)),
                     )
                     .await,
                 );
@@ -179,8 +226,13 @@ pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
                     "the driver declares no counter_idempotent_keys (counter_idempotent_declared fails)",
                 ));
             }
-            cases
-                .push(run_case("idempotency_key_is_checked", s.idempotency_key_is_checked()).await);
+            cases.push(
+                run_case(
+                    "idempotency_key_is_checked",
+                    boxed(|| s.idempotency_key_is_checked()),
+                )
+                .await,
+            );
         } else {
             let none = "the driver does not declare idempotent adds (capabilities.counter_idempotent is false)";
             for name in [
@@ -195,7 +247,13 @@ pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
                 cases.push(skip_case(name, none));
             }
             // What a driver that does not serve the key owes instead: it says no, and never adds without the key's protection.
-            cases.push(run_case("no_idempotency_is_refused", s.no_idempotency_is_refused()).await);
+            cases.push(
+                run_case(
+                    "no_idempotency_is_refused",
+                    boxed(|| s.no_idempotency_is_refused()),
+                )
+                .await,
+            );
         }
     } else {
         let no_counter = "the driver does not declare the counter (capabilities.counter is false)";
@@ -207,13 +265,13 @@ pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
             cases.push(skip_case(name, no_counter));
         }
         // What a driver without the counter owes instead: it says no, and never adds by a read and a compare-and-set.
-        cases.push(run_case("no_counter_is_refused", s.no_counter_is_refused()).await);
+        cases.push(run_case("no_counter_is_refused", boxed(|| s.no_counter_is_refused())).await);
     }
     cases.extend(restore::cases(&s, caps.as_ref(), expect.restore).await);
     cases.extend(export::cases(&s, caps.as_ref(), expect.export).await);
     // What the cases wrote is removed; a failure to do so is a failed case of its own, so a driver
     // that cannot delete does not pass.
-    cases.push(run_case("cleanup", s.cleanup()).await);
+    cases.push(run_case("cleanup", boxed(|| s.cleanup())).await);
     cases
 }
 

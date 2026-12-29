@@ -12,7 +12,7 @@ use super::{
     is_absent, put, soon, wait_past,
 };
 use crate::rules::{MAX_RESTORE, MAX_RESTORE_VERSION, ms_to_ts, now_ms, ts_to_ms};
-use crate::{Case, run_case, skip_case};
+use crate::{Case, boxed, run_case, skip_case};
 
 pub(super) const RESTORED: RestoreOutcome = RestoreOutcome::RESTORE_OUTCOME_RESTORED;
 pub(super) const SAME: RestoreOutcome = RestoreOutcome::RESTORE_OUTCOME_SAME;
@@ -61,14 +61,24 @@ pub(super) async fn cases(
             ));
         }
         // What a driver whose host did not turn the call on owes instead: it says no, and writes nothing.
-        cases.push(run_case("no_restore_is_refused", s.no_restore_is_refused()).await);
+        cases.push(run_case("no_restore_is_refused", boxed(|| s.no_restore_is_refused())).await);
         return cases;
     }
     let tail = caps.is_none_or(|c| c.tail_log);
-    cases.push(run_case("restore_keeps_the_item", s.restore_keeps_the_item()).await);
+    cases.push(
+        run_case(
+            "restore_keeps_the_item",
+            boxed(|| s.restore_keeps_the_item()),
+        )
+        .await,
+    );
     cases.push(if caps.is_none_or(|c| c.counter) {
         let keyed = caps.is_some_and(|c| c.counter_idempotent);
-        run_case("restore_counter_goes_on", s.restore_counter_goes_on(keyed)).await
+        run_case(
+            "restore_counter_goes_on",
+            boxed(|| s.restore_counter_goes_on(keyed)),
+        )
+        .await
     } else {
         skip_case(
             "restore_counter_goes_on",
@@ -78,45 +88,63 @@ pub(super) async fn cases(
     cases.push(
         run_case(
             "restore_touches_nothing_held",
-            s.restore_touches_nothing_held(),
+            boxed(|| s.restore_touches_nothing_held()),
         )
         .await,
     );
-    cases.push(run_case("restore_twice_is_same", s.restore_twice_is_same()).await);
+    cases.push(run_case("restore_twice_is_same", boxed(|| s.restore_twice_is_same())).await);
     cases.push(
         run_case(
             "restore_compares_the_whole_item",
-            s.restore_compares_the_whole_item(tail),
+            boxed(|| s.restore_compares_the_whole_item(tail)),
         )
         .await,
     );
     cases.push(
         run_case(
             "restore_of_an_expired_item",
-            s.restore_of_an_expired_item(tail),
+            boxed(|| s.restore_of_an_expired_item(tail)),
         )
         .await,
     );
     cases.push(
         run_case(
             "restore_is_checked_whole_first",
-            s.restore_is_checked_whole_first(),
+            boxed(|| s.restore_is_checked_whole_first()),
         )
         .await,
     );
     if tail {
-        cases.push(run_case("restore_logs_a_logged_item", s.restore_logs_a_logged_item()).await);
+        cases.push(
+            run_case(
+                "restore_logs_a_logged_item",
+                boxed(|| s.restore_logs_a_logged_item()),
+            )
+            .await,
+        );
     } else {
         cases.push(skip_case(
             "restore_logs_a_logged_item",
             "the driver does not declare the change log (capabilities.tail_log is false)",
         ));
         // What a driver without the change log owes instead: it says no, and never drops the mark.
-        cases.push(run_case("restore_logged_is_refused", s.restore_logged_is_refused()).await);
+        cases.push(
+            run_case(
+                "restore_logged_is_refused",
+                boxed(|| s.restore_logged_is_refused()),
+            )
+            .await,
+        );
     }
-    cases.push(run_case("restore_concurrent", s.restore_concurrent()).await);
+    cases.push(run_case("restore_concurrent", boxed(|| s.restore_concurrent())).await);
     let counter = caps.is_none_or(|c| c.counter);
-    cases.push(run_case("restore_races_a_write", s.restore_races_a_write(counter)).await);
+    cases.push(
+        run_case(
+            "restore_races_a_write",
+            boxed(|| s.restore_races_a_write(counter)),
+        )
+        .await,
+    );
     cases
 }
 
