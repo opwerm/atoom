@@ -26,6 +26,12 @@ func (b *Block) Sweep() {
 // SweeperDone is closed when the block's sweeper has ended. It does not hold the block: a test drops the block and waits on it.
 func SweeperDone(b *Block) <-chan struct{} { return b.sweeper.done }
 
+// DropCachedKey takes one data key out of the cache and leaves the current generation of its line: the state of a cache whose entry ended
+// before the generation did.
+func (b *Block) DropCachedKey(scope, purpose string, generation uint32) {
+	b.cache.drop(keyRef{scope: scope, purpose: purpose, generation: generation, proven: b.proven()})
+}
+
 // CachedKeys is the number of opened data keys the cache holds.
 func (b *Block) CachedKeys() int {
 	b.cache.mu.Lock()

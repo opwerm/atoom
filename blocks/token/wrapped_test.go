@@ -107,8 +107,11 @@ func (e *wrappedEnv) sealHostAt(root *tokentest.Root, purposes []token.Purpose, 
 	}
 	keys := tokentest.NewKeys(append(decl, root.Decl...))
 	keys.Root = root
+	peer := sealPeerOf(e.t, e.items)
+	peer.join(keys)
+	defer peer.made(keys)
 	kc := socketKeys(e.t, keys)
-	shc, sstop := socket.InProcess(storev1alpha1connect.NewItemServiceHandler(tokentest.NoStore{}))
+	shc, sstop := socket.InProcess(storev1alpha1connect.NewItemServiceHandler(peer.items))
 	e.t.Cleanup(sstop)
 	rules := e.sealRules
 	if rules == nil {
@@ -117,6 +120,7 @@ func (e *wrappedEnv) sealHostAt(root *tokentest.Root, purposes []token.Purpose, 
 	sb, err := seal.New(context.Background(), seal.Options{
 		Keys: kc, Items: storev1alpha1connect.NewItemServiceClient(shc, "http://store", call.ClientOptions()...), Purposes: sps, Rules: rules,
 		Installation: wrappedInst, RootPurpose: name, Now: now, WrappedKeyTTL: time.Hour,
+		Wraps: seal.WrapsProven,
 	})
 	if err != nil {
 		return nil, err
@@ -139,7 +143,7 @@ func socketKeys(t *testing.T, k *tokentest.Keys) keyv1alpha1connect.KeyStoreServ
 func (e *wrappedEnv) block(role token.Role, root *tokentest.Root, mutate func(*token.Options)) (tokenv1alpha1connect.TokenServiceClient, error) {
 	e.t.Helper()
 	o := token.Options{
-		Role: role, Installation: wrappedInst, Purposes: []token.Purpose{e.purpose}, Rules: token.AllowAll(),
+		Role: role, Installation: wrappedInst, Purposes: []token.Purpose{e.purpose}, Rules: token.AllowAll(), Entries: token.EntriesProven,
 		Items: itemsClient(e.t, e.items), Clock: e.clock.now, Observe: func(_ context.Context, ev token.Event) { e.events = append(e.events, ev) },
 	}
 	if role == token.RoleMinter {
@@ -172,6 +176,17 @@ func newWrapped(t *testing.T, mutate func(*token.Purpose)) *wrappedEnv {
 // newWrappedRules is newWrapped with the rules of the servers' seal hosts.
 func newWrappedRules(t *testing.T, mutate func(*token.Purpose), sealRules seal.Rules) *wrappedEnv {
 	t.Helper()
+	e := newMinted(t, mutate, sealRules)
+	var err error
+	if e.server, err = e.block(token.RoleServer, e.serveRoot, nil); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// newMinted is a new ring as its minter leaves it, before any server has run.
+func newMinted(t *testing.T, mutate func(*token.Purpose), sealRules seal.Rules) *wrappedEnv {
+	t.Helper()
 	e := &wrappedEnv{t: t, clock: newClock(), items: tokentest.NewItems(), purpose: wrappedPurpose(), sealRules: sealRules}
 	if mutate != nil {
 		mutate(&e.purpose)
@@ -180,9 +195,6 @@ func newWrappedRules(t *testing.T, mutate func(*token.Purpose), sealRules seal.R
 	e.serveRoot = e.mintRoot.Sibling(tokentest.RootPurpose(wrappedRoot, purpose.Decrypt))
 	var err error
 	if e.minter, err = e.block(token.RoleMinter, e.mintRoot, nil); err != nil {
-		t.Fatal(err)
-	}
-	if e.server, err = e.block(token.RoleServer, e.serveRoot, nil); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -307,8 +319,8 @@ func TestAWrappedRingMintsOpensAndSignsInMemory(t *testing.T) {
 			t.Fatal("the kid changed inside one generation")
 		}
 	}
-	if n := e.serveRoot.Decrypts.Load(); n != 1 {
-		t.Fatalf("%d Decrypt calls for 11 signatures, want one: the opened pair is kept in memory", n)
+	if n := e.serveRoot.Decrypts.Load(); n != 2 {
+		t.Fatalf("%d Decrypt calls for 11 signatures, want two: one to prove the pair's entry, one to sign, and the opened pair is kept in memory", n)
 	}
 
 	// The key set: one key, its kid the RFC 7638 thumbprint that the test computes itself, and the token verifies under it with the
@@ -462,10 +474,10 @@ func TestTheRingMintsTheNextGenerationAheadAndRotatesAtItsStart(t *testing.T) {
 		t.Fatalf("the key set after the drop: %v", keys)
 	}
 	// The rotation never restarted anything. The seal block opened the first generation's pair at noon and again at 23:59:59 (it keeps an
-	// opened pair for an hour at most, the TTL of this test's seal host), and the second generation's once: three Decrypt calls, none by
-	// the token block, which holds no root.
-	if n := e.serveRoot.Decrypts.Load(); n != 3 {
-		t.Fatalf("%d Decrypt calls, want 3", n)
+	// opened pair for an hour at most, the TTL of this test's seal host), and the second generation's once, after one Decrypt for each
+	// pair that proved its entry: five Decrypt calls, none by the token block, which holds no root.
+	if n := e.serveRoot.Decrypts.Load(); n != 5 {
+		t.Fatalf("%d Decrypt calls, want 5", n)
 	}
 }
 
@@ -635,7 +647,7 @@ func TestRevokingAWrappedPairStopsEveryNextSignature(t *testing.T) {
 	e := newWrapped(t, nil)
 	tok := e.mustSign()
 	opened := e.serveRoot.Decrypts.Load()
-	if opened != 1 {
+	if opened != 2 { // the check that proved the entry, and the open
 		t.Fatal("the server did not open its pair")
 	}
 	// A second server instance holds the same pair opened.
@@ -752,6 +764,7 @@ func TestTheRolesSplitTheRoot(t *testing.T) {
 	// A server with no seal block at all (the block of this environment gives one when the options hold none).
 	_, err = token.New(context.Background(), token.Options{
 		Role: token.RoleServer, Installation: wrappedInst, Purposes: []token.Purpose{e.purpose}, Rules: token.AllowAll(), Items: itemsClient(t, e.items), Clock: e.clock.now,
+		Entries: token.EntriesProven,
 	})
 	if err == nil || !strings.Contains(err.Error(), "Seal") {
 		t.Errorf("a server with no seal block: %v", err)
@@ -835,12 +848,11 @@ func TestAWrappedPairThatDoesNotOpenIsRefused(t *testing.T) {
 	if _, err := e.sign(e.server); err != nil {
 		t.Fatalf("the original blob does not open: %v", err)
 	}
-	wrongInst, err := e.block(token.RoleServer, e.serveRoot, func(o *token.Options) { o.Installation = "inst-2" })
-	if err != nil {
-		t.Fatal(err)
+	// The installation is in the scope of the proofs too: under another one there is no data key for them, and none is made over a ring in
+	// use, so the server does not start.
+	if _, err := e.block(token.RoleServer, e.serveRoot, func(o *token.Options) { o.Installation = "inst-2" }); err == nil || !strings.Contains(err.Error(), "EntriesUnproven") {
+		t.Fatalf("a server of another installation: %v", err)
 	}
-	_, err = e.sign(wrongInst)
-	wantRefusal(t, err, connect.CodeInternal, token.ReasonKey)
 	e.purpose.Ring.Wrapped = &token.Wrapped{Root: wrappedRoot, Scope: "scope-2"}
 	wrongScope, err := e.block(token.RoleServer, e.serveRoot, nil)
 	if err != nil {
@@ -1037,9 +1049,12 @@ func TestAPurposeReclassedToAnAnchorNeverKeepsAWrappedPairActive(t *testing.T) {
 	// The host redeploys the purpose as an anchor with a ring of slots over the same ring item, three days later. Its ring still holds
 	// the wrapped pair, active: the block refuses to start on it, with a message that names the pair.
 	e.clock.add(72 * time.Hour)
-	s := newStack(t, stackOptions{purposes: []token.Purpose{anchor}, clock: e.clock.now})
+	rings := tokentest.NewItems()
+	sameSeal(t, rings, e.items)
+	s := newStack(t, stackOptions{purposes: []token.Purpose{anchor}, items: rings, clock: e.clock.now, installation: wrappedInst})
 	start := func() (tokenv1alpha1connect.TokenServiceClient, error) {
-		b, err := token.New(ctx, token.Options{Seal: s.seal, Purposes: []token.Purpose{anchor}, Rules: token.AllowAll(), Items: itemsClient(t, e.items), Clock: e.clock.now})
+		b, err := token.New(ctx, token.Options{Seal: s.seal, Purposes: []token.Purpose{anchor}, Rules: token.AllowAll(), Items: itemsClient(t, e.items), Clock: e.clock.now,
+			Entries: token.EntriesProven, Installation: wrappedInst})
 		if err != nil {
 			return nil, err
 		}
@@ -1085,7 +1100,8 @@ func TestAnAnchorThatIsAlreadyRunningRefusesAWrappedPairThatAnOlderInstanceWrote
 	// A rolling deploy: the anchor's block started on an empty ring of its own, and a working instance that is not yet replaced then
 	// makes its pair in the same item.
 	items := tokentest.NewItems()
-	s := newStack(t, stackOptions{purposes: []token.Purpose{anchorOfTheWrappedName()}, items: items, clock: e.clock.now})
+	sameSeal(t, items, e.items)
+	s := newStack(t, stackOptions{purposes: []token.Purpose{anchorOfTheWrappedName()}, items: items, clock: e.clock.now, installation: wrappedInst})
 	if _, err := s.client.Sign(ctx, connect.NewRequest(&tokenv1alpha1.SignRequest{Purpose: wrappedName, Typ: "JWT", ClaimsJson: []byte(`{}`)})); err != nil {
 		t.Fatal(err)
 	}
@@ -1093,7 +1109,7 @@ func TestAnAnchorThatIsAlreadyRunningRefusesAWrappedPairThatAnOlderInstanceWrote
 	if err := proto.Unmarshal(items.Value(ringItem), st); err != nil {
 		t.Fatal(err)
 	}
-	st.Keys = append(st.Keys, pair)
+	st.Keys, st.WrappedIntervalSeconds = append(st.Keys, pair), e.ring().GetWrappedIntervalSeconds() // the first pair writes the interval
 	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(st)
 	if err != nil {
 		t.Fatal(err)
@@ -1112,7 +1128,7 @@ func TestAPurposeMovedFromSlotsToAWrappedRingNeverKeepsASlotKeyActive(t *testing
 	ctx := context.Background()
 	clk := newClock()
 	items := tokentest.NewItems()
-	s := newStack(t, stackOptions{purposes: []token.Purpose{anchorOfTheWrappedName()}, items: items, clock: clk.now})
+	s := newStack(t, stackOptions{purposes: []token.Purpose{anchorOfTheWrappedName()}, items: items, clock: clk.now, installation: wrappedInst})
 	slot := mustSignAs(t, s.client)
 
 	// The host redeploys the purpose with a wrapped-pair ring over the same item: its ring holds the slot key, active, and neither a
@@ -1156,7 +1172,8 @@ func TestAWrappedRingThatIsAlreadyRunningRefusesASlotKeyThatAnOlderInstanceWrote
 	e := newWrapped(t, nil)
 	e.mustSign()
 	items := tokentest.NewItems()
-	s := newStack(t, stackOptions{purposes: []token.Purpose{anchorOfTheWrappedName()}, items: items, clock: e.clock.now})
+	sameSeal(t, items, e.items)
+	s := newStack(t, stackOptions{purposes: []token.Purpose{anchorOfTheWrappedName()}, items: items, clock: e.clock.now, installation: wrappedInst})
 	mustSignAs(t, s.client)
 	old := &tokenv1alpha1.RingState{}
 	if err := proto.Unmarshal(items.Value(ringItem), old); err != nil {
@@ -1326,6 +1343,9 @@ func (r *signRules) Decide(_ context.Context, q seal.Request) (seal.Decision, er
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reqs = append(r.reqs, q)
+	if q.Op == seal.OpMac { // the proofs of the ring entries: the rules of these tests are about the signatures
+		return seal.Decision{MayCreate: true}, nil
+	}
 	return seal.Decision{}, r.deny
 }
 
@@ -1364,8 +1384,8 @@ func TestAServerSignsThroughTheSealBlocksSignWrapped(t *testing.T) {
 		t.Fatalf("what the seal host's rules were asked: %+v", q)
 	}
 	// The server calls no key port: its token block has none (Options.Keys is refused for a server), and the minter's root made one pair.
-	if e.mintRoot.Decrypts.Load() != 0 || e.serveRoot.Decrypts.Load() != 1 {
-		t.Fatalf("%d Decrypt calls of the minter's root and %d of the seal host's, want 0 and 1", e.mintRoot.Decrypts.Load(), e.serveRoot.Decrypts.Load())
+	if e.mintRoot.Decrypts.Load() != 0 || e.serveRoot.Decrypts.Load() != 2 {
+		t.Fatalf("%d Decrypt calls of the minter's root and %d of the seal host's, want 0 and 2 (the entry's proof, the signature)", e.mintRoot.Decrypts.Load(), e.serveRoot.Decrypts.Load())
 	}
 
 	// A refusal of the seal host's rules is the caller's, as the seal block made it, and nothing is signed.
@@ -1455,10 +1475,13 @@ func TestSealPurposesDeclareTheWrappedPurposes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sps) != 3 || sps[0].Name != "ring-a" || sps[0].Use != seal.UseSign || sps[1].Name != "ring-b" || sps[1].Use != seal.UseSign {
+	if len(sps) != 4 || sps[1].Name != "ring-a" || sps[1].Use != seal.UseSign || sps[2].Name != "ring-b" || sps[2].Use != seal.UseSign {
 		t.Fatalf("the anchor's slots: %+v", sps)
 	}
-	w := sps[2]
+	if e := sps[0]; e.Name != token.DefaultEntryPurpose || e.Use != seal.UseMac || !e.CallerGeneration {
+		t.Fatalf("the purpose of the proofs: %+v", e)
+	}
+	w := sps[3]
 	if w.Name != wrappedName || w.Use != seal.UseSignWrapped || w.Algorithm != purpose.ES256 || w.Class != seal.ClassWorking || w.Interval != 24*time.Hour || w.Overlap != token.SealOverlap {
 		t.Fatalf("the wrapped purpose: %+v", w)
 	}

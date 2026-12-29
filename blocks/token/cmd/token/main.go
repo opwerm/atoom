@@ -3,7 +3,9 @@
 //
 //	token serve --socket PATH --purposes FILE --seal-socket PATH [--store-socket PATH] [--node NAME] [--ring-prefix PREFIX]
 //	            [--role server --installation NAME] [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
-//	token serve --socket PATH --purposes FILE --key-socket PATH --store-socket PATH --installation NAME [--role server] [--node NAME]
+//	            [--entries unproven|proven [--entry-scope NAME] [--revoked-kid KID]...]      (with a ring, in every form of serve)
+//	token serve --socket PATH --purposes FILE --key-socket PATH --store-socket PATH --installation NAME --wraps first-form|proven
+//	            [--role server] [--node NAME]
 //	            [--ring-prefix PREFIX] [the guard flags]
 //	token serve --socket PATH --purposes FILE --store-socket PATH --role minter --installation NAME --root-socket PATH
 //	            [--node NAME] [--ring-prefix PREFIX] [the guard flags]      (every purpose a wrapped-pair ring: no seal block)
@@ -21,6 +23,11 @@
 // A purpose with a ring (record 0024) keeps its ring in the store driver on --store-socket, under --ring-prefix (token-ring/ by default),
 // which a declaration with a ring requires also with --seal-socket; --node names the node of this instance (the holder of the keys of its
 // slots).
+//
+// The block proves the entries of its rings with a data key of the seal block, under the mac purpose ring-entry (token key-purposes
+// includes it). --entries says which entries it believes, and there is no default: unproven believes an entry without a proof and writes
+// proofs, proven does not. --wraps, with --key-socket, says which wraps the seal block hosted here writes and uses, again with no default;
+// --entries proven needs --wraps proven. The instances of one ring give the same --installation. --revoked-kid names a kid that is always refused.
 //
 // A purpose with a wrapped-pair ring (record 0050) holds no slot. --role says what this process does with its pairs, and there is no
 // default. A minter makes the next generation ahead through a ROOT purpose of the key driver on --root-socket (--key-socket when it is
@@ -142,6 +149,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	ringPrefix := fs.String("ring-prefix", "", "the prefix of the rings' items in the store (token-ring/ when empty)")
 	role := fs.String("role", "", "minter or server: this instance's role on the root of the wrapped pairs (required with a wrapped-pair ring)")
 	rootSocket := fs.String("root-socket", "", "a minter's: the key driver on this socket serves the root that makes the wrapped pairs (--key-socket when empty)")
+	entries := fs.String("entries", "", "unproven or proven: which entries of the rings are believed (required with a ring)")
+	entryScope := fs.String("entry-scope", "", "the scope of the data key that proves the ring entries (the installation's own when empty)")
+	wraps := fs.String("wraps", "", "first-form or proven: the wraps that the seal block hosted here writes and uses (required when it is hosted here)")
+	var revoked []string
+	fs.Func("revoked-kid", "a kid that is always refused (repeatable)", func(v string) error {
+		revoked = append(revoked, v)
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -182,8 +197,28 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "token serve: --role and --root-socket are for a wrapped-pair ring, and no purpose has one")
 		return 2
 	}
-	if *storeSocket == "" && slices.ContainsFunc(decls, func(p token.Purpose) bool { return p.Ring != nil }) {
+	ring := slices.ContainsFunc(decls, func(p token.Purpose) bool { return p.Ring != nil })
+	switch {
+	case ring && *storeSocket == "":
 		_, _ = fmt.Fprintln(stderr, "token serve: a purpose has a ring: --store-socket names the store that keeps it")
+		return 2
+	case ring && *entries != string(token.EntriesUnproven) && *entries != string(token.EntriesProven):
+		_, _ = fmt.Fprintln(stderr, "token serve: a purpose has a ring: --entries is unproven or proven (there is no default)")
+		return 2
+	case !ring && (*entries != "" || *entryScope != ""):
+		_, _ = fmt.Fprintln(stderr, "token serve: --entries and --entry-scope are for a ring, and no purpose has one")
+		return 2
+	}
+	hostsSeal := needSeal && *sealSocket == ""
+	switch {
+	case hostsSeal && wrapForms[*wraps] == 0:
+		_, _ = fmt.Fprintln(stderr, "token serve: the seal block is hosted here: --wraps is first-form or proven (there is no default)")
+		return 2
+	case !hostsSeal && *wraps != "":
+		_, _ = fmt.Fprintln(stderr, "token serve: --wraps is for a seal block hosted here (--key-socket)")
+		return 2
+	case hostsSeal && *entries == string(token.EntriesProven) && wrapForms[*wraps] != seal.WrapsProven:
+		_, _ = fmt.Fprintln(stderr, "token serve: --entries proven needs --wraps proven: the seal block moves first")
 		return 2
 	}
 	cfg, err := guard.Config(*socket)
@@ -196,7 +231,6 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	// any key a later change has it open. A minter holds the only credential that can mint (and a later form of minting would put
 	// plaintext in it). Both are hardened before any key client or seal block is made. A process over --seal-socket that mints nothing
 	// opens nothing here (the seal host opens the keys, and hardens itself), so it is not hardened.
-	hostsSeal := needSeal && *sealSocket == ""
 	if minter || hostsSeal {
 		// When the watcher of the no-swap path finds swap (harden.OnSwapLoss), the hook ends the serving context and gives the return of
 		// serve a moment: closing the hosted seal block, if any (the deferred closeSeal), zeroes the opened scalars. The process exits
@@ -216,9 +250,12 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		}
 		_, _ = fmt.Fprintln(stderr, "token: process hardened:", r)
 	}
-	opts := token.Options{Purposes: decls, Rules: token.AllowAll(), Node: *node, RingPrefix: *ringPrefix}
+	opts := token.Options{
+		Purposes: decls, Rules: token.AllowAll(), Node: *node, RingPrefix: *ringPrefix,
+		Entries: token.Entries(*entries), EntryScope: *entryScope, Revoked: revoked,
+	}
 	if needSeal {
-		sealClient, closeSeal, err := sealFor(ctx, decls, minter, *sealSocket, *keySocket, *storeSocket, *installation)
+		sealClient, closeSeal, err := sealFor(ctx, decls, minter, *sealSocket, *keySocket, *storeSocket, *installation, wrapForms[*wraps])
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "token serve:", err)
 			if errors.Is(err, errUsage) {
@@ -230,7 +267,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		opts.Seal = sealClient
 	}
 	if wrapped {
-		opts.Role, opts.Installation = token.Role(*role), *installation
+		opts.Role = token.Role(*role)
+	}
+	if ring {
+		opts.Installation = *installation
 	}
 	if minter {
 		root := *rootSocket
@@ -255,10 +295,13 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	return 0
 }
 
+// wrapForms are the words of --wraps.
+var wrapForms = map[string]seal.WrapForm{"first-form": seal.WrapsFirstForm, "proven": seal.WrapsProven}
+
 // sealFor is the client of the seal block: on a socket, or a block hosted here over a key driver and a store driver. A block hosted here
 // declares the wrapped-pair purposes (seal.UseSignWrapped, with the root that token.SealRoot names, declared with decrypt only) for a
 // server, which signs through it; a minter makes the pairs and opens none, so its hosted block declares the other purposes only.
-func sealFor(ctx context.Context, decls []token.Purpose, minter bool, sealSocket, keySocket, storeSocket, installation string) (sealv1alpha1connect.SealServiceClient, func(), error) {
+func sealFor(ctx context.Context, decls []token.Purpose, minter bool, sealSocket, keySocket, storeSocket, installation string, wraps seal.WrapForm) (sealv1alpha1connect.SealServiceClient, func(), error) {
 	if sealSocket != "" {
 		return sealv1alpha1connect.NewSealServiceClient(atoomsocket.Client(sealSocket), "http://seal", call.ClientOptions()...), func() {}, nil
 	}
@@ -280,6 +323,7 @@ func sealFor(ctx context.Context, decls []token.Purpose, minter bool, sealSocket
 		Rules:        seal.AllowAll(), // the token block in this process is its one caller
 		Installation: installation,
 		RootPurpose:  root,
+		Wraps:        wraps,
 	})
 	if err != nil {
 		return nil, nil, err

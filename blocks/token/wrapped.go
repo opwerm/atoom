@@ -181,6 +181,13 @@ func end(p Purpose, k *tokenv1alpha1.RingKey) time.Time {
 	return begin(p, k).Add(p.Ring.Wrapped.interval())
 }
 
+// lifeEnd is the end of the life of a pair: after it, no entry of its generation is published or verified in EntriesProven, whatever
+// the item says. The pair signs until the end of its generation and token.SealOverlap, the earlier generation retires Ring.Overlap after
+// the next one started, and a retired key stays for Ring.Retain. A revocation of the pair is kept until then.
+func lifeEnd(p Purpose, k *tokenv1alpha1.RingKey) time.Time {
+	return end(p, k).Add(SealOverlap).Add(p.Ring.Overlap).Add(p.Ring.Retain)
+}
+
 // windowHeld is whether the item's not_before is the start of the pair's generation, as the minter wrote it. A pair for which it is not
 // was changed in the item: it is never activated and never signs, and a pre-published or active one is retired.
 func windowHeld(p Purpose, k *tokenv1alpha1.RingKey) bool {
@@ -204,12 +211,24 @@ func missingGenerations(st *tokenv1alpha1.RingState, p Purpose, now time.Time) [
 	var out []uint64
 	for _, g := range gens {
 		if !slices.ContainsFunc(st.GetKeys(), func(k *tokenv1alpha1.RingKey) bool {
-			return isWrapped(k) && k.GetGeneration() == g && (k.GetState() == statePre || k.GetState() == stateActive) && windowHeld(p, k)
+			return isWrapped(k) && k.GetGeneration() == g && (k.GetState() == statePre || k.GetState() == stateActive) && windowHeld(p, k) &&
+				canBePair(p, k)
 		}) {
 			out = append(out, g)
 		}
 	}
 	return out
+}
+
+// canBePair is whether an entry can be a pair of the ring at all: a kid, a blob, and a public key of the purpose's algorithm whose
+// thumbprint is the kid. A minter opens no pair and believes no proof, and does not count an entry for a generation that is not this.
+// (An entry whose kid is revoked in the item is not counted either: of one kid, the view holds the revocation.)
+func canBePair(p Purpose, k *tokenv1alpha1.RingKey) bool {
+	if !validKid(k.GetKid()) || len(k.GetWrappedBlob()) == 0 {
+		return false
+	}
+	pk, err := parsePublic(p.Algorithm, k.GetSpkiDer())
+	return err == nil && pk.algorithm == p.Algorithm && pk.thumbprint() == k.GetKid()
 }
 
 // planWrapped applies the states of record 0024 to a wrapped-pair ring, in place, and says what changed. A pair is minted
@@ -287,10 +306,10 @@ func planWrapped(st *tokenv1alpha1.RingState, p Purpose, now time.Time) []change
 			}
 		}
 	}
-	// 4. A revoked pair is forgotten once its seal window (its generation's end and SealOverlap) has ended on this clock: the seal block
-	// refuses its generation, it is in no key set and no verification, and no minter makes the same pair again, so it stops no rejoin.
+	// 4. A revoked pair is forgotten once the pair's life has ended (lifeEnd), so that no copy of its entry as it was is believed after
+	// the revocation is gone; SealOverlap more, for an instance whose clock is behind this one.
 	st.Keys = slices.DeleteFunc(st.Keys, func(k *tokenv1alpha1.RingKey) bool {
-		if !isWrapped(k) || k.GetState() != stateRevoked || now.Before(end(p, k).Add(SealOverlap)) {
+		if !isWrapped(k) || k.GetState() != stateRevoked || now.Before(lifeEnd(p, k).Add(SealOverlap)) {
 			return false
 		}
 		add(k, ChangeForgotten, "")
@@ -320,12 +339,13 @@ func signingWrapped(st *tokenv1alpha1.RingState, p Purpose, now time.Time) (*tok
 // reconcileWrapped brings a wrapped-pair ring in line with the clock. Only a minter, and only on a Reconcile (or at the start), makes
 // what is missing; every other call, of either role, only moves the states. A pair that is made is written in the same transaction
 // that publishes it, so a public key is never in the key set without the blob that signs for it.
-func (b *Block) reconcileWrapped(ctx context.Context, op Op, p Purpose) (*tokenv1alpha1.RingState, []change, error) {
+func (b *Block) reconcileWrapped(ctx context.Context, op Op, p Purpose) (*ringView, []change, error) {
 	mint := op == OpReconcile && b.opts.Role == RoleMinter
 	made := map[uint64]*madePair{}
 	var mintErr, mismatch error
 	want := seconds(p.Ring.Wrapped.interval())
-	st, changes, err := b.mutate(ctx, op, p.Name, func(st *tokenv1alpha1.RingState) []change {
+	v, changes, err := b.mutate(ctx, op, p, mutation{}, func(v *ringView) []change {
+		st := v.state
 		now := b.now()
 		var out []change
 		mismatch = nil
@@ -337,6 +357,7 @@ func (b *Block) reconcileWrapped(ctx context.Context, op Op, p Purpose) (*tokenv
 		}); i >= 0 {
 			mismatch = fmt.Errorf("%w: the ring of %q holds the slot key %q, which is %s, and the purpose is declared with a wrapped-pair source; revoke the key (Revoke, by a block that still declares the slot ring) or give the purpose another RingPrefix",
 				errRingMismatch, p.Name, st.Keys[i].GetKid(), stateWord(st.Keys[i].GetState()))
+			v.abort = true
 			return nil
 		}
 		// The interval numbers the generations, so a ring made with another one is not read as this one: the generation of a pair would
@@ -344,6 +365,7 @@ func (b *Block) reconcileWrapped(ctx context.Context, op Op, p Purpose) (*tokenv
 		if have := st.GetWrappedIntervalSeconds(); have != 0 && have != want {
 			mismatch = fmt.Errorf("%w: the ring of %q was made with an interval of %ds and the declaration says %ds; a new interval needs an empty ring (another RingPrefix)",
 				errRingMismatch, p.Name, have, want)
+			v.abort = true
 			return nil
 		}
 		if mint && mintErr == nil {
@@ -377,10 +399,20 @@ func (b *Block) reconcileWrapped(ctx context.Context, op Op, p Purpose) (*tokenv
 	if mintErr != nil {
 		return nil, nil, mintErr
 	}
-	if err == nil {
-		b.refuseRetired(ctx, p, st)
+	if err != nil {
+		return nil, nil, err
 	}
-	return st, changes, err
+	b.refuseRetired(ctx, p, v.withListed())
+	return v, changes, nil
+}
+
+// withListed is the entries the block believes with those of the kids that Options.Revoked names, which the seal block is told to refuse
+// too.
+func (v *ringView) withListed() *tokenv1alpha1.RingState {
+	if len(v.listed) == 0 {
+		return v.state
+	}
+	return &tokenv1alpha1.RingState{Keys: slices.Concat(v.state.GetKeys(), v.listed)}
 }
 
 // signWrapped signs by a wrapped-pair purpose through the seal block: the ring is brought in line with the clock, the server picks the
@@ -394,13 +426,16 @@ func (b *Block) signWrapped(ctx context.Context, p Purpose, typ string, claims, 
 	if b.opts.Role != RoleServer {
 		return nil, b.refuse(ctx, OpSign, p.Name, connect.CodeFailedPrecondition, ReasonRole, "")
 	}
-	st, _, err := b.reconcileWrapped(ctx, OpSign, p)
+	v, _, err := b.reconcileWrapped(ctx, OpSign, p)
 	if err != nil {
 		return nil, b.ringFailure(ctx, OpSign, p.Name, err)
 	}
-	now := b.now()
+	st, now := v.state, b.now()
 	k, err := signingWrapped(st, p, now)
 	if err != nil {
+		if v.waiting != nil {
+			err = v.waiting // the pair that would sign may be one that could not be checked: say why
+		}
 		return nil, b.ringFailure(ctx, OpSign, p.Name, err)
 	}
 	res, err := b.signWithPair(ctx, p, st, k, typ, claims, authorization)
@@ -550,12 +585,17 @@ func (b *Block) noteSealStart(start string) bool {
 	}
 	b.sealStart = start
 	clear(b.sealBackoff)
+	// It may have been started with another form of wraps, and so with another data key for the proofs of the entries.
+	b.proofMu.Lock()
+	clear(b.macs)
+	b.proofMu.Unlock()
 	return true
 }
 
-// askSealStart reads the seal block's Capabilities for its start_id, at most once in SealStartEvery by the block's clock. A call that
-// fails changes nothing: the next one is made after the same wait. It is made for a read of the ring that needs nothing else of the seal
-// block (KeySet, Verify), so it is given sealAskTimeout at most: a seal block that hangs does not hold that read.
+// askSealStart reads the seal block's Capabilities for its start_id, at most once in SealStartEvery by the block's
+// clock. A call that fails changes nothing: the next one is made after the same wait. It is made for a read of the ring that needs
+// nothing else of the seal block (KeySet, Verify), so it is given sealAskTimeout at most: a seal block that hangs does not hold that
+// read.
 func (b *Block) askSealStart(ctx context.Context) {
 	now := b.now()
 	b.refusedMu.Lock()
@@ -598,7 +638,7 @@ func (b *Block) refuseRetired(ctx context.Context, p Purpose, st *tokenv1alpha1.
 	var due []*tokenv1alpha1.RingKey // the retired pairs whose window in the seal block is open
 	told := false                    // one of them is held as told
 	for _, k := range st.GetKeys() {
-		if !isWrapped(k) || k.GetState() == statePre || k.GetState() == stateActive {
+		if !isWrapped(k) || ((k.GetState() == statePre || k.GetState() == stateActive) && !b.revoked(k.GetKid())) {
 			continue
 		}
 		present[k.GetKid()] = struct{}{}
@@ -686,18 +726,24 @@ func (b *Block) tellSeal(ctx context.Context, p Purpose, due []*tokenv1alpha1.Ri
 // wrappedEntries are the keys of a wrapped-pair purpose that a key set publishes (keep = published) or a verification uses
 // (keep = verifies), and the kid a server signs with.
 func (b *Block) wrappedEntries(ctx context.Context, op Op, p Purpose, keep func(tokenv1alpha1.KeyState) bool) ([]entry, string, error) {
-	st, _, err := b.reconcileWrapped(ctx, op, p)
+	v, _, err := b.reconcileWrapped(ctx, op, p)
 	if err != nil {
 		return nil, "", err
 	}
+	st, now := v.state, b.now()
 	var out []entry
 	for _, k := range st.GetKeys() {
 		if !keep(k.GetState()) {
 			continue
 		}
+		// The life of a key follows from its proven generation, whatever the states and times of the item say.
+		if b.opts.Entries == EntriesProven && isWrapped(k) && !now.Before(lifeEnd(p, k)) {
+			continue
+		}
 		pk, err := parsePublic(k.GetAlgorithm(), k.GetSpkiDer())
-		if err != nil || pk.algorithm != p.Algorithm {
-			return nil, "", errInconsistent
+		if err != nil || pk.algorithm != p.Algorithm || (isWrapped(k) && pk.thumbprint() != k.GetKid()) {
+			b.reportUntrusted(ctx, op, p, k) // one bad entry does not fail the others
+			continue
 		}
 		out = append(out, entry{kid: k.GetKid(), key: pk, purpose: p.Name, types: p.Types, state: k.GetState()})
 	}

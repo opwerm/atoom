@@ -83,7 +83,7 @@ func TestConformanceOfTheRootLayer(t *testing.T) {
 	for _, line := range []string{
 		"ok   a root encrypts and decrypts under a context", "ok   a root takes key material of 1 to 4096 octets",
 		"ok   a root refuses a context with an empty field", "ok   a root refuses an operation the host did not allow, and a purpose that is not a root",
-		"22 cases, 21 ok, 0 failed, 1 skipped",
+		"23 cases, 22 ok, 0 failed, 1 skipped",
 	} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("no %q in the report", line)
@@ -95,7 +95,7 @@ func TestConformanceOfTheRootLayer(t *testing.T) {
 	if err := conformance.Run(context.Background(), plain, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "22 cases, 14 ok, 0 failed, 8 skipped") || !strings.Contains(out.String(), "skip a root encrypts and decrypts under a context: the store serves no ROOT purpose") {
+	if !strings.Contains(out.String(), "23 cases, 15 ok, 0 failed, 8 skipped") || !strings.Contains(out.String(), "skip a root encrypts and decrypts under a context: the store serves no ROOT purpose") {
 		t.Fatalf("the root cases were not skipped:\n%s", out.String())
 	}
 }

@@ -136,7 +136,7 @@ func newKeyService(t *testing.T) *keyService {
 func (s *keyService) restartBlock(t *testing.T) {
 	t.Helper()
 	b, err := seal.New(context.Background(), seal.Options{
-		Keys: lockedKeys{s.keys, &s.locked}, Items: s.items, Purposes: sealPurposes, Installation: "key-service",
+		Keys: lockedKeys{s.keys, &s.locked}, Items: s.items, Purposes: sealPurposes, Installation: "key-service", Wraps: seal.WrapsProven,
 		Rules: seal.RulesFunc(func(ctx context.Context, r seal.Request) (seal.Decision, error) {
 			c, _ := socket.CallerFromContext(ctx)
 			s.mu.Lock()

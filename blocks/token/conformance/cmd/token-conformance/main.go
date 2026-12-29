@@ -106,6 +106,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			Purposes:     conformance.SealPurposes(),
 			Rules:        seal.AllowAll(),
 			Installation: *installation,
+			Wraps:        seal.WrapsProven,
 		})
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "token-conformance:", err)
@@ -123,6 +124,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			Items:      storev1alpha1connect.NewItemServiceClient(socket.Client(*storeSocket), "http://store", call.ClientOptions()...),
 			RingPrefix: "token-conformance/" + hex.EncodeToString(run) + "/",
 			Node:       "kit",
+			Entries:    token.EntriesProven,
 		})
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "token-conformance:", err)

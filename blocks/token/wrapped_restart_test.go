@@ -70,6 +70,14 @@ func (r *restartable) Capabilities(ctx context.Context, req *connect.Request[sea
 	return res, err
 }
 
+func (r *restartable) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRequest]) (*connect.Response[sealv1alpha1.MacResponse], error) {
+	return r.now().Mac(ctx, req)
+}
+
+func (r *restartable) CheckWrapped(ctx context.Context, req *connect.Request[sealv1alpha1.CheckWrappedRequest]) (*connect.Response[sealv1alpha1.CheckWrappedResponse], error) {
+	return r.now().CheckWrapped(ctx, req)
+}
+
 func (r *restartable) SignWrapped(ctx context.Context, req *connect.Request[sealv1alpha1.SignWrappedRequest]) (*connect.Response[sealv1alpha1.SignWrappedResponse], error) {
 	res, err := r.now().SignWrapped(ctx, req)
 	if err == nil && r.noStartID {

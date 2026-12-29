@@ -208,7 +208,7 @@ func TestASealRefusalOfRevokeWrappedFailsTheRevoke(t *testing.T) {
 		if r.Op == seal.OpRevokeWrapped && deny.Load() {
 			return seal.Decision{}, errors.New("not you")
 		}
-		return seal.Decision{}, nil
+		return seal.Decision{MayCreate: r.Op == seal.OpMac}, nil
 	})
 	e := newWrappedRules(t, nil, rules)
 	pair := e.ring().GetKeys()[0]
@@ -305,7 +305,7 @@ func TestAPersistentDenialOfARetirementIsAskedAgainWithABackoff(t *testing.T) {
 				return seal.Decision{}, errors.New("not you")
 			}
 		}
-		return seal.Decision{}, nil
+		return seal.Decision{MayCreate: r.Op == seal.OpMac}, nil
 	})
 	e := newWrappedRules(t, nil, rules)
 	pair := e.ring().GetKeys()[0]

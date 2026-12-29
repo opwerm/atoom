@@ -57,9 +57,10 @@ pids+=("$store_pid")
 wait_for "store/memory" "$tmp/s" "$store_pid"
 
 echo "conformance-token: the token kit over key/software and store/memory, in the kit's process"
-"$tmp/token-conformance" --key-socket "$tmp/k" --store-socket "$tmp/s"
+# One installation for both runs: they share a store, and the data key of the ring's proofs is an installation's.
+"$tmp/token-conformance" --key-socket "$tmp/k" --store-socket "$tmp/s" --installation token-thin-main
 
-"$tmp/token" serve --socket "$tmp/t" --purposes "$tmp/token-purposes.json" --key-socket "$tmp/k" --store-socket "$tmp/s" --installation token-thin-main &
+"$tmp/token" serve --socket "$tmp/t" --purposes "$tmp/token-purposes.json" --key-socket "$tmp/k" --store-socket "$tmp/s" --installation token-thin-main --wraps proven --entries proven &
 token_pid=$!
 pids+=("$token_pid")
 wait_for "the thin main of the token block" "$tmp/t" "$token_pid"

@@ -1,15 +1,15 @@
 // Command seal-conformance runs the kit of the seal block.
 //
-//	seal-conformance --key-socket PATH --store-socket PATH [--installation NAME]
+//	seal-conformance --key-socket PATH --store-socket PATH [--installation NAME] [--wraps proven|first-form]
 //	seal-conformance --socket PATH
 //	seal-conformance --print-declaration
 //
 // With --key-socket and --store-socket it hosts the block in this process, over the key driver and the store driver that listen on those
 // sockets, with the kit's purposes, rules and seal limit, and runs the kit against it through an in-memory transport (socket.InProcess): the block's
-// contract is ConnectRPC in-process too. The key driver must be started with the declaration that --print-declaration writes, the JSON
-// file that the thin mains take as --purposes. With --socket it runs the kit against a block that another host serves on a socket, with
-// the kit's purposes, rules and seal limit (conformance.Purposes, conformance.Rules, conformance.SealsPerGeneration and
-// conformance.SealReservation).
+// contract is ConnectRPC in-process too. The key driver must be started
+// with the declaration that --print-declaration writes, the JSON file that the thin mains take as --purposes. With --socket it runs the
+// kit against a block that another host serves on a socket, with the kit's purposes, rules and seal limit (conformance.Purposes,
+// conformance.Rules, conformance.SealsPerGeneration and conformance.SealReservation).
 //
 // It prints one line for each case and exits 0 when no case failed, 1 when one failed, and 2 on a usage error.
 package main
@@ -49,11 +49,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	installation := fs.String("installation", "seal-conformance", "the installation the hosted block binds its wraps to")
 	blockSocket := fs.String("socket", "", "the UNIX socket of a block that another host serves")
 	printDecl := fs.Bool("print-declaration", false, "write the key purposes the key driver must serve, as JSON, and exit")
+	wraps := fs.String("wraps", "proven", "the wraps the hosted block writes: proven or first-form (seal.Options.Wraps)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	hosted := *keySocket != "" || *storeSocket != ""
+	form := map[string]seal.WrapForm{"proven": seal.WrapsProven, "first-form": seal.WrapsFirstForm}[*wraps]
 	switch {
+	case form == 0:
+		_, _ = fmt.Fprintln(stderr, "seal-conformance: --wraps is proven or first-form")
+		return 2
 	case fs.NArg() != 0:
 		_, _ = fmt.Fprintln(stderr, "seal-conformance: no arguments are taken")
 		return 2
@@ -87,6 +92,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			Purposes:     conformance.Purposes(),
 			Rules:        conformance.Rules(),
 			Installation: *installation,
+			Wraps:        form,
 			// The kit seals past the limit of a generation, so the block it hosts has the kit's small one.
 			SealsPerGeneration: conformance.SealsPerGeneration,
 			SealReservation:    conformance.SealReservation,

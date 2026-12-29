@@ -111,7 +111,7 @@ func TestThePublicKeyIsReadOnceAndAgainWhenTheKeyChanges(t *testing.T) {
 // second is another token block over the stack's seal block, as another instance of the host would be.
 func (s *stack) second(t *testing.T) tokenv1alpha1connect.TokenServiceClient {
 	t.Helper()
-	b, err := token.New(context.Background(), token.Options{Seal: s.seal, Purposes: conformance.Purposes(), Rules: token.AllowAll(), Items: s.store})
+	b, err := token.New(context.Background(), token.Options{Seal: s.seal, Purposes: conformance.Purposes(), Rules: token.AllowAll(), Items: s.store, Entries: token.EntriesProven})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,13 @@ func TestVerifyReadsTheKeyAgainForAnUnknownKid(t *testing.T) {
 	if got.Msg.GetPurpose() != conformance.PurposeES256 {
 		t.Fatalf("verified as %q", got.Msg.GetPurpose())
 	}
-	if n := s.keys.PublicKeys.Load() - before; n != int64(len(conformance.SealPurposes())) {
+	signing := 0
+	for _, p := range conformance.SealPurposes() {
+		if p.Use == seal.UseSign {
+			signing++
+		}
+	}
+	if n := s.keys.PublicKeys.Load() - before; n != int64(signing) {
 		t.Fatalf("%d PublicKey calls, want one read again of each purpose (of each slot of a ring)", n)
 	}
 	// A kid that no key has costs one read again of each purpose too, and is refused.
@@ -164,7 +170,7 @@ func TestTheSealBlocksOwnRefusalGoesToTheCaller(t *testing.T) {
 		if r.Op == seal.OpSign && bytes.Contains(r.Content, []byte(".")) && strings.Contains(string(r.Content), "eyJub3QiOnRydWV9") {
 			return seal.Decision{}, refusal.New(connect.CodePermissionDenied, "content", "content")
 		}
-		return seal.Decision{}, nil
+		return seal.Decision{MayCreate: r.Op == seal.OpMac}, nil
 	})
 	s := newStack(t, stackOptions{purposes: conformance.Purposes(), sealRules: sealRules})
 	_, err := sign(ctx, s, conformance.PurposeES384, conformance.TypeJWT, `{"not":true}`)

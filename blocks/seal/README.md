@@ -15,6 +15,7 @@ b, err := seal.New(ctx, seal.Options{
     Keys: keys, Items: items, Installation: "site-1",
     Purposes: []seal.Purpose{{Name: "session", Use: seal.UseSeal, Code: 1}, {Name: "session-id", Use: seal.UseMac}},
     Rules:    myRules, // who may do what: the host's
+    Wraps:    seal.WrapsProven, // required: WrapsFirstForm while an installation moves to proven wraps
 })
 hc, stop := socket.InProcess(b.Handler())
 defer stop()
@@ -23,6 +24,8 @@ client := sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.Clien
 
 `SignWrapped` signs with a signing pair that its minter made under the key port's root layer and the caller keeps as a blob ([record 0050](../../docs/decisions/0050-working-keys-are-wrapped-and-the-token-blocks-ring-mints-its-own-generations.md)): the host declares a `seal.UseSignWrapped` purpose with the class `seal.ClassWorking` (an anchor purpose is refused at the start, [record 0049](../../docs/decisions/0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md)), the block checks that the generation is inside its window (the purpose's `Interval` and `Overlap`), asks the host's rules on every call, and only then opens the blob through the root, checks the key against the kid, signs and verifies its own signature. See [Signing with a wrapped pair](docs/seal-block.md#signing-with-a-wrapped-pair).
 
-`just conformance` runs the kit over the memory drivers of the two ports, `key/software` and `store/memory`, through their sockets (`tools/scripts/conformance-seal.sh`); the block's own tests run it over in-memory stand-ins and test what the kit cannot (several recipients, the cache, a port that does not answer).
+A wrap of a data key says who made it (`Options.Wraps: seal.WrapsProven`), and only a wrap of a trusted wrapping key is used; `seal.WrapsFirstForm` is the form of earlier releases, for the time of the move ([Moving to proven wraps](docs/seal-block.md#moving-to-proven-wraps)). `Options.Wraps` is required.
+
+`just conformance` runs the kit over the memory drivers of the two ports, `key/software` and `store/memory`, through their sockets (`tools/scripts/conformance-seal.sh`), with proven wraps, and once with the first form; the block's own tests run it over in-memory stand-ins and test what the kit cannot (several recipients, the cache, a port that does not answer).
 
 Dependencies: the ports `key` (its root layer too, for a wrapped purpose) and `store`, `common`, `socket` (the in-memory transport of the command and the tests), the ConnectRPC and Protobuf runtimes, and `github.com/go-jose/go-jose/v4` for AES key wrap (RFC 3394), as sluis key@ had it.

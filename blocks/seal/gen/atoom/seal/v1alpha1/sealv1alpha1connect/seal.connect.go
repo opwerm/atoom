@@ -56,6 +56,9 @@ const (
 	// SealServiceRevokeWrappedProcedure is the fully-qualified name of the SealService's RevokeWrapped
 	// RPC.
 	SealServiceRevokeWrappedProcedure = "/atoom.seal.v1alpha1.SealService/RevokeWrapped"
+	// SealServiceCheckWrappedProcedure is the fully-qualified name of the SealService's CheckWrapped
+	// RPC.
+	SealServiceCheckWrappedProcedure = "/atoom.seal.v1alpha1.SealService/CheckWrapped"
 	// SealServiceRotateProcedure is the fully-qualified name of the SealService's Rotate RPC.
 	SealServiceRotateProcedure = "/atoom.seal.v1alpha1.SealService/Rotate"
 	// SealServiceEraseProcedure is the fully-qualified name of the SealService's Erase RPC.
@@ -77,6 +80,7 @@ type SealServiceClient interface {
 	PublicKey(context.Context, *connect.Request[v1alpha1.PublicKeyRequest]) (*connect.Response[v1alpha1.PublicKeyResponse], error)
 	SignWrapped(context.Context, *connect.Request[v1alpha1.SignWrappedRequest]) (*connect.Response[v1alpha1.SignWrappedResponse], error)
 	RevokeWrapped(context.Context, *connect.Request[v1alpha1.RevokeWrappedRequest]) (*connect.Response[v1alpha1.RevokeWrappedResponse], error)
+	CheckWrapped(context.Context, *connect.Request[v1alpha1.CheckWrappedRequest]) (*connect.Response[v1alpha1.CheckWrappedResponse], error)
 	Rotate(context.Context, *connect.Request[v1alpha1.RotateRequest]) (*connect.Response[v1alpha1.RotateResponse], error)
 	Erase(context.Context, *connect.Request[v1alpha1.EraseRequest]) (*connect.Response[v1alpha1.EraseResponse], error)
 	Rewrap(context.Context, *connect.Request[v1alpha1.RewrapRequest]) (*connect.Response[v1alpha1.RewrapResponse], error)
@@ -142,6 +146,12 @@ func NewSealServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(sealServiceMethods.ByName("RevokeWrapped")),
 			connect.WithClientOptions(opts...),
 		),
+		checkWrapped: connect.NewClient[v1alpha1.CheckWrappedRequest, v1alpha1.CheckWrappedResponse](
+			httpClient,
+			baseURL+SealServiceCheckWrappedProcedure,
+			connect.WithSchema(sealServiceMethods.ByName("CheckWrapped")),
+			connect.WithClientOptions(opts...),
+		),
 		rotate: connect.NewClient[v1alpha1.RotateRequest, v1alpha1.RotateResponse](
 			httpClient,
 			baseURL+SealServiceRotateProcedure,
@@ -179,6 +189,7 @@ type sealServiceClient struct {
 	publicKey       *connect.Client[v1alpha1.PublicKeyRequest, v1alpha1.PublicKeyResponse]
 	signWrapped     *connect.Client[v1alpha1.SignWrappedRequest, v1alpha1.SignWrappedResponse]
 	revokeWrapped   *connect.Client[v1alpha1.RevokeWrappedRequest, v1alpha1.RevokeWrappedResponse]
+	checkWrapped    *connect.Client[v1alpha1.CheckWrappedRequest, v1alpha1.CheckWrappedResponse]
 	rotate          *connect.Client[v1alpha1.RotateRequest, v1alpha1.RotateResponse]
 	erase           *connect.Client[v1alpha1.EraseRequest, v1alpha1.EraseResponse]
 	rewrap          *connect.Client[v1alpha1.RewrapRequest, v1alpha1.RewrapResponse]
@@ -225,6 +236,11 @@ func (c *sealServiceClient) RevokeWrapped(ctx context.Context, req *connect.Requ
 	return c.revokeWrapped.CallUnary(ctx, req)
 }
 
+// CheckWrapped calls atoom.seal.v1alpha1.SealService.CheckWrapped.
+func (c *sealServiceClient) CheckWrapped(ctx context.Context, req *connect.Request[v1alpha1.CheckWrappedRequest]) (*connect.Response[v1alpha1.CheckWrappedResponse], error) {
+	return c.checkWrapped.CallUnary(ctx, req)
+}
+
 // Rotate calls atoom.seal.v1alpha1.SealService.Rotate.
 func (c *sealServiceClient) Rotate(ctx context.Context, req *connect.Request[v1alpha1.RotateRequest]) (*connect.Response[v1alpha1.RotateResponse], error) {
 	return c.rotate.CallUnary(ctx, req)
@@ -255,6 +271,7 @@ type SealServiceHandler interface {
 	PublicKey(context.Context, *connect.Request[v1alpha1.PublicKeyRequest]) (*connect.Response[v1alpha1.PublicKeyResponse], error)
 	SignWrapped(context.Context, *connect.Request[v1alpha1.SignWrappedRequest]) (*connect.Response[v1alpha1.SignWrappedResponse], error)
 	RevokeWrapped(context.Context, *connect.Request[v1alpha1.RevokeWrappedRequest]) (*connect.Response[v1alpha1.RevokeWrappedResponse], error)
+	CheckWrapped(context.Context, *connect.Request[v1alpha1.CheckWrappedRequest]) (*connect.Response[v1alpha1.CheckWrappedResponse], error)
 	Rotate(context.Context, *connect.Request[v1alpha1.RotateRequest]) (*connect.Response[v1alpha1.RotateResponse], error)
 	Erase(context.Context, *connect.Request[v1alpha1.EraseRequest]) (*connect.Response[v1alpha1.EraseResponse], error)
 	Rewrap(context.Context, *connect.Request[v1alpha1.RewrapRequest]) (*connect.Response[v1alpha1.RewrapResponse], error)
@@ -316,6 +333,12 @@ func NewSealServiceHandler(svc SealServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(sealServiceMethods.ByName("RevokeWrapped")),
 		connect.WithHandlerOptions(opts...),
 	)
+	sealServiceCheckWrappedHandler := connect.NewUnaryHandler(
+		SealServiceCheckWrappedProcedure,
+		svc.CheckWrapped,
+		connect.WithSchema(sealServiceMethods.ByName("CheckWrapped")),
+		connect.WithHandlerOptions(opts...),
+	)
 	sealServiceRotateHandler := connect.NewUnaryHandler(
 		SealServiceRotateProcedure,
 		svc.Rotate,
@@ -358,6 +381,8 @@ func NewSealServiceHandler(svc SealServiceHandler, opts ...connect.HandlerOption
 			sealServiceSignWrappedHandler.ServeHTTP(w, r)
 		case SealServiceRevokeWrappedProcedure:
 			sealServiceRevokeWrappedHandler.ServeHTTP(w, r)
+		case SealServiceCheckWrappedProcedure:
+			sealServiceCheckWrappedHandler.ServeHTTP(w, r)
 		case SealServiceRotateProcedure:
 			sealServiceRotateHandler.ServeHTTP(w, r)
 		case SealServiceEraseProcedure:
@@ -405,6 +430,10 @@ func (UnimplementedSealServiceHandler) SignWrapped(context.Context, *connect.Req
 
 func (UnimplementedSealServiceHandler) RevokeWrapped(context.Context, *connect.Request[v1alpha1.RevokeWrappedRequest]) (*connect.Response[v1alpha1.RevokeWrappedResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.seal.v1alpha1.SealService.RevokeWrapped is not implemented"))
+}
+
+func (UnimplementedSealServiceHandler) CheckWrapped(context.Context, *connect.Request[v1alpha1.CheckWrappedRequest]) (*connect.Response[v1alpha1.CheckWrappedResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.seal.v1alpha1.SealService.CheckWrapped is not implemented"))
 }
 
 func (UnimplementedSealServiceHandler) Rotate(context.Context, *connect.Request[v1alpha1.RotateRequest]) (*connect.Response[v1alpha1.RotateResponse], error) {

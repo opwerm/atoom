@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	tokenv1alpha1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
@@ -141,36 +142,63 @@ func dropExpired(st *tokenv1alpha1.RingState, r *Ring, now time.Time) []change {
 	if len(drops) > MaxDropped {
 		sort.SliceStable(drops, func(i, j int) bool { return drops[i].GetStateSinceUnixMs() < drops[j].GetStateSinceUnixMs() })
 		forget := drops[:len(drops)-MaxDropped]
-		st.Keys = slices.DeleteFunc(st.Keys, func(k *tokenv1alpha1.RingKey) bool { return slices.Contains(forget, k) })
+		gone := make(map[*tokenv1alpha1.RingKey]bool, len(forget))
 		for _, k := range forget {
+			gone[k] = true
 			add(k, ChangeForgotten)
+		}
+		st.Keys = slices.DeleteFunc(st.Keys, func(k *tokenv1alpha1.RingKey) bool { return gone[k] })
+	}
+	return out
+}
+
+// forget removes candidates, in their order, while the item would be larger than limit. It takes one pass over the item and keeps a
+// running size, so that an item full of small entries costs no more than it holds.
+func forget(st *tokenv1alpha1.RingState, limit int, candidates []*tokenv1alpha1.RingKey) []change {
+	size := proto.Size(st)
+	if size <= limit {
+		return nil
+	}
+	var out []change
+	gone := map[*tokenv1alpha1.RingKey]bool{}
+	for _, k := range candidates {
+		if size <= limit {
+			break
+		}
+		gone[k] = true
+		size -= protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(k)) // RingState.keys is field 1
+		out = append(out, change{kid: k.GetKid(), what: ChangeForgotten, state: k.GetState()})
+	}
+	st.Keys = slices.DeleteFunc(st.Keys, func(k *tokenv1alpha1.RingKey) bool { return gone[k] })
+	return out
+}
+
+// inOrder is the entries of the item that are in the set, in the item's order.
+func inOrder(st *tokenv1alpha1.RingState, set map[*tokenv1alpha1.RingKey]bool) []*tokenv1alpha1.RingKey {
+	var out []*tokenv1alpha1.RingKey
+	for _, k := range st.GetKeys() {
+		if set[k] {
+			out = append(out, k)
 		}
 	}
 	return out
 }
 
-// fit forgets the oldest tombstones, one at a time, while the item would be larger than MaxRingItem: a tombstone is what a ring may
-// forget (beyond MaxDropped it does), so a write that the tombstones would take past the limit does not fail while one is left.
-func fit(st *tokenv1alpha1.RingState) []change {
+// fit forgets entries while the item would be larger than MaxRingItem: first those the block does not believe, in the order of the item,
+// then the oldest tombstones. A tombstone is what a ring may forget (beyond MaxDropped it does), so a write that the tombstones would
+// take past the limit does not fail while one is left, and no entry that is not believed takes room from one that is.
+func fit(st *tokenv1alpha1.RingState, untrusted map[*tokenv1alpha1.RingKey]bool) []change {
 	if proto.Size(st) <= MaxRingItem {
 		return nil
 	}
 	var drops []*tokenv1alpha1.RingKey
 	for _, k := range st.GetKeys() {
-		if k.GetState() == stateDropped {
+		if !untrusted[k] && k.GetState() == stateDropped {
 			drops = append(drops, k)
 		}
 	}
 	sort.SliceStable(drops, func(i, j int) bool { return drops[i].GetStateSinceUnixMs() < drops[j].GetStateSinceUnixMs() })
-	var out []change
-	for _, d := range drops {
-		if proto.Size(st) <= MaxRingItem {
-			break
-		}
-		st.Keys = slices.DeleteFunc(st.Keys, func(k *tokenv1alpha1.RingKey) bool { return k == d })
-		out = append(out, change{kid: d.GetKid(), what: ChangeForgotten, state: stateDropped})
-	}
-	return out
+	return forget(st, MaxRingItem, append(inOrder(st, untrusted), drops...))
 }
 
 // revokedAhead is whether a ring entry is a kid revoked ahead of time: one that the ring did not hold when it was revoked. Such an entry
@@ -321,8 +349,11 @@ func signing(st *tokenv1alpha1.RingState, p Purpose, held []slotKey) (*tokenv1al
 	return nil, slotKey{}, errNotActive
 }
 
-func (b *Block) ringKey(name string) []byte {
-	prefix := b.opts.RingPrefix
+func (b *Block) ringKey(name string) []byte { return b.opts.ringKey(name) }
+
+// ringKey is the key of a purpose's ring in the store.
+func (o Options) ringKey(name string) []byte {
+	prefix := o.RingPrefix
 	if prefix == "" {
 		prefix = DefaultRingPrefix
 	}
@@ -343,10 +374,32 @@ func (b *Block) readRing(ctx context.Context, name string) (*tokenv1alpha1.RingS
 		return nil, 0, errRing
 	}
 	st := &tokenv1alpha1.RingState{}
-	if proto.Unmarshal(res.Msg.GetItem().GetValue(), st) != nil {
+	if (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(res.Msg.GetItem().GetValue(), st) != nil {
 		return nil, 0, errRing
 	}
+	for _, k := range st.GetKeys() {
+		bound(k)
+	}
 	return st, res.Msg.GetItem().GetVersion(), nil
+}
+
+// bound clears or bounds what an entry that was read may hold and no proof holds it to, so that no entry that is believed can be made
+// large in the store: a proof that is not as long as a keyed hash, and of a wrapped pair a node, a slot and a key_id (a pair has none), a blob that
+// is too large or that its state no longer keeps, and the public key of a pair that is revoked or dropped.
+func bound(k *tokenv1alpha1.RingKey) {
+	if len(k.GetProof()) != proofLen {
+		k.Proof = nil
+	}
+	if !isWrapped(k) {
+		return
+	}
+	k.Node, k.Slot, k.KeyId = "", "", ""
+	if len(k.GetWrappedBlob()) > maxBlob || k.GetState() == stateDropped || k.GetState() == stateRevoked {
+		k.WrappedBlob = nil
+	}
+	if k.GetState() == stateDropped || k.GetState() == stateRevoked {
+		k.SpkiDer = nil
+	}
 }
 
 // errConflict is a ring item that another instance changed in between.
@@ -379,25 +432,76 @@ func (b *Block) writeRing(ctx context.Context, name string, st *tokenv1alpha1.Ri
 	return errRing
 }
 
-// mutate reads the ring of a purpose, lets fn change it, and writes it when fn changed something, with the version guard; a lost race
-// reads and plans again. It reports the changes as facts.
-func (b *Block) mutate(ctx context.Context, op Op, name string, fn func(*tokenv1alpha1.RingState) []change) (*tokenv1alpha1.RingState, []change, error) {
+// mutation is what a change of a ring takes besides the function that makes it: the view's options, and read, which sees each item as
+// it was read, before anything is made of it.
+type mutation struct {
+	viewOptions
+	read func(*tokenv1alpha1.RingState)
+}
+
+// mutate reads the ring of a purpose, lets fn change the entries the block believes (view.state), puts the proofs on what it changed, and
+// writes the item when something changed, with the version guard; a lost race reads and plans again. It reports the changes as facts. A
+// call that changed nothing but proofs that were missing does not depend on the write: the next read puts them again.
+func (b *Block) mutate(ctx context.Context, op Op, p Purpose, m mutation, fn func(*ringView) []change) (*ringView, []change, error) {
 	for range ringAttempts {
-		st, version, err := b.readRing(ctx, name)
+		item, version, err := b.readRing(ctx, p.Name)
 		if err != nil {
 			return nil, nil, err
 		}
-		changes := fn(st)
-		if len(changes) == 0 {
-			return st, nil, nil
+		if m.read != nil {
+			m.read(item)
 		}
-		changes = append(changes, fit(st)...)
-		switch err := b.writeRing(ctx, name, st, version); {
+		v, err := b.viewRing(ctx, op, p, item, m.viewOptions)
+		if err != nil {
+			return nil, nil, err
+		}
+		changes := fn(v)
+		if v.abort {
+			return v, nil, nil
+		}
+		stamped, err := b.stamp(ctx, p, v)
+		if err != nil {
+			return nil, nil, err
+		}
+		// In EntriesProven a read keeps the item under half of its limit where what is not believed takes it past that, so that a
+		// minter, which believes every entry, has room again.
+		trim := b.opts.Entries == EntriesProven && b.checksProofs(p) && len(v.untrusted) > 0
+		if len(changes) == 0 && stamped == 0 && !trim {
+			return v, nil, nil
+		}
+		st := v.merged()
+		var trimmed []change
+		if trim {
+			trimmed = forget(st, MaxRingItem/2, inOrder(st, v.untrusted))
+		}
+		if len(changes) == 0 && stamped == 0 && len(trimmed) == 0 {
+			return v, nil, nil
+		}
+		if proto.Size(st) > MaxRingItem {
+			if len(changes) == 0 && len(trimmed) == 0 {
+				return v, nil, nil // a full item takes no first proof
+			}
+			for _, k := range st.GetKeys() {
+				if _, changed := v.before[k]; v.adopted[k] && !changed && !slices.ContainsFunc(changes, func(c change) bool { return c.kid == k.GetKid() }) {
+					k.Proof = nil
+				}
+			}
+		}
+		// A call whose only changes are proofs that were missing and entries it may forget does not depend on the write.
+		must := len(changes) > 0
+		changes = append(changes, trimmed...)
+		changes = append(changes, fit(st, v.untrusted)...)
+		for i := range changes {
+			changes[i].kid = factKid(changes[i].kid)
+		}
+		switch err := b.writeRing(ctx, p.Name, st, version); {
 		case err == nil:
 			for _, c := range changes {
-				b.observeEvent(ctx, Event{Action: EventRing, Op: op, Purpose: name, Kid: c.kid, Change: c.what, State: stateWord(c.state), Reason: c.reason})
+				b.observeEvent(ctx, Event{Action: EventRing, Op: op, Purpose: p.Name, Kid: c.kid, Change: c.what, State: stateWord(c.state), Reason: c.reason})
 			}
-			return st, changes, nil
+			return v, changes, nil
+		case !must:
+			return v, nil, nil
 		case errors.Is(err, errConflict):
 			continue
 		default:
@@ -407,32 +511,43 @@ func (b *Block) mutate(ctx context.Context, op Op, name string, fn func(*tokenv1
 	return nil, nil, errRing
 }
 
-// reconcile brings the ring of a purpose in line with the keys its slots hold and the clock.
+// reconcile brings the ring of a purpose in line with the keys its slots hold and the clock, and answers the entries the block believes.
 func (b *Block) reconcile(ctx context.Context, op Op, p Purpose, held []slotKey) (*tokenv1alpha1.RingState, []change, error) {
 	if p.wrapped() != nil {
-		return b.reconcileWrapped(ctx, op, p)
+		v, changes, err := b.reconcileWrapped(ctx, op, p)
+		if err != nil {
+			return nil, nil, err
+		}
+		return v.state, changes, nil
 	}
+	// A key that Options.Revoked names does not join.
+	joining := slices.DeleteFunc(slices.Clone(held), func(h slotKey) bool { return b.revoked(h.c.kid) })
 	now := b.now()
 	// A ring of slots never keeps a wrapped pair published or active (record 0049: an anchor's keys never leave their store). A purpose
 	// that was a working purpose with a wrapped-pair ring and is declared again without it (an anchor, or a ring of slots) finds its old
 	// pairs in the item: the block refuses to read the ring, fail closed, at the start and at every call, until the pairs are out of it
 	// (revoked, or retired and dropped); it does not retire them itself, so that a wrong declaration changes nothing in the item.
 	var foreign error
-	st, changes, err := b.mutate(ctx, op, p.Name, func(st *tokenv1alpha1.RingState) []change {
+	v, changes, err := b.mutate(ctx, op, p, mutation{viewOptions: viewOptions{held: held}}, func(v *ringView) []change {
+		st := v.state
 		foreign = nil
 		if i := slices.IndexFunc(st.GetKeys(), func(k *tokenv1alpha1.RingKey) bool {
 			return isWrapped(k) && (k.GetState() == statePre || k.GetState() == stateActive)
 		}); i >= 0 {
 			foreign = fmt.Errorf("%w: the ring of %q holds the wrapped pair %q, which is %s, and the purpose is declared without a wrapped-pair source; revoke the pair (Revoke, by a block that still declares it) or give the purpose another RingPrefix",
 				errRingMismatch, p.Name, st.Keys[i].GetKid(), stateWord(st.Keys[i].GetState()))
+			v.abort = true
 			return nil
 		}
-		return plan(st, p, b.opts.Node, held, now)
+		return plan(st, p, b.opts.Node, joining, now)
 	})
 	if foreign != nil {
 		return nil, nil, foreign
 	}
-	return st, changes, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return v.state, changes, nil
 }
 
 // stateWord is the state as the facts name it.
@@ -467,6 +582,8 @@ func (b *Block) ringFailure(ctx context.Context, op Op, p string, err error) err
 		return b.refuse(ctx, op, p, connect.CodeInternal, ReasonKey, "")
 	case errors.Is(err, errRevokedFull):
 		return b.refuse(ctx, op, p, connect.CodeResourceExhausted, ReasonRing, "kid")
+	case errors.Is(err, errMac):
+		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonSeal, "")
 	}
 	return b.sealFailure(ctx, op, p, err)
 }
@@ -499,7 +616,7 @@ func (b *Block) purposeRing(p Purpose, st *tokenv1alpha1.RingState, held []slotK
 	out := &tokenv1alpha1.PurposeRing{Purpose: p.Name}
 	for _, k := range st.GetKeys() {
 		c := proto.CloneOf(k)
-		c.WrappedBlob = nil // a reader of the ring has no use of the blob: the block's own item keeps it
+		c.WrappedBlob, c.Proof = nil, nil // a reader of the ring has no use of them: the block's own item keeps them
 		out.Keys = append(out.Keys, c)
 	}
 	if p.wrapped() != nil {
@@ -529,11 +646,15 @@ func (b *Block) Ring(ctx context.Context, req *connect.Request[tokenv1alpha1.Rin
 		if err != nil {
 			return nil, b.ringFailure(ctx, OpRing, p.Name, err)
 		}
-		st, _, err := b.readRing(ctx, p.Name)
+		item, _, err := b.readRing(ctx, p.Name)
 		if err != nil {
 			return nil, b.ringFailure(ctx, OpRing, p.Name, err)
 		}
-		out.Rings = append(out.Rings, b.purposeRing(p, st, held))
+		v, err := b.viewRing(ctx, OpRing, p, item, viewOptions{held: held})
+		if err != nil {
+			return nil, b.ringFailure(ctx, OpRing, p.Name, err)
+		}
+		out.Rings = append(out.Rings, b.purposeRing(p, v.state, held))
 	}
 	return connect.NewResponse(out), nil
 }
@@ -590,31 +711,39 @@ func (b *Block) Revoke(ctx context.Context, req *connect.Request[tokenv1alpha1.R
 		return nil, err
 	}
 	now := b.now()
-	// pair is the generation of the kid when the ring holds it as a wrapped pair: the seal block is told to refuse it (below). full says
-	// the kid is not in the ring and the ring holds MaxRevoked kids revoked ahead of time already.
-	var generation uint64
-	var pair, full bool
-	_, changes, err := b.mutate(ctx, OpRevoke, p.Name, func(st *tokenv1alpha1.RingState) []change {
-		generation, pair, full = 0, false, false
-		i := slices.IndexFunc(st.GetKeys(), func(k *tokenv1alpha1.RingKey) bool { return k.GetKid() == m.GetKid() })
-		if i >= 0 && isWrapped(st.Keys[i]) {
-			generation, pair = st.Keys[i].GetGeneration(), true
-		}
-		if i < 0 {
-			if revokedAheadCount(st) >= MaxRevoked {
-				full = true
-				return nil
+	// generations are those of the wrapped pairs of the kid in the item, proven or not: the seal block is told to refuse them (below).
+	// full says the kid is not in the ring and the ring holds MaxRevoked kids revoked ahead of time already.
+	var generations []uint64
+	var full bool
+	read := func(item *tokenv1alpha1.RingState) { generations = b.pairGenerations(p, item, m.GetKid()) }
+	_, changes, err := b.mutate(ctx, OpRevoke, p, mutation{viewOptions: viewOptions{revoke: m.GetKid()}, read: read}, func(v *ringView) []change {
+		full = false
+		st := v.state
+		var held bool
+		var out []change
+		for _, k := range st.GetKeys() {
+			if k.GetKid() != m.GetKid() {
+				continue
 			}
-			k := &tokenv1alpha1.RingKey{Kid: m.GetKid(), Algorithm: p.Algorithm, State: stateRevoked, AddedUnixMs: ms(now), StateSinceUnixMs: ms(now)}
-			st.Keys = append(st.Keys, k)
-			return []change{{kid: k.GetKid(), what: ChangeRevoked, state: stateRevoked}}
+			held = true
+			if k.GetState() == stateRevoked {
+				continue
+			}
+			enter(k, stateRevoked, now)
+			compactRevoked(k)
+			if len(out) == 0 {
+				out = append(out, change{kid: k.GetKid(), what: ChangeRevoked, state: stateRevoked})
+			}
 		}
-		k := st.Keys[i]
-		if k.GetState() == stateRevoked {
+		if held {
+			return out
+		}
+		if revokedAheadCount(st) >= MaxRevoked {
+			full = true
 			return nil
 		}
-		enter(k, stateRevoked, now)
-		compactRevoked(k)
+		k := &tokenv1alpha1.RingKey{Kid: m.GetKid(), Algorithm: p.Algorithm, State: stateRevoked, AddedUnixMs: ms(now), StateSinceUnixMs: ms(now)}
+		st.Keys = append(st.Keys, k)
 		return []change{{kid: k.GetKid(), what: ChangeRevoked, state: stateRevoked}}
 	})
 	// A revoked pair is never named to the seal block again by this block: every Sign reads the ring first. A copy of its blob is
@@ -626,17 +755,19 @@ func (b *Block) Revoke(ctx context.Context, req *connect.Request[tokenv1alpha1.R
 	// succeeded is the generation unknown and no call made. A failure of the seal block fails the Revoke: the call is not a
 	// success until the seal block has it. A minter holds no seal block and only moves the ring; a server's reads of the ring tell the
 	// seal block of it (refuseRetired).
-	if pair && p.wrapped() != nil && b.opts.Role == RoleServer {
-		if start, serr := b.revokePair(ctx, OpRevoke, p, generation, m.GetKid()); serr != nil {
-			if err == nil {
-				err = serr
+	if p.wrapped() != nil && b.opts.Role == RoleServer {
+		for _, generation := range generations {
+			if start, serr := b.revokePair(ctx, OpRevoke, p, generation, m.GetKid()); serr != nil {
+				if err == nil {
+					err = serr
+				}
+			} else {
+				b.noteSealStart(start)
+				b.refusedMu.Lock()
+				b.refused[refusedPair{purpose: p.Name, kid: m.GetKid()}] = start
+				delete(b.sealBackoff, refusedPair{purpose: p.Name, kid: m.GetKid()})
+				b.refusedMu.Unlock()
 			}
-		} else {
-			b.noteSealStart(start)
-			b.refusedMu.Lock()
-			b.refused[refusedPair{purpose: p.Name, kid: m.GetKid()}] = start
-			delete(b.sealBackoff, refusedPair{purpose: p.Name, kid: m.GetKid()})
-			b.refusedMu.Unlock()
 		}
 	}
 	switch {
@@ -645,7 +776,32 @@ func (b *Block) Revoke(ctx context.Context, req *connect.Request[tokenv1alpha1.R
 	case full:
 		return nil, b.ringFailure(ctx, OpRevoke, p.Name, errRevokedFull)
 	}
-	return connect.NewResponse(&tokenv1alpha1.RevokeResponse{Changed: len(changes) > 0}), nil
+	revoked := slices.ContainsFunc(changes, func(c change) bool { return c.what == ChangeRevoked })
+	return connect.NewResponse(&tokenv1alpha1.RevokeResponse{Changed: revoked}), nil
+}
+
+// pairGenerations are the generations of the wrapped pairs of a kid in the item whose window in the seal block may be open: the seal
+// block takes no other. A pair has one generation; an item that names another for it was changed, and the ring's revocation then stands
+// without a call for that one.
+func (b *Block) pairGenerations(p Purpose, item *tokenv1alpha1.RingState, kid string) []uint64 {
+	w := p.wrapped()
+	if w == nil {
+		return nil
+	}
+	now := b.now()
+	var out []uint64
+	seen := map[uint64]bool{}
+	for _, k := range item.GetKeys() {
+		g := k.GetGeneration()
+		if k.GetKid() != kid || !isWrapped(k) || seen[g] {
+			continue
+		}
+		seen[g] = true
+		if g <= w.generationAt(now.Add(w.interval())) && now.Before(w.startOf(g).Add(w.interval()+b.sealOverlap[p.Name])) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // ConfirmPublished records the host's statement that every published copy of the key set has the kids since a time: the first
@@ -670,9 +826,9 @@ func (b *Block) ConfirmPublished(ctx context.Context, req *connect.Request[token
 	if err := b.decide(ctx, Request{Op: OpConfirm, Purpose: p.Name}); err != nil {
 		return nil, err
 	}
-	_, changes, err := b.mutate(ctx, OpConfirm, p.Name, func(st *tokenv1alpha1.RingState) []change {
+	_, changes, err := b.mutate(ctx, OpConfirm, p, mutation{}, func(v *ringView) []change {
 		var out []change
-		for _, k := range st.GetKeys() {
+		for _, k := range v.state.GetKeys() {
 			if k.GetState() == statePre && k.GetConfirmedUnixMs() == 0 && slices.Contains(m.GetKids(), k.GetKid()) {
 				k.ConfirmedUnixMs = ms(at)
 				out = append(out, change{kid: k.GetKid(), what: ChangeConfirmed, state: statePre})
@@ -685,7 +841,9 @@ func (b *Block) ConfirmPublished(ctx context.Context, req *connect.Request[token
 	}
 	res := &tokenv1alpha1.ConfirmPublishedResponse{}
 	for _, c := range changes {
-		res.Confirmed = append(res.Confirmed, c.kid)
+		if c.what == ChangeConfirmed {
+			res.Confirmed = append(res.Confirmed, c.kid)
+		}
 	}
 	return connect.NewResponse(res), nil
 }
@@ -711,7 +869,8 @@ func (b *Block) ringEntries(ctx context.Context, op Op, p Purpose, fresh bool, k
 		}
 		pk, err := parsePublic(k.GetAlgorithm(), k.GetSpkiDer())
 		if err != nil || pk.algorithm != p.Algorithm {
-			return nil, "", errInconsistent
+			b.reportUntrusted(ctx, op, p, k) // one bad entry does not fail the others
+			continue
 		}
 		out = append(out, entry{kid: k.GetKid(), key: pk, purpose: p.Name, keyID: k.GetKeyId(), types: p.Types, state: k.GetState(), node: k.GetNode()})
 	}

@@ -474,6 +474,7 @@ func tryNew(t *testing.T, purposes []seal.Purpose, decl []purpose.Declaration, c
 		Purposes:     purposes,
 		Rules:        seal.AllowAll(),
 		Installation: wInstall,
+		Wraps:        testWraps,
 	}
 	if change != nil {
 		change(&o)

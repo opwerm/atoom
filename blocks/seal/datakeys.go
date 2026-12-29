@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"sync/atomic"
@@ -94,8 +95,12 @@ func (b *Block) staleKeys(match func(keyRef) bool) {
 }
 
 func (b *Block) wrapContext(ref keyRef, recipient string) wrap.Context {
+	domain := b.opts.WrapDomain
+	if ref.proven {
+		domain = b.opts.ProvenWrapDomain
+	}
 	return wrap.Context{
-		Domain: b.opts.WrapDomain, Installation: b.opts.Installation, Scope: scopePart(ref.scope),
+		Domain: domain, Installation: b.opts.Installation, Scope: scopePart(ref.scope),
 		Purpose: ref.purpose, Generation: ref.generation, Recipient: recipient,
 	}
 }
@@ -203,16 +208,17 @@ func wrapID(w *sealv1alpha1.DataKeyWrap) []byte {
 }
 
 // openOwn reads this instance's wrap of ref and opens it, and returns the wrap's identity (wrapID) with the key: errNoKey when there is
-// no wrap of the key at all, errNotWrapped when there are wraps and none is this instance's.
+// no wrap of the key at all, errNotWrapped when there are wraps and none is this instance's, errUntrusted (told to the host) when a
+// proven wrap does not prove its maker.
 func (b *Block) openOwn(ctx context.Context, ref keyRef) (key, from []byte, err error) {
-	w, found, err := b.getWrap(ctx, ref, b.recipient)
+	item, found, err := b.getWrap(ctx, ref, b.recipient)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !found {
 		// The listing is read after the Get, so a key that another caller made in between shows up here, its wrap for this instance
 		// included: open that one rather than answer that there is none.
-		others, err := b.listWraps(ctx, b.linePrefix(ref.line()))
+		others, err := b.listWraps(ctx, ref.proven, b.linePrefix(ref.line()))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -222,27 +228,35 @@ func (b *Block) openOwn(ctx context.Context, ref keyRef) (key, from []byte, err 
 				continue
 			}
 			if o.recipient == b.recipient {
-				w = o.wrap
+				item = o
 				break
 			}
 			notWrapped = true
 		}
 		switch {
-		case w != nil:
+		case item.wrap != nil:
 		case notWrapped:
 			return nil, nil, errNotWrapped
 		default:
 			return nil, nil, errNoKey
 		}
 	}
-	key, err = b.unwrap(ctx, ref, w)
+	w := item.wrap
+	if ref.proven {
+		key, err = b.unwrapProven(ctx, ref, item)
+		if errors.Is(err, errUntrusted) {
+			b.tellUntrusted(ctx, ref)
+		}
+	} else {
+		key, err = b.unwrap(ctx, ref, w)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	return key, wrapID(w), nil
 }
 
-// unwrap opens a wrap addressed to this instance: the key port does the ECDH with the wrapping key, the block derives the key-encryption
+// unwrap opens a wrap of the first form addressed to this instance: the key port does the ECDH with the wrapping key, the block derives the key-encryption
 // key and unwraps. The shared secret is zeroed after use.
 func (b *Block) unwrap(ctx context.Context, ref keyRef, w *sealv1alpha1.DataKeyWrap) ([]byte, error) {
 	if w.GetPurpose() != ref.purpose || w.GetGeneration() != ref.generation || w.GetRecipient() != b.recipient {
@@ -279,6 +293,7 @@ func (b *Block) recipients(ctx context.Context) ([]recipient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("seal: the recipients: %w", err)
 	}
+	b.sawRecipients(keys)
 	seen := map[string]bool{}
 	var out []recipient
 	for _, k := range keys {
@@ -298,15 +313,27 @@ func (b *Block) recipients(ctx context.Context) ([]recipient, error) {
 	return out, nil
 }
 
-// wrapFor wraps dataKey for one recipient.
-func (b *Block) wrapFor(ref keyRef, r recipient, dataKey []byte) (wrapItem, error) {
-	eph, wrapped, err := wrap.Wrap(b.wrapContext(ref, r.label), r.pub, dataKey)
+// wrapFor wraps dataKey for one recipient. A proven wrap takes one ECDH of the key port: that of this instance's wrapping key with the
+// recipient's, its own included.
+func (b *Block) wrapFor(ctx context.Context, ref keyRef, r recipient, dataKey []byte) (wrapItem, error) {
+	w := &sealv1alpha1.DataKeyWrap{Purpose: ref.purpose, Generation: ref.generation, Recipient: r.label}
+	var err error
+	if !ref.proven {
+		w.EphemeralPublic, w.WrappedKey, err = wrap.Wrap(b.wrapContext(ref, r.label), r.pub, dataKey)
+	} else {
+		var zs []byte
+		if zs, err = b.agree(ctx, r.pub.Bytes()); err != nil {
+			return wrapItem{}, err
+		}
+		defer clear(zs)
+		w.Maker = b.recipient
+		parties := wrap.Parties{Maker: b.recipient, MakerPublic: b.wrapping, RecipientPublic: r.pub}
+		w.EphemeralPublic, w.WrappedKey, err = wrap.MakeProven(b.wrapContext(ref, r.label), parties, zs, dataKey)
+	}
 	if err != nil {
 		return wrapItem{}, err
 	}
-	return wrapItem{ref: ref, recipient: r.label, wrap: &sealv1alpha1.DataKeyWrap{
-		Purpose: ref.purpose, Generation: ref.generation, Recipient: r.label, EphemeralPublic: eph, WrappedKey: wrapped,
-	}}, nil
+	return wrapItem{ref: ref, recipient: r.label, wrap: w}, nil
 }
 
 // make makes the data key of ref when no wrap of it exists, one maker at a time: 32 random bytes from the operating system, wrapped for
@@ -319,6 +346,11 @@ func (b *Block) wrapFor(ref keyRef, r recipient, dataKey []byte) (wrapItem, erro
 func (b *Block) make(ctx context.Context, ref keyRef) (*entry, error) {
 	b.makeMu.Lock()
 	defer b.makeMu.Unlock()
+	return b.makeLocked(ctx, ref)
+}
+
+// makeLocked is make for a caller that holds makeMu.
+func (b *Block) makeLocked(ctx context.Context, ref keyRef) (*entry, error) {
 	stale := &atomic.Bool{}
 	b.flightMu.Lock()
 	b.makes[ref] = stale
@@ -354,7 +386,7 @@ func (b *Block) make(ctx context.Context, ref keyRef) (*entry, error) {
 	}
 	items := make([]wrapItem, 0, len(recips))
 	for _, r := range recips {
-		it, err := b.wrapFor(ref, r, key)
+		it, err := b.wrapFor(ctx, ref, r, key)
 		if err != nil {
 			clear(key)
 			return nil, fmt.Errorf("seal: wrap: %w", err)
@@ -389,18 +421,18 @@ func (b *Block) make(ctx context.Context, ref keyRef) (*entry, error) {
 	return e, nil
 }
 
-// current returns the current generation of a line: the highest that has a wrap, or 0 when the key was never made (or was erased).
+// current returns the current generation of a line: the highest that has a wrap, or 0 when the key was never made (or was erased). Of
+// proven wraps it is the highest that a trusted maker vouches for (currentProven).
 func (b *Block) current(ctx context.Context, l line) (uint32, error) {
+	if l.proven {
+		return b.currentProven(ctx, l)
+	}
 	if g, ok := b.cache.generation(l); ok {
 		return g, nil
 	}
-	wraps, err := b.listWraps(ctx, b.linePrefix(l))
+	g, err := b.highest(ctx, l)
 	if err != nil {
 		return 0, err
-	}
-	var g uint32
-	for _, w := range wraps {
-		g = max(g, w.ref.generation)
 	}
 	if g > 0 {
 		b.cache.setGeneration(l, g)
@@ -408,72 +440,121 @@ func (b *Block) current(ctx context.Context, l line) (uint32, error) {
 	return g, nil
 }
 
-// rotate makes generation after+1 of a line, or finds that another instance made it, and makes it the current one here.
-func (b *Block) rotate(ctx context.Context, l line) (uint32, error) {
+// highest is the highest generation of a line that has an item, whoever made it, read from the store: 0 for none.
+func (b *Block) highest(ctx context.Context, l line) (uint32, error) {
+	wraps, err := b.listWraps(ctx, l.proven, b.linePrefix(l))
+	if err != nil {
+		return 0, err
+	}
+	var g uint32
+	for _, w := range wraps {
+		g = max(g, w.ref.generation)
+	}
+	return g, nil
+}
+
+// raise moves a line whose current generation g is below floor to floor: a new line to its first key, and a line with a lower
+// generation past what the host's configuration names (Purpose.MinGeneration).
+func (b *Block) raise(ctx context.Context, l line, g, floor uint32) (uint32, error) {
+	if g > 0 {
+		return b.moveTo(ctx, l, floor, "min_generation")
+	}
+	n, err := b.makeAt(ctx, l, floor)
+	if err != nil {
+		return 0, err
+	}
+	b.cache.setGeneration(l, n)
+	return n, nil
+}
+
+// above is the number after generation g, at least floor. The highest number of a uint32 has none after it: errExhausted, never 0.
+func above(g, floor uint32) (uint32, error) {
+	if g == math.MaxUint32 {
+		return 0, errExhausted
+	}
+	return max(g+1, floor), nil
+}
+
+// rotate makes the generation after the current one of a line, at least floor, or finds that another instance made it, and makes it the
+// current one here.
+func (b *Block) rotate(ctx context.Context, l line, floor uint32) (uint32, error) {
+	// Another instance may have rotated since this one cached the generation: read the line again.
+	if l.proven {
+		b.cache.forgetGeneration(l)
+	}
 	g, err := b.current(ctx, l)
 	if err != nil {
 		return 0, err
 	}
-	// Another instance may have rotated since this one cached the generation: read the line again.
-	wraps, err := b.listWraps(ctx, b.linePrefix(l))
+	if !l.proven {
+		listed, err := b.highest(ctx, l)
+		if err != nil {
+			return 0, err
+		}
+		g = max(g, listed)
+	}
+	next, err := above(g, floor)
 	if err != nil {
 		return 0, err
 	}
-	for _, w := range wraps {
-		g = max(g, w.ref.generation)
-	}
-	next := keyRef{scope: l.scope, purpose: l.purpose, generation: g + 1}
-	if err := b.makeGeneration(ctx, next); err != nil {
-		return 0, err
-	}
-	b.cache.setGeneration(l, next.generation)
-	b.observe(ctx, Event{Action: EventRotate, Purpose: l.purpose, Scope: l.scope, Generation: next.generation})
-	return next.generation, nil
+	return b.moveTo(ctx, l, next, "")
 }
 
-// rotateFrom moves a line past generation g: to the newest generation when another instance has already made one, or to g+1, which it
-// makes. The seal limit and a compromised mark use it, so that two instances that meet the same limit make one generation, not two.
-func (b *Block) rotateFrom(ctx context.Context, l line, g uint32, reason string) (uint32, error) {
+// rotateFrom moves a line past generation g: to the newest generation when another instance has already made one, or to the next number,
+// which it makes. The seal limit and a compromised mark use it, so that two instances that meet the same limit make one generation, not
+// two.
+func (b *Block) rotateFrom(ctx context.Context, l line, g, floor uint32, reason string) (uint32, error) {
 	b.cache.forgetGeneration(l)
 	cur, err := b.current(ctx, l)
 	if err != nil {
 		return 0, err
 	}
-	if cur > g {
+	if cur > g && cur >= floor {
 		return cur, nil
 	}
-	next := keyRef{scope: l.scope, purpose: l.purpose, generation: g + 1}
-	if err := b.makeGeneration(ctx, next); err != nil {
+	next, err := above(g, floor)
+	if err != nil {
 		return 0, err
 	}
-	b.cache.setGeneration(l, next.generation)
-	b.observe(ctx, Event{Action: EventRotate, Purpose: l.purpose, Scope: l.scope, Generation: next.generation, Reason: reason})
-	return next.generation, nil
+	return b.moveTo(ctx, l, next, reason)
 }
 
-// makeGeneration makes the key of a new generation for a rotation. A make that a drop overtook after it wrote or found the key's wraps
-// (errNotKept) has made the generation: the key is in the store and only not in this instance's cache, so the rotation goes on and the
-// next call opens the key from its wrap. Answering a failure there would make the host's retry rotate a second time.
-func (b *Block) makeGeneration(ctx context.Context, ref keyRef) error {
-	if _, err := b.make(ctx, ref); err != nil && !errors.Is(err, errNotKept) {
-		return err
+// moveTo makes the generation from of a line (makeAt), makes it the current one here and tells the rotation.
+func (b *Block) moveTo(ctx context.Context, l line, from uint32, reason string) (uint32, error) {
+	g, err := b.makeAt(ctx, l, from)
+	if err != nil {
+		return 0, err
 	}
-	return nil
+	b.cache.setGeneration(l, g)
+	b.observe(ctx, Event{Action: EventRotate, Purpose: l.purpose, Scope: l.scope, Generation: g, Reason: reason})
+	return g, nil
 }
 
-// erase deletes every wrap of a line, every generation and every recipient, with the counters and marks of its generations, and drops
-// the line from the cache. The opens of the line that are under way are marked first, so that one that read a wrap before it went does
-// not put its key after the drop.
-func (b *Block) erase(ctx context.Context, l line) (int, error) {
-	n, err := b.eraseWraps(ctx, l)
-	if err == nil {
-		err = b.deleteLineState(ctx, l)
+// erase deletes every wrap of a scope and purpose, of both forms, every generation and every recipient, with the counters and marks of
+// its generations, and drops them from the cache. The opens that are under way are marked first, so that one that read a wrap before it
+// went does not put its key after the drop.
+func (b *Block) erase(ctx context.Context, scope, purpose string) (int, error) {
+	forms := []line{{scope: scope, purpose: purpose}, {scope: scope, purpose: purpose, proven: true}}
+	n := 0
+	var err error
+	for _, l := range forms {
+		var c int
+		c, err = b.eraseWraps(ctx, l)
+		n += c
+		if err == nil {
+			err = b.deleteLineState(ctx, l)
+		}
+		if err != nil {
+			break
+		}
 	}
-	b.staleKeys(func(r keyRef) bool { return r.line() == l })
-	b.cache.dropLine(l)
-	b.dropBudgets(l)
+	b.staleKeys(func(r keyRef) bool { return r.scope == scope && r.purpose == purpose })
+	for _, l := range forms {
+		b.cache.dropLine(l)
+		b.dropBudgets(l)
+	}
 	if n > 0 {
-		b.observe(ctx, Event{Action: EventErase, Purpose: l.purpose, Scope: l.scope, Count: n})
+		b.observe(ctx, Event{Action: EventErase, Purpose: purpose, Scope: scope, Count: n})
 	}
 	return n, err
 }
@@ -486,7 +567,7 @@ func (b *Block) erase(ctx context.Context, l line) (int, error) {
 func (b *Block) eraseWraps(ctx context.Context, l line) (int, error) {
 	n := 0
 	for range eraseAttempts {
-		wraps, err := b.listWraps(ctx, b.linePrefix(l))
+		wraps, err := b.listWraps(ctx, l.proven, b.linePrefix(l))
 		if err != nil {
 			return n, err
 		}
@@ -509,20 +590,25 @@ func (b *Block) eraseWraps(ctx context.Context, l line) (int, error) {
 // With remove, it then removes the wraps of the recipients that the list does not hold, from each key whose own wrap it saw and whose
 // own wraps for the listed recipients are written (removeUnlisted). The cache is dropped before the list is read, so an instance that is
 // no longer a recipient forgets its keys even though the pass then refuses it.
+//
+// Wraps are written in the form of the block's mode (Options.Wraps) only. The drops and the removals are over both forms. A proven wrap
+// of this instance that another made is written again as this instance's own, so that no key stays dependent on its maker.
 func (b *Block) rewrap(ctx context.Context, remove bool) (written, removed int, err error) {
 	if remove && b.opts.Recipients == nil {
 		return 0, 0, errNoList
 	}
-	all, err := b.listWraps(ctx, b.wrapsPrefix())
-	if err != nil {
-		return 0, 0, err
-	}
 	have := map[keyRef]map[string]wrapItem{}
-	for _, w := range all {
-		if have[w.ref] == nil {
-			have[w.ref] = map[string]wrapItem{}
+	for _, proven := range []bool{false, true} {
+		all, err := b.listWraps(ctx, proven, b.wrapsPrefix(proven))
+		if err != nil {
+			return 0, 0, err
 		}
-		have[w.ref][w.recipient] = w
+		for _, w := range all {
+			if have[w.ref] == nil {
+				have[w.ref] = map[string]wrapItem{}
+			}
+			have[w.ref][w.recipient] = w
+		}
 	}
 	b.dropErased(have)
 	if err := b.dropMarked(ctx); err != nil {
@@ -535,10 +621,11 @@ func (b *Block) rewrap(ctx context.Context, remove bool) (written, removed int, 
 	failed := map[keyRef]bool{}
 	var errs []error
 	for ref, got := range have {
-		if _, ok := got[b.recipient]; !ok {
-			continue // not this instance's to open: another will wrap it for this one
+		own, ok := got[b.recipient]
+		if !ok || ref.proven != b.proven() {
+			continue // not this instance's to open (another will wrap it for this one), or not of the form this mode writes
 		}
-		lacks := false
+		lacks := ref.proven && own.wrap.GetMaker() != b.recipient
 		for _, r := range recips {
 			if _, ok := got[r.label]; !ok {
 				lacks = true
@@ -547,10 +634,18 @@ func (b *Block) rewrap(ctx context.Context, remove bool) (written, removed int, 
 		if !lacks {
 			continue
 		}
-		n, err := b.wrapMissing(ctx, ref, recips)
+		n, again, err := b.wrapMissing(ctx, ref, recips)
 		written += n
+		if again != nil {
+			// The own wrap is another now: the key held open came from the old one, and the removals are guarded by the new one.
+			got[b.recipient] = *again
+			b.staleKeys(func(r keyRef) bool { return r == ref })
+			b.cache.drop(ref)
+		}
 		switch {
 		case err == nil:
+		case errors.Is(err, errUntrusted):
+			failed[ref] = true // told as a fact; a pass does not fail over an item that nobody trusted made
 		case errors.Is(err, errChanged), errors.Is(err, errNoKey), errors.Is(err, errNotWrapped):
 			// The key was erased, or this instance's wrap of it removed or written again, since the listing: nothing was written, and
 			// the key that this instance holds open of it is dropped. The next pass looks at the key again.
@@ -573,7 +668,8 @@ func (b *Block) rewrap(ctx context.Context, remove bool) (written, removed int, 
 }
 
 // wrapMissing writes the wraps of a data key for the recipients of recips that lack one, all in one transaction guarded by this
-// instance's own wrap of the key (createGuarded), as the removals of a pass are guarded (deleteForeign).
+// instance's own wrap of the key (createGuarded), as the removals of a pass are guarded (deleteForeign). A proven own wrap that another
+// instance made is written again in the same transaction, made by this one; it is then returned, as listed.
 //
 // The guard is taken from a listing of the key's wraps made just before the write, and not from the pass's listing, which may be old by
 // the whole pass. That own wrap must be the wrap that the key in hand was opened from (wrapID, kept in the cache entry): a key that was
@@ -585,11 +681,10 @@ func (b *Block) rewrap(ctx context.Context, remove bool) (written, removed int, 
 // "Never a wrap of an erased key"). When a condition fails (the guard, or a wrap that another instance wrote first),
 // the key's wraps are listed again and the ones still missing are written, at most wrapAttempts times (errWrapBusy after). It returns how
 // many wraps it wrote.
-func (b *Block) wrapMissing(ctx context.Context, ref keyRef, recips []recipient) (int, error) {
-	written := 0
-	err := b.withEntry(ctx, ref, false, func(key []byte, _ bool, from []byte) error {
+func (b *Block) wrapMissing(ctx context.Context, ref keyRef, recips []recipient) (written int, again *wrapItem, err error) {
+	err = b.withEntry(ctx, ref, false, func(key []byte, _ bool, from []byte) error {
 		for range wrapAttempts {
-			now, err := b.listWraps(ctx, b.wrapKey(ref, ""))
+			now, err := b.listWraps(ctx, ref.proven, b.wrapKey(ref, ""))
 			if err != nil {
 				return err
 			}
@@ -612,19 +707,34 @@ func (b *Block) wrapMissing(ctx context.Context, ref keyRef, recips []recipient)
 				if there[r.label] {
 					continue
 				}
-				it, err := b.wrapFor(ref, r, key)
+				it, err := b.wrapFor(ctx, ref, r, key)
 				if err != nil {
 					return err
 				}
 				items = append(items, it)
 			}
-			if len(items) == 0 {
+			var mine *wrapItem
+			if ref.proven && own.wrap.GetMaker() != b.recipient {
+				it, err := b.wrapFor(ctx, ref, recipient{label: b.recipient, pub: b.wrapping}, key)
+				if err != nil {
+					return err
+				}
+				mine = &it
+			}
+			if len(items) == 0 && mine == nil {
 				return nil // another instance was first for every one
 			}
-			switch err := b.createGuarded(ctx, own, items); {
+			switch version, err := b.createGuarded(ctx, own, mine, items); {
 			case err == nil:
 				written = len(items)
-				for _, it := range items {
+				wrote := items
+				if mine != nil {
+					mine.version = version
+					again = mine
+					written++
+					wrote = append(wrote, *mine)
+				}
+				for _, it := range wrote {
 					b.observe(ctx, Event{Action: EventWrap, Purpose: ref.purpose, Scope: ref.scope, Generation: ref.generation, Recipient: it.recipient})
 				}
 				return nil
@@ -635,20 +745,22 @@ func (b *Block) wrapMissing(ctx context.Context, ref keyRef, recips []recipient)
 		}
 		return errWrapBusy
 	})
-	return written, err
+	return written, again, err
 }
 
 // removeUnlisted removes, from each data key whose wrap for this instance exists, the wraps of the recipients that are not in recips. It
 // leaves alone a key that this instance has no wrap of (it cannot tell that the key keeps a wrap that someone can open), and a key whose
 // pass of wrapping failed (the listed recipients may still lack theirs). This instance's own wrap is in recips, because recipients checks
 // that, and is never a victim. The delete of each key is guarded by the version of the own wrap (deleteForeign), so a key is not left with
-// no wrap even when it is erased at the same moment.
+// no wrap even when it is erased at the same moment. Of proven wraps, a key is touched only when its own wrap opens: one that nobody
+// trusted made is no key that this instance keeps.
 func (b *Block) removeUnlisted(ctx context.Context, have map[keyRef]map[string]wrapItem, recips []recipient, failed map[keyRef]bool) (int, error) {
 	listed := make(map[string]bool, len(recips))
 	for _, r := range recips {
 		listed[r.label] = true
 	}
 	var groups []foreign
+	var errs []error
 	for ref, got := range have {
 		own, ok := got[b.recipient]
 		if !ok || failed[ref] || own.version == 0 {
@@ -658,6 +770,26 @@ func (b *Block) removeUnlisted(ctx context.Context, have map[keyRef]map[string]w
 		for label, w := range got {
 			if !listed[label] && label != b.recipient {
 				g.victims = append(g.victims, w)
+			}
+		}
+		if len(g.victims) > 0 && ref.proven {
+			err := b.withEntry(ctx, ref, false, func(_ []byte, _ bool, from []byte) error {
+				if !bytes.Equal(wrapID(own.wrap), from) {
+					return errChanged
+				}
+				return nil
+			})
+			switch {
+			case err == nil:
+			case errors.Is(err, errUntrusted), errors.Is(err, errNoKey), errors.Is(err, errNotWrapped):
+				continue
+			case errors.Is(err, errChanged):
+				b.staleKeys(func(r keyRef) bool { return r == ref })
+				b.cache.drop(ref)
+				continue
+			default:
+				errs = append(errs, err)
+				continue
 			}
 		}
 		if len(g.victims) > 0 {
@@ -670,7 +802,7 @@ func (b *Block) removeUnlisted(ctx context.Context, have map[keyRef]map[string]w
 	for _, w := range gone {
 		b.observe(ctx, Event{Action: EventUnwrap, Purpose: w.ref.purpose, Scope: w.ref.scope, Generation: w.ref.generation, Recipient: w.recipient})
 	}
-	return len(gone), err
+	return len(gone), errors.Join(append(errs, err)...)
 }
 
 // dropErased drops from the cache the data keys that have no wrap for this instance any more, and those whose wrap for this instance is

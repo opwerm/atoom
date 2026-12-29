@@ -1,7 +1,9 @@
 package token_test
 
 import (
+	"cmp"
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,12 +20,13 @@ import (
 
 // stack is a seal block over fakeKeys, and a token block over it, each called in-process through its client.
 type stack struct {
-	keys   *tokentest.Keys
-	items  *tokentest.Items
-	store  storev1alpha1connect.ItemServiceClient
-	seal   sealv1alpha1connect.SealServiceClient
-	client tokenv1alpha1connect.TokenServiceClient
-	block  *token.Block
+	keysClient keyv1alpha1connect.KeyStoreServiceClient // for stackOptions.keys of another stack over the same keys
+	keys       *tokentest.Keys
+	items      *tokentest.Items
+	store      storev1alpha1connect.ItemServiceClient
+	seal       sealv1alpha1connect.SealServiceClient
+	client     tokenv1alpha1connect.TokenServiceClient
+	block      *token.Block
 }
 
 type stackOptions struct {
@@ -40,6 +43,49 @@ type stackOptions struct {
 	root         *tokentest.Root
 	role         token.Role
 	installation string
+	entries      token.Entries // EntriesProven when empty
+	wraps        seal.WrapForm // seal.WrapsProven when 0
+}
+
+// sealPeer is what the seal blocks of the processes over one ring store share, as the instances of one installation do: the seal block's
+// own store and the wrapping key, so that all of them prove ring entries under one data key.
+type sealPeer struct {
+	mu    sync.Mutex
+	items *tokentest.Items
+	keys  *tokentest.Keys // the first process's
+}
+
+var sealPeers sync.Map // of the ring store to its sealPeer
+
+func sealPeerOf(t *testing.T, rings *tokentest.Items) *sealPeer {
+	t.Helper()
+	p, _ := sealPeers.LoadOrStore(rings, &sealPeer{items: tokentest.NewItems()})
+	t.Cleanup(func() { sealPeers.Delete(rings) })
+	return p.(*sealPeer)
+}
+
+// sameSeal has the processes over one ring store use the seal state of another's: two stores of rings in one installation.
+func sameSeal(t *testing.T, rings, as *tokentest.Items) {
+	t.Helper()
+	sealPeers.Store(rings, sealPeerOf(t, as))
+	t.Cleanup(func() { sealPeers.Delete(rings) })
+}
+
+// join gives a new process the wrapping key of the first, and made records the first once its seal block has made it.
+func (p *sealPeer) join(k *tokentest.Keys) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.keys != nil {
+		k.AdoptAgreement(p.keys)
+	}
+}
+
+func (p *sealPeer) made(k *tokentest.Keys) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.keys == nil {
+		p.keys = k
+	}
 }
 
 func newStack(t *testing.T, o stackOptions) *stack {
@@ -53,6 +99,8 @@ func newStack(t *testing.T, o stackOptions) *stack {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The token block's installation, bound into its proofs: none unless the test names one, so that s.instance and s.second agree.
+	named := o.installation
 	if o.installation == "" {
 		o.installation = "token-test"
 	}
@@ -65,7 +113,16 @@ func newStack(t *testing.T, o stackOptions) *stack {
 		t.Cleanup(stop)
 		keys = keyv1alpha1connect.NewKeyStoreServiceClient(hc, "http://key", call.ClientOptions()...)
 	}
-	shc, sstop := socket.InProcess(storev1alpha1connect.NewItemServiceHandler(tokentest.NoStore{}))
+	s.keysClient = keys
+	s.items = o.items
+	if s.items == nil {
+		s.items = tokentest.NewItems()
+	}
+	peer := sealPeerOf(t, s.items)
+	if s.keys != nil {
+		peer.join(s.keys)
+	}
+	shc, sstop := socket.InProcess(storev1alpha1connect.NewItemServiceHandler(peer.items))
 	t.Cleanup(sstop)
 	if o.sealRules == nil {
 		o.sealRules = seal.AllowAll()
@@ -73,25 +130,29 @@ func newStack(t *testing.T, o stackOptions) *stack {
 	sb, err := seal.New(ctx, seal.Options{
 		Keys: keys, Items: storev1alpha1connect.NewItemServiceClient(shc, "http://store", call.ClientOptions()...),
 		Purposes: sps, Rules: o.sealRules, Installation: o.installation, RootPurpose: root, Now: o.clock,
+		Wraps: cmp.Or(o.wraps, seal.WrapsProven),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(sb.Close)
+	if s.keys != nil {
+		peer.made(s.keys)
+	}
 	hc, stop := socket.InProcess(sb.Handler())
 	t.Cleanup(stop)
 	s.seal = sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...)
 	if o.rules == nil {
 		o.rules = token.AllowAll()
 	}
-	s.items = o.items
-	if s.items == nil {
-		s.items = tokentest.NewItems()
-	}
 	ihc, istop := socket.InProcess(storev1alpha1connect.NewItemServiceHandler(s.items))
 	t.Cleanup(istop)
 	s.store = storev1alpha1connect.NewItemServiceClient(ihc, "http://items", call.ClientOptions()...)
-	opts := token.Options{Seal: s.seal, Purposes: o.purposes, Rules: o.rules, Observe: o.observe, Items: s.store, Node: o.node, Clock: o.clock}
+	opts := token.Options{Seal: s.seal, Purposes: o.purposes, Rules: o.rules, Observe: o.observe, Items: s.store, Node: o.node, Clock: o.clock, Entries: o.entries}
+	if opts.Entries == "" {
+		opts.Entries = token.EntriesProven
+	}
+	opts.Installation = named
 	if o.role != "" {
 		opts.Role, opts.Installation = o.role, o.installation
 	}

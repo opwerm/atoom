@@ -20,6 +20,8 @@ import (
 //
 //	<prefix>count/<scope>/<purpose>/<generation>  ->  SealCounter     the seals reserved from the generation
 //	<prefix>mark/<scope>/<purpose>/<generation>   ->  GenerationMark  the generation is compromised
+//
+// The generations of proven wraps have them under count2/ and mark2/.
 
 // errLimit says the generation has no seal left: the block rotates.
 var errLimit = errors.New("seal: the generation has made its seals")
@@ -37,7 +39,7 @@ type budget struct {
 }
 
 func (b *Block) stateKey(kind string, ref keyRef) string {
-	return b.opts.KeyPrefix + kind + "/" + scopePart(ref.scope) + "/" + ref.purpose + "/" + strconv.FormatUint(uint64(ref.generation), 10)
+	return b.opts.KeyPrefix + formed(kind, ref.proven) + "/" + scopePart(ref.scope) + "/" + ref.purpose + "/" + strconv.FormatUint(uint64(ref.generation), 10)
 }
 
 func (b *Block) budgetOf(ref keyRef) *budget {
@@ -178,7 +180,7 @@ func (b *Block) listKeys(ctx context.Context, prefix string) ([]string, error) {
 // deleteLineState deletes the counters and the marks of every generation of a line.
 func (b *Block) deleteLineState(ctx context.Context, l line) error {
 	for _, kind := range []string{"count", "mark"} {
-		keys, err := b.listKeys(ctx, b.opts.KeyPrefix+kind+"/"+scopePart(l.scope)+"/"+l.purpose+"/")
+		keys, err := b.listKeys(ctx, b.opts.KeyPrefix+formed(kind, l.proven)+"/"+scopePart(l.scope)+"/"+l.purpose+"/")
 		if err != nil {
 			return err
 		}
@@ -198,25 +200,22 @@ func (b *Block) deleteLineState(ctx context.Context, l line) error {
 // dropMarked drops from the cache every key whose generation is marked and whose entry does not know it yet, and forgets the current
 // generation of its line: a Rewrap pass is how a mark reaches an instance before its cache entry ends.
 func (b *Block) dropMarked(ctx context.Context) error {
-	keys, err := b.listKeys(ctx, b.opts.KeyPrefix+"mark/")
-	if err != nil {
-		return err
-	}
 	marked := map[keyRef]bool{}
-	for _, k := range keys {
-		parts := strings.Split(strings.TrimPrefix(k, b.opts.KeyPrefix+"mark/"), "/")
-		if len(parts) != 3 {
-			continue
-		}
-		g, err := strconv.ParseUint(parts[2], 10, 32)
+	for _, proven := range []bool{false, true} {
+		prefix := b.opts.KeyPrefix + formed("mark", proven) + "/"
+		keys, err := b.listKeys(ctx, prefix)
 		if err != nil {
-			continue
+			return err
 		}
-		scope := parts[0]
-		if scope == "-" {
-			scope = ""
+		for _, k := range keys {
+			parts := strings.Split(strings.TrimPrefix(k, prefix), "/")
+			if len(parts) != 3 {
+				continue
+			}
+			if ref, ok := parseRef(parts, proven); ok {
+				marked[ref] = true
+			}
 		}
-		marked[keyRef{scope: scope, purpose: parts[1], generation: uint32(g)}] = true
 	}
 	if len(marked) > 0 {
 		// Before the drops, as MarkCompromised does: an open of a marked generation that is under way may have read the mark before it

@@ -254,6 +254,7 @@ func Suite() []Case {
 		{Name: "the PIN release key signs no digest of the caller's", Algorithm: ES384, Attests: true, Purposes: []string{PurposeRelease}, Run: casePinRelease},
 		{Name: "public key", Algorithm: ES384, Purposes: []string{PurposeES384}, Run: casePublicKey},
 		{Name: "ecdh against a reference", Algorithm: ECDHP384, Purposes: []string{PurposeAgree}, Run: caseEcdh},
+		{Name: "ecdh of a key with its own public key", Algorithm: ECDHP384, Purposes: []string{PurposeAgree}, Run: caseEcdhOwn},
 		{Name: "an undeclared purpose is refused", Algorithm: ES384, Purposes: []string{PurposeES384}, Run: caseUndeclaredPurpose},
 		{Name: "unknown algorithm is refused", Algorithm: ES384, Purposes: []string{PurposeES384}, Run: caseUnknownAlgorithm},
 		{Name: "a digest of the wrong length is refused (ES384, 48 octets)", Algorithm: ES384, Purposes: []string{PurposeES384}, Run: caseDigestFor(PurposeES384, ES384)},
@@ -498,6 +499,42 @@ func caseEcdh(ctx context.Context, c Client) error {
 	off[len(off)-1] ^= 0x01 // a point off the curve
 	_, err = c.Ecdh(ctx, connect.NewRequest(&keyv1alpha1.EcdhRequest{Purpose: PurposeAgree, PeerPublic: off}))
 	return wantRefusal(err, connect.CodeInvalidArgument, reasonPeer)
+}
+
+// caseEcdhOwn: a key agrees with its own public key as with any other point. A caller that is maker and recipient of a wrap asks for it
+// (blocks/seal), so a store that refused it, or answered another secret each time, would not open what it made.
+func caseEcdhOwn(ctx context.Context, c Client) error {
+	ens, err := ensure(ctx, c, PurposeAgree, ECDHP384)
+	if err != nil {
+		return err
+	}
+	pub, err := parseECDSA(ens.GetSpkiDer(), "P-384")
+	if err != nil {
+		return err
+	}
+	own, err := pub.ECDH()
+	if err != nil {
+		return err
+	}
+	var first []byte
+	for range 2 {
+		res, err := c.Ecdh(ctx, connect.NewRequest(&keyv1alpha1.EcdhRequest{Purpose: PurposeAgree, PeerPublic: own.Bytes()}))
+		if err != nil {
+			return fmt.Errorf("ecdh with the key's own public key: %w", err)
+		}
+		z := res.Msg.GetSharedSecret()
+		switch {
+		case len(z) != 48:
+			return fmt.Errorf("the shared secret has %d octets, want 48", len(z))
+		case first != nil && !bytes.Equal(first, z):
+			return errors.New("two calls with one peer answered two secrets")
+		}
+		first = z
+	}
+	if bytes.Contains(own.Bytes(), first) {
+		return errors.New("the shared secret is a part of the public key")
+	}
+	return nil
 }
 
 // caseUndeclaredPurpose: a name the host did not declare is refused by every call that names a purpose, whatever the algorithm and

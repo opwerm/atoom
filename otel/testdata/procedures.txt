@@ -16,7 +16,7 @@ atoom.key.v1alpha1.UnlockService Lock Status Unlock
 atoom.largefile.v1alpha1.LargeFileService Capabilities Create List Read Stat
 atoom.notify.v1alpha1.NotifyService Capabilities Send
 atoom.rerank.v1alpha1.RerankService Capabilities Rerank
-atoom.seal.v1alpha1.SealService Capabilities Erase Mac MarkCompromised Open PublicKey RevokeWrapped Rewrap Rotate Seal Sign SignWrapped
+atoom.seal.v1alpha1.SealService Capabilities CheckWrapped Erase Mac MarkCompromised Open PublicKey RevokeWrapped Rewrap Rotate Seal Sign SignWrapped
 atoom.search.v1alpha1.SearchReadService Facets Mark Search
 atoom.search.v1alpha1.SearchVectorReadService Nearest
 atoom.search.v1alpha1.SearchVectorWriteService DropSpace Pending PutVectors

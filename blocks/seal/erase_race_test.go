@@ -24,7 +24,7 @@ import (
 
 // sWrap is the key of the wrap of the scope "s" of the kit's seal purpose, of a generation, for a recipient.
 func sWrap(generation, recipient string) string {
-	return sWraps + conformance.PurposeSeal + "/" + generation + "/" + recipient
+	return sWraps() + conformance.PurposeSeal + "/" + generation + "/" + recipient
 }
 
 // A Rewrap pass on the same instance lands while a Rotate is making the next generation, after the make read the store and before it
@@ -37,7 +37,7 @@ func TestARotateThatARewrapOvertakesRotatesOnce(t *testing.T) {
 	var ran atomic.Bool
 	hook := func(req *storev1alpha1.TransactRequest) {
 		for _, p := range req.GetPuts() {
-			if strings.HasPrefix(string(p.GetKey()), sWraps+conformance.PurposeSeal+"/2/") && ran.CompareAndSwap(false, true) {
+			if strings.HasPrefix(string(p.GetKey()), sWraps()+conformance.PurposeSeal+"/2/") && ran.CompareAndSwap(false, true) {
 				if _, err := e.client.Rewrap(context.Background(), connect.NewRequest(&sealv1alpha1.RewrapRequest{})); err != nil {
 					t.Error(err)
 				}
@@ -57,7 +57,7 @@ func TestARotateThatARewrapOvertakesRotatesOnce(t *testing.T) {
 	if g := res.Msg.GetGeneration(); g != 2 {
 		t.Fatalf("the Rotate answered generation %d, want 2", g)
 	}
-	if got := items.keysWith(sWraps + conformance.PurposeSeal + "/3/"); len(got) != 0 {
+	if got := items.keysWith(sWraps() + conformance.PurposeSeal + "/3/"); len(got) != 0 {
 		t.Fatalf("a third generation was made: %v", got)
 	}
 	envl := e.seal(t, "s", "w")
@@ -113,11 +113,12 @@ func TestARewrapDoesNotWrapAKeyErasedAndMadeAgainDuringThePass(t *testing.T) {
 	listA.set(a)
 	listB.set(a, b)
 	old := a.seal(t, "s", "old") // wrapped for A alone, and open in A's cache
-	listA.set(a, c)
+	// A trusts B as a maker (with proven wraps, a key that B makes opens only for who lists it), and B's list does not hold C.
+	listA.set(a, c, b)
 	var once sync.Once
 	var fresh atomic.Pointer[[]byte]
 	hook := func(prefix string) {
-		if prefix != "seal/mark/" { // the pass reads the marks after its listing and before its writes
+		if prefix != markRoot() { //the pass reads the marks after its listing and before its writes
 			return
 		}
 		once.Do(func() {
@@ -154,8 +155,13 @@ func TestARewrapDoesNotWrapAKeyErasedAndMadeAgainDuringThePass(t *testing.T) {
 	if _, err := a.open("s", old); reasonOf(err) != seal.ReasonOpen {
 		t.Fatalf("A kept the erased key: %v", err)
 	}
-	if res := rewrap(t, a, false); res.GetWritten() != 1 {
-		t.Fatalf("the next pass wrote %d wraps, want C's of the new key", res.GetWritten())
+	// With proven wraps the pass also writes A's own wrap, which B made, as A's.
+	want := uint32(1)
+	if testWraps == seal.WrapsProven {
+		want = 2
+	}
+	if res := rewrap(t, a, false); res.GetWritten() != want {
+		t.Fatalf("the next pass wrote %d wraps, want C's of the new key (and A's own, proven)", res.GetWritten())
 	}
 	if got, err := c.open("s", *fresh.Load()); err != nil || got != "new" {
 		t.Fatalf("C and the new key: %q, %v", got, err)
@@ -256,7 +262,7 @@ func TestAMakeThatAnEraseOvertakesDoesNotKeepTheKey(t *testing.T) {
 	if !erased.Load() {
 		t.Fatal("the Erase never ran")
 	}
-	if len(e.items.keysWith(sWraps)) == 0 {
+	if len(e.items.keysWith(sWraps())) == 0 {
 		t.Fatal("the Seal wrote no wrap that survives: it sealed under the erased key")
 	}
 	e.block.Forget()
@@ -273,32 +279,40 @@ func TestAnOpenThatAMarkOvertakesIsNotKeptUnmarked(t *testing.T) {
 	e := start(t, setup{items: items})
 	envl := e.seal(t, "s", "v")
 	e.block.Forget()
-	var once sync.Once
-	var marked atomic.Bool
+	var ran atomic.Bool
+	mark := make(chan error, 1)
 	hook := func(key string) {
-		if !strings.HasPrefix(key, "seal/mark/s/") {
+		if !strings.HasPrefix(key, markRoot()+"s/") || !ran.CompareAndSwap(false, true) {
 			return
 		}
-		once.Do(func() {
+		// With proven wraps the call goes on to prove the current generation, which waits for this open: the open goes on once the
+		// mark is written.
+		go func() {
 			_, err := e.client.MarkCompromised(context.Background(), connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{
 				Purpose: conformance.PurposeSeal, Scope: "s", Generation: 1,
 			}))
-			if err != nil {
-				t.Error(err)
+			mark <- err
+		}()
+		for range 2000 {
+			if len(items.keysWith(markRoot()+"s/")) > 0 {
 				return
 			}
-			marked.Store(true)
-		})
+			time.Sleep(time.Millisecond)
+		}
+		t.Error("the mark was not written")
 	}
 	items.afterGet.Store(&hook)
 	got, err := e.open("s", envl)
-	items.afterGet.Store(nil)
 	if err != nil || got != "v" {
 		t.Fatalf("what a marked generation sealed still opens: %q, %v", got, err)
 	}
-	if !marked.Load() {
+	if !ran.Load() {
 		t.Fatal("the mark never landed")
 	}
+	if err := <-mark; err != nil {
+		t.Fatal(err)
+	}
+	items.afterGet.Store(nil)
 	if cached, compromised := e.block.CachedMark("s", conformance.PurposeSeal, 1); cached && !compromised {
 		t.Fatal("the key read before the mark is cached unmarked")
 	}
@@ -335,6 +349,7 @@ func dropABlock(t *testing.T) <-chan struct{} {
 		Purposes:     conformance.Purposes(),
 		Rules:        conformance.Rules(),
 		Installation: "test",
+		Wraps:        testWraps,
 	})
 	if err != nil {
 		t.Fatal(err)

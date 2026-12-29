@@ -53,7 +53,7 @@ func ringPurpose(current string, slots ...string) token.Purpose {
 // instance is another token block over a stack's seal block and store: another instance of the host, with its own declaration.
 func (s *stack) instance(t *testing.T, p token.Purpose, node string, c *clock) tokenv1alpha1connect.TokenServiceClient {
 	t.Helper()
-	b, err := token.New(context.Background(), token.Options{Seal: s.seal, Purposes: []token.Purpose{p}, Rules: token.AllowAll(), Items: s.store, Node: node, Clock: c.now})
+	b, err := token.New(context.Background(), token.Options{Seal: s.seal, Purposes: []token.Purpose{p}, Rules: token.AllowAll(), Items: s.store, Node: node, Clock: c.now, Entries: token.EntriesProven})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,15 +470,22 @@ func TestTheRingOptions(t *testing.T) {
 		"a slot of two purposes": append(with(func(*token.Ring) {}),
 			token.Purpose{Name: "ring-b", Class: token.ClassAnchor, Algorithm: purpose.ES256, Types: []string{"JWT"}}),
 	} {
-		if _, err := token.New(ctx, token.Options{Seal: s.seal, Purposes: ps, Rules: token.AllowAll(), Items: s.store}); err == nil {
+		if _, err := token.New(ctx, token.Options{Seal: s.seal, Purposes: ps, Rules: token.AllowAll(), Items: s.store, Entries: token.EntriesProven}); err == nil {
 			t.Errorf("%s: accepted", what)
 		}
 	}
-	if _, err := token.New(ctx, token.Options{Seal: s.seal, Purposes: with(func(*token.Ring) {}), Rules: token.AllowAll()}); err == nil {
+	if _, err := token.New(ctx, token.Options{Seal: s.seal, Purposes: with(func(*token.Ring) {}), Rules: token.AllowAll(), Entries: token.EntriesProven}); err == nil {
 		t.Error("a ring without a store: accepted")
 	}
-	if _, err := token.New(ctx, token.Options{Seal: s.seal, Purposes: with(func(*token.Ring) {}), Rules: token.AllowAll(), Items: s.store, RingPrefix: "a b"}); err == nil {
+	if _, err := token.New(ctx, token.Options{Seal: s.seal, Purposes: with(func(*token.Ring) {}), Rules: token.AllowAll(), Items: s.store, RingPrefix: "a b", Entries: token.EntriesProven}); err == nil {
 		t.Error("a ring prefix with a space: accepted")
+	}
+	// A ring needs its mode said, and there is no default.
+	for _, mode := range []token.Entries{"", "both"} {
+		_, err := token.New(ctx, token.Options{Seal: s.seal, Purposes: with(func(*token.Ring) {}), Rules: token.AllowAll(), Items: s.store, Entries: mode})
+		if err == nil || !strings.Contains(err.Error(), "Entries") {
+			t.Errorf("a ring with the mode %q: %v", mode, err)
+		}
 	}
 }
 
