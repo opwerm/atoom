@@ -69,10 +69,11 @@ type Telemetry struct {
 	tracer  trace.TracerProvider
 	handler http.Handler
 
-	report *reporter
-	unhook func() // takes the observer of the ports out
-	stops  []func(context.Context) error
-	once   sync.Once
+	report    *reporter
+	sendsLogs bool
+	unhook    func() // takes the observer of the ports out
+	stops     []func(context.Context) error
+	once      sync.Once
 }
 
 // Logger writes to stderr, and to the collector where an address is set.
@@ -181,6 +182,7 @@ func (t *Telemetry) connect(ctx context.Context, o Options, s settings, res *res
 		p := sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(exporter)))
 		t.stops = append(t.stops, p.Shutdown)
 		t.logger = slog.New(handler{stderr: o.Stderr, send: otelslog.NewHandler(scope, otelslog.WithLoggerProvider(p))})
+		t.sendsLogs = true
 	}
 	if s.metrics.sends() || registry != nil {
 		// No exemplars, whatever OTEL_METRICS_EXEMPLAR_FILTER says: one is the exact value of one call, with its time and the id of its

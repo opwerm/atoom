@@ -47,7 +47,11 @@ type lib struct {
 	Atoom    []string // the directories of the atoom libraries it requires directly
 	External []string // the other direct dependencies, by module path or crate name
 	Replaces []string // the module paths that a replace directive redirects (Go)
+	Main     bool     // the module has a main of its own, in cmd/ (Go)
 }
+
+// keyPort is the port whose drivers hold opened keys: none of them sends telemetry.
+const keyPort = "key"
 
 // shared names libraries that several drivers of one port may use (key/slotplan, key/pinrelease, key/usbccid, key/pivattest): they are libraries, not drivers.
 type shared map[string]bool
@@ -89,8 +93,15 @@ func isRegistryLibrary(dir string) bool { return registryLibraries[dir] }
 
 // hostLibraries are the libraries that only a main or a host takes: otel, which connects the OpenTelemetry libraries. One is neither a
 // port nor a driver: it brings the SDK it connects. No port, driver, block or library around an engine requires it, so that a consumer
-// of a library never gets that SDK with it; a program may.
+// of a library never gets that SDK with it; a program may, and so may a driver module with a main of its own, for that main: a module
+// has one go.mod, so the module requires it, and `just check-telemetry` holds that no library package of it imports it. The drivers
+// of the port key may not: their mains hold opened keys.
 var hostLibraries = map[string]bool{"otel": true}
+
+// mayServeTelemetry reports whether l is a driver module whose main may take a library of a main.
+func mayServeTelemetry(l lib) bool {
+	return l.Main && isDriverDir(l.Dir) && !strings.HasPrefix(l.Dir, keyPort+"/")
+}
 
 // isHostLibrary reports whether dir is a library of a main or a host.
 func isHostLibrary(dir string) bool { return hostLibraries[dir] }
@@ -185,7 +196,7 @@ func check(l lib, s shared) []string {
 		add("the name must be %s", want)
 	}
 	for _, dep := range l.Atoom {
-		if allowedAtoom(l.Dir, dep, s) {
+		if allowedAtoom(l.Dir, dep, s) || isHostLibrary(dep) && mayServeTelemetry(l) {
 			continue
 		}
 		switch {
@@ -194,7 +205,7 @@ func check(l lib, s shared) []string {
 		case isProgram(dep):
 			add("requires %s: no library requires a program", dep)
 		case isHostLibrary(dep):
-			add("requires %s: it is for a main or a host, and no library of the repository requires it", dep)
+			add("requires %s: it is for a main or a host: a program may require it, and a driver module with a main of its own outside the port key", dep)
 		case isEngineLibrary(l.Dir):
 			add("requires %s: a library around an engine may require only common, the ports and the shared libraries", dep)
 		case isHostLibrary(l.Dir):

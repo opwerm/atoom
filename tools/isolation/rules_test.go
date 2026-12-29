@@ -50,6 +50,8 @@ func TestAllowedDependencies(t *testing.T) {
 		// A library of a main brings its SDK, and a program may link it.
 		goLib("otel", []string{"common"}, []string{"go.opentelemetry.io/otel"}),
 		goLib("programs/unseal", []string{"otel", "common"}, nil),
+		// And so may a driver module with a main of its own, for that main.
+		{Dir: "store/rqlite", Lang: "go", Name: modulePrefix + "store/rqlite", Atoom: []string{"store", "otel"}, Main: true},
 	}
 	s["strictjson"] = true
 	if got := checkAll(libs, s); len(got) != 0 {
@@ -239,6 +241,17 @@ func TestWrongDependenciesFail(t *testing.T) {
 			name: "a driver requires the library of a main",
 			libs: []lib{goLib("otel", nil, nil), goLib("key", nil, nil), goLib("key/software", []string{"key", "otel"}, nil)},
 			want: "key/software (go atoom.id/key/software): requires otel: it is for a main or a host",
+		},
+		{
+			name: "a driver of the port key with a main requires the library of a main",
+			libs: []lib{goLib("otel", nil, nil), goLib("key", nil, nil),
+				{Dir: "key/software", Lang: "go", Name: modulePrefix + "key/software", Atoom: []string{"key", "otel"}, Main: true}},
+			want: "key/software (go atoom.id/key/software): requires otel: it is for a main or a host",
+		},
+		{
+			name: "a port with a main requires the library of a main",
+			libs: []lib{goLib("otel", nil, nil), {Dir: "store", Lang: "go", Name: modulePrefix + "store", Atoom: []string{"otel"}, Main: true}},
+			want: "store (go atoom.id/store): requires otel: it is for a main or a host",
 		},
 		{
 			name: "a port requires the library of a main",
