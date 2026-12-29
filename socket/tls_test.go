@@ -108,8 +108,12 @@ func serveTLS(t *testing.T, cfg socket.TLSConfig) network {
 			observe(f)
 		}
 	}
-	cfg.Listen = freeAddr(t)
-	n.addr = cfg.Listen
+	if cfg.Listener != nil {
+		n.addr = cfg.Listener.Addr().String()
+	} else {
+		cfg.Listen = freeAddr(t)
+		n.addr = cfg.Listen
+	}
 	h := connect.NewUnaryHandler(procedure, func(ctx context.Context, _ *connect.Request[commonv1alpha1.Refusal]) (*connect.Response[commonv1alpha1.Refusal], error) {
 		n.calls.Add(1)
 		out := &commonv1alpha1.Refusal{Reason: "none"}
@@ -320,16 +324,17 @@ func TestTheUIDKindsAndAnIncompleteConfigurationAreRefusedAtTheStart(t *testing.
 	cert, key := ca.ServerFiles(t, "127.0.0.1")
 	good := socket.TLSConfig{Listen: "127.0.0.1:0", CertFile: cert, KeyFile: key, Authenticator: fakeAuth{}, Allow: socket.AllowCaller(admitAll)}
 	for what, change := range map[string]func(*socket.TLSConfig){
-		"the zero Allow":        func(c *socket.TLSConfig) { c.Allow = socket.Allow{} },
-		"AllowSameUID":          func(c *socket.TLSConfig) { c.Allow = socket.AllowSameUID() },
-		"AllowUIDs":             func(c *socket.TLSConfig) { c.Allow = socket.AllowUIDs(me()) },
-		"AllowAnyUID":           func(c *socket.TLSConfig) { c.Allow = socket.AllowAnyUID() },
-		"AllowFunc":             func(c *socket.TLSConfig) { c.Allow = socket.AllowFunc(func(socket.Peer, string) string { return "" }) },
-		"AllowCaller(nil)":      func(c *socket.TLSConfig) { c.Allow = socket.AllowCaller(nil) },
-		"no authenticator":      func(c *socket.TLSConfig) { c.Authenticator = nil },
-		"no address":            func(c *socket.TLSConfig) { c.Listen = "" },
-		"no key":                func(c *socket.TLSConfig) { c.KeyFile = "" },
-		"a missing certificate": func(c *socket.TLSConfig) { c.CertFile = filepath.Join(t.TempDir(), "none") },
+		"the zero Allow":            func(c *socket.TLSConfig) { c.Allow = socket.Allow{} },
+		"AllowSameUID":              func(c *socket.TLSConfig) { c.Allow = socket.AllowSameUID() },
+		"AllowUIDs":                 func(c *socket.TLSConfig) { c.Allow = socket.AllowUIDs(me()) },
+		"AllowAnyUID":               func(c *socket.TLSConfig) { c.Allow = socket.AllowAnyUID() },
+		"AllowFunc":                 func(c *socket.TLSConfig) { c.Allow = socket.AllowFunc(func(socket.Peer, string) string { return "" }) },
+		"AllowCaller(nil)":          func(c *socket.TLSConfig) { c.Allow = socket.AllowCaller(nil) },
+		"no authenticator":          func(c *socket.TLSConfig) { c.Authenticator = nil },
+		"no address":                func(c *socket.TLSConfig) { c.Listen = "" },
+		"an address and a listener": func(c *socket.TLSConfig) { c.Listener = loopback(t) },
+		"no key":                    func(c *socket.TLSConfig) { c.KeyFile = "" },
+		"a missing certificate":     func(c *socket.TLSConfig) { c.CertFile = filepath.Join(t.TempDir(), "none") },
 		"a pair that does not match": func(c *socket.TLSConfig) {
 			_, other := ca.ServerFiles(t, "127.0.0.1")
 			c.KeyFile = other
@@ -348,6 +353,92 @@ func TestTheUIDKindsAndAnIncompleteConfigurationAreRefusedAtTheStart(t *testing.
 		if err == nil {
 			t.Errorf("%s: ServeTLS served", what)
 		}
+	}
+}
+
+func loopback(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln
+}
+
+// countedListener is a listener of the host's own over another: it counts what it accepts.
+type countedListener struct {
+	net.Listener
+	accepted atomic.Int32
+}
+
+func (l *countedListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.accepted.Add(1)
+	}
+	return c, err
+}
+
+// The port that a supervisor opened comes as a file (the socket activation of systemd), and the host wraps the listener it makes of it.
+func TestTheNetworkListenerServesOnAListenerOfTheHost(t *testing.T) {
+	opened := loopback(t)
+	f, err := opened.(*net.TCPListener).File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handed, err := net.FileListener(f)
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln := &countedListener{Listener: handed}
+	n := serveTLS(t, socket.TLSConfig{Listener: ln})
+	res, err := askWith(n.dial(t, "ns/writer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.GetReason() == "none" || n.calls.Load() != 1 {
+		t.Fatalf("the handler saw %q in %d calls", res.GetReason(), n.calls.Load())
+	}
+	if ln.accepted.Load() < 1 {
+		t.Fatal("the host's listener accepted nothing")
+	}
+	// The guard is before the handler here too.
+	if _, err := askWith(n.dial(t, "bad")); connect.CodeOf(err) != connect.CodeUnauthenticated || n.calls.Load() != 1 {
+		t.Fatalf("a call without a good token: %v", err)
+	}
+}
+
+// A configuration that is refused leaves the host's listener open, and one that serves closes it at its end.
+func TestWhoClosesAListenerOfTheHost(t *testing.T) {
+	ca := sockettest.NewCA(t, "ca")
+	cert, key := ca.ServerFiles(t, "127.0.0.1")
+	ln := loopback(t)
+	cfg := socket.TLSConfig{Listener: ln, CertFile: filepath.Join(t.TempDir(), "none"), KeyFile: key, Authenticator: fakeAuth{}, Allow: socket.AllowCaller(admitAll)}
+	if _, err := socket.ListenTLS(cfg); err == nil {
+		t.Fatal("a missing certificate was taken")
+	}
+	c, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("the refused configuration closed the listener: %v", err)
+	}
+	_ = c.Close()
+
+	cfg.CertFile = cert
+	bound, err := socket.ListenTLS(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- bound.Serve(ctx, procedure, http.NotFoundHandler()) }()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ln.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("the listener after the end: %v", err)
 	}
 }
 

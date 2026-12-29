@@ -33,8 +33,12 @@ var idleTimeout = 2 * time.Minute
 
 // TLSConfig is the configuration of one server on the network listener ([ServeTLS]).
 type TLSConfig struct {
-	// Listen is the TCP address to listen on, host:port (":8443" listens on every address).
+	// Listen is the TCP address to listen on, host:port (":8443" listens on every address). Required without Listener.
 	Listen string
+	// Listener, when set, is a listener that the host already has, in place of Listen: a port that a supervisor opened and handed over
+	// (the socket activation of systemd), or one that the host wraps, to bound its connections for example. It gives plain connections:
+	// TLS is made here. An error of ListenTLS leaves it open, and from then on it is the server's, which closes it.
+	Listener net.Listener
 	// CertFile and KeyFile are the PEM files of the server certificate (with its chain) and its key, typically a Secret volume that
 	// cert-manager writes. They are read at the start and again every 30 seconds and after a failed handshake; a new pair is taken only
 	// when the two match and the certificate is valid now, otherwise the old one is kept and the failure logged.
@@ -59,7 +63,7 @@ type TLSConfig struct {
 	Logger *slog.Logger
 }
 
-// ServeTLS listens on cfg.Listen with TLS 1.3 only, serves h at path (HTTP/2 and HTTP/1.1 by ALPN: Connect unary, Connect streaming
+// ServeTLS listens on cfg.Listen (or on cfg.Listener) with TLS 1.3 only, serves h at path (HTTP/2 and HTTP/1.1 by ALPN: Connect unary, Connect streaming
 // and gRPC, as on the UNIX socket) and returns when ctx ends, after a graceful shutdown bounded by 5 seconds. It is the network
 // listener of record 0027, beside [Serve], behind the same guard: for every request, after the TLS handshake and before the message is
 // decoded, cfg.Authenticator says who the caller is (a refusal is unauthenticated with the reason "token", or unavailable with the
@@ -79,12 +83,14 @@ func ServeTLS(ctx context.Context, cfg TLSConfig, path string, h http.Handler) e
 	return b.Serve(ctx, path, h)
 }
 
-// ListenTLS checks cfg, reads the certificate and binds cfg.Listen, and does not serve yet: [Bound.Serve] does, as [ServeTLS] would.
+// ListenTLS checks cfg, reads the certificate and binds cfg.Listen (or takes cfg.Listener), and does not serve yet: [Bound.Serve] does, as [ServeTLS] would.
 // It returns an error for everything that ServeTLS returns one for at once.
 func ListenTLS(cfg TLSConfig) (*Bound, error) {
 	switch {
-	case cfg.Listen == "":
-		return nil, errors.New("socket: ServeTLS needs an address to listen on")
+	case cfg.Listen == "" && cfg.Listener == nil:
+		return nil, errors.New("socket: ServeTLS needs an address to listen on, or a listener")
+	case cfg.Listen != "" && cfg.Listener != nil:
+		return nil, errors.New("socket: ServeTLS takes an address or a listener, not both")
 	case cfg.CertFile == "" || cfg.KeyFile == "":
 		return nil, errors.New("socket: ServeTLS needs a certificate file and a key file")
 	case cfg.Authenticator == nil:
@@ -100,9 +106,11 @@ func ListenTLS(cfg TLSConfig) (*Bound, error) {
 	if err := certs.load(); err != nil {
 		return nil, fmt.Errorf("socket: the server certificate: %w", err)
 	}
-	ln, err := net.Listen("tcp", cfg.Listen)
-	if err != nil {
-		return nil, err
+	ln := cfg.Listener
+	if ln == nil {
+		if ln, err = net.Listen("tcp", cfg.Listen); err != nil {
+			return nil, err
+		}
 	}
 	return &Bound{
 		addr: ln.Addr(),
@@ -157,6 +165,7 @@ func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certRe
 	if err := srv.Shutdown(sctx); err != nil {
 		_ = srv.Close()
 	}
+	_ = ln.Close() // the server closes it, but not yet when ctx ended before it began to serve
 	return nil
 }
 
