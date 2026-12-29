@@ -4,6 +4,7 @@
 //
 //	postgres serve --socket PATH [connection] [--schema NAME] [--sweep-interval 30s] [--changelog-retention 1h]
 //	               [--allow-restore] [--export-max-duration 1h] [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	               [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	postgres create-schema [connection] [--schema NAME]
 //	postgres check [connection] [--schema NAME]
 //	postgres schema [--schema NAME]
@@ -17,6 +18,9 @@
 // prints the SQL that makes them, for a host whose driver role may not create tables. The socket is guarded
 // (atoom.id/socket, docs/socket-guard.md): mode 0600 and the uid of the process by default. The exit status is 0 on
 // success, 1 on a failure, 2 on a usage error, 3 when check finds the store not right.
+//
+// The log of serve goes to stderr. Telemetry is sent only to the address the standard variables of OpenTelemetry name
+// (atoom.id/otel), and the metrics are read at /metrics only with --metrics.
 package main
 
 import (
@@ -34,7 +38,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"atoom.id/otel"
 	atoomsocket "atoom.id/socket"
+	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 	"atoom.id/store/postgres"
 )
 
@@ -180,6 +186,14 @@ func serve(args []string, stderr io.Writer) int {
 	retention := fs.Duration("changelog-retention", postgres.DefaultRetention, "how long the change log keeps a row (at most 168h)")
 	restore := fs.Bool("allow-restore", false, "serve the call Restore, which writes an item at the version it had where the store holds none; on for a recovery or a move, then off")
 	exportMax := fs.Duration("export-max-duration", postgres.DefaultMaxExportDuration, "the longest one Export may take: a longer one is ended, and its transaction with it")
+	tel := otel.Options{
+		Service: "atoom-store-postgres",
+		Version: versionString(),
+		Ports:   &otel.Ports{Serves: []string{storev1alpha1connect.ItemServiceName}},
+	}
+	var metrics atoomsocket.Metrics
+	metrics.Register(fs)
+	tel.Register(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -207,26 +221,29 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	pool, err := postgres.Open(ctx, s)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "postgres:", err)
-		return 1
-	}
-	defer pool.Close()
-	if err := waitForServer(ctx, pool, c.schema, stderr); err != nil {
-		_, _ = fmt.Fprintln(stderr, "postgres:", err)
-		return 1
-	}
-	host := postgres.Host{Serve: func(ctx context.Context, path string, h http.Handler) error {
-		return atoomsocket.Serve(ctx, cfg, path, h)
-	}}
-	opts := postgres.Options{Pool: pool, Schema: c.schema, AllowRestore: *restore, MaxExportDuration: *exportMax}
-	sweep := postgres.SweepOptions{Interval: *interval, Retention: *retention}
-	if err := postgres.Run(ctx, opts, sweep, host); err != nil {
-		_, _ = fmt.Fprintln(stderr, "postgres:", err)
-		return 1
-	}
-	return 0
+	// The driver is made inside, so that it takes the logger that sends.
+	return otel.Run(ctx, tel, &metrics, stderr, func(ctx context.Context) int {
+		pool, err := postgres.Open(ctx, s)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "postgres:", err)
+			return 1
+		}
+		defer pool.Close()
+		if err := waitForServer(ctx, pool, c.schema, stderr); err != nil {
+			_, _ = fmt.Fprintln(stderr, "postgres:", err)
+			return 1
+		}
+		host := postgres.Host{Serve: func(ctx context.Context, path string, h http.Handler) error {
+			return atoomsocket.Serve(ctx, cfg, path, h)
+		}}
+		opts := postgres.Options{Pool: pool, Schema: c.schema, AllowRestore: *restore, MaxExportDuration: *exportMax}
+		sweep := postgres.SweepOptions{Interval: *interval, Retention: *retention}
+		if err := postgres.Run(ctx, opts, sweep, host); err != nil {
+			_, _ = fmt.Fprintln(stderr, "postgres:", err)
+			return 1
+		}
+		return 0
+	})
 }
 
 // waitForServer makes the tables, trying again every second for startWait: a driver that starts with its database may begin first.

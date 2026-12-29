@@ -8,6 +8,7 @@
 //	nats serve --role receive --socket PATH --url URL --stream NAME --consumer NAME [--create [--subject SUBJECT]] [--ack-wait D]
 //	           [--creds FILE | --token-file FILE] [--tls-ca FILE] [--wait-time D]
 //	           [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	           [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	nats version  (also --version)
 //
 // The connection is the deployment's: --creds names a NATS credentials file (a user JWT and its seed), --token-file a file that holds a
@@ -17,6 +18,9 @@
 // unimplemented and the reason unsupported. The socket is guarded
 // (atoom.id/socket, docs/socket-guard.md): mode 0600 and the uid of the process by default; --allow-uid names the callers,
 // and a caller outside the set is refused with the reason caller. The exit status is 0 on success, 1 on a failure, 2 on a usage error.
+//
+// The log of serve goes to stderr. Telemetry is sent only to the address the standard variables of OpenTelemetry name
+// (atoom.id/otel), and the metrics are read at /metrics only with --metrics.
 //
 // Started by Lambda as the extension atoom-transport-nats (no argument, AWS_LAMBDA_RUNTIME_API set), it serves with the flags of
 // ATOOM_TRANSPORT_NATS_ARGS, a JSON array, on /tmp/atoom/transport-nats.sock unless they name --socket, registers with the Extensions API once the
@@ -40,7 +44,9 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"atoom.id/common/secretfile"
+	"atoom.id/otel"
 	atoomsocket "atoom.id/socket"
+	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
 	"atoom.id/transport/nats"
 )
 
@@ -96,6 +102,14 @@ func serve(args []string, stderr io.Writer) int {
 	tlsCA := fs.String("tls-ca", "", "a PEM file of the CAs that sign the server's certificate")
 	emitter := fs.String("emitter", "local", "the emitter name every message emitted through the socket carries (not with --role receive)")
 	wait := fs.Duration("wait-time", nats.DefaultWaitTime, "how long one pull waits for a message")
+	tel := otel.Options{
+		Service: "atoom-transport-nats",
+		Version: versionString(),
+		Ports:   &otel.Ports{Serves: []string{transportv1alpha1connect.TransportServiceName}},
+	}
+	var metrics atoomsocket.Metrics
+	metrics.Register(fs)
+	tel.Register(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -150,31 +164,34 @@ func serve(args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "nats serve:", err)
 		return 2
 	}
-	nc, err := natsgo.Connect(*url, copts...)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "nats: the connection:", err)
-		return 1
-	}
-	defer nc.Close()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "nats: JetStream:", err)
-		return 1
-	}
-	opts.JetStream = js
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	host := nats.Host{Serve: func(ctx context.Context, path string, h http.Handler) error {
-		return atoomsocket.Serve(ctx, cfg, path, h)
-	}}
-	if err := nats.Run(ctx, opts, host); err != nil {
-		_, _ = fmt.Fprintln(stderr, "nats:", err)
-		if errors.Is(err, nats.ErrOptions) {
-			return 2
+	// The driver is made inside, so that it takes the logger that sends.
+	return otel.Run(ctx, tel, &metrics, stderr, func(ctx context.Context) int {
+		nc, err := natsgo.Connect(*url, copts...)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "nats: the connection:", err)
+			return 1
 		}
-		return 1
-	}
-	return 0
+		defer nc.Close()
+		js, err := jetstream.New(nc)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "nats: JetStream:", err)
+			return 1
+		}
+		opts.JetStream = js
+		host := nats.Host{Serve: func(ctx context.Context, path string, h http.Handler) error {
+			return atoomsocket.Serve(ctx, cfg, path, h)
+		}}
+		if err := nats.Run(ctx, opts, host); err != nil {
+			_, _ = fmt.Fprintln(stderr, "nats:", err)
+			if errors.Is(err, nats.ErrOptions) {
+				return 2
+			}
+			return 1
+		}
+		return 0
+	})
 }
 
 // set says whether the flag name was given on the command line.

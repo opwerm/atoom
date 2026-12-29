@@ -4,10 +4,14 @@
 //	fs [serve] --socket PATH --root DIR [--max-file-bytes N] [--upload-idle D] [--upload-max D] [--download-idle D]
 //	           [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
 //	           [--allow-memory-read-by-same-user]
+//	           [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	fs version  (also --version)
 //
 // The flags and their defaults are in the driver's README. The socket is guarded (atoom.id/socket, docs/socket-guard.md): mode 0600
 // and the uid of the process by default. The exit status is 0 on success, 1 on a failure and 2 on a usage error.
+//
+// The log goes to stderr. Telemetry is sent only to the address the standard variables of OpenTelemetry name (atoom.id/otel), and
+// the metrics are read at /metrics only with --metrics.
 package main
 
 import (
@@ -25,6 +29,8 @@ import (
 	"atoom.id/common/nodump"
 	"atoom.id/common/place"
 	"atoom.id/largefile/fs"
+	"atoom.id/largefile/gen/atoom/largefile/v1alpha1/largefilev1alpha1connect"
+	"atoom.id/otel"
 	atoomsocket "atoom.id/socket"
 )
 
@@ -67,13 +73,21 @@ func versionString() string {
 	return "(devel)"
 }
 
-// settings reads the flags of serve into the options of the driver and the configuration of the socket.
-func settings(args []string, accepts *nodump.Options, stderr io.Writer) (fs.Options, atoomsocket.Config, error) {
+// telemetry is what the program says about itself to atoom.id/otel, and what its flags say about it.
+type telemetry struct {
+	options otel.Options
+	metrics atoomsocket.Metrics
+}
+
+// settings reads the flags of serve into the options of the driver, the configuration of the socket and the telemetry.
+func settings(args []string, accepts *nodump.Options, tel *telemetry, stderr io.Writer) (fs.Options, atoomsocket.Config, error) {
 	f := flag.NewFlagSet("fs serve", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	var guard atoomsocket.Flags
 	guard.Register(f)
 	accepts.Register(f)
+	tel.metrics.Register(f)
+	tel.options.Register(f)
 	socket := f.String("socket", "", "the UNIX socket to serve on (required)")
 	var o fs.Options
 	f.StringVar(&o.Root, "root", "", "the directory the files are kept in, of this user, mode 0750 or closer (required)")
@@ -96,7 +110,12 @@ func settings(args []string, accepts *nodump.Options, stderr io.Writer) (fs.Opti
 
 func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	accepts := nodump.Options{Place: place.Here()}
-	o, cfg, err := settings(args, &accepts, stderr)
+	tel := telemetry{options: otel.Options{
+		Service: "atoom-largefile-fs",
+		Version: versionString(),
+		Ports:   &otel.Ports{Serves: []string{largefilev1alpha1connect.LargeFileServiceName}},
+	}}
+	o, cfg, err := settings(args, &accepts, &tel, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "fs serve:", err)
 		return 2
@@ -110,17 +129,20 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	if missing {
 		_, _ = fmt.Fprintln(stderr, "fs:", nodump.Warning)
 	}
-	d, err := fs.New(o)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	defer func() { _ = d.Close() }()
-	path, h := d.Handler()
-	// No default deadline: a large file takes what it takes.
-	if err := atoomsocket.Serve(ctx, cfg, path, h); err != nil {
-		_, _ = fmt.Fprintln(stderr, "fs:", err)
-		return 1
-	}
-	return 0
+	// The driver is made inside, so that it takes the logger that sends.
+	return otel.Run(ctx, tel.options, &tel.metrics, stderr, func(ctx context.Context) int {
+		d, err := fs.New(o)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer func() { _ = d.Close() }()
+		path, h := d.Handler()
+		// No default deadline: a large file takes what it takes.
+		if err := atoomsocket.Serve(ctx, cfg, path, h); err != nil {
+			_, _ = fmt.Fprintln(stderr, "fs:", err)
+			return 1
+		}
+		return 0
+	})
 }

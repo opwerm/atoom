@@ -32,6 +32,8 @@ type Program struct {
 	Line string
 	// Canary is a text of the host that the call carries: nothing of telemetry and nothing on stderr may hold it.
 	Canary string
+	// CanaryLocal says that the program's own log may hold the canary: only what leaves the process is checked for it.
+	CanaryLocal bool
 	// Start readies one run in dir, a short new directory, where a UNIX socket fits.
 	Start func(t *testing.T, dir string) Run
 }
@@ -194,7 +196,7 @@ func Check(t *testing.T, p Program) {
 			out := run(t, binary, p, true, append(tc.env, "OTEL_EXPORTER_OTLP_ENDPOINT="+s.URL)...)
 			paths, sent := c.got()
 			if !slices.Equal(paths, tc.paths) {
-				t.Errorf("paths %v, want %v", paths, tc.paths)
+				t.Errorf("paths %v, want %v; stderr: %s", paths, tc.paths, out.stderr)
 			}
 			for _, want := range []string{p.Service, p.Line, "rpc.server.call.duration", p.Procedure} {
 				if !strings.Contains(sent, want) {
@@ -213,7 +215,11 @@ func Check(t *testing.T, p Program) {
 			if !strings.Contains(out.stderr, p.Line) {
 				t.Errorf("stderr has no line %q: %q", p.Line, out.stderr)
 			}
-			for where, text := range map[string]string{"what was sent": sent, "the metrics page": out.page, "stderr": out.stderr} {
+			texts := map[string]string{"what was sent": sent, "the metrics page": out.page}
+			if !p.CanaryLocal {
+				texts["stderr"] = out.stderr
+			}
+			for where, text := range texts {
 				if p.Canary != "" && strings.Contains(text, p.Canary) {
 					t.Errorf("%s holds the text of the host", where)
 				}
@@ -246,7 +252,7 @@ func Check(t *testing.T, p Program) {
 		if n := arrived.Load(); n != 0 {
 			t.Errorf("%d connections arrived at port 4318", n)
 		}
-		if !strings.Contains(out.stderr, p.Line) || p.Canary != "" && strings.Contains(out.stderr, p.Canary) {
+		if !strings.Contains(out.stderr, p.Line) || p.Canary != "" && !p.CanaryLocal && strings.Contains(out.stderr, p.Canary) {
 			t.Errorf("stderr: %q", out.stderr)
 		}
 	})
