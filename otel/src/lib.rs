@@ -47,10 +47,12 @@ mod delivery;
 mod logs;
 mod procedures;
 mod report;
+mod run;
 mod settings;
 
 pub use logs::LogLayer;
 pub use procedures::{FAST_BUCKETS, MODEL_BUCKETS, Ports};
+pub use run::{Args, run};
 
 use adapter::Adapter;
 use client::Client;
@@ -120,6 +122,17 @@ impl Options {
             prometheus: false,
             ports: None,
         }
+    }
+}
+
+/// The registry of the metrics that are read, when they are.
+struct Page(Option<prometheus::Registry>);
+
+impl Page {
+    fn text(&self) -> Option<String> {
+        prometheus::TextEncoder::new()
+            .encode_to_string(&self.0.as_ref()?.gather())
+            .ok()
     }
 }
 
@@ -365,10 +378,12 @@ impl Telemetry {
     /// main decides where it answers with it.
     #[must_use]
     pub fn metrics_text(&self) -> Option<String> {
-        let registry = self.registry.as_ref()?;
-        prometheus::TextEncoder::new()
-            .encode_to_string(&registry.gather())
-            .ok()
+        self.page().text()
+    }
+
+    /// What [`Telemetry::metrics_text`] reads from, apart from the `Telemetry`, for the listener of `run`.
+    fn page(&self) -> Page {
+        Page(self.registry.clone())
     }
 
     /// Takes the observer of the ports out, sends what is left and stops: call it after the last call. It takes `limit` at most, 5

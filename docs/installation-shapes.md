@@ -26,7 +26,7 @@ The instances of one installation have the same software keys: a copy of the key
 
 ## Telemetry
 
-A program sends nothing until an address is set ([`atoom.id/otel`](../otel/README.md)). So far the thin main of [`embed/openai`](../embed/openai/README.md#telemetry) has it, and its test runs the program on one machine against a collector on loopback. The shapes above are not tested with it.
+A program sends nothing until an address is set ([`otel`](../otel/README.md)). So far the thin mains of [`embed/openai`](../embed/openai/README.md#telemetry) (Go) and [`blob/fs`](../blob/fs/README.md#telemetry) (Rust) have it, and their tests run each program on one machine against a collector on loopback. The shapes above are not tested with it.
 
 | Shape | Where the telemetry goes |
 | --- | --- |

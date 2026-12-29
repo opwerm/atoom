@@ -245,7 +245,7 @@ fn accept(
 
 /// Makes the listening socket: a stale file is replaced, a symlink or a non-socket refused, and the group and the mode are set before
 /// the socket gets its final name.
-fn listen(path: &Path, mode: u32, gid: Option<u32>) -> anyhow::Result<UnixListener> {
+pub(crate) fn listen(path: &Path, mode: u32, gid: Option<u32>) -> anyhow::Result<UnixListener> {
     if gid == Some(0) {
         bail!("the socket group 0 is refused: use None for no group");
     }

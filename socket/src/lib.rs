@@ -32,6 +32,8 @@
 //!   `--socket-mode`, and the `version` command.
 //! - [`lambda`] (feature `cli`) is the Lambda extension mode of a thin main: started by Lambda with no argument, it serves with the
 //!   flags of `ATOOM_<ID>_ARGS`, registers with the Extensions API once its socket answers and stops on `SHUTDOWN` (record 0038).
+//! - [`metrics`] (feature `cli`) is the flag `--metrics` of a thin main, a listener of its own that answers `GET /metrics` with the
+//!   page the main gives, the twin of the Go `socket.Metrics`.
 //!
 //! Nothing here knows who a uid or a workload is: a host that names its callers maps the [`Peer`] or the [`Workload`] it is handed to a
 //! name of its own.
@@ -46,6 +48,8 @@ mod dial_tls;
 mod guard;
 #[cfg(feature = "cli")]
 pub mod lambda;
+#[cfg(feature = "cli")]
+pub mod metrics;
 mod net;
 mod noecho;
 pub mod observe;

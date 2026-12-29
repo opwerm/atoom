@@ -20,7 +20,7 @@ os = ["linux"]
 # The command-line flags and the socket of the thin main (clap, atoom-socket): what blob-fs needs and a library consumer does not.
 # A consumer that mounts the router in a host of its own turns the default features off.
 default = ["cli"]
-cli = ["dep:clap", "dep:atoom-socket", "atoom-socket/cli", "dep:tracing-subscriber", "tokio/rt-multi-thread", "tokio/macros", "tokio/signal"]
+cli = ["dep:clap", "dep:atoom-socket", "atoom-socket/cli", "dep:atoom-otel", "dep:tracing-subscriber", "tokio/rt-multi-thread", "tokio/macros", "tokio/signal"]
 
 [lib]
 name = "atoom_blob_fs"
@@ -33,6 +33,8 @@ required-features = ["cli"]
 [dependencies]
 anyhow = "1"
 atoom-blob-fsdir = { path = "../fsdir" }
+# The telemetry of the thin main: `src/main.rs` alone takes it (`just check-telemetry`).
+atoom-otel = { path = "../../otel", optional = true }
 atoom-socket = { path = "../../socket", optional = true }
 clap = { version = "4", features = ["derive", "string"], optional = true }
 connectrpc = { version = "=0.9.1", default-features = false, features = ["json", "gzip", "server"] }
@@ -47,4 +49,6 @@ atoom-blob = { path = ".." }
 atoom-blob-conformance = { path = "../conformance" }
 atoom-common = { path = "../../common" }
 atoom-socket = { path = "../../socket" }
+# SIGTERM to the program under test.
+rustix = { version = "1", features = ["process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
