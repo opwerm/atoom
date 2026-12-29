@@ -1,6 +1,6 @@
 # 0093. Large files in several stores: a port of their own
 
-Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
+Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
 
 ## Context
 
@@ -190,6 +190,16 @@ The order stays: deleting and repair come before going on after a break. Files o
 - `Put` of the library sends the last bytes of a file only when its source has ended. A stream that is broken off after them could else still end well at the driver.
 - A `409` of `PutObject` (another write of the name in flight) is `engine`, not `taken`: the other write may fail.
 - Pausing needs no code in `keep`: the host ends a pass through its context and calls nothing more for that store.
+
+## Built in step 2
+
+[`keep.Reader`](../../largefile/keep/README.md#reading): reading from several stores, checked and as it is. Where the text above says nothing, or says it shorter:
+
+- A checked read sends one `Read` for each piece, so no stream stays open while the caller takes the bytes.
+- Each piece is asked of the nearest store first. A store that did not answer, has no such file or has another size is asked after the others for the rest of that read.
+- A whole read with a wrong SHA-256 does not give out its last bytes, so also a caller that reads exactly the size sees the error. When every piece is right and the whole is not, the record is wrong and no store is reported.
+- A file without piece hashes is read whole by the checked call too, proven only at its end.
+- Failures go to a callback: store, path, offset, piece, and `wrong bytes`, `gone` or `unreachable`.
 
 ## Measured
 

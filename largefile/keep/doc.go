@@ -1,10 +1,11 @@
 // Package keep is what a host that keeps large files needs beside the large file port (record 0093). The Go module is
-// atoom.id/largefile/keep. Like atoom.id/blob/copies it opens no address and starts no timer. It has the first part of the
-// record's library:
+// atoom.id/largefile/keep. Like atoom.id/blob/copies it opens no address and starts no timer of its own: the only timers are
+// those of a call. It has these parts of the record's library:
 //
 //   - [Store] gives blob/copies a store behind the large file port: a file is streamed, so its size is bounded by the driver and
 //     not by a message.
 //   - [Limit] gives a store a largest speed, shared by copying and reading back.
+//   - [Reader] reads a file that several stores hold, or a range of it, and goes on with the next store when one fails.
 //
 // Pausing a store is the host's loop, and needs nothing from here: the host ends a running pass through its context, and then
 // calls no [copies.Copier.CopyStore], [copies.Copier.ReadBack] or [copies.Copier.FindGone] for that store. The store stays a
