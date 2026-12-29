@@ -108,6 +108,9 @@ func goLibraries(root string) ([]lib, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
+		if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir), "cmd")); err == nil && fi.IsDir() {
+			l.Main = true
+		}
 		libs = append(libs, l)
 	}
 	have := map[string]bool{}
