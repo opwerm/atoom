@@ -102,6 +102,23 @@ func TestAFilePutDuringTheListingIsNotGone(t *testing.T) {
 	wantAlerts(t, b.heard(), alert(copies.BadCopy, "out", "a", "a"))
 }
 
+// A copy put since the listing began may have been replaced, so the size in the page says nothing of it.
+func TestACopyPutDuringTheListingIsNotJudgedByItsSize(t *testing.T) {
+	b := newBench(t, "a", "1")
+	ls := files("a", "1")
+	b.copy(t, ls...)
+	b.out.set("a", "the size of the copy before")
+	// The clock has not moved: the file was not put before the listing began.
+	b.pages(t, "out", ls)
+	wantAlerts(t, b.heard())
+	if !b.entry(t, "out", ls[0], "a").Has {
+		t.Error("the word was taken back")
+	}
+	b.clock.add(time.Second)
+	b.pages(t, "out", ls)
+	wantAlerts(t, b.heard(), alert(copies.BadCopy, "out", "a", "a"))
+}
+
 // A store that is away says nothing about a file, and a position that is lost starts over.
 func TestFindGoneKeepsItsPlace(t *testing.T) {
 	b := newBench(t, "a", "1", "b", "2", "c", "3")

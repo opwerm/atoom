@@ -33,8 +33,8 @@ type position struct {
 // page. A store that takes adds only cannot be listed, and is left alone.
 //
 // A file that was put before the listing began, is not in its page, and is not found when asked for by name, loses its word
-// ([BadCopy]) and the next [Copier.Copy] adds it. A copy of another size is damaged: it loses its word and stays. A name that the
-// host does not know raises [Unknown], and stays.
+// ([BadCopy]) and the next [Copier.Copy] adds it. A copy of another size is damaged: it loses its word and stays, unless it was put
+// after the listing began. A name that the host does not know raises [Unknown], and stays.
 //
 // A call that has found 100 copies gone stops there, raises [MuchGone] and returns from as it was with [ErrMuchGone], so that a host
 // that calls until "" comes back stops too. It has taken back the words of
@@ -171,7 +171,8 @@ func (c *Copier) findInLine(ctx context.Context, s *store, l Line, there map[str
 				continue
 			}
 		}
-		if !m.Bad && e.Size != UnknownSize && e.Size != f.Size {
+		// A copy put since the listing began may have been replaced: the size of the page is that of the one before.
+		if !m.Bad && m.Put.Before(began) && e.Size != UnknownSize && e.Size != f.Size {
 			m.Bad, changed = true, true
 			c.alert(BadCopy, s, l, f)
 		}
