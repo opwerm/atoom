@@ -76,53 +76,15 @@ func (p Picture) Shrunk() bool { return p.SentWidth != p.Width || p.SentHeight !
 // Prepare checks, decodes, turns, shrinks and writes one picture. mediaType is what the sender believes it is; the bytes decide
 // which decoder reads it. It returns [ErrKind], [ErrBroken], [ErrBound] or the error of ctx.
 func Prepare(ctx context.Context, data []byte, mediaType string, r Rules) (out Picture, err error) {
-	if mediaType != JPEG && mediaType != PNG {
-		return Picture{}, ErrKind
-	}
-	if uint64(len(data)) > r.Bytes {
-		return Picture{}, ErrBound
-	}
-	var (
-		kind        string
-		config      func(io.Reader) (image.Config, error)
-		decode      func(io.Reader) (image.Image, error)
-		orientation int
-	)
-	switch {
-	case bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}):
-		kind, config, decode, orientation = JPEG, jpeg.DecodeConfig, jpeg.Decode, jpegOrientation(data)
-		// Every scan starts with these two bytes, so their number is at least the number of scans.
-		if bytes.Count(data, []byte{0xff, 0xda}) > MaxScans {
-			return Picture{}, ErrBound
-		}
-	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
-		kind, config, decode, orientation = PNG, png.DecodeConfig, png.Decode, pngOrientation(data)
-	default:
-		return Picture{}, ErrKind
-	}
 	// A decoder that panics on a hostile file must not take the driver down.
 	defer func() {
 		if recover() != nil {
 			out, err = Picture{}, ErrBroken
 		}
 	}()
-	c, err := config(bytes.NewReader(data))
-	if err != nil || c.Width <= 0 || c.Height <= 0 {
-		return Picture{}, ErrBroken
-	}
-	if uint64(c.Width) > r.Pixels/uint64(c.Height) {
-		return Picture{}, ErrBound
-	}
-	if err := ctx.Err(); err != nil {
-		return Picture{}, err
-	}
-	img, err := decode(bytes.NewReader(data))
+	src, kind, orientation, err := decodeChecked(ctx, data, mediaType, r)
 	if err != nil {
-		return Picture{}, ErrBroken
-	}
-	src, ok := img.(image.RGBA64Image)
-	if !ok {
-		return Picture{}, ErrBroken
+		return Picture{}, err
 	}
 	up := upright(src, orientation)
 	side := int(r.Side)
@@ -153,6 +115,75 @@ func Prepare(ctx context.Context, data []byte, mediaType string, r Rules) (out P
 			return Picture{}, ErrBound
 		}
 	}
+}
+
+// Upright decodes a picture for a driver that works on its pixels, such as one that cuts it into pieces: the checks and limits of
+// [Prepare] (Bytes and Pixels of r), turned by its EXIF orientation, with no shrinking and nothing written again. Transparency is
+// dropped, not blended: a pixel keeps the colour it holds, as the usual conversion to RGB does. kind is the media type that the
+// bytes are.
+func Upright(ctx context.Context, data []byte, mediaType string, r Rules) (out *image.RGBA, kind string, err error) {
+	defer func() {
+		if recover() != nil {
+			out, kind, err = nil, "", ErrBroken
+		}
+	}()
+	src, kind, orientation, err := decodeChecked(ctx, data, mediaType, r)
+	if err != nil {
+		return nil, "", err
+	}
+	out, err = opaque(ctx, upright(src, orientation))
+	if err != nil {
+		return nil, "", err
+	}
+	return out, kind, nil
+}
+
+// decodeChecked holds a picture to its kind and its limits and decodes it as it is stored.
+func decodeChecked(ctx context.Context, data []byte, mediaType string, r Rules) (image.RGBA64Image, string, int, error) {
+	fail := func(err error) (image.RGBA64Image, string, int, error) { return nil, "", 0, err }
+	if mediaType != JPEG && mediaType != PNG {
+		return fail(ErrKind)
+	}
+	if uint64(len(data)) > r.Bytes {
+		return fail(ErrBound)
+	}
+	var (
+		kind        string
+		config      func(io.Reader) (image.Config, error)
+		decode      func(io.Reader) (image.Image, error)
+		orientation int
+	)
+	switch {
+	case bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}):
+		kind, config, decode, orientation = JPEG, jpeg.DecodeConfig, jpeg.Decode, jpegOrientation(data)
+		// Every scan starts with these two bytes, so their number is at least the number of scans.
+		if bytes.Count(data, []byte{0xff, 0xda}) > MaxScans {
+			return fail(ErrBound)
+		}
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		kind, config, decode, orientation = PNG, png.DecodeConfig, png.Decode, pngOrientation(data)
+	default:
+		return fail(ErrKind)
+	}
+	c, err := config(bytes.NewReader(data))
+	if err != nil || c.Width <= 0 || c.Height <= 0 {
+		return fail(ErrBroken)
+	}
+	if uint64(c.Width) > r.Pixels/uint64(c.Height) {
+		return fail(ErrBound)
+	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	img, err := decode(bytes.NewReader(data))
+	if err != nil {
+		return fail(ErrBroken)
+	}
+	src, ok := img.(image.RGBA64Image)
+	if !ok {
+		return fail(ErrBroken)
+	}
+	return src, kind, orientation, nil
 }
 
 // fit is the size of a picture of w by h whose longer side may be side; 0 keeps it.

@@ -106,6 +106,22 @@ func TestShrinkingIsTheMeanOfTheArea(t *testing.T) {
 	}
 }
 
+// A driver that cuts a page works in the coordinates of the upright picture, on the colours as they are stored: a blend or a
+// premultiplied colour would turn a transparent background black.
+func TestUprightTurnsAndKeepsTheStoredColour(t *testing.T) {
+	m := image.NewNRGBA(image.Rect(0, 0, 3, 2))
+	m.SetNRGBA(0, 0, color.NRGBA{200, 100, 50, 0})
+	m.SetNRGBA(2, 1, color.NRGBA{10, 20, 30, 128})
+	out, kind, err := Upright(t.Context(), withOrientation(encodePNG(t, m), 6), PNG, rules)
+	if err != nil || kind != PNG || out.Rect.Dx() != 2 || out.Rect.Dy() != 3 {
+		t.Fatalf("%v %q %v", out, kind, err)
+	}
+	// A quarter turn clockwise: the top left goes to the top right, the bottom right to the bottom left.
+	if a, b := out.RGBAAt(1, 0), out.RGBAAt(0, 2); a != (color.RGBA{200, 100, 50, 255}) || b != (color.RGBA{10, 20, 30, 255}) {
+		t.Errorf("%v %v", a, b)
+	}
+}
+
 func TestTransparencyIsKept(t *testing.T) {
 	m := image.NewNRGBA(image.Rect(0, 0, 2, 1))
 	m.SetNRGBA(0, 0, color.NRGBA{200, 100, 50, 128})

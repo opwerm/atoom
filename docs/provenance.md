@@ -454,6 +454,10 @@ New code written for atoom (record [0068](decisions/0068-convert-is-a-port.md)).
 
 New code written for atoom (record [0091](decisions/0091-office-files-are-read-with-a-reader-of-our-own.md)). The reader follows the published formats, Office Open XML (ECMA-376) and OpenDocument (OASIS); no code of an Office library is in it, and the test files are made by the tests. The gate of the files is [`convert`](#convert)'s. `convert/confine` was moved out of `convert/pdf`.
 
+## convert/scan-blocks
+
+New code written for atoom (record [0098](decisions/0098-a-page-is-cut-into-blocks-before-it-is-read.md)), but one function: the joining of the boxes of a piece is `merge_images` of PaddleX (Apache-2.0), written again in Go; [its notice](../convert/scan-blocks/THIRD_PARTY_NOTICES) says what was changed. The notation of tables that the driver reads (OTSL) is read by code of its own. The gate of the files is [`convert`](#convert)'s; the gate of the call, the decoding of the picture and the client are [`model`](#model).
+
 ## convert/scan-openai
 
 New code written for atoom (record [0071](decisions/0071-ai-is-a-port-for-each-task.md), section 4). The gate of the files is [`convert`](#convert)'s; the gate of the call, the pictures and the client are [`model`](#model). The built-in instruction text comes from the record.

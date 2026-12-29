@@ -21,6 +21,7 @@ use (
 	./convert/conformance
 	./convert/office
 	./convert/pdf
+	./convert/scan-blocks
 	./convert/scan-openai
 	./describe
 	./describe/conformance
@@ -128,6 +129,8 @@ replace atoom.id/convert/conformance v0.39.0 => ./convert/conformance
 replace atoom.id/convert/office v0.39.0 => ./convert/office
 
 replace atoom.id/convert/pdf v0.39.0 => ./convert/pdf
+
+replace atoom.id/convert/scan-blocks v0.39.0 => ./convert/scan-blocks
 
 replace atoom.id/convert/scan-openai v0.39.0 => ./convert/scan-openai
 

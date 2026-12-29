@@ -320,7 +320,7 @@ func (x *Drawing) GetWallMs() uint64 {
 type DataFlow struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Reach         Reach                  `protobuf:"varint,1,opt,name=reach,proto3,enum=atoom.convert.v1alpha1.Reach" json:"reach,omitempty"`
-	Destination   string                 `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"` // the host and port, or the hosted service; no credential, path or query; empty on the machine
+	Destination   string                 `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"` // the host and port, or the hosted service, or several with ", " between them; no credential, path or query; empty on the machine
 	Regions       []string               `protobuf:"bytes,3,rep,name=regions,proto3" json:"regions,omitempty"`         // every region where a hosted service may process the input; empty: not stated
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
