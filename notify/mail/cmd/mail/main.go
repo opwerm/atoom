@@ -2,12 +2,16 @@
 // expected templates and the heartbeat, and does nothing else. The library (atoom.id/notify/mail) is the driver.
 //
 //	mail [serve] --config FILE --socket PATH [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	             [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	mail version  (also --version)
 //
 // The configuration file is one JSON object with two members, "notify" (the templates, destinations, classes, limits and timers) and
 // "mail" (the server and the sender); it holds no secret, only the paths of the files that do. The README has an example. The socket
 // is guarded (atoom.id/socket, docs/socket-guard.md): mode 0600 and the uid of the process by default, and a caller is named
 // "uid:<number>" in the configuration. The exit status is 0 on success, 1 on a failure and 2 on a usage error.
+//
+// The log goes to stderr. Telemetry is sent only to the address the standard variables of OpenTelemetry name (atoom.id/otel), and
+// the metrics are read at /metrics only with --metrics.
 package main
 
 import (
@@ -22,7 +26,9 @@ import (
 	"syscall"
 
 	"atoom.id/notify"
+	"atoom.id/notify/gen/atoom/notify/v1alpha1/notifyv1alpha1connect"
 	"atoom.id/notify/mail"
+	"atoom.id/otel"
 	"atoom.id/sentence"
 	atoomsocket "atoom.id/socket"
 )
@@ -98,6 +104,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	guard.Register(fs)
 	socket := fs.String("socket", "", "the UNIX socket to serve on (required)")
 	config := fs.String("config", "", "the configuration file (required)")
+	tel := otel.Options{
+		Service: "atoom-notify-mail",
+		Version: versionString(),
+		Ports:   &otel.Ports{Serves: []string{notifyv1alpha1connect.NotifyServiceName}},
+	}
+	var metrics atoomsocket.Metrics
+	metrics.Register(fs)
+	tel.Register(fs)
 	fail := func(code int, err any) int {
 		_, _ = fmt.Fprintln(stderr, "mail serve:", err)
 		return code
@@ -112,23 +126,26 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	if err != nil {
 		return fail(2, err)
 	}
-	s, err := load(*config)
-	if err != nil {
-		return fail(1, err)
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = s.Run(ctx)
-	}()
-	path, h := s.Handler()
-	err = atoomsocket.Serve(ctx, cfg, path, h)
-	cancel()
-	<-done // the state file is written
-	if err != nil {
-		return fail(1, err)
-	}
-	return 0
+	// The driver is made inside, so that it takes the logger that sends.
+	return otel.Run(ctx, tel, &metrics, stderr, func(ctx context.Context) int {
+		s, err := load(*config)
+		if err != nil {
+			return fail(1, err)
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = s.Run(ctx)
+		}()
+		path, h := s.Handler()
+		err = atoomsocket.Serve(ctx, cfg, path, h)
+		cancel()
+		<-done // the state file is written
+		if err != nil {
+			return fail(1, err)
+		}
+		return 0
+	})
 }
