@@ -32,6 +32,19 @@ func TestReplace(t *testing.T) {
 		{"missing", func(w *world) { w.missing("f") }, 0, 1, nil},
 		{"not there yet", func(*world) {}, 0, 1, nil},
 		{"right after all", func(w *world) { w.bad("f"); w.shelves["a"].set("f", data("f")) }, 0, 0, nil},
+		// The mark may be of a copy that was there before: it does not count as a reading of this one.
+		{"a mark of an earlier copy and one wrong reading", func(w *world) {
+			w.bad("f")
+			n := 0
+			w.shelves["a"].open = func(string) error {
+				if n++; n == 1 {
+					w.shelves["a"].set("f", []byte("rot"))
+				} else {
+					w.shelves["a"].set("f", data("f"))
+				}
+				return nil
+			}
+		}, 0, 0, nil},
 		{"good", func(w *world) { w.good("f") }, 0, 0, nil},
 		{"the mark says good and it rots", func(w *world) { w.good("f"); w.shelves["a"].set("f", []byte("rot")) }, 1, 1, []copies.Kind{copies.BadCopy}},
 		{"gone under a bad mark", func(w *world) { w.bad("f"); w.shelves["a"].set("f", nil) }, 0, 1, nil},

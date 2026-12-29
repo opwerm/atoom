@@ -32,8 +32,9 @@ var errAgain = errors.New("keep: again")
 //
 // From the delete of a bad copy until the upload has ended the bytes of the caller may be the only good ones: keep them, synced,
 // until Replace returns nil. A [*WaitError] says that a delete got no answer and may still take effect, so call again after that
-// time. Wrong bytes are [largefile.ErrDigest], and then nothing was touched. A copy that is right is kept. Without a delete service
-// a missing copy can be uploaded, and a bad one is [ErrNoDelete].
+// time. Wrong bytes are [largefile.ErrDigest], and then nothing was touched. A copy that is right is kept, and one is deleted only
+// after this call read it wrong twice: what its mark said before does not count. Without a delete service a missing copy can be
+// uploaded, and a bad one is [ErrNoDelete].
 func (k *Keeper) Replace(ctx context.Context, name string, open func() (io.ReadCloser, error)) error {
 	file, _, err := k.o.Files.File(ctx, name)
 	if err == nil {
@@ -116,6 +117,15 @@ func (k *Keeper) remove(ctx context.Context, file File, open func() (io.ReadClos
 	case !f.Mark.Bad || f.Mark.Missing:
 		return errAgain
 	}
+	// One wrong reading is not enough to delete, and what a mark said before does not count: it may be of a copy that was there
+	// before, for example when a process ended after its upload. So the copy is read a second time, after the rev of the permit
+	// was taken: whatever changes the mark from here on refuses the permit.
+	switch found, err := k.readAgain(ctx, f); {
+	case err != nil:
+		return err
+	case found == nil || !found.Bad || found.Missing:
+		return errAgain
+	}
 	var id [16]byte
 	_, _ = rand.Read(id[:])
 	// The deadline begins before the permit, so that a process that stalls after it sends nothing once others stopped waiting.
@@ -132,7 +142,9 @@ func (k *Keeper) remove(ctx context.Context, file File, open func() (io.ReadClos
 	}
 	// What is known of the delete is noted, also when the call was ended.
 	answered := func(deleted bool) error {
-		return k.o.Files.Answered(context.WithoutCancel(ctx), k.o.Name, file.Path, id, deleted)
+		wctx, cancel := writing(ctx)
+		defer cancel()
+		return k.o.Files.Answered(wctx, k.o.Name, file.Path, id, deleted)
 	}
 	if !k.o.Now().Round(0).Before(end) {
 		return errors.Join(errTooLate, answered(false))
@@ -150,7 +162,9 @@ func (k *Keeper) remove(ctx context.Context, file File, open func() (io.ReadClos
 		return errors.Join(ErrNoDelete, answered(false))
 	}
 	// No answer: the note stays.
-	g, merr := k.o.Files.Mark(context.WithoutCancel(ctx), k.o.Name, file.Path)
+	wctx, stop := writing(ctx)
+	defer stop()
+	g, merr := k.o.Files.Mark(wctx, k.o.Name, file.Path)
 	return errors.Join(&WaitError{For: g.Wait}, merr)
 }
 
@@ -163,10 +177,12 @@ func (k *Keeper) put(ctx context.Context, file File, open func() (io.ReadCloser,
 	case !f.Mark.Missing:
 		return errAgain
 	}
-	if err := upload(ctx, k.o.Client, file, open, k.stall()); err != nil {
+	if err := upload(ctx, k.o.Client, file, open, k.stall(), k.pace); err != nil {
 		return err
 	}
 	// Due at once: it was not read. When the mark was changed meanwhile, the next round reads the copy and marks it.
-	_, err = k.o.Files.PutMark(context.WithoutCancel(ctx), k.o.Name, file.Path, copies.Mark{Name: file.Path, Put: k.o.Now()}, f.Rev)
+	wctx, cancel := writing(ctx)
+	defer cancel()
+	_, err = k.o.Files.PutMark(wctx, k.o.Name, file.Path, copies.Mark{Name: file.Path, Put: k.o.Now()}, f.Rev)
 	return err
 }

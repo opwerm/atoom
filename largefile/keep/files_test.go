@@ -237,8 +237,8 @@ func (l *fileList) Look(_ context.Context, store, name string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if r := l.marks[markKey{store, name}]; r != nil && !r.mark.Put.IsZero() {
-		r.look = true
+	if r := l.marks[markKey{store, name}]; r != nil && !r.mark.Put.IsZero() && !r.mark.Missing && !r.look {
+		r.look, r.rev = true, r.rev+1
 	}
 	return nil
 }
@@ -306,7 +306,7 @@ func (l *fileList) Answered(_ context.Context, store, name string, id [16]byte, 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if r := l.marks[markKey{store, name}]; r != nil && !r.deleteAt.IsZero() && r.deleteID == id {
-		r.mark.Missing = r.mark.Missing || deleted
+		r.mark.Bad, r.mark.Missing = r.mark.Bad || deleted, r.mark.Missing || deleted
 		r.deleteAt, r.deleteID, r.rev = time.Time{}, [16]byte{}, r.rev+1
 	}
 	return nil

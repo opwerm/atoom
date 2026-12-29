@@ -20,6 +20,6 @@ err := largefile.Put(ctx, client, sums.File("files/7f3a"), source) // one chunk 
 r, size, err := largefile.Open(ctx, client, "files/7f3a", 0, 0)    // or a range
 ```
 
-**Built are steps 1 and 2 of the record, and of step 3 the delete service.** Step 1, released in 0.37.0: `Capabilities`, `Create`, `Read`, `Stat` and `List`. Step 2: [reading from several stores](keep/README.md#reading) in `keep`. Step 3, so far: [`Delete`](docs/largefile-port.md#deleting); `keep` orders no deletion yet. There is no upload in pieces (a break starts the file again) and no cache.
+**Built are steps 1 and 2 of the record, and of step 3 the delete service.** Step 1, released in 0.37.0: `Capabilities`, `Create`, `Read`, `Stat` and `List`. Step 2: [reading from several stores](keep/README.md#reading) in `keep`. Step 3, so far: [`Delete`](docs/largefile-port.md#deleting), the [`Keeper`](keep/README.md#the-keeper) and [the state in PostgreSQL](postgres/README.md); the one delete that `keep` orders is that of a bad copy it replaces, and nothing is deleted for good. There is no upload in pieces (a break starts the file again) and no cache.
 
 Status: v1alpha1. A field may change until the contract becomes v1beta1; a breaking change raises the minor version of the repository.

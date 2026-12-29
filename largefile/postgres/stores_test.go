@@ -11,8 +11,45 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"atoom.id/largefile/keep"
 	"atoom.id/largefile/postgres"
 )
+
+// The fill and a host's transaction that writes two of its batch in another order may deadlock: AddStore tries again.
+func TestAddStoreAfterADeadlock(t *testing.T) {
+	ctx := context.Background()
+	s := newState(t, "house")
+	s.record(t, "house", file("a", "a"), file("m", "m"))
+	s.sql(t, `INSERT INTO $s.stores (name) VALUES ('vault')`) // AddStore committed its first step
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := s.Adopt(ctx, tx, "house", 0, []keep.File{file("m", "m")}); err != nil {
+		t.Fatal(err)
+	}
+	added := make(chan error, 1)
+	go func() { added <- s.AddStore(ctx, "vault") }()
+	// The fill has a mark of a and waits for that of m.
+	for start := time.Now(); scalar[int](t, s, `SELECT count(*) FROM pg_stat_activity
+		WHERE wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%'`, s.schema) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > 5*time.Second {
+			t.Fatal("AddStore does not wait")
+		}
+	}
+	// The host asks for a: a cycle, which the server ends at the one that waited first.
+	if err := s.Adopt(ctx, tx, "house", 0, []keep.File{file("a", "a")}); err != nil {
+		t.Fatal("the host:", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-added; err != nil {
+		t.Fatal(err)
+	}
+	oneEach(t, s)
+}
 
 // oneEach requires a mark of every recorded file in every store, and no other.
 func oneEach(t *testing.T, s *state) {

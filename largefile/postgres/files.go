@@ -203,7 +203,7 @@ func (d *DB) Permit(ctx context.Context, store, name string, rev int64, id [16]b
 	if err := errors.Join(checkStore(store), checkName(name)); err != nil {
 		return false, err
 	}
-	return d.exec(ctx, "note a delete", d.sql.permit, name, store, rev, id, d.late)
+	return d.exec(ctx, "note a delete", d.sql.permit, name, store, rev, uuidOf(id), d.late)
 }
 
 // Answered is [keep.Files.Answered].
@@ -211,6 +211,9 @@ func (d *DB) Answered(ctx context.Context, store, name string, id [16]byte, dele
 	if err := errors.Join(checkStore(store), checkName(name)); err != nil {
 		return err
 	}
-	_, err := d.exec(ctx, "note the answer to a delete", d.sql.answered, name, store, id, deleted)
+	_, err := d.exec(ctx, "note the answer to a delete", d.sql.answered, name, store, uuidOf(id), deleted)
 	return err
 }
+
+// uuidOf is the id as pgx knows it in every mode: without a prepared statement nothing tells it that a bare array is a uuid.
+func uuidOf(id [16]byte) pgtype.UUID { return pgtype.UUID{Bytes: id, Valid: true} }

@@ -37,7 +37,9 @@ type Options struct {
 	Pool *pgxpool.Pool
 	// Schema is the PostgreSQL schema of the tables, the one that [Migrate] was given. Required.
 	Schema string
-	// Late is the longest time after which a delete that got no answer can still take effect; 0 is [DefaultLate].
+	// Late is the longest time after which a delete that got no answer can still take effect; 0 is [DefaultLate], and below
+	// [keep.MinLate] is refused. Every process that works on one schema gives the same value. A longer one is the safe side: it only
+	// makes a damaged copy wait longer for its new bytes.
 	Late time.Duration
 }
 
@@ -50,6 +52,8 @@ type DB struct {
 	batch int
 	// filled is called after each batch of AddStore that did not end it; the tests stop a process there.
 	filled func()
+	// now is the host's clock, which dates the marks of new files; a test sets it ahead.
+	now func() time.Time
 }
 
 var _ keep.Files = (*DB)(nil)
@@ -62,13 +66,13 @@ func New(o Options) (*DB, error) {
 	if err := checkSchemaName(o.Schema); err != nil {
 		return nil, err
 	}
-	if o.Late < 0 {
-		return nil, errors.New("postgres: Options.Late is below 0")
-	}
-	if o.Late == 0 {
+	switch {
+	case o.Late == 0:
 		o.Late = DefaultLate
+	case o.Late < keep.MinLate:
+		return nil, fmt.Errorf("postgres: Options.Late is below %s", keep.MinLate)
 	}
-	return &DB{pool: o.Pool, late: o.Late, sql: statementsOf(o.Schema), batch: fillBatch, filled: func() {}}, nil
+	return &DB{pool: o.Pool, late: o.Late, sql: statementsOf(o.Schema), batch: fillBatch, filled: func() {}, now: time.Now}, nil
 }
 
 // durableSQL raises synchronous_commit for the transaction, when a commit would else be acknowledged before it is on disk.
@@ -164,16 +168,16 @@ func timeOf(t *time.Time) time.Time {
 
 // statements are the SQL of the library, with the tables named in their schema.
 type statements struct {
-	reserve, reserved                       string
-	gate, hasStore, record, count, markNew  string
-	listReserved, giveUp                    string
-	storeFilled, lockGate, addStore         string
-	lockStore, fill, setFilled, setFilledAt string
-	oldestMissing, countStores              string
-	unfinished, due, between, betweenTo     string
-	file, mark, putMark, look               string
-	listing, setListing, known              string
-	permit, answered                        string
+	reserve, reserved                        string
+	gate, hasStore, record, fitting, markNew string
+	listReserved, giveUp                     string
+	storeFilled, lockGate, addStore          string
+	lockStore, fill, setFilled, setFilledAt  string
+	oldestMissing, countStores               string
+	unfinished, due, between, betweenTo      string
+	file, mark, putMark, look                string
+	listing, setListing, known               string
+	permit, answered                         string
 }
 
 func statementsOf(schema string) statements {
@@ -184,14 +188,23 @@ func statementsOf(schema string) statements {
 			GREATEST(m.delete_at + ` + late + `::interval - now(), interval '0')`
 	}
 	const marksFiles = ` FROM $s.marks m JOIN $s.files f ON f.name = m.name`
-	between := func(late, to, limit string) string {
-		return q(`SELECT ` + kept(late) + ` FROM $s.files f LEFT JOIN $s.marks m ON m.name = f.name AND m.store = $1
-			WHERE f.name > $2` + to + ` ORDER BY f.name LIMIT ` + limit)
+	// last is the number of the parameter that holds the last name of the range; "" for a range without an end. The bounds are said
+	// for the marks too: a plan that joins two ordered lists would else read the marks from the first name.
+	between := func(late, last, limit string) string {
+		onMarks, onFiles := " AND m.name > $2", ""
+		if last != "" {
+			onMarks += " AND m.name <= " + last
+			onFiles = " AND f.name <= " + last
+		}
+		return q(`SELECT ` + kept(late) + ` FROM $s.files f LEFT JOIN $s.marks m ON m.name = f.name AND m.store = $1` + onMarks + `
+			WHERE f.name > $2` + onFiles + ` ORDER BY f.name LIMIT ` + limit)
 	}
 	return statements{
 		reserve: q(`INSERT INTO $s.files (name, state, size, sha256, piece_bytes, pieces, reserved_at)
 			VALUES ($1, 'reserved', $2, $3, $4, $5, clock_timestamp())
-			ON CONFLICT (name) DO UPDATE SET reserved_at = EXCLUDED.reserved_at
+			ON CONFLICT (name) DO UPDATE SET reserved_at = EXCLUDED.reserved_at,
+				piece_bytes = CASE WHEN octet_length(EXCLUDED.pieces) > 0 THEN EXCLUDED.piece_bytes ELSE files.piece_bytes END,
+				pieces = CASE WHEN octet_length(EXCLUDED.pieces) > 0 THEN EXCLUDED.pieces ELSE files.pieces END
 			WHERE files.state = 'reserved' AND files.size = EXCLUDED.size AND files.sha256 = EXCLUDED.sha256
 			RETURNING name`),
 		reserved: q(`SELECT f.state, f.size, f.sha256, m.store FROM $s.files f LEFT JOIN $s.marks m ON m.name = f.name AND m.bad
@@ -204,15 +217,18 @@ func statementsOf(schema string) statements {
 			SELECT n, 'recorded', s, h, b, p, clock_timestamp()
 			FROM unnest($1::text[], $2::bigint[], $3::bytea[], $4::bigint[], $5::bytea[]) AS t(n, s, h, b, p)
 			ORDER BY n COLLATE "C"
-			ON CONFLICT (name) DO UPDATE SET state = 'recorded', recorded_at = EXCLUDED.recorded_at
+			ON CONFLICT (name) DO UPDATE SET state = 'recorded', recorded_at = EXCLUDED.recorded_at,
+				piece_bytes = CASE WHEN octet_length(EXCLUDED.pieces) > 0 THEN EXCLUDED.piece_bytes ELSE files.piece_bytes END,
+				pieces = CASE WHEN octet_length(EXCLUDED.pieces) > 0 THEN EXCLUDED.pieces ELSE files.pieces END
 			WHERE files.state = 'reserved' AND files.size = EXCLUDED.size AND files.sha256 = EXCLUDED.sha256`),
-		count: q(`SELECT count(*) FROM unnest($1::text[], $2::bigint[], $3::bytea[]) AS t(n, s, h)
+		// The names of the batch that the rows stand for, with its size and hash.
+		fitting: q(`SELECT t.n FROM unnest($1::text[], $2::bigint[], $3::bytea[]) AS t(n, s, h)
 			JOIN $s.files f ON f.name = t.n AND f.size = t.s AND f.sha256 = t.h`),
 		// $2 the store that has the files, $3 the host's clock, $4 spread (0 for Record), $5 how many files.
 		markNew: q(`INSERT INTO $s.marks (name, store, recorded_at, put_at, read_from)
-			SELECT f.name, s.name, f.recorded_at, CASE WHEN s.name = $2 THEN $3::timestamptz END,
+			SELECT f.name, s.name, f.recorded_at, CASE WHEN s.name = $2 THEN LEAST($3::timestamptz, clock_timestamp()) END,
 				CASE WHEN s.name = $2 AND $4::interval > interval '0'
-					THEN $3::timestamptz - $4::interval + $4::interval * (row_number() OVER (PARTITION BY s.name ORDER BY f.name)::float8 / $5::float8)
+					THEN LEAST($3::timestamptz, clock_timestamp()) - $4::interval + $4::interval * (row_number() OVER (PARTITION BY s.name ORDER BY f.name)::float8 / $5::float8)
 					ELSE '-infinity'::timestamptz END
 			FROM $s.files f CROSS JOIN $s.stores s WHERE f.name = ANY($1::text[])
 			ORDER BY f.name, s.name
@@ -253,15 +269,18 @@ func statementsOf(schema string) statements {
 			ORDER BY m.read_from, m.name LIMIT $5`),
 		// Two statements and not one with "$4 = '' OR": a plan made for any value of it would not stop at the last name.
 		between:   between("$4", "", "$3"),
-		betweenTo: between("$5", " AND f.name <= $3", "$4"),
+		betweenTo: between("$5", "$3", "$4"),
 
 		file: q(`SELECT f.size, f.sha256, f.piece_bytes, f.pieces,
 				ARRAY(SELECT m.store FROM $s.marks m WHERE m.name = f.name AND m.put_at IS NOT NULL AND NOT m.bad ORDER BY m.store)
 			FROM $s.files f WHERE f.name = $1 AND f.state = 'recorded'`),
 		mark: q(`SELECT ` + kept("$3") + marksFiles + ` WHERE m.name = $1 AND m.store = $2`),
 		// $8 is Options.Late. A note of a delete that is older than it is forgotten.
-		putMark: q(`UPDATE $s.marks SET put_at = $3, found_at = $4::timestamptz, bad = $5, missing = $6,
-				read_from = COALESCE($4::timestamptz, '-infinity'), look = false, rev = rev + 1,
+		// LEAST keeps a host's clock that is ahead out of the dates; it would give the other value for a NULL, so that is asked first.
+		putMark: q(`UPDATE $s.marks SET put_at = CASE WHEN $3::timestamptz IS NOT NULL THEN LEAST($3::timestamptz, clock_timestamp()) END,
+				found_at = CASE WHEN $4::timestamptz IS NOT NULL THEN LEAST($4::timestamptz, clock_timestamp()) END, bad = $5, missing = $6,
+				read_from = CASE WHEN $4::timestamptz IS NOT NULL THEN LEAST($4::timestamptz, clock_timestamp()) ELSE '-infinity' END,
+				look = false, rev = rev + 1,
 				delete_id = CASE WHEN delete_at > now() - $8::interval THEN delete_id END,
 				delete_at = CASE WHEN delete_at > now() - $8::interval THEN delete_at END
 			WHERE name = $1 AND store = $2 AND rev = $7`),

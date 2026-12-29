@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"atoom.id/blob/copies"
+	"atoom.id/largefile"
 	"atoom.id/largefile/keep"
 	"atoom.id/largefile/postgres"
 )
@@ -369,18 +371,161 @@ func TestRecordingABatch(t *testing.T) {
 	}
 }
 
+// The piece hashes that Record brings are kept, whatever the reserved name had; when it brings none, those of the name stay.
+func TestRecordKeepsThePieceHashes(t *testing.T) {
+	ctx := context.Background()
+	s := newState(t, "house")
+	with := func(name string, pieceBytes int64) keep.File {
+		h := largefile.NewHasher(pieceBytes)
+		_, _ = h.Write([]byte("0123456789"))
+		return keep.File{Path: name, Sums: h.Sum()}
+	}
+	without := func(name string) keep.File {
+		f := with(name, 4)
+		f.PieceBytes, f.Pieces = 0, nil
+		return f
+	}
+	for _, c := range []struct {
+		name             string
+		reserved, record keep.File // reserved.Path "": not reserved
+		want             keep.File
+	}{
+		{"none, then some", without("a"), with("a", 4), with("a", 4)},
+		{"some, then others", with("b", 4), with("b", 8), with("b", 8)},
+		{"some, then none", with("c", 4), without("c"), with("c", 4)},
+		{"not reserved", keep.File{}, with("d", 4), with("d", 4)},
+	} {
+		if c.reserved.Path != "" {
+			if err := s.reserve(c.reserved); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.record(t, "house", c.record)
+		got, _, err := s.File(ctx, c.want.Path)
+		if err != nil || got.PieceBytes != c.want.PieceBytes || !slices.Equal(got.Pieces, c.want.Pieces) {
+			t.Errorf("%s: %d octets a piece, %d pieces, %v", c.name, got.PieceBytes, len(got.Pieces), err)
+		}
+	}
+	// The same for a name that is reserved a second time.
+	for _, c := range []struct {
+		name                string
+		first, second, want keep.File
+	}{
+		{"none, then some", without("f"), with("f", 4), with("f", 4)},
+		{"some, then others", with("g", 4), with("g", 8), with("g", 8)},
+		{"some, then none", with("h", 4), without("h"), with("h", 4)},
+	} {
+		for _, f := range []keep.File{c.first, c.second} {
+			if err := s.reserve(f); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pieceBytes := scalar[int64](t, s, `SELECT piece_bytes FROM $s.files WHERE name = $1`, c.want.Path)
+		octets := scalar[int](t, s, `SELECT octet_length(pieces) FROM $s.files WHERE name = $1`, c.want.Path)
+		if pieceBytes != c.want.PieceBytes || octets != 32*len(c.want.Pieces) {
+			t.Errorf("reserved %s: %d octets a piece, %d octets of hashes", c.name, pieceBytes, octets)
+		}
+	}
+	// Twice in one batch: the one with hashes counts, also when it comes second.
+	s.record(t, "house", without("e"), with("e", 4))
+	if got, _, err := s.File(ctx, "e"); err != nil || len(got.Pieces) != 3 {
+		t.Errorf("twice in a batch: %d pieces, %v", len(got.Pieces), err)
+	}
+}
+
+// The error names the files that do not fit, and the others are recorded whole: a host that commits all the same has no recorded
+// file without a mark.
+func TestAHostThatCommitsAfterErrOther(t *testing.T) {
+	ctx := context.Background()
+	s := newState(t, "house", "vault")
+	s.record(t, "house", file("old", "old"))
+	if err := s.reserve(file("reserved", "reserved")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = s.Record(ctx, tx, "house", file("new", "new"), file("old", "another"), file("reserved", "another"), file("more", "more"))
+	var other *keep.OtherError
+	if !errors.As(err, &other) || !errors.Is(err, keep.ErrOther) {
+		t.Fatal(err)
+	}
+	slices.Sort(other.Names)
+	if !slices.Equal(other.Names, []string{"old", "reserved"}) {
+		t.Errorf("the names: %q", other.Names)
+	}
+	if strings.Contains(err.Error(), "reserved") || !strings.Contains(err.Error(), "roll the transaction back") {
+		t.Errorf("the text: %s", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM $s.files f WHERE f.state = 'recorded'
+		AND (SELECT count(*) FROM $s.marks m WHERE m.name = f.name) <> 2`); n != 0 {
+		t.Errorf("%d recorded files have no mark in each store", n)
+	}
+	for _, name := range []string{"new", "more"} {
+		if s.mark(t, "house", name).Mark.Put.IsZero() {
+			t.Error(name, "is not put")
+		}
+	}
+	// Two sizes or hashes for one name in one batch: nothing is written.
+	err = s.inTx(func(tx pgx.Tx) error {
+		return s.Record(ctx, tx, "house", file("twice", "a"), file("twice", "b"))
+	})
+	if !errors.As(err, &other) || !slices.Equal(other.Names, []string{"twice"}) {
+		t.Error("twice in a batch:", err)
+	}
+}
+
+// A clock that was ahead writes no date later than the database's: such a date would put off every later look at the copy.
+func TestNoDateIsAheadOfTheDatabase(t *testing.T) {
+	ctx := context.Background()
+	s := newState(t, "house", "vault")
+	ahead := func() time.Time { return time.Now().AddDate(10, 0, 0) }
+	s.SetNow(ahead)
+	s.record(t, "house", file("recorded", "a"), file("found", "a"))
+	if err := s.inTx(func(tx pgx.Tx) error {
+		return s.Adopt(ctx, tx, "house", time.Hour, []keep.File{file("adopted/1", "a"), file("adopted/2", "a")})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	k := s.mark(t, "house", "found")
+	if ok, err := s.PutMark(ctx, "house", "found", copies.Mark{Name: "found", Put: ahead(), Found: ahead()}, k.Rev); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	n := scalar[int](t, s, `SELECT count(*) FROM $s.marks WHERE put_at > now() OR found_at > now() OR read_from > now()`)
+	if n != 0 {
+		t.Errorf("%d marks are dated ahead", n)
+	}
+	// What is not there has no date, and the dates of what was adopted are still spread.
+	if n := scalar[int](t, s, `SELECT count(*) FROM $s.marks WHERE store = 'vault' AND (put_at IS NOT NULL OR found_at IS NOT NULL)`); n != 0 {
+		t.Errorf("%d marks of the other store have a date", n)
+	}
+	if n := scalar[int](t, s, `SELECT count(DISTINCT read_from) FROM $s.marks WHERE name LIKE 'adopted/%' AND store = 'house'`); n != 2 {
+		t.Errorf("%d dates of the adopted", n)
+	}
+}
+
 // A bad input is refused before the SQL: the host's transaction goes on.
 func TestInputIsCheckedBeforeTheSQL(t *testing.T) {
 	ctx := context.Background()
 	s := newState(t, "house")
 	err := s.inTx(func(tx pgx.Tx) error {
-		for _, name := range []string{"", "a\x00b", "\xff", strings.Repeat("x", 1025)} {
+		// Also names that no store can hold: a segment that begins with a dot or is empty or too long, or too many of them.
+		for _, name := range []string{"", "a\x00b", "\xff", strings.Repeat("x", 1025), "mail/1/.profile", "a/../b", "a//b", "a/",
+			strings.Repeat("x", 256), strings.Repeat("a/", 32) + "a"} {
 			f := file(name, "a")
 			if err := s.Reserve(ctx, tx, f); err == nil {
-				t.Errorf("Reserve took %d octets", len(name))
+				t.Errorf("Reserve took %q", name)
 			}
 			if err := s.Record(ctx, tx, "house", f); err == nil {
-				t.Errorf("Record took %d octets", len(name))
+				t.Errorf("Record took %q", name)
+			}
+			if err := s.Adopt(ctx, tx, "house", time.Hour, []keep.File{f}); err == nil {
+				t.Errorf("Adopt took %q", name)
 			}
 		}
 		wrong := file("a", "0123456789")
@@ -399,14 +544,22 @@ func TestInputIsCheckedBeforeTheSQL(t *testing.T) {
 		}
 		// The longest names pass the constraints of the tables.
 		empty := file("empty", "")
-		return s.Record(ctx, tx, "house", file(strings.Repeat("é", 512), "a"), empty)
+		longest := strings.Repeat(strings.Repeat("é", 127)+"/", 4) + "éé"
+		return s.Record(ctx, tx, "house", file(longest, "a"), empty)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, o := range []postgres.Options{{Schema: "x"}, {Pool: s.pool}, {Pool: s.pool, Schema: "pg_x"}, {Pool: s.pool, Schema: "A"}, {Pool: s.pool, Schema: "x", Late: -1}} {
+	for _, o := range []postgres.Options{{Schema: "x"}, {Pool: s.pool}, {Pool: s.pool, Schema: "pg_x"}, {Pool: s.pool, Schema: "A"}, {Pool: s.pool, Schema: "x", Late: -1},
+		// Below the shortest one a delete that is still on its way could be taken for a lost one.
+		{Pool: s.pool, Schema: "x", Late: time.Minute}, {Pool: s.pool, Schema: "x", Late: keep.MinLate - time.Nanosecond}} {
 		if _, err := postgres.New(o); err == nil {
 			t.Errorf("New took %+v", o)
+		}
+	}
+	for _, late := range []time.Duration{0, keep.MinLate, 2 * time.Hour} {
+		if _, err := postgres.New(postgres.Options{Pool: s.pool, Schema: "x", Late: late}); err != nil {
+			t.Error(late, err)
 		}
 	}
 	if err := s.AddStore(ctx, ""); err == nil {

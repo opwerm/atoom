@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"atoom.id/largefile"
 	"atoom.id/largefile/keep"
 )
 
@@ -23,9 +25,10 @@ type row struct {
 	pieces     []byte // never nil: an empty one is kept, not NULL
 }
 
+// rowOf checks a file before any SQL. A name that no store can hold is refused here: once recorded it could not be asked for.
 func rowOf(f keep.File) (row, error) {
-	if err := checkName(f.Path); err != nil {
-		return row{}, err
+	if !largefile.ValidPath(f.Path) {
+		return row{}, errors.New(`postgres: a file's name is a path of the port: segments joined by "/", none empty or starting with a dot`)
 	}
 	n := int64(len(f.Pieces))
 	switch {
@@ -92,9 +95,11 @@ func (d *DB) Reserve(ctx context.Context, tx pgx.Tx, f keep.File) error {
 // Record records in the host's transaction files that a store has taken: each has a mark in every store, and is put in this one. The
 // host calls it after the upload, in the transaction that writes what the files belong to, as the last thing of it.
 //
-// A reserved name becomes a recorded one; a name that was never reserved is recorded all the same. A file that is recorded already
-// with the same size and hash is a success, so a batch may be given twice. A name with another size or hash is [keep.ErrOther], and
-// then the host must roll its transaction back: the other files of the batch are written in it.
+// A reserved name becomes a recorded one; a name that was never reserved is recorded all the same. Piece hashes that Record brings
+// are kept with their piece size; when it brings none, those of the reserved name stay. A file that is recorded already
+// with the same size and hash is a success, so a batch may be given twice. A name with another size or hash is a [*keep.OtherError],
+// which is [keep.ErrOther] and names them, and then the host must roll its transaction back: the other files of the batch are
+// written in it, each with its marks.
 func (d *DB) Record(ctx context.Context, tx pgx.Tx, store string, files ...keep.File) error {
 	return d.record(ctx, tx, store, 0, files)
 }
@@ -122,11 +127,18 @@ func (d *DB) record(ctx context.Context, tx pgx.Tx, store string, spread time.Du
 		batch = append(batch, r)
 	}
 	// One order of the locks for every caller, and one row for a name: a statement cannot write a row twice.
-	slices.SortStableFunc(batch, func(a, b row) int { return strings.Compare(a.name, b.name) })
+	// Of a name that comes twice, the one that brings piece hashes is kept.
+	slices.SortStableFunc(batch, func(a, b row) int {
+		return cmp.Or(strings.Compare(a.name, b.name), cmp.Compare(len(b.pieces), len(a.pieces)))
+	})
+	var twice []string
 	for i := 1; i < len(batch); i++ {
 		if a, b := batch[i-1], batch[i]; a.name == b.name && (a.size != b.size || !bytes.Equal(a.sha256, b.sha256)) {
-			return keep.ErrOther
+			twice = append(twice, a.name)
 		}
+	}
+	if len(twice) > 0 {
+		return &keep.OtherError{Names: slices.Compact(twice)} // nothing was written
 	}
 	batch = slices.CompactFunc(batch, func(a, b row) bool { return a.name == b.name })
 	if len(batch) == 0 {
@@ -157,15 +169,25 @@ func (d *DB) record(ctx context.Context, tx pgx.Tx, store string, spread time.Du
 	if _, err := tx.Exec(ctx, d.sql.record, names, sizes, sums, pieceBytes, pieces); err != nil {
 		return fmt.Errorf("postgres: record: %w", err)
 	}
-	var same int
-	if err := tx.QueryRow(ctx, d.sql.count, names, sizes, sums).Scan(&same); err != nil {
+	rows, err := tx.Query(ctx, d.sql.fitting, names, sizes, sums)
+	if err != nil {
 		return fmt.Errorf("postgres: record: %w", err)
 	}
-	if same != len(batch) {
-		return keep.ErrOther
+	fitting, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("postgres: record: %w", err)
 	}
-	if _, err := tx.Exec(ctx, d.sql.markNew, names, store, micro(time.Now()), spread, float64(len(batch))); err != nil {
+	// The files that fit are marked also when others do not: a host that commits in spite of the error has no recorded file
+	// without a mark.
+	if _, err := tx.Exec(ctx, d.sql.markNew, fitting, store, micro(d.now()), spread, float64(max(len(fitting), 1))); err != nil {
 		return fmt.Errorf("postgres: record: the marks: %w", err)
 	}
-	return nil
+	if len(fitting) == len(batch) {
+		return nil
+	}
+	fits := make(map[string]bool, len(fitting))
+	for _, n := range fitting {
+		fits[n] = true
+	}
+	return &keep.OtherError{Names: slices.DeleteFunc(names, func(n string) bool { return fits[n] })}
 }

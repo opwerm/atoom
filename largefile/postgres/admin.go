@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"atoom.id/largefile/keep"
 )
@@ -56,6 +57,21 @@ func (d *DB) GiveUp(ctx context.Context, name string) (freed bool, err error) {
 	return d.exec(ctx, "give up a name", d.sql.giveUp, name)
 }
 
+// addTries is how often AddStore runs one of its transactions that the server ends for another's sake.
+const addTries = 5
+
+// writeAgain is write, run again when the server ended the transaction for a deadlock or a failure of serialization: nothing of it
+// stayed. A host's transaction that writes several of one batch may run against the fill in the other order.
+func (d *DB) writeAgain(ctx context.Context, fn func(pgx.Tx) error) error {
+	for try := 1; ; try++ {
+		err := d.write(ctx, fn)
+		var pe *pgconn.PgError
+		if try == addTries || !errors.As(err, &pe) || pe.Code != "40P01" && pe.Code != "40001" {
+			return err
+		}
+	}
+}
+
 // AddStore makes a store known, and gives every file that is recorded already a mark there that says "not there yet". A host calls it
 // at every start for each store: for one that is there and filled it is one read. Every file that is recorded while it runs gets its
 // mark too. A call that was broken off goes on where it came to. It waits for the transactions that are recording, and for them only
@@ -68,7 +84,7 @@ func (d *DB) AddStore(ctx context.Context, store string) error {
 	switch err := d.pool.QueryRow(ctx, d.sql.storeFilled, store).Scan(&filled); {
 	case errors.Is(err, pgx.ErrNoRows):
 		// From the commit of this transaction every Record makes a mark for the store, and none that did not see it is still open.
-		err := d.write(ctx, func(tx pgx.Tx) error {
+		err := d.writeAgain(ctx, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, d.sql.lockGate); err != nil {
 				return err
 			}
@@ -82,7 +98,7 @@ func (d *DB) AddStore(ctx context.Context, store string) error {
 		return fmt.Errorf("postgres: add a store: %w", err)
 	}
 	for !filled {
-		err := d.write(ctx, func(tx pgx.Tx) error {
+		err := d.writeAgain(ctx, func(tx pgx.Tx) error {
 			var after string
 			if err := tx.QueryRow(ctx, d.sql.lockStore, store).Scan(&after, &filled); err != nil || filled {
 				return err
