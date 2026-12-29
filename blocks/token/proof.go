@@ -42,8 +42,8 @@ const (
 // DefaultEntryPurpose is the seal block's purpose of the proofs: a seal.UseMac purpose with CallerGeneration, as SealPurposes declares it.
 const DefaultEntryPurpose = "ring-entry"
 
-// EventUntrustedKey is an entry of a ring that the block does not believe (EntriesProven): it names the purpose and the kid. It is made
-// once for each purpose and kid in a process.
+// EventUntrustedKey is an entry of a ring that the block does not believe (EntriesProven): it names the purpose, the kid and the state
+// that the entry says, which nothing proves. It is made once in toldTTL for each of these in a process.
 const EventUntrustedKey = "ring.untrusted_key"
 
 const (
@@ -60,7 +60,7 @@ const (
 	// macsTTL is how long the block remembers keyed hashes. The data key of the proofs changes when the seal block moves to proven wraps,
 	// and when it is erased: a block that kept the hashes of the key before would put proofs on entries that no other instance believes.
 	macsTTL = 15 * time.Minute
-	// maxTold bounds the kids an untrusted entry was reported for; past it no more are reported until the memory is emptied, once in toldTTL.
+	// maxTold bounds the entries that were reported as untrusted; past it no more are reported until the memory is emptied, once in toldTTL.
 	maxTold = 4096
 	toldTTL = time.Hour
 	// checkBackoffCap is the longest wait before a pair that the seal block could not check is asked about again.
@@ -309,9 +309,10 @@ func factKid(kid string) string {
 	return kid
 }
 
-// reportUntrusted makes the fact of an entry that the block does not believe, once for its purpose and kid in toldTTL.
+// reportUntrusted makes the fact of an entry that the block does not believe, once for its purpose, kid and state in toldTTL: a dropped entry does not
+// hide an active one of the same kid.
 func (b *Block) reportUntrusted(ctx context.Context, op Op, p Purpose, k *tokenv1alpha1.RingKey) {
-	key := refusedPair{purpose: p.Name, kid: factKid(k.GetKid())}
+	key := toldEntry{purpose: p.Name, kid: factKid(k.GetKid()), state: stateWord(k.GetState())}
 	now := b.now()
 	b.proofMu.Lock()
 	if age := now.Sub(b.toldSince); age >= toldTTL || age < 0 {
@@ -326,7 +327,7 @@ func (b *Block) reportUntrusted(ctx context.Context, op Op, p Purpose, k *tokenv
 	}
 	b.proofMu.Unlock()
 	if !done {
-		b.observeEvent(ctx, Event{Action: EventUntrustedKey, Op: op, Purpose: p.Name, Kid: key.kid})
+		b.observeEvent(ctx, Event{Action: EventUntrustedKey, Op: op, Purpose: p.Name, Kid: key.kid, State: key.state})
 	}
 }
 

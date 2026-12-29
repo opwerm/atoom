@@ -316,13 +316,13 @@ func AllowAll() Rules { return RulesFunc(func(context.Context, Request) error { 
 
 // Event is a fact the block reports to the host's Observe. It names no claim and no key.
 type Event struct {
-	Action  string // EventSign, EventRing, EventSealRevoke, EventUntrustedKey (Purpose, Kid) or EventRefuse
+	Action  string // EventSign, EventRing, EventSealRevoke, EventUntrustedKey (Purpose, Kid, State) or EventRefuse
 	Op      Op
 	Purpose string
 	Kid     string // EventSign: the kid of the token; EventRing, EventSealRevoke: the key that changed or was refused
 	Reason  string // EventRefuse: the refusal's reason; EventRing: ReasonShortcut when the key skipped its lead; EventSealRevoke: the seal block's reason when it did not take the call, or "unavailable"; EventSign: ReasonFallback when a wrapped pair of an earlier generation signed
 	Change  string // EventRing: what happened to the key (ChangeJoined and the rest)
-	State   string // EventRing: the state the key is in after it
+	State   string // EventRing: the state the key is in after it; EventUntrustedKey: the state the entry says, which nothing proves
 
 	// Generation is, for an EventSign by a wrapped pair, the generation of the pair that signed.
 	Generation uint64
