@@ -7,7 +7,7 @@ The rqlite driver of the [item port](../docs/store-port.md): the item contract o
 | Library | crate `atoom-store-rqlite`: `Driver::new(Rq::new(url, auth)?, Ns::new("durable")?)`; `Driver::router()` is the ConnectRPC handler; `ensure_schema`, `ensure_schema_within`, `verify_schema`, `log_epoch`; `sweeper::run` frees expired items and trims the log, on the leader; `config::Settings` builds all of it from values or from flags |
 | Thin main | `store-rqlite serve --socket PATH --rqlite-url URL --namespace durable\|temp [--sweep-interval 30s] [--changelog-retention 1h] [--allow-restore] [--export-max-duration 1h] [--basic-auth-file F]` (`--allow-restore`, or `Driver::with_allow_restore(true)` in the library, turns on [`Restore`](../docs/store-port.md#restore), which is off by default); `store-rqlite check ...` (exit 3 when rqlite or the schema is not right); `store-rqlite version` (and `--version`). It serves [`Export`](../docs/store-port.md#export) as a snapshot, from a copy that needs the space of what is exported once more ([design](docs/design.md#export)) |
 | Guard flags | `--allow-uid UID` (repeatable; without it only this process's uid may call), `--allow-any-uid`, `--socket-gid GID`, `--socket-mode MODE`: the [socket guard](../../docs/socket-guard.md) |
-| Feature | `cli` (default): the flags (`clap`). A consumer that links the library and builds its [`Settings`](src/config.rs) itself turns the default features off |
+| Feature | `cli` (default): the flags and the telemetry of the thin main (`clap`, `atoom-otel`). A consumer that links the library and builds its [`Settings`](src/config.rs) itself turns the default features off |
 
 `serve` waits up to a minute for rqlite, makes the schema if it is not there, serves the contract on the socket (mode 0600, callers of this process's uid) and sweeps until SIGINT or SIGTERM.
 
@@ -17,4 +17,13 @@ The tests start a real `rqlited` (a pinned release that `just rqlite-fetch` puts
 
 How it works (schema, statements, read levels, the sweeper) is in [docs/design.md](docs/design.md). Where the code came from is in [provenance](../../docs/provenance.md#store).
 
-Dependencies: the port, [`atoom-store-conformance`](../conformance/README.md) (the shared `rules`), [`atoom-common`](../../common/README.md), [`atoom-socket`](../../socket/README.md) (the thin main and the tests), and an HTTP client (`hyper`, `hyper-util`), `serde_json`, `tokio`, `clap` (feature `cli`).
+Dependencies: the port, [`atoom-store-conformance`](../conformance/README.md) (the shared `rules`), [`atoom-common`](../../common/README.md), [`atoom-socket`](../../socket/README.md) (the thin main and the tests), and an HTTP client (`hyper`, `hyper-util`), `serde_json`, `tokio`, `clap` (feature `cli`) and, for `src/main.rs` alone with the same feature, [`atoom-otel`](../../otel/README.md).
+
+## Telemetry
+
+`serve` of the thin main sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md). No key and no value of an item is sent, and no error text of rqlite. The library has no telemetry.
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |

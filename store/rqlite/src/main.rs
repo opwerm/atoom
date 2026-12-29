@@ -14,8 +14,13 @@
 //! `serve` waits for rqlite, makes the schema if it is not there, serves the item contract on the UNIX socket P (mode 0600: the owner
 //! of the process is the only caller) and sweeps expired items until SIGINT or SIGTERM. `check` proves that rqlite answers a
 //! linearizable read and that the schema is the one this build speaks; it exits 3 when it does not.
+//!
+//! `serve` has telemetry (`atoom-otel`): **nothing leaves the machine unless an address is set** in the standard variables of
+//! OpenTelemetry. `--metrics HOST:PORT|unix:PATH` gives the metrics to be read, and `--otel-allow-plain-http` lets an `http`
+//! address name a host that is not loopback.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -35,7 +40,7 @@ fn command() -> Command {
         .subcommand_required(true)
         .subcommand(cli::version_command())
         .subcommand(
-            GuardArgs::augment_args(Command::new("serve"))
+            atoom_otel::Args::augment_args(GuardArgs::augment_args(Command::new("serve")))
                 .about("Serve the item contract on a UNIX socket")
                 .arg(
                     Arg::new("socket")
@@ -70,47 +75,66 @@ async fn shutdown_signal() {
     }
 }
 
+/// Serves the item contract and sweeps until SIGINT or SIGTERM.
+async fn serve(matches: &clap::ArgMatches, m: &clap::ArgMatches) -> anyhow::Result<()> {
+    let settings = Settings::from_matches(matches)?;
+    let socket = m
+        .get_one::<PathBuf>("socket")
+        .context("--socket is required")?;
+    let driver = settings.driver;
+    driver.ensure_schema_within(READY).await?;
+    let sweeping = tokio::spawn(sweeper::run(
+        driver.clone(),
+        settings.sweep_interval,
+        settings.retention,
+    ));
+    let served = atoom_socket::serve(
+        GuardArgs::from_arg_matches(m)?.config(socket),
+        driver.router(),
+        shutdown_signal(),
+    )
+    .await;
+    sweeping.abort();
+    served
+}
+
+/// What `serve` says of itself to the telemetry.
+fn telemetry() -> atoom_otel::Options {
+    let mut options = atoom_otel::Options::new("atoom-store-rqlite");
+    options.version = atoom_socket::VERSION.to_owned();
+    options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
+    options.ports = Some(atoom_otel::Ports {
+        serves: vec!["atoom.store.v1alpha1.ItemService".to_owned()],
+        ..atoom_otel::Ports::default()
+    });
+    options
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
+    let matches = command().get_matches();
+    if let Some(("serve", m)) = matches.subcommand() {
+        let args = atoom_otel::Args::from_arg_matches(m)?;
+        return Ok(atoom_otel::run(telemetry(), &args, serve(&matches, m)).await);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
-    let matches = command().get_matches();
     // `version` needs no rqlite: answer it before the settings are read.
     if matches.subcommand_name() == Some("version") {
         cli::print_version("store-rqlite");
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
     let settings = Settings::from_matches(&matches)?;
     match matches.subcommand() {
-        Some(("serve", m)) => {
-            let socket = m
-                .get_one::<PathBuf>("socket")
-                .context("--socket is required")?;
-            let driver = settings.driver;
-            driver.ensure_schema_within(READY).await?;
-            let sweeping = tokio::spawn(sweeper::run(
-                driver.clone(),
-                settings.sweep_interval,
-                settings.retention,
-            ));
-            let served = atoom_socket::serve(
-                GuardArgs::from_arg_matches(m)?.config(socket),
-                driver.router(),
-                shutdown_signal(),
-            )
-            .await;
-            sweeping.abort();
-            served
-        }
         Some(("check", _)) => {
             // A failed check is a refusal, not a crash: exit 3, so that a script tells it from a bad flag (1) and a usage error (2).
             if let Err(e) = settings.driver.verify_schema(Level::Linearizable).await {
                 eprintln!("store-rqlite: check failed: {e:#}");
                 std::process::exit(3);
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         _ => unreachable!("a subcommand is required"),
     }

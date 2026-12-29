@@ -615,6 +615,7 @@ version = "0.37.0"
 dependencies = [
  "anyhow",
  "atoom-common",
+ "atoom-otel",
  "atoom-socket",
  "atoom-store",
  "atoom-store-conformance",
@@ -623,7 +624,6 @@ dependencies = [
  "futures",
  "tempfile",
  "tokio",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -632,6 +632,7 @@ version = "0.37.0"
 dependencies = [
  "anyhow",
  "atoom-common",
+ "atoom-otel",
  "atoom-socket",
  "atoom-store",
  "atoom-store-conformance",
@@ -691,6 +692,7 @@ version = "0.37.0"
 dependencies = [
  "anyhow",
  "atoom-common",
+ "atoom-otel",
  "atoom-socket",
  "atoom-transport",
  "atoom-transport-conformance",
