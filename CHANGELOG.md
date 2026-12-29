@@ -7,8 +7,16 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Added
+
+- **`otel`, a new Go module: telemetry with the official OpenTelemetry libraries, for mains and hosts** ([record 0095](docs/decisions/0095-telemetry-with-the-official-libraries.md), a draft). Nothing is sent without an address, and traces are off unless they are asked for. A program over a driver of the port `key` does not take it.
+- **`common/observe`: the hook through which every port reports its calls**, with `traceparent`. No library of atoom links a telemetry library: a host connects its own.
+- **`embed/openai`: the thin main sends its log and the calls of the port where an address is set.** New flags: `--metrics` and `--otel-allow-plain-http`.
+- **`socket`: `Metrics`, the flag `--metrics` with a listener of its own.**
+
 ### Changed
 
+- **Every released Go program is built with `-tags grpcnotrace`**, so none has the debug pages of `golang.org/x/net/trace`. `common/harden` hides those pages too.
 - **`key/yubikeypiv` writes no log line for a key operation that went well.** It wrote one for each RSA signature at the level Info, with its time in milliseconds, and one for the others at Debug. On a quiet machine such a line says when each signature was made. Errors are logged as before.
 - **`common/harden`: a program that links `expvar` starts.** `Process` hides the `GET /debug/vars` that expvar registers on `http.DefaultServeMux` (as the OpenTelemetry and Prometheus libraries do) instead of refusing: it puts a mux in its place that answers 404 there. It now also checks every path of pprof. `CheckNoDebug` is unchanged. A host that links expvar registers `"/"` on the default mux before `Process`, not after.
 
