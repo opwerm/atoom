@@ -8,8 +8,13 @@
 //! Started by Lambda as the extension `atoom-store-memory` (no argument, `AWS_LAMBDA_RUNTIME_API` set), it serves with the flags of
 //! `ATOOM_STORE_MEMORY_ARGS`, a JSON array, on `/tmp/atoom/store-memory.sock` unless they name `--socket`, registers with the
 //! Extensions API once the socket answers and stops on `SHUTDOWN` (`atoom_socket::lambda`, record 0038).
+//!
+//! It has telemetry (`atoom-otel`): **nothing leaves the machine unless an address is set** in the standard variables of
+//! OpenTelemetry. `--metrics HOST:PORT|unix:PATH` gives the metrics to be read, and `--otel-allow-plain-http` lets an `http`
+//! address name a host that is not loopback.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::time::Duration;
 
 use atoom_socket::cli::GuardArgs;
@@ -38,6 +43,8 @@ struct Args {
     allow_restore: bool,
     #[command(flatten)]
     guard: GuardArgs,
+    #[command(flatten)]
+    telemetry: atoom_otel::Args,
 }
 
 /// A duration such as `200ms`, `30s`, `5m` or `24h`, as the rqlite driver's flags take it. Zero is refused: no interval and no retention
@@ -89,20 +96,34 @@ async fn shutdown_signal() {
     }
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .with_writer(std::io::stderr)
-        .init();
-    // Started by Lambda as the extension atoom-store-memory, the flags come from ATOOM_STORE_MEMORY_ARGS (record 0038).
-    let args = Args::parse_from(atoom_socket::lambda::args_os(&[]));
+/// Serves the item contract until SIGINT or SIGTERM.
+async fn serve(args: Args) -> anyhow::Result<()> {
     MemoryEngine::new()
         .with_sweep_interval(args.sweep_interval)
         .with_log_retention(args.changelog_retention)
         .with_allow_restore(args.allow_restore)
         .serve_with(args.guard.config(&args.socket), shutdown_signal())
         .await
+}
+
+/// What the program says of itself to the telemetry.
+fn telemetry() -> atoom_otel::Options {
+    let mut options = atoom_otel::Options::new("atoom-store-memory");
+    options.version = atoom_socket::VERSION.to_owned();
+    options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
+    options.ports = Some(atoom_otel::Ports {
+        serves: vec!["atoom.store.v1alpha1.ItemService".to_owned()],
+        ..atoom_otel::Ports::default()
+    });
+    options
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    // Started by Lambda as the extension atoom-store-memory, the flags come from ATOOM_STORE_MEMORY_ARGS (record 0038).
+    let args = Args::parse_from(atoom_socket::lambda::args_os(&[]));
+    let flags = args.telemetry.clone();
+    atoom_otel::run(telemetry(), &flags, serve(args)).await
 }
 
 #[cfg(test)]

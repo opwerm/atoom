@@ -12,10 +12,10 @@ publish = false
 workspace = true
 
 [features]
-# The command-line flags of the driver (clap): what the thin main reads, and what a host adds to its own command line. A consumer
-# that links the library and builds its own settings turns the default features off.
+# The command-line flags of the driver (clap): what the thin main reads, and what a host adds to its own command line; and the
+# telemetry of the thin main. A consumer that links the library and builds its own settings turns the default features off.
 default = ["cli"]
-cli = ["dep:clap", "atoom-socket/cli"]
+cli = ["dep:clap", "atoom-socket/cli", "dep:atoom-otel"]
 
 [lib]
 name = "atoom_store_rqlite"
@@ -28,6 +28,8 @@ required-features = ["cli"]
 [dependencies]
 anyhow = "1"
 atoom-common = { path = "../../common" }
+# The telemetry of the thin main: `src/main.rs` alone takes it (`just check-telemetry`).
+atoom-otel = { path = "../../otel", optional = true }
 atoom-socket = { path = "../../socket" }
 atoom-store = { path = ".." }
 # The rules every Rust engine shares (keys, page sizes, timestamps, the checks of a Transact). The suite itself is a test of this crate.
@@ -46,4 +48,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+# The test of the telemetry of the main.
+atoom-otel = { path = "../../otel", features = ["testing"] }
 tempfile = "3"

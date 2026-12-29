@@ -15,9 +15,14 @@
 //! `--emitter` name (default `local`), or, with `--emitter-name`, `NAME@EMITTER` for the uid of the caller. A host that tells its
 //! emitters apart in another way serves the routers of the library behind a guard of its own. `check` looks at the spool directory by the rules of `serve` without recovering it (recovery cuts a torn tail, and a check
 //! changes nothing) and exits 3 when it cannot be served.
+//!
+//! `serve` has telemetry (`atoom-otel`): **nothing leaves the machine unless an address is set** in the standard variables of
+//! OpenTelemetry. `--metrics HOST:PORT|unix:PATH` gives the metrics to be read, and `--otel-allow-plain-http` lets an `http`
+//! address name a host that is not loopback.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::Context;
 use atoom_socket::cli::{self, GuardArgs};
@@ -41,7 +46,7 @@ fn command() -> Command {
         .subcommand(cli::version_command())
         .subcommand(
             cli::allow_flag(
-                GuardArgs::augment_args(Command::new("serve")),
+                atoom_otel::Args::augment_args(GuardArgs::augment_args(Command::new("serve"))),
                 "receive",
                 "the receive socket",
             )
@@ -146,76 +151,94 @@ async fn shutdown_signal() {
     }
 }
 
+/// Serves both sides of the spool until SIGINT or SIGTERM.
+async fn serve(m: &clap::ArgMatches) -> anyhow::Result<()> {
+    let dir = m
+        .get_one::<PathBuf>("socket-dir")
+        .context("--socket-dir is required")?;
+    let root = m.get_one::<PathBuf>("root").context("--root is required")?;
+    let d = Config::default();
+    let cfg = Config {
+        limit: m.get_one::<u64>("limit-bytes").copied().unwrap_or(d.limit),
+        segment: m
+            .get_one::<u64>("segment-bytes")
+            .copied()
+            .unwrap_or(d.segment),
+    };
+    // The directory is recovered before a socket exists: no socket, no service.
+    let spool = Spool::open(root, cfg)?;
+    tracing::info!(
+        depth = spool.depth(),
+        bytes = spool.bytes(),
+        "spool recovered"
+    );
+    let emitter = m
+        .get_one::<String>("emitter")
+        .cloned()
+        .context("--emitter has a default")?;
+    // The guard hands the peer to the handler: with `--emitter-name` the emitter is who the caller is, from the kernel's word and
+    // never from a field of the message.
+    let names: HashMap<u32, String> = m
+        .get_many::<(u32, String)>("emitter-name")
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    let emit_router = if names.is_empty() {
+        Emit::fixed(spool.clone(), emitter).router()
+    } else {
+        Emit::new(spool.clone(), move |ctx| emitter_of(&names, &emitter, ctx)).router()
+    };
+    let guard = GuardArgs::from_arg_matches(m)?;
+    let emit = atoom_socket::serve(
+        guard.config(dir.join("emit.sock")),
+        emit_router,
+        spool.closed(),
+    );
+    let receive = atoom_socket::serve(
+        guard.config_allowing(dir.join("receive.sock"), guard.allow_of(m, "receive")),
+        Consume(spool.clone()).router(),
+        spool.closed(),
+    );
+    let stop = async {
+        shutdown_signal().await;
+        spool.close();
+        Ok(())
+    };
+    tokio::try_join!(emit, receive, stop).map(|_| ())
+}
+
+/// What `serve` says of itself to the telemetry.
+fn telemetry() -> atoom_otel::Options {
+    let mut options = atoom_otel::Options::new("atoom-transport-spool");
+    options.version = atoom_socket::VERSION.to_owned();
+    options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
+    options.ports = Some(atoom_otel::Ports {
+        serves: vec!["atoom.transport.v1alpha1.TransportService".to_owned()],
+        ..atoom_otel::Ports::default()
+    });
+    options
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
+    let matches = command().get_matches();
+    if let Some(("serve", m)) = matches.subcommand() {
+        let args = atoom_otel::Args::from_arg_matches(m)?;
+        return Ok(atoom_otel::run(telemetry(), &args, serve(m)).await);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
-    let matches = command().get_matches();
     match matches.subcommand() {
-        Some(("serve", m)) => {
-            let dir = m
-                .get_one::<PathBuf>("socket-dir")
-                .context("--socket-dir is required")?;
-            let root = m.get_one::<PathBuf>("root").context("--root is required")?;
-            let d = Config::default();
-            let cfg = Config {
-                limit: m.get_one::<u64>("limit-bytes").copied().unwrap_or(d.limit),
-                segment: m
-                    .get_one::<u64>("segment-bytes")
-                    .copied()
-                    .unwrap_or(d.segment),
-            };
-            // The directory is recovered before a socket exists: no socket, no service.
-            let spool = Spool::open(root, cfg)?;
-            tracing::info!(
-                depth = spool.depth(),
-                bytes = spool.bytes(),
-                "spool recovered"
-            );
-            let emitter = m
-                .get_one::<String>("emitter")
-                .cloned()
-                .context("--emitter has a default")?;
-            // The guard hands the peer to the handler: with `--emitter-name` the emitter is who the caller is, from the kernel's word and
-            // never from a field of the message.
-            let names: HashMap<u32, String> = m
-                .get_many::<(u32, String)>("emitter-name")
-                .into_iter()
-                .flatten()
-                .cloned()
-                .collect();
-            let emit_router = if names.is_empty() {
-                Emit::fixed(spool.clone(), emitter).router()
-            } else {
-                Emit::new(spool.clone(), move |ctx| emitter_of(&names, &emitter, ctx)).router()
-            };
-            let guard = GuardArgs::from_arg_matches(m)?;
-            let emit = atoom_socket::serve(
-                guard.config(dir.join("emit.sock")),
-                emit_router,
-                spool.closed(),
-            );
-            let receive = atoom_socket::serve(
-                guard.config_allowing(dir.join("receive.sock"), guard.allow_of(m, "receive")),
-                Consume(spool.clone()).router(),
-                spool.closed(),
-            );
-            let stop = async {
-                shutdown_signal().await;
-                spool.close();
-                Ok(())
-            };
-            tokio::try_join!(emit, receive, stop).map(|_| ())
-        }
         Some(("check", m)) => {
             // A failed check is a refusal, not a crash: exit 3, so that a script tells it from a bad flag (1) and a usage error (2).
             let root = m.get_one::<PathBuf>("root").context("--root is required")?;
             match check_root(root) {
                 Ok(()) => {
                     println!("spool directory ok");
-                    Ok(())
+                    Ok(ExitCode::SUCCESS)
                 }
                 Err(e) => {
                     eprintln!("transport-spool: check failed: {e:#}");
@@ -225,7 +248,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(("version", _)) => {
             cli::print_version("transport-spool");
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         _ => unreachable!("a subcommand is required"),
     }

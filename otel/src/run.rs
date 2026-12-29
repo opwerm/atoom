@@ -16,6 +16,8 @@ use crate::{Options, start};
 /// The flags of a thin main about telemetry. Flatten it into a derive parser (`#[command(flatten)]`) or add it to a builder command
 /// with [`clap::Args::augment_args`].
 #[derive(clap::Args, Clone, Debug, Default)]
+// The group has a name of its own: the parser that flattens this is often called `Args` itself.
+#[group(id = "atoom_otel")]
 pub struct Args {
     /// `--metrics`.
     #[command(flatten)]

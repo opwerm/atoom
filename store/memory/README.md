@@ -17,11 +17,11 @@ let cases = atoom_store_conformance::item_suite(atoom_socket::dial(&socket)).awa
 
 The engine keeps items in a `BTreeMap` under a `Mutex`, a change log in a `Vec`, and an epoch minted when the log is made. Its tests run the suite over a socket, run it twice to prove that the suite removes what it wrote, and prove that a log made again by `reset` has another epoch and refuses a saved position.
 
-Dependencies of the Go module: the port (with its packages `rules` and `export`), `common`, `socket` and `driver`. Dependencies of the crate: the port, [`atoom-store-conformance`](../conformance/README.md) (for the shared `rules`; the suite is a test), [`atoom-common`](../../common/README.md), [`atoom-socket`](../../socket/README.md), `tokio`, `clap`. Where the code came from is in [provenance](../../docs/provenance.md#store).
+Dependencies of the Go module: the port (with its packages `rules` and `export`), `common`, `socket` and `driver`. Dependencies of the crate: the port, [`atoom-store-conformance`](../conformance/README.md) (for the shared `rules`; the suite is a test), [`atoom-common`](../../common/README.md), [`atoom-socket`](../../socket/README.md), `tokio`, and with the feature `cli` (default: the thin main) `clap` and, for `src/main.rs` alone, [`atoom-otel`](../../otel/README.md). Where the code came from is in [provenance](../../docs/provenance.md#store).
 
-## Telemetry of the Go thin main
+## Telemetry of the thin mains
 
-The Go thin main (`cmd/memory`) sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md). The Rust one is not part of this.
+The thin mains in Go (`cmd/memory`) and in Rust (`store-memory`) send nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md). The libraries have no telemetry.
 
 | Flag | Default | What it is |
 | --- | --- | --- |

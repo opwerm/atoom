@@ -11,25 +11,35 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The command-line flags and the telemetry of the thin main (clap, atoom-otel): what store-memory needs and a library consumer does
+# not. A consumer that links the engine turns the default features off.
+default = ["cli"]
+cli = ["dep:clap", "dep:atoom-otel"]
+
 [lib]
 name = "atoom_store_memory"
 
 [[bin]]
 name = "store-memory"
 path = "src/main.rs"
+required-features = ["cli"]
 
 [dependencies]
 anyhow = "1"
 atoom-common = { path = "../../common" }
+# The telemetry of the thin main: `src/main.rs` alone takes it (`just check-telemetry`).
+atoom-otel = { path = "../../otel", optional = true }
 atoom-socket = { path = "../../socket", features = ["cli"] }
 atoom-store = { path = ".." }
 # The rules every Rust engine shares (keys, page sizes, timestamps, the checks of a Transact). The suite itself is a test of this crate.
 atoom-store-conformance = { path = "../conformance" }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive"], optional = true }
 connectrpc = { version = "=0.9.1", default-features = false, features = ["json", "gzip", "client", "server"] }
 futures = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "signal"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+# The test of the telemetry of the main.
+atoom-otel = { path = "../../otel", features = ["testing"] }
 tempfile = "3"
