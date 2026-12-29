@@ -33,7 +33,7 @@ fn child() {
             tracing::info!("from the child");
         }
         std::thread::sleep(Duration::from_millis(500));
-        telemetry.shutdown(Duration::from_secs(1));
+        telemetry.shutdown(Some(Duration::from_secs(1)));
         return;
     }
     tracing::info!("from the child");

@@ -37,6 +37,7 @@ field segments number
 field sent number
 field since time
 field status number
+field swept number
 field texts number
 field took number
 field tries number

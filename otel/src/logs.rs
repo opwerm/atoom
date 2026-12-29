@@ -83,6 +83,7 @@ const FIELDS: &[(&str, Shape)] = &[
     ("sent", Shape::Number),
     ("since", Shape::Time),
     ("status", Shape::Number),
+    ("swept", Shape::Number),
     ("texts", Shape::Number),
     ("took", Shape::Number),
     ("tries", Shape::Number),
@@ -167,19 +168,41 @@ fn digits(s: &str) -> bool {
     (1..=6).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// `v1.2.3`, with `-rc.1`, `-alpha`, `-beta` or `-dev` after it.
+/// `v1.2.3`, with `-rc.1`, `-alpha`, `-beta` or `-dev` after it, or the pseudo-version of a Go module, and `+dirty`; or
+/// `(devel)`: what the Go module takes.
 fn version(s: &str) -> bool {
+    if s == "(devel)" {
+        return true;
+    }
+    let s = s.strip_suffix("+dirty").unwrap_or(s);
     let s = s.strip_prefix('v').unwrap_or(s);
     let (release, pre) = s.split_once('-').unwrap_or((s, ""));
     let mut parts = release.split('.');
     let three = parts.by_ref().take(3).filter(|p| digits(p)).count() == 3;
     let pre = pre.is_empty()
+        || pseudo(pre)
         || ["rc", "alpha", "beta", "dev"].iter().any(|word| {
             pre.strip_prefix(word).is_some_and(|rest| {
                 rest.is_empty() || digits(rest.strip_prefix('.').unwrap_or(rest))
             })
         });
     three && parts.next().is_none() && pre
+}
+
+/// `[0.]20060102150405-0123456789ab`: the end of a pseudo-version.
+fn pseudo(s: &str) -> bool {
+    let s = match s.split_once('.') {
+        Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest,
+        _ => s,
+    };
+    s.split_once('-').is_some_and(|(time, commit)| {
+        time.len() == 14
+            && time.bytes().all(|b| b.is_ascii_digit())
+            && commit.len() == 12
+            && commit
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 fn name(s: &str, first: fn(&u8) -> bool, rest: fn(u8) -> bool) -> bool {
@@ -451,6 +474,8 @@ mod tests {
             (Shape::Procedure, "atoom.store.v1alpha1.ItemService/Get"),
             (Shape::Version, "v1.2.3"),
             (Shape::Version, "0.37.0-rc.1"),
+            (Shape::Version, "(devel)"),
+            (Shape::Version, "v0.0.0-20261229101112-0123456789ab+dirty"),
             (Shape::Duration, "1.5s"),
             (Shape::Duration, "1h2m3.5s"),
             (Shape::Time, "2026-01-02T15:04:05Z"),

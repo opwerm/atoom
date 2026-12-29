@@ -1,0 +1,29 @@
+# The services of atoom's contracts, one a line with their methods (procedures.go). go test -update writes this file; the
+# Rust crate reads it.
+atoom.ask.v1alpha1.AskService Ask Cancel Capabilities Get
+atoom.blob.v1alpha1.BlobService Create Get List Put
+atoom.convert.v1alpha1.ConvertService Capabilities Convert Draw
+atoom.describe.v1alpha1.DescribeService Capabilities Describe
+atoom.destination.v1alpha1.DestinationService Delete List Purge Put ReadBack
+atoom.directory.v1alpha1.DirectoryService Capabilities GetAccount GetGroup GetTenant ListAccounts ListGroups ListGroupsOf
+atoom.embed.v1alpha1.EmbedService Capabilities Embed EmbedPicture
+atoom.index.v1alpha2.IndexReadService Search
+atoom.index.v1alpha2.IndexService Apply GetCursor
+atoom.key.card.v1alpha1.CardService ChangePin ChangePuk CheckManagementKey CheckPuk DeleteKey Describe MakeKey ReadCertificate ReadUnacceptedAttestation SetManagementKey UnblockPin WriteCertificate
+atoom.key.pinrelease.v1alpha1.PinReleaseService Begin Finish Seal
+atoom.key.v1alpha1.KeyStoreService Attest Capabilities Decrypt Ecdh Encrypt Ensure GenerateDataKey GenerateDataKeyPairWithoutPlaintext PublicKey Sign VerifyAttestation
+atoom.key.v1alpha1.UnlockService Lock Status Unlock
+atoom.largefile.v1alpha1.LargeFileService Capabilities Create List Read Stat
+atoom.notify.v1alpha1.NotifyService Capabilities Send
+atoom.rerank.v1alpha1.RerankService Capabilities Rerank
+atoom.seal.v1alpha1.SealService Capabilities Erase Mac MarkCompromised Open PublicKey RevokeWrapped Rewrap Rotate Seal Sign SignWrapped
+atoom.search.v1alpha1.SearchReadService Facets Mark Search
+atoom.search.v1alpha1.SearchVectorReadService Nearest
+atoom.search.v1alpha1.SearchVectorWriteService DropSpace Pending PutVectors
+atoom.search.v1alpha1.SearchWriteService Apply Capabilities Erase GetCursor
+atoom.source.v1alpha1.SourceService Capabilities Read Watch
+atoom.state.v1alpha1.StateService Count Describe Export Get List ListTenants Restore Watch Write
+atoom.store.v1alpha1.ItemService Add Capabilities Export Get Query Restore TailLog Transact
+atoom.token.v1alpha1.TokenService Capabilities ConfirmPublished KeySet Reconcile Revoke Ring Sign Verify
+atoom.transcribe.v1alpha1.TranscribeService Capabilities Transcribe
+atoom.transport.v1alpha1.TransportService Ack Emit Receive

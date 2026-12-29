@@ -9,14 +9,17 @@
 //! let mut options = atoom_otel::Options::new("atoom-blob-fs");
 //! options.version = atoom_socket::VERSION.to_owned();
 //! options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
-//! let telemetry = atoom_otel::start(&options)?;
+//! options.ports = Some(atoom_otel::Ports {
+//!     serves: vec!["atoom.blob.v1alpha1.BlobService".to_owned()],
+//!     ..Default::default()
+//! });
+//! let telemetry = atoom_otel::start(&options)?; // before the first server
 //! tracing_subscriber::registry()
 //!     .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
 //!     .with(telemetry.log_layer())
 //!     .init();
-//! telemetry.observe(); // before the first server
 //! // ... serve ...
-//! telemetry.shutdown(std::time::Duration::from_secs(5));
+//! telemetry.shutdown(None);
 //! # Ok(())
 //! # }
 //! ```
@@ -28,9 +31,8 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use atoom_socket::observe::{self, Observer};
+use atoom_socket::observe;
 use opentelemetry::logs::LoggerProvider as _;
-use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::{KeyValue, global};
 use opentelemetry_otlp::{Protocol, WithExportConfig as _, WithHttpConfig as _};
@@ -43,11 +45,12 @@ mod adapter;
 mod client;
 mod delivery;
 mod logs;
+mod procedures;
 mod report;
 mod settings;
 
-pub use adapter::Ladder;
 pub use logs::LogLayer;
+pub use procedures::{FAST_BUCKETS, MODEL_BUCKETS, Ports};
 
 use adapter::Adapter;
 use client::Client;
@@ -58,8 +61,11 @@ use settings::{Settings, Target};
 /// The name of the instrumentation scope.
 const SCOPE: &str = "atoom.id/otel";
 
-/// The most a [`Telemetry::shutdown`] takes, whatever the main says.
+/// What a [`Telemetry::shutdown`] takes at most when the main gives no limit of its own.
 const SHUTDOWN: Duration = Duration::from_secs(5);
+
+/// How long the library waits at a shutdown of the metrics, whatever it is told. A longer limit is kept by sending them first.
+const LIBRARY_WAIT: Duration = Duration::from_secs(5);
 
 /// The lines the library's queue of logs holds when `OTEL_BLRP_MAX_QUEUE_SIZE` does not say: the library's own default.
 const QUEUE: u64 = 2048;
@@ -96,8 +102,10 @@ pub struct Options {
     pub allow_plain_http: bool,
     /// Collects the metrics for reading too, with or without an address: [`Telemetry::metrics_text`].
     pub prometheus: bool,
-    /// The bounds of the durations of calls.
-    pub ladder: Ladder,
+    /// When given, [`start`] connects the hook of the ports (`atoom_socket::observe`), for the whole process: their calls are
+    /// counted, and traced when traces are on. It is connected only when something is collected, and `shutdown` takes it out. A
+    /// host that has an observer of its own leaves it `None`.
+    pub ports: Option<Ports>,
 }
 
 impl Options {
@@ -110,7 +118,7 @@ impl Options {
             targets: Vec::new(),
             allow_plain_http: false,
             prometheus: false,
-            ladder: Ladder::Fast,
+            ports: None,
         }
     }
 }
@@ -138,7 +146,9 @@ pub struct Telemetry {
     traces: Option<SdkTracerProvider>,
     registry: Option<prometheus::Registry>,
     targets: Vec<String>,
-    ladder: Ladder,
+    /// The observer of the ports, and what was there before it was connected.
+    adapter: Option<Arc<Adapter>>,
+    previous: Option<observe::Previous>,
 }
 
 /// Reads the settings from the environment and connects the libraries. It opens no connection. Called once: it sets the providers of
@@ -165,9 +175,9 @@ pub fn start_with(
         return Err(Error::new("Options::service is required".to_owned()));
     }
     let settings = settings::read(getenv, options.allow_plain_http)?;
+    let ports = options.ports.as_ref().map(Ports::resolve).transpose()?;
     let mut telemetry = Telemetry {
         targets: options.targets.clone(),
-        ladder: options.ladder,
         ..Telemetry::default()
     };
     if settings.disabled {
@@ -177,6 +187,9 @@ pub fn start_with(
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| options.service.clone());
     telemetry.connect(options, &settings, &resource(service, &options.version))?;
+    if let Some(ports) = ports {
+        telemetry.observe(ports);
+    }
     Ok(telemetry)
 }
 
@@ -258,10 +271,9 @@ impl Telemetry {
         }
 
         if settings.metrics.is_some() || options.prometheus {
-            let ladder = options.ladder;
             let mut builder = SdkMeterProvider::builder()
                 .with_resource(resource.clone())
-                .with_view(move |i: &Instrument| view(i, ladder));
+                .with_view(view);
             if options.prometheus {
                 let registry = prometheus::Registry::new();
                 let reader = opentelemetry_prometheus::exporter()
@@ -316,31 +328,25 @@ impl Telemetry {
         })
     }
 
-    /// The observer that counts the calls of the ports and makes their spans; `None` when neither is wanted.
-    #[must_use]
-    pub fn observer(&self) -> Option<Arc<dyn Observer>> {
+    /// Connects the observer of the ports to the hook of the process, when metrics are collected or traces are on.
+    fn observe(&mut self, ports: procedures::Resolved) {
         if self.metrics.is_none() && self.traces.is_none() {
-            return None;
+            return;
         }
         // With no metrics, the instruments are those of a provider that reads nothing.
-        let meter = self.metrics.as_ref().map_or_else(
-            || SdkMeterProvider::builder().build().meter(SCOPE),
-            |p| p.meter(SCOPE),
-        );
-        let tracer = self.traces.as_ref().map(|p| p.tracer(SCOPE));
-        Some(Arc::new(Adapter::new(&meter, self.ladder, tracer)))
-    }
-
-    /// Connects [`Telemetry::observer`] as the observer of the process. Before the first server.
-    pub fn observe(&self) {
-        if let Some(observer) = self.observer() {
-            observe::set(
-                Some(observer),
-                Some(Box::new(|| {
-                    tracing::error!("the telemetry of calls panicked and is switched off");
-                })),
-            );
-        }
+        let meters = self
+            .metrics
+            .clone()
+            .unwrap_or_else(|| SdkMeterProvider::builder().build());
+        let tracer = self.traces.as_ref().map(|p| p.tracer(adapter::SCOPE));
+        let adapter = Arc::new(Adapter::new(&meters, ports, tracer));
+        self.adapter = Some(adapter.clone());
+        self.previous = Some(observe::set(
+            Some(adapter),
+            Some(Box::new(|| {
+                tracing::error!("the telemetry of calls panicked and is switched off");
+            })),
+        ));
     }
 
     /// The provider of the meters of the program, when metrics are sent or read.
@@ -365,12 +371,15 @@ impl Telemetry {
             .ok()
     }
 
-    /// Sends what is left and stops. It takes `limit` at most, and never more than 5 seconds, all signals at the same time: a
-    /// collector that is away, refuses or never answers makes nothing fail and nothing wait longer. The library's own waits are
-    /// longer than that (5 seconds for metrics, whatever it is told), so a thread that still waits then is left to the end of the
-    /// process.
-    pub fn shutdown(self, limit: Duration) {
-        let limit = limit.min(SHUTDOWN);
+    /// Takes the observer of the ports out, sends what is left and stops: call it after the last call. It takes `limit` at most, 5
+    /// seconds when `limit` is `None`, all signals at the same time: a collector that is away, refuses or never answers makes
+    /// nothing fail and nothing wait longer. The library's own wait for metrics is 5 seconds whatever it is told, so a thread that
+    /// still waits at the limit is left to the end of the process.
+    pub fn shutdown(mut self, limit: Option<Duration>) {
+        if let Some(previous) = self.previous.take() {
+            previous.restore();
+        }
+        let limit = limit.unwrap_or(SHUTDOWN);
         let until = Instant::now() + limit;
         let (done, wait) = mpsc::channel::<()>();
         // Each at the same time and on a thread of its own: one cannot take the time of another, and the meter provider of the
@@ -383,6 +392,10 @@ impl Telemetry {
         }
         if let Some(p) = self.metrics.clone() {
             stops.push(Box::new(move || {
+                if limit > LIBRARY_WAIT {
+                    // It waits for the request with no limit of its own: the wait below keeps the main's.
+                    let _ = p.force_flush();
+                }
                 let _ = p.shutdown_with_timeout(limit);
             }));
         }
@@ -407,15 +420,20 @@ impl Telemetry {
     }
 }
 
-/// The durations of calls get the ladder of the program, and no smallest and no largest value, which is the exact time of one call.
-fn view(instrument: &Instrument, ladder: Ladder) -> Option<Stream> {
+/// The durations of calls get the bounds of their scope, and no smallest and no largest value, which is the exact time of one call.
+fn view(instrument: &Instrument) -> Option<Stream> {
     let name = instrument.name();
     if !(name.starts_with("rpc.") && name.ends_with(".call.duration")) {
         return None;
     }
+    let bounds = if instrument.scope().name() == adapter::MODEL_SCOPE {
+        MODEL_BUCKETS
+    } else {
+        FAST_BUCKETS
+    };
     Stream::builder()
         .with_aggregation(Aggregation::ExplicitBucketHistogram {
-            boundaries: ladder.bounds().to_vec(),
+            boundaries: bounds.to_vec(),
             record_min_max: false,
         })
         .build()

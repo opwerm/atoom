@@ -79,6 +79,7 @@ var fields = map[string]shape{
 	"sent":                    shapeNone,
 	"since":                   shapeTime,
 	"status":                  shapeNone,
+	"swept":                   shapeNone,
 	"texts":                   shapeNone,
 	"took":                    shapeNone,
 	"tries":                   shapeNone,
