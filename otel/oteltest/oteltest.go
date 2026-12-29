@@ -175,7 +175,10 @@ func Check(t *testing.T, p Program) {
 		t.Skip("builds the program")
 	}
 	binary := filepath.Join(t.TempDir(), "program")
-	if out, err := exec.Command("go", "build", "-tags", "grpcnotrace", "-o", binary, ".").CombinedOutput(); err != nil { //nolint:gosec // this package
+	build := exec.Command("go", "build", "-tags", "grpcnotrace", "-o", binary, ".") //nolint:gosec // this package
+	// As released, without cgo: a driver that confines a child of itself needs that.
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	logged := []string{"/v1/logs", "/v1/metrics"}
