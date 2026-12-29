@@ -5,11 +5,11 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.38.0
-	atoom.id/largefile v0.38.0
-	atoom.id/largefile/conformance v0.38.0
-	atoom.id/otel v0.38.0
-	atoom.id/socket v0.38.0
+	atoom.id/common v0.39.0
+	atoom.id/largefile v0.39.0
+	atoom.id/largefile/conformance v0.39.0
+	atoom.id/otel v0.39.0
+	atoom.id/socket v0.39.0
 	connectrpc.com/connect v1.21.1
 )
 
