@@ -2,11 +2,15 @@
 // else of its own. The library (atoom.id/notify/telegram) is the driver.
 //
 //	telegram [serve] --config FILE --socket PATH [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	                 [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	telegram version  (also --version)
 //
 // The configuration file is one JSON object with two members, "notify" (the port's configuration) and "telegram" (the bot); it holds no
 // secret, only the path of the file that does. The README has an example. The socket is guarded (atoom.id/socket,
 // docs/socket-guard.md). The exit status is 0 on success, 1 on a failure and 2 on a usage error.
+//
+// The log goes to stderr. Telemetry is sent only to the address the standard variables of OpenTelemetry name (atoom.id/otel), and
+// the metrics are read at /metrics only with --metrics.
 package main
 
 import (
@@ -23,7 +27,9 @@ import (
 	"time"
 
 	"atoom.id/notify"
+	"atoom.id/notify/gen/atoom/notify/v1alpha1/notifyv1alpha1connect"
 	"atoom.id/notify/telegram"
+	"atoom.id/otel"
 	"atoom.id/sentence"
 	atoomsocket "atoom.id/socket"
 	"atoom.id/telegram/bot"
@@ -101,6 +107,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	guard.Register(fs)
 	socket := fs.String("socket", "", "the UNIX socket to serve on (required)")
 	config := fs.String("config", "", "the configuration file (required)")
+	tel := otel.Options{
+		Service: "atoom-notify-telegram",
+		Version: versionString(),
+		Ports:   &otel.Ports{Serves: []string{notifyv1alpha1connect.NotifyServiceName}},
+	}
+	var metrics atoomsocket.Metrics
+	metrics.Register(fs)
+	tel.Register(fs)
 	fail := func(code int, err any) int {
 		_, _ = fmt.Fprintln(stderr, "telegram serve:", err)
 		return code
@@ -123,30 +137,33 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	if err != nil {
 		return fail(1, err)
 	}
-	s, err := notify.New(notify.Options{Config: c.Port, Driver: telegram.New(client), Build: "telegram/" + versionString()})
-	if err != nil {
-		return fail(1, err)
-	}
-	id, err := client.ID()
-	if err != nil {
-		return fail(1, err)
-	}
-	// The same id in the start line of the questions and in this one is one shared bot.
-	slog.Info("notify: starting", "bot_id", id, "version", versionString())
-	whoami(ctx, client)
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = s.Run(ctx)
-	}()
-	path, h := s.Handler()
-	err = atoomsocket.Serve(ctx, cfg, path, h)
-	cancel()
-	<-done // the state file is written
-	if err != nil {
-		return fail(1, err)
-	}
-	return 0
+	// The driver is made inside, so that it takes the logger that sends.
+	return otel.Run(ctx, tel, &metrics, stderr, func(ctx context.Context) int {
+		s, err := notify.New(notify.Options{Config: c.Port, Driver: telegram.New(client), Build: "telegram/" + versionString()})
+		if err != nil {
+			return fail(1, err)
+		}
+		id, err := client.ID()
+		if err != nil {
+			return fail(1, err)
+		}
+		// The same id in the start line of the questions and in this one is one shared bot.
+		slog.Info("notify: starting", "bot_id", id, "version", versionString())
+		whoami(ctx, client)
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = s.Run(ctx)
+		}()
+		path, h := s.Handler()
+		err = atoomsocket.Serve(ctx, cfg, path, h)
+		cancel()
+		<-done // the state file is written
+		if err != nil {
+			return fail(1, err)
+		}
+		return 0
+	})
 }

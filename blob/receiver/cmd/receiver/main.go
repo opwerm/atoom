@@ -2,11 +2,14 @@
 // (record 0089), and does nothing else.
 //
 //	receiver [serve] --root DIR --listen ADDR --tls-cert FILE --tls-key FILE --spiffe-trust-domain NAME --spiffe-bundle FILE
-//	                 [--max-bytes N]
+//	                 [--max-bytes N] [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	receiver version  (also --version)
 //
 // A machine is known by its certificate, spiffe://<trust-domain>/host/<name>, and writes below DIR/<name>. The server's certificate
 // and the bundle are read again when they change. The exit status is 0 on success, 1 on a failure and 2 on a usage error.
+//
+// The log goes to stderr. Telemetry is sent only to the address the standard variables of OpenTelemetry name (atoom.id/otel), and
+// the metrics are read at /metrics only with --metrics.
 package main
 
 import (
@@ -21,7 +24,9 @@ import (
 	"strings"
 	"syscall"
 
+	"atoom.id/blob/gen/atoom/blob/v1alpha1/blobv1alpha1connect"
 	"atoom.id/blob/receiver"
+	"atoom.id/otel"
 	atoomsocket "atoom.id/socket"
 	"atoom.id/socket/spiffe"
 )
@@ -72,10 +77,18 @@ type flags struct {
 	maxBytes                                     int64
 }
 
-func settings(args []string, stderr io.Writer) (flags, error) {
+// telemetry is what the program says about itself to atoom.id/otel, and what its flags say about it.
+type telemetry struct {
+	options otel.Options
+	metrics atoomsocket.Metrics
+}
+
+func settings(args []string, tel *telemetry, stderr io.Writer) (flags, error) {
 	var f flags
 	fs := flag.NewFlagSet("receiver serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	tel.metrics.Register(fs)
+	tel.options.Register(fs)
 	fs.StringVar(&f.root, "root", "", "the directory the files are kept in, of this user, mode 0750 or closer (required)")
 	fs.StringVar(&f.listen, "listen", "", "the TCP address to listen on, host:port (required)")
 	fs.StringVar(&f.cert, "tls-cert", "", "the PEM file of the server certificate, with its chain (required)")
@@ -96,7 +109,14 @@ func settings(args []string, stderr io.Writer) (flags, error) {
 }
 
 func serve(ctx context.Context, args []string, stderr io.Writer) int {
-	f, err := settings(args, stderr)
+	// The listener serves the port alone, and admits machines that the program knows, not the traceparent they send
+	// (TrustTraceparent stays false).
+	tel := telemetry{options: otel.Options{
+		Service: "atoom-blob-receiver",
+		Version: versionString(),
+		Ports:   &otel.Ports{Serves: []string{blobv1alpha1connect.BlobServiceCreateProcedure}},
+	}}
+	f, err := settings(args, &tel, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "receiver serve:", err)
 		return 2
@@ -105,22 +125,25 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "receiver:", err)
 		return 1
 	}
-	v, err := spiffe.New(ctx, spiffe.Options{TrustDomain: f.trustDomain, Forms: spiffe.FormHost, BundleFile: f.bundle})
-	if err != nil {
-		return fail(err)
-	}
-	s, err := receiver.New(receiver.Options{Root: f.root})
-	if err != nil {
-		return fail(err)
-	}
-	defer func() { _ = s.Close() }()
-	path, h := s.Handler()
-	cfg := atoomsocket.TLSConfig{
-		Listen: f.listen, CertFile: f.cert, KeyFile: f.key,
-		Authenticator: atoomsocket.SPIFFEAuthenticator(v), Allow: s.Allow(), ReadMaxBytes: f.maxBytes,
-	}
-	if err := atoomsocket.ServeTLS(ctx, cfg, path, h); err != nil {
-		return fail(err)
-	}
-	return 0
+	// The driver is made inside, so that it takes the logger that sends.
+	return otel.Run(ctx, tel.options, &tel.metrics, stderr, func(ctx context.Context) int {
+		v, err := spiffe.New(ctx, spiffe.Options{TrustDomain: f.trustDomain, Forms: spiffe.FormHost, BundleFile: f.bundle})
+		if err != nil {
+			return fail(err)
+		}
+		s, err := receiver.New(receiver.Options{Root: f.root})
+		if err != nil {
+			return fail(err)
+		}
+		defer func() { _ = s.Close() }()
+		path, h := s.Handler()
+		cfg := atoomsocket.TLSConfig{
+			Listen: f.listen, CertFile: f.cert, KeyFile: f.key,
+			Authenticator: atoomsocket.SPIFFEAuthenticator(v), Allow: s.Allow(), ReadMaxBytes: f.maxBytes,
+		}
+		if err := atoomsocket.ServeTLS(ctx, cfg, path, h); err != nil {
+			return fail(err)
+		}
+		return 0
+	})
 }
