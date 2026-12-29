@@ -36,7 +36,8 @@ type position struct {
 // ([BadCopy]) and the next [Copier.Copy] adds it. A copy of another size is damaged: it loses its word and stays. A name that the
 // host does not know raises [Unknown], and stays.
 //
-// A call that has found 100 copies gone stops there, raises [MuchGone] and returns from as it was. It has taken back the words of
+// A call that has found 100 copies gone stops there, raises [MuchGone] and returns from as it was with [ErrMuchGone], so that a host
+// that calls until "" comes back stops too. It has taken back the words of
 // those 100 only, each asked for by name; the rest keep theirs, and no name is called unknown. The next call goes on behind them,
 // for they are not asked for again.
 func (c *Copier) FindGone(ctx context.Context, name, from string, lines Lines) (string, error) {
@@ -117,7 +118,7 @@ func (c *Copier) findGone(ctx context.Context, s *store, from string, lines Line
 			}
 			if gone >= goneAtOnce {
 				c.o.Alert(Alert{Kind: MuchGone, Store: s.Name})
-				return from, nil
+				return from, ErrMuchGone
 			}
 		}
 		// Nothing further: also the end of a host that gives the same lines whatever after is.

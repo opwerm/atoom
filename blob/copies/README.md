@@ -52,11 +52,11 @@ report, err := c.Report(ctx, lines)    // words, dates, the age of the oldest fi
 - A copy of another size is damaged: it loses its word and stays. A store of the blob port says no sizes.
 - A name the host does not know raises `unknown in a store`, and stays.
 - The call returns where it came to. The host keeps that one string; a lost one starts from the beginning, and `""` comes back after the last page.
-- **A store that lost much**, or came back empty: a call that has found 100 copies gone stops, raises `much gone from a store` once, and returns the position it was given. Only those 100 lost their words, each asked for by name; the others keep theirs, and no name is called unknown. So one call asks at most 100 times for a copy that is not there. The next call goes on behind them and stops after 100 more. Look at the store when you hear it: until you stop calling, the words are taken back 100 at a time, and `Copy` adds those files again.
+- **A store that lost much**, or came back empty: a call that has found 100 copies gone stops, raises `much gone from a store` once, and returns the position it was given with `ErrMuchGone`, so that a loop over the pages stops too. Only those 100 lost their words, each asked for by name; the others keep theirs, and no name is called unknown. So one call asks at most 100 times for a copy that is not there. The next call goes on behind them and stops after 100 more. Look at the store when you hear it: until you stop calling, the words are taken back 100 at a time, and `Copy` adds those files again.
 
 ## Alerts
 
-`differs`, `bad at the source`, `bad in a copy`, `source missing`, `unknown in a store`, `much gone from a store`. An alert names the store, the line and the file; `unknown in a store` has no line, and `much gone from a store` has neither. It is repeated by each pass that finds the same. An alert is not an error: the calls return the failures of stores, the source and the state.
+`differs`, `bad at the source`, `bad in a copy`, `source missing`, `unknown in a store`, `much gone from a store`. An alert names the store, the line and the file; `unknown in a store` has no line, and `much gone from a store` has neither. It is repeated by each pass that finds the same. An alert is not an error: the calls return the failures of stores, the source and the state. Only `much gone from a store` is both.
 
 ## Stores
 
