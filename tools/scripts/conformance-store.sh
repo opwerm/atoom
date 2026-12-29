@@ -6,7 +6,8 @@
 # the DynamoDB driver that need DynamoDB Local run against the same container; the PostgreSQL driver (a Go thin main) against PostgreSQL in a
 # container, on two schemas, then its Go tests against the same server, the last of which kills the container and starts it again (the crash
 # test of strict); and the end-to-end test of the registry `driver` (record 0037), a host that binds this driver and the software key driver by
-# name over the sockets of their thin mains with no AWS setting. Each run holds the driver to the durability its documentation gives it (record 0012): lossy for the memory driver
+# name over the sockets of their thin mains with no AWS setting. The Go tests of the library largefile/postgres (record 0093), which is no driver,
+# run against the same server too, with their own crash test. Each run holds the driver to the durability its documentation gives it (record 0012): lossy for the memory driver
 # (record 0017), strict for the DynamoDB, PostgreSQL and rqlite drivers. The memory and DynamoDB drivers, one PostgreSQL schema and one rqlite
 # namespace serve with --allow-restore; the other schema and namespace do not, so that the kit holds a driver to both. At the end the kit
 # moves a store from each engine that serves Restore to each other one and back (`store-conformance move`), so those engines run until then.
@@ -143,6 +144,9 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     echo "conformance-store: the crash test of the PostgreSQL driver (the container is killed and started again)"
     (cd store/postgres && ATOOM_REQUIRE_POSTGRES=1 ATOOM_POSTGRES_CONTAINER=$pg_name go test -count=1 -run '^TestACrashKeepsEveryAcknowledgedWrite$' .)
     wait_for "PostgreSQL after the crash test" pg_ready
+    echo "conformance-store: the Go tests of largefile/postgres against PostgreSQL, the crash test among them (the container is killed and started again)"
+    (cd largefile/postgres && ATOOM_REQUIRE_POSTGRES=1 ATOOM_POSTGRES_CONTAINER=$pg_name go test -count=1 ./...)
+    wait_for "PostgreSQL after the crash test of largefile/postgres" pg_ready
 elif [ -n "${ATOOM_REQUIRE_POSTGRES:-}" ]; then
     echo "::error::conformance-store: there is no container runtime and the run is required to use PostgreSQL" >&2
     exit 1

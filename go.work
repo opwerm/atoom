@@ -53,6 +53,7 @@ use (
 	./largefile/conformance
 	./largefile/fs
 	./largefile/keep
+	./largefile/postgres
 	./largefile/s3
 	./model
 	./notify
@@ -191,6 +192,8 @@ replace atoom.id/largefile/conformance v0.39.0 => ./largefile/conformance
 replace atoom.id/largefile/fs v0.39.0 => ./largefile/fs
 
 replace atoom.id/largefile/keep v0.39.0 => ./largefile/keep
+
+replace atoom.id/largefile/postgres v0.39.0 => ./largefile/postgres
 
 replace atoom.id/largefile/s3 v0.39.0 => ./largefile/s3
 

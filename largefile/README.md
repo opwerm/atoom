@@ -9,6 +9,7 @@ The large file port: large files that are written once, put and read as streams,
 | `atoom.id/largefile/fs` | [the driver for a local directory](fs/README.md): the library and its program `atoom-largefile-fs` |
 | `atoom.id/largefile/s3` | [the driver for Amazon S3](s3/README.md): a library, served by [`atoom-aws`](../programs/aws/README.md) |
 | `atoom.id/largefile/keep` | [what a host that keeps files needs](keep/README.md): the store for [`blob/copies`](../blob/copies/README.md), its largest speed, and reading from several stores |
+| `atoom.id/largefile/postgres` | [the list of a host's files in its PostgreSQL database](postgres/README.md), the `keep.Files` ready made: a library |
 
 The rules are in [the port page](docs/largefile-port.md). There is no Rust stub crate yet: a consumer in Rust generates its client from the proto.
 

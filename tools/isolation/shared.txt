@@ -30,6 +30,10 @@ sealedfile
 # speaks CCID over direct USB links it, and so may a consumer's second card application; it requires no atoom module.
 key/usbccid
 
+# What a host that keeps large files needs beside the port (record 0093): the interface of its list of files, and the work on a store. The ready
+# implementation of that interface (largefile/postgres) requires it; it requires no driver.
+largefile/keep
+
 # The copying of a log of files between stores (record 0089). The large file library (largefile/keep, record 0093) gives it a store behind the large file
 # port; it speaks the blob port and requires no driver.
 blob/copies
