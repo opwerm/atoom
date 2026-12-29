@@ -28,6 +28,8 @@ type fake struct {
 	hold                         chan struct{}
 	creates, opens, lists, calls int
 	page                         int // the names of one page of the listing; 0 is all
+	// broken, when set, says for which names Open fails.
+	broken func(name string) bool
 }
 
 func newFake(files ...string) *fake {
@@ -52,6 +54,9 @@ func (f *fake) Open(_ context.Context, name string) (io.ReadCloser, error) {
 	f.opens++
 	if err := f.enter(); err != nil {
 		return nil, err
+	}
+	if f.broken != nil && f.broken(name) {
+		return nil, errDown
 	}
 	data, ok := f.files[name]
 	if !ok {

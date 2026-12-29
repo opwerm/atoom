@@ -22,15 +22,29 @@ type Lines func(ctx context.Context, after, last string) ([]Line, error)
 // empty, is one thing to say, and not one for each file.
 const goneAtOnce = 100
 
-// position is where FindGone came to: the store's own page token, and the last name of the pages before it.
+// batchesAtOnce is after how many calls of [Lines] one call of [Copier.FindGone] stops inside a page: a page of few names may reach
+// over very many files of the host.
+const batchesAtOnce = 10
+
+// position is where FindGone came to: the store's own page token, the last name of the pages before it, and, when a call stopped
+// inside the page, the name up to which the names are judged.
 type position struct {
-	Token string `json:"t"`
-	After string `json:"a"`
+	Token  string `json:"t"`
+	After  string `json:"a"`
+	Judged string `json:"m,omitempty"`
+}
+
+func (p position) String() (string, error) {
+	b, err := json.Marshal(p)
+	return string(b), err
 }
 
 // FindGone looks for copies of one store that are gone or have another size, without reading them: one page of the store's listing.
 // from is "" or what the last call returned; a position that is lost starts from the beginning, and "" comes back after the last
 // page. A store that takes adds only cannot be listed, and is left alone.
+//
+// One call asks lines at most 10 times. A page of few names over very many files takes several calls, each of which lists it again
+// and goes on behind the names that are judged; an unknown name is told of once.
 //
 // A file that was put before the listing began, is not in its page, and is not found when asked for by name, loses its word
 // ([BadCopy]) and the next [Copier.Copy] adds it. A copy of another size is damaged: it loses its word and stays, unless it was put
@@ -40,6 +54,10 @@ type position struct {
 // that calls until "" comes back stops too. It has taken back the words of
 // those 100 only, each asked for by name; the rest keep theirs, and no name is called unknown. The next call goes on behind them,
 // for they are not asked for again.
+//
+// A name whose question fails does not stop the listing: its word stays, the call goes on, and it returns where it came to together
+// with what failed. The next listing asks for it again. So an error does not say that the returned position is from: take it, and go
+// on. When 100 names fail in one call the store is failing: the call stops there and returns from.
 func (c *Copier) FindGone(ctx context.Context, name, from string, lines Lines) (string, error) {
 	s, err := c.store(name)
 	if err != nil {
@@ -47,17 +65,30 @@ func (c *Copier) FindGone(ctx context.Context, name, from string, lines Lines) (
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next, err := c.findGone(ctx, s, from, lines)
+	var t tally
+	next, err := c.findGone(ctx, s, from, lines, &t)
 	switch {
 	case errors.Is(err, ErrAddOnly):
 		return "", nil
 	case err != nil:
-		return from, fmt.Errorf("copies: store %q: %w", name, err)
+		next = from
+	}
+	if err = errors.Join(err, errors.Join(t.failed...)); err != nil {
+		return next, fmt.Errorf("copies: store %q: %w", name, err)
 	}
 	return next, nil
 }
 
-func (c *Copier) findGone(ctx context.Context, s *store, from string, lines Lines) (string, error) {
+// tally is what one call of FindGone counts: the copies found gone, and the questions for a name that failed.
+type tally struct {
+	gone   int
+	failed []error
+}
+
+// errFailing stops a call in which the store failed for name after name.
+var errFailing = errors.New("copies: the store fails for name after name")
+
+func (c *Copier) findGone(ctx context.Context, s *store, from string, lines Lines, t *tally) (string, error) {
 	var at position
 	if from != "" && json.Unmarshal([]byte(from), &at) != nil {
 		at = position{}
@@ -81,24 +112,25 @@ func (c *Copier) findGone(ctx context.Context, s *store, from string, lines Line
 		last = e.Name
 		there[e.Name] = e
 	}
-	next := ""
+	// The names up to start are judged: those of the pages before, and those of this one that an earlier call came to.
+	start := max(at.After, at.Judged)
+	end, next := "", ""
 	if token != "" {
-		b, err := json.Marshal(position{Token: token, After: last})
-		if err != nil {
+		end = last
+		p := position{Token: token, After: last}
+		if at.Judged > last {
+			p.Judged = at.Judged
+		}
+		if next, err = p.String(); err != nil {
 			return "", err
 		}
-		next = string(b)
 		if len(page) == 0 {
 			return next, nil // no range yet: nothing can be said of a name
 		}
 	}
-	end := ""
-	if token != "" {
-		end = last
-	}
 	known := make(map[string]bool, len(page)) // the names of the page that the host gave
-	gone := 0
-	for after := at.After; ; {
+	stopped := ""                             // the name that the call stops at inside the page; "" when it comes to the end
+	for after, batch := start, 1; ; batch++ {
 		ls, err := lines(ctx, after, end)
 		if err != nil {
 			return "", err
@@ -113,12 +145,15 @@ func (c *Copier) findGone(ctx context.Context, s *store, from string, lines Line
 					came = f.Name
 				}
 			}
-			if err := c.findInLine(ctx, s, l, there, began, at.After, end, &gone); err != nil {
+			if err := c.findInLine(ctx, s, l, there, began, start, end, t); err != nil {
 				return "", err
 			}
-			if gone >= goneAtOnce {
+			if t.gone >= goneAtOnce {
 				c.o.Alert(Alert{Kind: MuchGone, Store: s.Name})
 				return from, ErrMuchGone
+			}
+			if len(t.failed) >= goneAtOnce {
+				return from, errFailing
 			}
 		}
 		// Nothing further: also the end of a host that gives the same lines whatever after is.
@@ -126,16 +161,23 @@ func (c *Copier) findGone(ctx context.Context, s *store, from string, lines Line
 			break
 		}
 		after = came
+		if batch == batchesAtOnce {
+			stopped = came
+			break
+		}
 	}
 	for _, e := range page {
-		if !known[e.Name] {
+		if !known[e.Name] && e.Name > start && (stopped == "" || e.Name <= stopped) {
 			c.o.Alert(Alert{Kind: Unknown, Store: s.Name, File: e.Name})
 		}
+	}
+	if stopped != "" {
+		return position{Token: at.Token, After: at.After, Judged: stopped}.String()
 	}
 	return next, nil
 }
 
-func (c *Copier) findInLine(ctx context.Context, s *store, l Line, there map[string]Entry, began time.Time, after, end string, found *int) (err error) {
+func (c *Copier) findInLine(ctx context.Context, s *store, l Line, there map[string]Entry, began time.Time, after, end string, t *tally) (err error) {
 	marks, err := c.o.State.Get(ctx, s.Name, l.Name)
 	if err != nil {
 		return err
@@ -147,7 +189,7 @@ func (c *Copier) findInLine(ctx context.Context, s *store, l Line, there map[str
 		}
 	}()
 	for i := range marked(marks, l.Files) {
-		if *found >= goneAtOnce {
+		if t.gone >= goneAtOnce || len(t.failed) >= goneAtOnce {
 			break
 		}
 		f, m := l.Files[i], &marks[i]
@@ -162,12 +204,15 @@ func (c *Copier) findInLine(ctx context.Context, s *store, l Line, there map[str
 			var gone bool
 			e, gone, err = c.byName(ctx, s, f.Name)
 			switch {
+			case err != nil && ctx.Err() != nil:
+				return ctx.Err()
 			case err != nil:
-				return err
+				t.failed = append(t.failed, fmt.Errorf("file %q: %w", f.Name, err))
+				continue
 			case gone:
 				m.Bad, m.Missing, changed = true, true, true
 				c.alert(BadCopy, s, l, f)
-				*found++
+				t.gone++
 				continue
 			}
 		}
