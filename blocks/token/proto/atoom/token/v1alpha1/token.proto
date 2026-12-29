@@ -165,6 +165,7 @@ message RingKey {
   uint64 generation = 12;         // a wrapped pair's generation: the number of its interval, and the generation of its encryption context
   int64 not_before_unix_ms = 13;  // a wrapped pair: the start of its generation, the earliest it signs (apart from the shortcut)
   bytes wrapped_blob = 14;        // a wrapped pair: its private key as a blob under the root; kept while the key is pre-published or active
+  bytes proof = 15;               // the block's proof that the entry is its own (docs/token-block.md, "The proof of an entry"); the Ring call leaves it out
 }
 
 // RingState is a ring as the block keeps it in its item of the store port. Its readers call the block; the format is the block's.

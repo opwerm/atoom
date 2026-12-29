@@ -38,7 +38,7 @@ func TestTheCounterIsReservedNSealsAtATime(t *testing.T) {
 	for range 25 {
 		e.seal(t, "c", "v")
 	}
-	if got := e.items.counter(t, "seal/count/c/"+conformance.PurposeSeal+"/1"); got != 30 {
+	if got := e.items.counter(t, countRoot()+"c/"+conformance.PurposeSeal+"/1"); got != 30 {
 		t.Fatalf("the counter is %d after 25 seals with reservations of 10, want 30", got)
 	}
 	caps, err := e.client.Capabilities(context.Background(), connect.NewRequest(&sealv1alpha1.CapabilitiesRequest{}))
@@ -125,7 +125,7 @@ func TestAMarkWithNoNewerGenerationRefusesTheSeal(t *testing.T) {
 	before := e.seal(t, "x", "v")
 	v, _ := proto.Marshal(&sealv1alpha1.GenerationMark{Compromised: true})
 	if _, err := e.items.Transact(context.Background(), connect.NewRequest(&storev1alpha1.TransactRequest{
-		Puts: []*storev1alpha1.Put{{Key: []byte("seal/mark/x/" + conformance.PurposeSeal + "/1"), Value: v}},
+		Puts: []*storev1alpha1.Put{{Key: []byte(markRoot() + "x/" + conformance.PurposeSeal + "/1"), Value: v}},
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -147,13 +147,13 @@ func TestEraseDeletesTheCountersAndMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.seal(t, "z", "v")
-	if len(e.items.keysWith("seal/count/z/")) == 0 || len(e.items.keysWith("seal/mark/z/")) == 0 {
+	if len(e.items.keysWith(countRoot()+"z/")) == 0 || len(e.items.keysWith(markRoot()+"z/")) == 0 {
 		t.Fatal("no counter or mark to erase")
 	}
 	if _, err := e.client.Erase(context.Background(), connect.NewRequest(&sealv1alpha1.EraseRequest{Scope: "z"})); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"seal/wrap/z/", "seal/count/z/", "seal/mark/z/"} {
+	for _, p := range []string{wrapRoot() + "z/", countRoot() + "z/", markRoot() + "z/"} {
 		if left := e.items.keysWith(p); len(left) != 0 {
 			t.Fatalf("left after the erase: %v", left)
 		}

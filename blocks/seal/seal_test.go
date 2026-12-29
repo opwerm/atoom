@@ -2,6 +2,7 @@ package seal_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdh"
 	"errors"
@@ -44,6 +45,11 @@ type setup struct {
 	reserve    uint32
 	wrappedTTL time.Duration
 	rootKeyID  string
+
+	wraps        seal.WrapForm // testWraps when 0
+	firstUntil   time.Time
+	formerMakers []*ecdh.PublicKey
+	keys         *fakeKeys // a key port that replicas share; a new one when nil
 }
 
 func start(t *testing.T, s setup) *env {
@@ -60,7 +66,10 @@ func start(t *testing.T, s setup) *env {
 	if s.limit == 0 {
 		s.limit, s.reserve = conformance.SealsPerGeneration, conformance.SealReservation
 	}
-	keys := newFakeKeys(seal.KeyPurposes("", s.purposes))
+	keys := s.keys
+	if keys == nil {
+		keys = newFakeKeys(seal.KeyPurposes("", s.purposes))
+	}
 	khc, kstop := socket.InProcess(keyv1alpha1connect.NewKeyStoreServiceHandler(keys))
 	t.Cleanup(kstop)
 	ihc, istop := socket.InProcess(storev1alpha1connect.NewItemServiceHandler(s.items))
@@ -71,6 +80,9 @@ func start(t *testing.T, s setup) *env {
 		Purposes:           s.purposes,
 		Rules:              s.rules,
 		Installation:       "test",
+		Wraps:              cmp.Or(s.wraps, testWraps),
+		OpenFirstFormUntil: s.firstUntil,
+		FormerMakers:       s.formerMakers,
 		Recipients:         s.recipients,
 		CacheTTL:           s.ttl,
 		WrappedKeyTTL:      s.wrappedTTL,
@@ -168,8 +180,8 @@ func TestTheKitFailsABlockThatBreaksTheContract(t *testing.T) {
 func TestTheWrapsAreItemsOfTheStore(t *testing.T) {
 	e := start(t, setup{})
 	envl := e.seal(t, "acme", "secret value")
-	keys := e.items.keysWith("seal/wrap/")
-	want := "seal/wrap/acme/" + conformance.PurposeSeal + "/1/" + e.block.Recipient()
+	keys := e.items.keysWith(wrapRoot())
+	want := wrapRoot() + "acme/" + conformance.PurposeSeal + "/1/" + e.block.Recipient()
 	if len(keys) != 1 || keys[0] != want {
 		t.Fatalf("the store holds %q, want [%s]", keys, want)
 	}
@@ -182,8 +194,8 @@ func TestTheWrapsAreItemsOfTheStore(t *testing.T) {
 		t.Fatal("the envelope holds the plaintext")
 	}
 	e.seal(t, "", "own")
-	if got := e.items.keysWith("seal/wrap/-/"); len(got) != 1 {
-		t.Fatalf("the installation's own scope is %q, want one wrap under seal/wrap/-/", got)
+	if got := e.items.keysWith(wrapRoot() + "-/"); len(got) != 1 {
+		t.Fatalf("the installation's own scope is %q, want one wrap under %s-/", got, wrapRoot())
 	}
 }
 
@@ -196,7 +208,7 @@ func TestConcurrentSealsInANewScopeMakeOneKey(t *testing.T) {
 		wg.Go(func() { envs[i] = e.seal(t, "fresh", "v") })
 	}
 	wg.Wait()
-	if keys := e.items.keysWith("seal/wrap/fresh/"); len(keys) != 1 {
+	if keys := e.items.keysWith(wrapRoot() + "fresh/"); len(keys) != 1 {
 		t.Fatalf("%d wraps, want 1", len(keys))
 	}
 	for _, envl := range envs {
@@ -239,9 +251,13 @@ func TestRecipientsAndRewrap(t *testing.T) {
 	if got, err := b.open("t2", both); err != nil || got != "both" {
 		t.Fatalf("B: %q, %v", got, err)
 	}
-	// B rewraps nothing it cannot open; A wraps t1 for B.
+	// B rewraps nothing it cannot open; A wraps t1 for B. With proven wraps, B also writes its wrap of t2, which A made, as its own.
+	own := uint32(0)
+	if testWraps == seal.WrapsProven {
+		own = 1
+	}
 	res, err := b.client.Rewrap(context.Background(), connect.NewRequest(&sealv1alpha1.RewrapRequest{}))
-	if err != nil || res.Msg.GetWritten() != 0 {
+	if err != nil || res.Msg.GetWritten() != own {
 		t.Fatalf("B's pass: %v, %v", res, err)
 	}
 	res, err = a.client.Rewrap(context.Background(), connect.NewRequest(&sealv1alpha1.RewrapRequest{}))
@@ -301,8 +317,8 @@ func TestTheCacheOpensAKeyOncePerTimeToLive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := e.keys.ecdhN.Load() - before; n != 1 {
-		t.Fatalf("%d ECDH calls for ten opens, want 1", n)
+	if n := e.keys.ecdhN.Load() - before; n != ecdhPerOpen() {
+		t.Fatalf("%d ECDH calls for ten opens, want %d", n, ecdhPerOpen())
 	}
 	mu.Lock()
 	now = now.Add(2 * time.Minute)
@@ -310,8 +326,8 @@ func TestTheCacheOpensAKeyOncePerTimeToLive(t *testing.T) {
 	if _, err := e.open("c", envl); err != nil {
 		t.Fatal(err)
 	}
-	if n := e.keys.ecdhN.Load() - before; n != 2 {
-		t.Fatalf("%d ECDH calls after the time to live, want 2", n)
+	if n := e.keys.ecdhN.Load() - before; n != 2*ecdhPerOpen() {
+		t.Fatalf("%d ECDH calls after the time to live, want %d", n, 2*ecdhPerOpen())
 	}
 }
 
@@ -397,7 +413,7 @@ func TestNewRefusesWhatIsNotRight(t *testing.T) {
 	ihc, stop2 := socket.InProcess(storev1alpha1connect.NewItemServiceHandler(newFakeItems()))
 	defer stop2()
 	ic := storev1alpha1connect.NewItemServiceClient(ihc, "http://store")
-	good := seal.Options{Keys: kc, Items: ic, Purposes: conformance.Purposes(), Rules: seal.AllowAll(), Installation: "i"}
+	good := seal.Options{Keys: kc, Items: ic, Purposes: conformance.Purposes(), Rules: seal.AllowAll(), Installation: "i", Wraps: testWraps}
 	if _, err := seal.New(context.Background(), good); err == nil || !strings.Contains(err.Error(), "KeyPurposes") {
 		t.Fatalf("a key store without the declaration: %v", err)
 	}
@@ -443,8 +459,8 @@ func TestAfterCloseNoKeyIsKept(t *testing.T) {
 			t.Fatalf("%q, %v", got, err)
 		}
 	}
-	if n := e.keys.ecdhN.Load() - before; n != 3 {
-		t.Fatalf("%d ECDH calls for three opens after Close, want 3", n)
+	if n := e.keys.ecdhN.Load() - before; n != 3*ecdhPerOpen() {
+		t.Fatalf("%d ECDH calls for three opens after Close, want %d", n, 3*ecdhPerOpen())
 	}
 }
 

@@ -2,6 +2,7 @@ package seal
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"strconv"
 	"strings"
@@ -16,9 +17,10 @@ import (
 
 // The wraps are items of the store port (docs/seal-block.md, "Wraps in the store"):
 //
-//	<prefix>wrap/<scope>/<purpose>/<generation>/<recipient>  ->  DataKeyWrap
+//	<prefix>wrap2/<scope>/<purpose>/<generation>/<recipient>  ->  DataKeyWrap, a proven wrap
+//	<prefix>wrap/<scope>/<purpose>/<generation>/<recipient>   ->  DataKeyWrap, the first form
 //
-// with "-" for the installation's own scope. The value is already ciphertext.
+// with "-" for the installation's own scope. The value is already ciphertext. The two forms number their generations apart.
 
 // errTaken is a create that found the key in use: another instance made the data key, or wrote the wrap, first.
 var errTaken = errors.New("seal: the wrap exists")
@@ -39,11 +41,21 @@ func scopePart(scope string) string {
 	return scope
 }
 
-func (b *Block) wrapsPrefix() string { return b.opts.KeyPrefix + "wrap/" }
+// formed is a kind of item as the form of its key names it: the items of proven wraps and of their generations have names of their own.
+func formed(kind string, proven bool) string {
+	if proven {
+		return kind + "2"
+	}
+	return kind
+}
 
-func (b *Block) scopePrefix(scope string) string { return b.wrapsPrefix() + scopePart(scope) + "/" }
+func (b *Block) wrapsPrefix(proven bool) string {
+	return b.opts.KeyPrefix + formed("wrap", proven) + "/"
+}
 
-func (b *Block) linePrefix(l line) string { return b.scopePrefix(l.scope) + l.purpose + "/" }
+func (b *Block) linePrefix(l line) string {
+	return b.wrapsPrefix(l.proven) + scopePart(l.scope) + "/" + l.purpose + "/"
+}
 
 func (b *Block) wrapKey(ref keyRef, recipient string) string {
 	return b.linePrefix(ref.line()) + strconv.FormatUint(uint64(ref.generation), 10) + "/" + recipient
@@ -54,12 +66,13 @@ type wrapItem struct {
 	ref       keyRef
 	recipient string
 	wrap      *sealv1alpha1.DataKeyWrap
-	version   uint64 // the item's version as listed; 0 for a wrap that was not listed
+	version   uint64            // the item's version as listed; 0 for a wrap that was not listed
+	digest    [sha256.Size]byte // of the item's whole value, as listed
 }
 
-// parseWrapKey reads a key under the wraps prefix. It is false for a key the block did not write.
-func (b *Block) parseWrapKey(key string) (keyRef, string, bool) {
-	rest, ok := strings.CutPrefix(key, b.wrapsPrefix())
+// parseWrapKey reads a key under the wraps prefix of a form. It is false for a key the block did not write.
+func (b *Block) parseWrapKey(key string, proven bool) (keyRef, string, bool) {
+	rest, ok := strings.CutPrefix(key, b.wrapsPrefix(proven))
 	if !ok {
 		return keyRef{}, "", false
 	}
@@ -67,36 +80,50 @@ func (b *Block) parseWrapKey(key string) (keyRef, string, bool) {
 	if len(parts) != 4 {
 		return keyRef{}, "", false
 	}
-	g, err := strconv.ParseUint(parts[2], 10, 32)
-	if err != nil || g == 0 {
+	ref, ok := parseRef(parts[:3], proven)
+	if !ok {
 		return keyRef{}, "", false
 	}
-	scope := parts[0]
+	return ref, parts[3], true
+}
+
+// parseRef reads the scope, purpose and generation of an item's key. The block writes each in one way only: an installation's own scope
+// as "-", never as nothing, and a generation as its plain number. Another spelling is not its item: it would be a second name for one key.
+func parseRef(parts []string, proven bool) (keyRef, bool) {
+	scope, purpose := parts[0], parts[1]
+	g, err := strconv.ParseUint(parts[2], 10, 32)
+	if scope == "" || purpose == "" || err != nil || g == 0 || strconv.FormatUint(g, 10) != parts[2] {
+		return keyRef{}, false
+	}
 	if scope == "-" {
 		scope = ""
 	}
-	return keyRef{scope: scope, purpose: parts[1], generation: uint32(g)}, parts[3], true
+	return keyRef{scope: scope, purpose: purpose, generation: uint32(g), proven: proven}, true
 }
 
-// getWrap reads the wrap of ref for a recipient; found is false when there is none.
-func (b *Block) getWrap(ctx context.Context, ref keyRef, recipient string) (*sealv1alpha1.DataKeyWrap, bool, error) {
+// getWrap reads the wrap of ref for a recipient; found is false when there is none. An item of a proven wrap that does not decode is
+// answered as an empty wrap, which proves no maker.
+func (b *Block) getWrap(ctx context.Context, ref keyRef, recipient string) (item wrapItem, found bool, err error) {
 	res, err := b.opts.Items.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: []byte(b.wrapKey(ref, recipient)), Linearizable: true}))
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
-			return nil, false, nil
+			return wrapItem{}, false, nil
 		}
-		return nil, false, errStore
+		return wrapItem{}, false, errStore
 	}
 	w := &sealv1alpha1.DataKeyWrap{}
 	if err := proto.Unmarshal(res.Msg.GetItem().GetValue(), w); err != nil {
-		return nil, false, errors.New("seal: a wrap does not decode")
+		if !ref.proven {
+			return wrapItem{}, false, errors.New("seal: a wrap does not decode")
+		}
+		w = &sealv1alpha1.DataKeyWrap{}
 	}
-	return w, true, nil
+	return wrapItem{ref: ref, recipient: recipient, wrap: w, version: res.Msg.GetItem().GetVersion(), digest: sha256.Sum256(res.Msg.GetItem().GetValue())}, true, nil
 }
 
-// listWraps lists the wraps under a key prefix, page by page, at linearizable reads, so a wrap that another instance has just written
-// is seen.
-func (b *Block) listWraps(ctx context.Context, prefix string) ([]wrapItem, error) {
+// listWraps lists the wraps of a form under a key prefix, page by page, at linearizable reads, so a wrap that another instance has just
+// written is seen. A proven item that does not decode is listed with an empty wrap, so that its generation counts as taken.
+func (b *Block) listWraps(ctx context.Context, proven bool, prefix string) ([]wrapItem, error) {
 	var out []wrapItem
 	var token []byte
 	for range 100_000 {
@@ -107,15 +134,18 @@ func (b *Block) listWraps(ctx context.Context, prefix string) ([]wrapItem, error
 			return nil, errStore
 		}
 		for _, it := range res.Msg.GetItems() {
-			ref, recipient, ok := b.parseWrapKey(string(it.GetKey()))
+			ref, recipient, ok := b.parseWrapKey(string(it.GetKey()), proven)
 			if !ok {
 				continue
 			}
 			w := &sealv1alpha1.DataKeyWrap{}
 			if proto.Unmarshal(it.GetValue(), w) != nil {
-				continue
+				if !proven {
+					continue
+				}
+				w = &sealv1alpha1.DataKeyWrap{}
 			}
-			out = append(out, wrapItem{ref: ref, recipient: recipient, wrap: w, version: it.GetVersion()})
+			out = append(out, wrapItem{ref: ref, recipient: recipient, wrap: w, version: it.GetVersion(), digest: sha256.Sum256(it.GetValue())})
 		}
 		token = res.Msg.GetNextPageToken()
 		if len(token) == 0 {
@@ -147,28 +177,46 @@ func (b *Block) createWraps(ctx context.Context, items []wrapItem) error {
 }
 
 // createGuarded writes wraps of one data key with conditional creates, all or none, in one transaction whose first condition is that
-// own, this instance's wrap of the key, is still at the version it was listed at. errTaken when any condition fails, the guard or a
-// create (the caller reads the key's wraps again to tell which: wrapMissing).
-func (b *Block) createGuarded(ctx context.Context, own wrapItem, items []wrapItem) error {
+// own, this instance's wrap of the key, is still at the version it was listed at. With again, that own wrap is written over in the same
+// transaction, and the version it then has is returned (else own's). errTaken when any condition fails, the guard or a create (the caller
+// reads the key's wraps again to tell which: wrapMissing).
+func (b *Block) createGuarded(ctx context.Context, own wrapItem, again *wrapItem, items []wrapItem) (uint64, error) {
+	ownKey := []byte(b.wrapKey(own.ref, own.recipient))
 	req := &storev1alpha1.TransactRequest{Conditions: []*storev1alpha1.Condition{{
-		Key: []byte(b.wrapKey(own.ref, own.recipient)), Expect: &storev1alpha1.Condition_Version{Version: own.version},
+		Key: ownKey, Expect: &storev1alpha1.Condition_Version{Version: own.version},
 	}}}
+	if again != nil {
+		v, err := proto.Marshal(again.wrap)
+		if err != nil {
+			return 0, err
+		}
+		req.Puts = append(req.Puts, &storev1alpha1.Put{Key: ownKey, Value: v})
+	}
 	for _, it := range items {
 		v, err := proto.Marshal(it.wrap)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		k := []byte(b.wrapKey(it.ref, it.recipient))
 		req.Conditions = append(req.Conditions, &storev1alpha1.Condition{Key: k, Expect: &storev1alpha1.Condition_Absent{Absent: true}})
 		req.Puts = append(req.Puts, &storev1alpha1.Put{Key: k, Value: v})
 	}
-	if _, err := b.opts.Items.Transact(ctx, connect.NewRequest(req)); err != nil {
+	res, err := b.opts.Items.Transact(ctx, connect.NewRequest(req))
+	if err != nil {
 		if r, ok := refusal.Reason(err); ok && r == "version" && connect.CodeOf(err) == connect.CodeAborted {
-			return errTaken
+			return 0, errTaken
 		}
-		return errStore
+		return 0, errStore
 	}
-	return nil
+	if again != nil {
+		for _, it := range res.Msg.GetItems() {
+			if string(it.GetKey()) == string(ownKey) {
+				return it.GetVersion(), nil
+			}
+		}
+		return 0, errStore
+	}
+	return own.version, nil
 }
 
 // deleteWraps removes wraps, in batches the strictest driver takes. It returns how many it removed before a failure.

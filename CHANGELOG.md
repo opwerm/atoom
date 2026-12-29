@@ -7,6 +7,8 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+**This release fixes a fault of security in `blocks/seal` and `blocks/token`. Please update.** Who uses neither is not affected. The update alone does not switch the fix on: each installation then makes [the move of the seal block](blocks/seal/docs/seal-block.md#moving-to-proven-wraps), and with a ring [the move of the token block](blocks/token/docs/token-block.md#the-proof-of-an-entry). Details follow in a later release.
+
 ### Added
 
 - **`otel`, a new library in Go and in Rust (`atoom-otel`): telemetry with the official OpenTelemetry libraries, for mains and hosts** ([record 0095](docs/decisions/0095-telemetry-with-the-official-libraries.md)). Nothing is sent without an address, and traces are off unless they are asked for. A program over a driver of the port `key` does not take it.
@@ -14,15 +16,22 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - **The thin mains of the drivers, in Go and in Rust, send their log and the calls of their port where an address is set** (all but those of the port `key`). New flags: `--metrics` and `--otel-allow-plain-http`. A Go program grows by some 4 to 5 MiB, and by 4 to 6 MiB of memory at rest ([measured](otel/README.md#what-it-costs-a-program)). A child of `convert/office` or `convert/pdf` starts no telemetry and holds some 3 to 5 MiB more. These modules now require `atoom.id/otel`, for their mains alone. A Rust program grows by some 5 to 6 MiB, and by some 2 MiB of memory at rest. The crate `atoom-store-memory` has the feature `cli` (default) for its flags.
 - **`socket` (Go): `TLSConfig.Listener`**, a listener that the host already has, in place of an address: a port that systemd opened and handed over, or one that the host wraps, to bound its connections for example.
 - **`socket`: `Metrics`, in Rust `metrics::MetricsArgs`: the flag `--metrics` with a listener of its own.**
+- **`blocks/seal`: proven wraps**. A wrap says which wrapping key made it, and the block uses only the wraps of keys that it trusts. With it: `Options.FormerMakers`, `Options.OpenFirstFormUntil`, `Options.ProvenWrapDomain`, `Purpose.MinGeneration`, the fact `wrap.untrusted` and `Capabilities.proven_wraps`. **`MacRequest.existing`** hashes only under a data key that is there and opens, and `MacResponse.proven_wraps` says how that key is wrapped. Fixed test vectors hold the bytes of a proven wrap and of a keyed hash ([record 0079](docs/decisions/0079-the-key-and-seal-contracts-do-not-break.md)).
+- **`blocks/token`: an entry of a ring carries a proof.** With it: `Options.Revoked` (`--revoked-kid`), kids that are always refused, whatever the ring's item says, `Options.ProofScope`, the scope of a ring's own data key for its proofs, and the fact `ring.untrusted_key`. A revocation of a wrapped pair is kept for the pair's whole life. What a read takes from the item is bounded, and one bad entry fails no other. A move to `EntriesProven` needs one run in `EntriesUnproven` over proven wraps ([the move](blocks/token/docs/token-block.md#the-proof-of-an-entry)).
+- **`blocks/seal`: the call `CheckWrapped`** says whether a blob is the wrapped pair of a kid. It signs nothing. The host's rules see it as `check_wrapped`.
+- **`key/conformance`: a key agrees with its own public half.** The case is new for every driver.
 
 ### Changed
 
+- **Breaking, `blocks/seal`: `Options.Wraps` is required, with no default.** An installation starts every instance with `WrapsFirstForm`, which writes as before, and then changes all of them to `WrapsProven` with a short stop. With that second step keyed hashes (`Mac`) change, and values sealed before it open only if `OpenFirstFormUntil` says so ([the move](blocks/seal/docs/seal-block.md#moving-to-proven-wraps)).
+- **Breaking, `blocks/token`: `Options.Entries` (`--entries`) is required with a ring, with no default,** and the program takes `--wraps` when it hosts the seal block. The seal block moves first ([the move](blocks/token/docs/token-block.md#the-proof-of-an-entry)). `token.SealPurposes` adds the purpose `ring-entry`: a seal host declares it, and its rules admit `mac` of it and `check_wrapped` for the token block alone. In `EntriesProven` a minter refuses `KeySet` and `Verify`.
 - **Every released Go program is built with `-tags grpcnotrace`**, so none has the debug pages of `golang.org/x/net/trace`. `common/harden` hides those pages too.
 - **`key/yubikeypiv` writes no log line for a key operation that went well.** It wrote one for each RSA signature at the level Info, with its time in milliseconds, and one for the others at Debug. On a quiet machine such a line says when each signature was made. Errors are logged as before.
 - **`common/harden`: a program that links `expvar` starts.** `Process` hides the `GET /debug/vars` that expvar registers on `http.DefaultServeMux` (as the OpenTelemetry and Prometheus libraries do) instead of refusing: it puts a mux in its place that answers 404 there. It now also checks every path of pprof. `CheckNoDebug` is unchanged. A host that links expvar registers `"/"` on the default mux before `Process`, not after.
 
 ### Fixed
 
+- **`blocks/seal`: `Rotate` at the highest generation is refused.** The number ran over to 0.
 - **`blob/fs`, `blob/fsreadonly` and `index/sqlite` take a directory with the setgid bit**, as every directory made in a Kubernetes volume with an `fsGroup` has it. They refused it, though the bit opens the directory to nobody.
 - **`blob/fs`, `blob/receiver` and `largefile/fs` keep that bit in the directories they make.** They cleared it, so what was written below lost the group that was to read it. A directory made by an earlier version stays as it is.
 - **`store/conformance` (Rust) needs far less stack.** The suite held all its cases on the stack; in a debug build the run needed nearly the 2 MiB of a test's thread. Each case is on the heap now.

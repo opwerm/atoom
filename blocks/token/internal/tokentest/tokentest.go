@@ -12,6 +12,9 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"errors"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -99,6 +102,41 @@ func (f *Keys) spki(name string) []byte {
 	}
 	der, _ := x509.MarshalPKIXPublicKey(f.keys[name].Public())
 	return der
+}
+
+// Ecdh agrees with the peer's public key under an agreement purpose's key: how a seal block opens a data key that another process of the
+// installation made.
+func (f *Keys) Ecdh(_ context.Context, req *connect.Request[keyv1alpha1.EcdhRequest]) (*connect.Response[keyv1alpha1.EcdhResponse], error) {
+	if f.Fail.Load() {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("fake: down"))
+	}
+	f.mu.Lock()
+	k, ok := f.agree[req.Msg.GetPurpose()]
+	f.mu.Unlock()
+	if !ok {
+		return nil, refusal.New(connect.CodeInvalidArgument, "purpose", "purpose")
+	}
+	peer, err := ecdh.P384().NewPublicKey(req.Msg.GetPeerPublic())
+	if err != nil {
+		return nil, refusal.New(connect.CodeInvalidArgument, "peer", "peer_public")
+	}
+	s, err := k.ECDH(peer)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&keyv1alpha1.EcdhResponse{SharedSecret: s}), nil
+}
+
+// AdoptAgreement gives this stand-in the agreement keys of another, before its own are made: two seal blocks of one installation over
+// one wrapping key, as two processes over one key driver.
+func (f *Keys) AdoptAgreement(of *Keys) {
+	of.mu.Lock()
+	defer of.mu.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for name, k := range of.agree {
+		f.agree[name] = k
+	}
 }
 
 // Ensure makes the key of a declared purpose when it has none.
@@ -218,7 +256,24 @@ func (f *Items) Get(_ context.Context, req *connect.Request[storev1alpha1.ItemGe
 	return connect.NewResponse(&storev1alpha1.ItemGetResponse{Item: &storev1alpha1.DriverItem{Key: bytes.Clone(it.GetKey()), Version: it.GetVersion(), Value: bytes.Clone(it.GetValue())}}), nil
 }
 
-// Transact applies the conditions and the puts, all or none.
+// Query lists the items under a prefix, in the order of their keys and in one page: what a seal block asks of its own store.
+func (f *Items) Query(_ context.Context, req *connect.Request[storev1alpha1.QueryRequest]) (*connect.Response[storev1alpha1.QueryResponse], error) {
+	if f.Fail.Load() {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("fake: down"))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := &storev1alpha1.QueryResponse{}
+	for _, k := range slices.Sorted(maps.Keys(f.items)) {
+		if strings.HasPrefix(k, string(req.Msg.GetPrefix())) {
+			it := f.items[k]
+			out.Items = append(out.Items, &storev1alpha1.DriverItem{Key: bytes.Clone(it.GetKey()), Version: it.GetVersion(), Value: bytes.Clone(it.GetValue())})
+		}
+	}
+	return connect.NewResponse(out), nil
+}
+
+// Transact applies the conditions, the deletes and the puts, all or none.
 func (f *Items) Transact(_ context.Context, req *connect.Request[storev1alpha1.TransactRequest]) (*connect.Response[storev1alpha1.TransactResponse], error) {
 	if f.Fail.Load() || f.FailWrites.Load() {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("fake: down"))
@@ -233,6 +288,9 @@ func (f *Items) Transact(_ context.Context, req *connect.Request[storev1alpha1.T
 		if (c.GetAbsent() && exists) || (!c.GetAbsent() && (!exists || old.GetVersion() != c.GetVersion())) {
 			return nil, refusal.New(connect.CodeAborted, "version", "conditions[0]")
 		}
+	}
+	for _, d := range req.Msg.GetDeletes() {
+		delete(f.items, string(d.GetKey()))
 	}
 	out := &storev1alpha1.TransactResponse{}
 	for _, p := range req.Msg.GetPuts() {

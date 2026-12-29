@@ -19,7 +19,7 @@ func TestASweepZeroesWhatHasEnded(t *testing.T) {
 	c := newCache(time.Minute, clock)
 	oldKey, newKey := bytes.Repeat([]byte{7}, 32), bytes.Repeat([]byte{9}, 32)
 	old := c.put(keyRef{scope: "a", purpose: "p", generation: 1}, oldKey, nil, false, nil)
-	c.setGeneration(line{"a", "p"}, 1)
+	c.setGeneration(line{scope: "a", purpose: "p"}, 1)
 	now = now.Add(30 * time.Second)
 	fresh := c.put(keyRef{scope: "b", purpose: "p", generation: 1}, newKey, nil, false, nil)
 
@@ -40,7 +40,7 @@ func TestASweepZeroesWhatHasEnded(t *testing.T) {
 	if fresh.dead || !bytes.Equal(newKey, bytes.Repeat([]byte{9}, 32)) {
 		t.Fatal("a key that has not ended was wiped")
 	}
-	if _, ok := c.current[line{"a", "p"}]; ok {
+	if _, ok := c.current[line{scope: "a", purpose: "p"}]; ok {
 		t.Fatal("the current generation that ended is still known")
 	}
 	if len(c.m) != 1 || pair.dead || len(pc.m) != 1 {

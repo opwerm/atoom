@@ -36,6 +36,7 @@ func Cases() []Case {
 		{"each_scope_has_its_own_key", scopes},
 		{"mac_is_keyed_and_bound_to_its_label", macCase},
 		{"mac_by_the_callers_generation", macGeneration},
+		{"mac_with_existing_makes_no_key", macExisting},
 		{"rotate_seals_under_a_new_generation_and_the_old_opens", rotate},
 		{"erase_makes_a_scope_unreadable", erase},
 		{"the_hosts_rules_decide", rules},
@@ -360,6 +361,44 @@ func macGeneration(ctx context.Context, k *Kit) error {
 	}
 	if _, err := k.mac(ctx, PurposeEpoch, scope, "pseudonym", nil, 0); refused(err, connect.CodeInvalidArgument, seal.ReasonGeneration) != nil {
 		return fmt.Errorf("no generation for a purpose that needs one: %w", refused(err, connect.CodeInvalidArgument, seal.ReasonGeneration))
+	}
+	return nil
+}
+
+// A Mac with existing hashes under a data key that is there and makes none, for a purpose of each kind.
+func macExisting(ctx context.Context, k *Kit) error {
+	scope := k.Scope("existing")
+	for _, c := range []struct {
+		purpose    string
+		generation uint32
+	}{{PurposeMac, 0}, {PurposeEpoch, 202611}} {
+		existing := func() ([]byte, error) {
+			res, err := k.Client.Mac(ctx, connect.NewRequest(&sealv1alpha1.MacRequest{
+				Purpose: c.purpose, Scope: scope, Label: "l", Input: []byte("in"), Generation: c.generation, Existing: true,
+			}))
+			if err != nil {
+				return nil, err
+			}
+			return res.Msg.GetMac(), nil
+		}
+		// Twice: the first refusal made nothing.
+		for range 2 {
+			_, err := existing()
+			if e := refused(err, connect.CodeFailedPrecondition, seal.ReasonCreate); e != nil {
+				return fmt.Errorf("%s: existing, with no key: %w", c.purpose, e)
+			}
+		}
+		made, err := k.mac(ctx, c.purpose, scope, "l", []byte("in"), c.generation)
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.purpose, err)
+		}
+		got, err := existing()
+		if err != nil {
+			return fmt.Errorf("%s: existing, with the key: %w", c.purpose, err)
+		}
+		if !bytes.Equal(made, got) {
+			return fmt.Errorf("%s: existing hashed under another key", c.purpose)
+		}
 	}
 	return nil
 }

@@ -115,7 +115,7 @@ func open(ctx context.Context, c config) (*app, func(), error) {
 	}
 	closers = append(closers, stop)
 
-	sealBlock, err := seal.New(ctx, seal.Options{Keys: store, Items: items, Purposes: sealPurposes, Rules: seal.AllowAll(), Installation: installation})
+	sealBlock, err := seal.New(ctx, seal.Options{Keys: store, Items: items, Purposes: sealPurposes, Rules: seal.AllowAll(), Installation: installation, Wraps: seal.WrapsProven})
 	if err != nil {
 		return fail(err)
 	}

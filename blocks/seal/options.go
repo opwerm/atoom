@@ -74,7 +74,26 @@ type Purpose struct {
 	// CallerGeneration says that the caller of Mac names the generation of a UseMac purpose's key, at least 1 (sluis's pseudonym key,
 	// whose generation is an epoch). Without it Mac uses the current generation, as Seal does.
 	CallerGeneration bool
+	// MinGeneration, when not 0, is the least generation of a UseSeal purpose, or a UseMac purpose without CallerGeneration, that the
+	// block seals or hashes under: a line whose current generation is lower moves to this number. What the lower ones sealed still opens.
+	// It comes from the host's configuration and not from the store, so a host sets it above a generation whose key was compromised.
+	MinGeneration uint32
 }
+
+// WrapForm says which wraps the block writes and uses (Options.Wraps).
+type WrapForm int
+
+// The forms (docs/seal-block.md, "Proven wraps").
+const (
+	// WrapsFirstForm writes and reads wraps of the first form, which do not say who made them, and also opens what was sealed under
+	// proven wraps. It is the step that every instance of an installation takes before any goes to WrapsProven.
+	WrapsFirstForm WrapForm = iota + 1
+	// WrapsProven writes proven wraps, and seals, hashes and makes keys with proven wraps alone.
+	WrapsProven
+)
+
+// floor is the least generation that a purpose seals or hashes under.
+func (p Purpose) floor() uint32 { return max(1, p.MinGeneration) }
 
 // The classes of a signing purpose (record 0049).
 const (
@@ -169,19 +188,21 @@ func AllowAll() Rules {
 }
 
 // Recipients is the list of the wrapping public keys that every data key is wrapped for (sluis: the signed list of its KeyPlan). The
-// block calls it when it makes a key and at each Rewrap. It must hold this instance's own wrapping key, or no key is made. A nil
+// block calls it when it makes a key, at each Rewrap, and when it opens a proven wrap that another instance made: every key of the list is
+// trusted to make data keys. So the list comes from the host's configuration or from a document that the host verified, and never as it is
+// from the store that holds the wraps. It must hold this instance's own wrapping key, or no key is made. A nil
 // Recipients is this instance alone.
 type Recipients func(ctx context.Context) ([]*ecdh.PublicKey, error)
 
 // Event is a fact the block reports to the host's Observe: an audit fact for a host that keeps them. It names no value and no key.
 type Event struct {
-	Action     string // EventMake, EventWrap, EventUnwrap, EventErase, EventRotate or EventRefuse
+	Action     string // EventMake, EventWrap, EventUnwrap, EventErase, EventRotate, EventUntrusted or EventRefuse
 	Op         Op     // the call, for EventRefuse
 	Purpose    string
 	Scope      string
 	Generation uint32
-	Recipient  string // EventWrap, EventUnwrap: the recipient the wrap is for
-	Reason     string // EventRefuse: the refusal's reason; EventRotate: "limit" or "compromised" when the block rotated on its own
+	Recipient  string // EventWrap, EventUnwrap, EventUntrusted: the recipient the wrap is for
+	Reason     string // EventRefuse: the refusal's reason; EventRotate: "limit", "compromised" or "min_generation" when the block rotated on its own
 	Count      int    // EventMake: the wraps written; EventErase: the wraps deleted
 
 	// PairGeneration is the generation of a wrapped pair (EventOpenPair, EventRevokePair), the key port's uint64.
@@ -203,6 +224,10 @@ const (
 	// generation, never the blob or the key.
 	EventRevokePair = "wrapped_pair.revoke"
 	EventRefuse     = "refusal"
+	// EventUntrusted is a proven wrap for this instance that does not prove its maker, and is not used: the store holds an item that no
+	// trusted key made. A host alarms on it. It names the purpose, the scope, the generation and the recipient, and is told at most once
+	// for a key in each CacheTTL.
+	EventUntrusted = "wrap.untrusted"
 )
 
 // Options is what a host gives the block.
@@ -230,6 +255,18 @@ type Options struct {
 	KeyPrefix string
 	// Recipients lists who every data key is wrapped for; nil is this instance alone.
 	Recipients Recipients
+	// Wraps says which form of wrap the block writes and uses: WrapsFirstForm or WrapsProven. It is required and has no default,
+	// because moving an installation from one to the other is the host's step (docs/seal-block.md, "Moving to proven wraps").
+	Wraps WrapForm
+	// OpenFirstFormUntil, with WrapsProven, lets Open, and Open alone, fall back to a wrap of the first form when no proven key opens a
+	// value, until that time: for a host with values that live long. Zero is never. Such a wrap does not say who made it.
+	OpenFirstFormUntil time.Time
+	// ProvenWrapDomain is the first part of a proven wrap's key derivation; default DefaultProvenWrapDomain.
+	ProvenWrapDomain string
+	// FormerMakers are the wrapping public keys of instances that left the list of recipients and whose proven wraps are still to be
+	// opened, from the host's configuration. A key that such an instance can use can still make wraps that open here, so it is listed
+	// only until every instance has written its own wraps again (Rewrap).
+	FormerMakers []*ecdh.PublicKey
 	// CacheTTL is how long an opened data key, and the current generation of a key, stay in memory: DefaultCacheTTL when zero, at most
 	// MaxCacheTTL. It is also the delay until an Erase on another instance takes effect here, when no Rewrap runs in between.
 	CacheTTL time.Duration
@@ -272,9 +309,11 @@ const (
 	DefaultRootPurpose     = "root"
 	DefaultSealDomain      = "atoom-seal-v1"
 	DefaultWrapDomain      = "atoom-wrap-v1"
-	DefaultKeyPrefix       = "seal/"
-	DefaultCacheTTL        = 15 * time.Minute
-	MaxCacheTTL            = time.Hour
+	// DefaultProvenWrapDomain is the domain of proven wraps.
+	DefaultProvenWrapDomain = "atoom-wrap-v2"
+	DefaultKeyPrefix        = "seal/"
+	DefaultCacheTTL         = 15 * time.Minute
+	MaxCacheTTL             = time.Hour
 	// MaxSealsPerGeneration is the limit of NIST SP 800-38D (section 8.3) for AES-GCM with random 96-bit nonces: 2^32 invocations
 	// of one key.
 	MaxSealsPerGeneration uint64 = 1 << 32
@@ -306,6 +345,9 @@ func (o Options) withDefaults() (Options, map[string]Purpose, error) {
 	}
 	if o.WrapDomain == "" {
 		o.WrapDomain = DefaultWrapDomain
+	}
+	if o.ProvenWrapDomain == "" {
+		o.ProvenWrapDomain = DefaultProvenWrapDomain
 	}
 	if o.KeyPrefix == "" {
 		o.KeyPrefix = DefaultKeyPrefix
@@ -342,8 +384,20 @@ func (o Options) withDefaults() (Options, map[string]Purpose, error) {
 	if o.Installation == "" || len(o.Installation) > 1024 {
 		add("Installation: 1 to 1024 bytes")
 	}
-	if len(o.SealDomain) > 64 || len(o.WrapDomain) > 64 {
-		add("SealDomain, WrapDomain: at most 64 bytes")
+	if len(o.SealDomain) > 64 || len(o.WrapDomain) > 64 || len(o.ProvenWrapDomain) > 64 {
+		add("SealDomain, WrapDomain, ProvenWrapDomain: at most 64 bytes")
+	}
+	if o.Wraps != WrapsFirstForm && o.Wraps != WrapsProven {
+		add("Wraps: the host says which wraps the block writes, WrapsFirstForm or WrapsProven; there is no default")
+	}
+	if !o.OpenFirstFormUntil.IsZero() && o.Wraps != WrapsProven {
+		add("OpenFirstFormUntil: only with WrapsProven")
+	}
+	o.FormerMakers = slices.Clone(o.FormerMakers)
+	for i, k := range o.FormerMakers {
+		if k == nil || k.Curve() != ecdh.P384() {
+			add("FormerMakers[%d]: not a P-384 public key", i)
+		}
 	}
 	if !prefixPattern.MatchString(o.KeyPrefix) {
 		add("KeyPrefix: printable ASCII without a space, ending with '/', at most 128 bytes")
@@ -388,6 +442,9 @@ func (o Options) withDefaults() (Options, map[string]Purpose, error) {
 			if _, dup := byName[p.Name]; dup {
 				add("%s.Name: declared twice", where)
 			}
+		}
+		if p.MinGeneration != 0 && (!p.dataKey() || p.CallerGeneration) {
+			add("%s.MinGeneration: only a seal purpose, or a mac purpose whose caller does not name the generation, has one", where)
 		}
 		switch p.Use {
 		case UseSeal:

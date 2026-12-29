@@ -1106,6 +1106,7 @@ type RingKey struct {
 	Generation       uint64                 `protobuf:"varint,12,opt,name=generation,proto3" json:"generation,omitempty"`                                        // a wrapped pair's generation: the number of its interval, and the generation of its encryption context
 	NotBeforeUnixMs  int64                  `protobuf:"varint,13,opt,name=not_before_unix_ms,json=notBeforeUnixMs,proto3" json:"not_before_unix_ms,omitempty"`   // a wrapped pair: the start of its generation, the earliest it signs (apart from the shortcut)
 	WrappedBlob      []byte                 `protobuf:"bytes,14,opt,name=wrapped_blob,json=wrappedBlob,proto3" json:"wrapped_blob,omitempty"`                    // a wrapped pair: its private key as a blob under the root; kept while the key is pre-published or active
+	Proof            []byte                 `protobuf:"bytes,15,opt,name=proof,proto3" json:"proof,omitempty"`                                                   // the block's proof that the entry is its own (docs/token-block.md, "The proof of an entry"); the Ring call leaves it out
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -1234,6 +1235,13 @@ func (x *RingKey) GetNotBeforeUnixMs() int64 {
 func (x *RingKey) GetWrappedBlob() []byte {
 	if x != nil {
 		return x.WrappedBlob
+	}
+	return nil
+}
+
+func (x *RingKey) GetProof() []byte {
+	if x != nil {
+		return x.Proof
 	}
 	return nil
 }
@@ -2044,7 +2052,7 @@ const file_atoom_token_v1alpha1_token_proto_rawDesc = "" +
 	"\apurpose\x18\x04 \x01(\tR\apurpose\x12\x15\n" +
 	"\x06key_id\x18\x05 \x01(\tR\x05keyId\x124\n" +
 	"\x05state\x18\x06 \x01(\x0e2\x1e.atoom.token.v1alpha1.KeyStateR\x05state\x12\x12\n" +
-	"\x04node\x18\a \x01(\tR\x04node\"\xf1\x03\n" +
+	"\x04node\x18\a \x01(\tR\x04node\"\x87\x04\n" +
 	"\aRingKey\x12\x10\n" +
 	"\x03kid\x18\x01 \x01(\tR\x03kid\x12\x15\n" +
 	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12\x1c\n" +
@@ -2062,7 +2070,8 @@ const file_atoom_token_v1alpha1_token_proto_rawDesc = "" +
 	"generation\x18\f \x01(\x04R\n" +
 	"generation\x12+\n" +
 	"\x12not_before_unix_ms\x18\r \x01(\x03R\x0fnotBeforeUnixMs\x12!\n" +
-	"\fwrapped_blob\x18\x0e \x01(\fR\vwrappedBlob\"x\n" +
+	"\fwrapped_blob\x18\x0e \x01(\fR\vwrappedBlob\x12\x14\n" +
+	"\x05proof\x18\x0f \x01(\fR\x05proof\"x\n" +
 	"\tRingState\x121\n" +
 	"\x04keys\x18\x01 \x03(\v2\x1d.atoom.token.v1alpha1.RingKeyR\x04keys\x128\n" +
 	"\x18wrapped_interval_seconds\x18\x02 \x01(\x03R\x16wrappedIntervalSeconds\"{\n" +

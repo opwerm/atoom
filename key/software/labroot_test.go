@@ -77,7 +77,7 @@ func TestConformanceOfTheLabRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "22 cases, 21 ok, 0 failed, 1 skipped") || !strings.Contains(out.String(), "ok   a root refuses a blob under another context, another root or a changed blob") {
+	if !strings.Contains(out.String(), "23 cases, 22 ok, 0 failed, 1 skipped") || !strings.Contains(out.String(), "ok   a root refuses a blob under another context, another root or a changed blob") {
 		t.Fatalf("report: %s", out.String())
 	}
 }

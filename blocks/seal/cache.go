@@ -5,16 +5,25 @@ import (
 	"time"
 )
 
-// keyRef names a data key: its scope ("" for the installation's own), its purpose and its generation.
+// keyRef names a data key: its scope ("" for the installation's own), its purpose, its generation and the form of its wraps. The two
+// forms number their generations apart, so the form is part of the name: nothing that is kept by name mixes them.
 type keyRef struct {
 	scope, purpose string
 	generation     uint32
+	proven         bool
 }
 
-// line names the generations of one data key: its scope and purpose.
-type line struct{ scope, purpose string }
+// line names the generations of one data key: its scope, purpose and form.
+type line struct {
+	scope, purpose string
+	proven         bool
+}
 
-func (r keyRef) line() line { return line{r.scope, r.purpose} }
+func (r keyRef) line() line { return line{scope: r.scope, purpose: r.purpose, proven: r.proven} }
+
+func (l line) at(generation uint32) keyRef {
+	return keyRef{scope: l.scope, purpose: l.purpose, generation: generation, proven: l.proven}
+}
 
 // entry is an opened data key in the cache. Users hold the read lock while they use the bytes, so the key is never zeroed under a
 // running operation.

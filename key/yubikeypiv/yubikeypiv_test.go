@@ -271,7 +271,7 @@ func TestTheKitPassesOnTheFakeCardOnceUnlocked(t *testing.T) {
 	if err := conformance.Run(context.Background(), r.key, &out); err != nil {
 		t.Fatalf("the kit failed: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "22 cases, 15 ok, 0 failed, 7 skipped") {
+	if !strings.Contains(out.String(), "23 cases, 16 ok, 0 failed, 7 skipped") {
 		t.Fatalf("report:\n%s", out.String())
 	}
 	if err := conformance.RunRelease(context.Background(), r.key, r.rel, conformance.ReleaseSuite(), &out); err != nil {

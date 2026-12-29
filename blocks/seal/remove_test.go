@@ -41,7 +41,7 @@ func (r *ring) recipients(context.Context) ([]*ecdh.PublicKey, error) {
 // wrapsOf returns the keys of the wraps in the store that are for a recipient label.
 func wrapsOf(items *fakeItems, label string) []string {
 	var out []string
-	for _, k := range items.keysWith("seal/wrap/") {
+	for _, k := range items.keysWith(wrapRoot()) {
 		if strings.HasSuffix(k, "/"+label) {
 			out = append(out, k)
 		}
@@ -99,7 +99,7 @@ func TestRewrapRemovesTheWrapsOfAnUnlistedRecipient(t *testing.T) {
 	if res := rewrap(t, a, false); res.GetRemoved() != 0 || len(wrapsOf(items, c.block.Recipient())) != 3 {
 		t.Fatalf("a plain Rewrap removed wraps: %v", res)
 	}
-	before := len(items.keysWith("seal/wrap/"))
+	before := len(items.keysWith(wrapRoot()))
 	res := rewrap(t, a, true)
 	if res.GetRemoved() != 3 || res.GetWritten() != 0 {
 		t.Fatalf("the first pass: %v, want 3 removed and 0 written", res)
@@ -107,8 +107,8 @@ func TestRewrapRemovesTheWrapsOfAnUnlistedRecipient(t *testing.T) {
 	if got := wrapsOf(items, c.block.Recipient()); len(got) != 0 {
 		t.Fatalf("C's wraps remain: %v", got)
 	}
-	if len(items.keysWith("seal/wrap/")) != before-3 {
-		t.Fatalf("a wrap of a listed recipient went too: %d, was %d", len(items.keysWith("seal/wrap/")), before)
+	if len(items.keysWith(wrapRoot())) != before-3 {
+		t.Fatalf("a wrap of a listed recipient went too: %d, was %d", len(items.keysWith(wrapRoot())), before)
 	}
 	for _, e := range []*env{a, b} {
 		if n := len(wrapsOf(items, e.block.Recipient())); n != 3 {
@@ -202,7 +202,7 @@ func TestRewrapRemoveKeepsTheOwnWrapAndRefusesAListWithoutIt(t *testing.T) {
 		t.Fatalf("removed %d, want 1", res.GetRemoved())
 	}
 	if len(wrapsOf(items, a.block.Recipient())) != 1 || len(wrapsOf(items, b.block.Recipient())) != 0 {
-		t.Fatalf("the wraps after: %v", items.keysWith("seal/wrap/"))
+		t.Fatalf("the wraps after: %v", items.keysWith(wrapRoot()))
 	}
 }
 
@@ -265,7 +265,7 @@ func TestRewrapRemoveIsGuardedByTheOwnWrap(t *testing.T) {
 		}
 		guarded.Add(1)
 		// Another instance's Erase takes A's wrap, between A's listing and A's delete.
-		for _, k := range items.keysWith("seal/wrap/") {
+		for _, k := range items.keysWith(wrapRoot()) {
 			if strings.HasSuffix(k, "/"+a.block.Recipient()) {
 				items.remove(k)
 			}
@@ -281,7 +281,7 @@ func TestRewrapRemoveIsGuardedByTheOwnWrap(t *testing.T) {
 		t.Fatalf("removed %d wraps although the guard failed", res.GetRemoved())
 	}
 	if len(wrapsOf(items, b.block.Recipient())) != 1 {
-		t.Fatalf("B's wrap went with a failed guard: %v", items.keysWith("seal/wrap/"))
+		t.Fatalf("B's wrap went with a failed guard: %v", items.keysWith(wrapRoot()))
 	}
 }
 

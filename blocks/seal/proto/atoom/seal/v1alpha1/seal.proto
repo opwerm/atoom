@@ -17,6 +17,7 @@ service SealService {
   rpc PublicKey(PublicKeyRequest) returns (PublicKeyResponse);           // the public key of a signing purpose
   rpc SignWrapped(SignWrappedRequest) returns (SignWrappedResponse);     // a signature in place by a signing pair that is stored as a blob under the root (record 0050): the block opens the pair and signs
   rpc RevokeWrapped(RevokeWrappedRequest) returns (RevokeWrappedResponse); // a wrapped signing pair is refused from now on: this instance drops it from memory and signs with it no more, whoever holds its blob
+  rpc CheckWrapped(CheckWrappedRequest) returns (CheckWrappedResponse);  // whether a blob opens under its context to the pair of a kid: it signs nothing and keeps nothing
   rpc Rotate(RotateRequest) returns (RotateResponse);                    // a new generation of a data key; seals move to it, opens of the old go on
   rpc Erase(EraseRequest) returns (EraseResponse);                       // deletes every wrap of a scope, so nothing sealed under it opens again
   rpc Rewrap(RewrapRequest) returns (RewrapResponse);                    // wraps every data key this instance opens for the recipients that lack one, and on request removes the wraps of those no longer listed
@@ -42,6 +43,7 @@ message CapabilitiesResponse {
   uint64 seals_per_generation = 3;    // the most seals one generation of a data key makes; the block rotates before it (docs/seal-block.md, "The seal limit")
   uint32 seal_reservation = 4;        // how many seals an instance reserves at once in the durable counter of a generation (N)
   string start_id = 5;                // names this start of the block: random, new at every start. What the block holds in memory (the pairs RevokeWrapped refused) was lost when it changes
+  bool proven_wraps = 6;              // the block seals, hashes and makes keys with proven wraps alone (docs/seal-block.md, "Proven wraps")
 }
 
 // PurposeInfo is one purpose of the host's declaration, as the block serves it.
@@ -97,11 +99,13 @@ message MacRequest {
   bytes input = 4;               // the value to hash
   uint32 generation = 5;         // for a purpose with caller_generation: the generation (an epoch), at least 1; otherwise 0
   bytes authorization = 6;       // opaque to the block: handed to the host's rules
+  bool existing = 7;             // hash only under a data key that exists and opens: the call makes none and writes over none, whatever the rules allow
 }
 
 // MacResponse carries the keyed hash.
 message MacResponse {
-  bytes mac = 1;  // HMAC-SHA384 under the data key over u16 length | label | input: 48 octets
+  bytes mac = 1;          // HMAC-SHA384 under the data key over u16 length | label | input: 48 octets
+  bool proven_wraps = 2;  // the data key was made and opened with proven wraps, as CapabilitiesResponse.proven_wraps says at a start
 }
 
 // SignRequest signs content by the key of a signing purpose.
@@ -155,6 +159,23 @@ message SignWrappedResponse {
   string algorithm = 4;          // the purpose's algorithm
   string start_id = 5;           // the block's start_id (CapabilitiesResponse): the start that signed
 }
+
+// CheckWrappedRequest names a wrapped signing pair as SignWrappedRequest does, with nothing to sign. The block asks the host's rules first
+// and opens the blob only after they allow the call. It may be asked from one interval before the generation starts until its window ends.
+message CheckWrappedRequest {
+  string purpose = 1;            // a USE_SIGN_WRAPPED purpose of the host's declaration; it is also the purpose field of the blob's context
+  string scope = 2;              // the scope field of the blob's context
+  string domain = 3;             // the domain field of the blob's context
+  string installation = 4;       // the installation field of the blob's context; it must be the installation the block was started with
+  uint64 generation = 5;         // the generation field of the blob's context
+  bytes blob = 6;                // the pair's private key under the root, 1 to 8192 octets
+  string kid = 7;                // the key the caller expects: the RFC 7638 thumbprint of the pair's public key
+  string algorithm = 8;          // "ES256" or "ES384"; it must be the algorithm of the purpose's declaration
+  bytes authorization = 9;       // opaque to the block: handed to the host's rules
+}
+
+// CheckWrappedResponse says the blob is the pair of the kid. Every other outcome is a refusal, those of SignWrapped.
+message CheckWrappedResponse {}
 
 // RevokeWrappedRequest names a wrapped signing pair that SignWrapped must refuse from now on. It carries no blob: the pair is named by
 // the purpose, the scope and the generation of its context and by its kid.
@@ -241,4 +262,7 @@ message DataKeyWrap {
   string recipient = 3;          // the recipient label of the wrapping key it is wrapped for
   bytes ephemeral_public = 4;    // SEC1 uncompressed P-384 point of the ECDH-ES sender key
   bytes wrapped_key = 5;         // AES key wrap (RFC 3394) of the 32-octet data key under HKDF-SHA384 of the shared secret
+  // The label of the maker's wrapping key, in a wrap that proves its maker; empty in the first form. It says which trusted public key to
+  // open the wrap with, and is never itself a proof.
+  string maker = 6;
 }

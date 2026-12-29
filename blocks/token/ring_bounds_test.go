@@ -99,7 +99,8 @@ func revokeRing(c tokenv1alpha1connect.TokenServiceClient, kid string) error {
 func TestRevocationsOfHeldSlotKeysDoNotCountTowardTheBound(t *testing.T) {
 	c := newClock()
 	items := tokentest.NewItems()
-	s := newStack(t, stackOptions{purposes: []token.Purpose{ringPurpose("")}, items: items, clock: c.now})
+	// The entries below are written into the item with no proof: a ring from before there were proofs.
+	s := newStack(t, stackOptions{purposes: []token.Purpose{ringPurpose("")}, items: items, clock: c.now, entries: token.EntriesUnproven})
 	st := readItem(t, items, slotRingItem)
 	if len(st.GetKeys()) != 1 {
 		t.Fatalf("the ring after the start holds %d keys", len(st.GetKeys()))
@@ -153,7 +154,8 @@ func TestRevocationsOfHeldSlotKeysDoNotCountTowardTheBound(t *testing.T) {
 func TestARevokeOfAHeldKidFitsANearlyFullItem(t *testing.T) {
 	c := newClock()
 	items := tokentest.NewItems()
-	s := newStack(t, stackOptions{purposes: []token.Purpose{ringPurpose("")}, items: items, clock: c.now})
+	// The entries below have no proof, and in EntriesProven they would be forgotten; here they are believed, and nothing forgets them.
+	s := newStack(t, stackOptions{purposes: []token.Purpose{ringPurpose("")}, items: items, clock: c.now, entries: token.EntriesUnproven})
 	st := readItem(t, items, slotRingItem)
 	held := st.GetKeys()[0].GetKid()
 	// Revoked entries of held keys, which nothing forgets, fill the item to within 100 octets of its limit.
@@ -286,9 +288,9 @@ func TestTombstonesMakeRoomForAWriteThatWouldNotFit(t *testing.T) {
 	}
 }
 
-// A revoked wrapped pair is forgotten once its seal window has ended: it signs nowhere any more (the seal block refuses its generation),
-// it is in no key set and no verification, and no minter makes the same pair again, so the ring needs it no longer.
-func TestARevokedWrappedPairIsForgottenWhenItsSealWindowEnds(t *testing.T) {
+// A revoked wrapped pair is forgotten once its life has ended: after that no entry of its generation is published or verified, so a
+// copy of the entry as it was, put back into the item, is not taken for the pair that was revoked.
+func TestARevokedWrappedPairIsForgottenWhenItsLifeEnds(t *testing.T) {
 	e := newWrapped(t, nil)
 	pair := e.ring().GetKeys()[0]
 	if err := e.revoke(e.server, pair.GetKid()); err != nil {
@@ -303,18 +305,24 @@ func TestARevokedWrappedPairIsForgottenWhenItsSealWindowEnds(t *testing.T) {
 		}
 		return false
 	}
-	// 23:40: the next generation is made; midnight: it signs. The revoked pair's seal window ends token.SealOverlap after midnight.
+	// 23:40: the next generation is made; midnight: it signs. The revoked pair's life ends token.SealOverlap, the overlap and the
+	// retention after midnight, and it is kept token.SealOverlap more, for an instance whose clock is behind.
 	e.clock.add(11*time.Hour + 40*time.Minute)
 	e.reconcile(e.minter)
 	e.clock.add(20 * time.Minute)
 	e.reconcile(e.server)
 	if !held() {
-		t.Fatal("the revoked pair was forgotten inside its seal window")
+		t.Fatal("the revoked pair was forgotten at the end of its generation")
 	}
-	e.clock.add(token.SealOverlap)
+	e.clock.add(e.purpose.Ring.Overlap + e.purpose.Ring.Retain + 2*token.SealOverlap - time.Second)
+	e.reconcile(e.server)
+	if !held() {
+		t.Fatal("the revoked pair was forgotten inside its life")
+	}
+	e.clock.add(time.Second)
 	ring := e.reconcile(e.server)
 	if held() {
-		t.Fatal("the revoked pair is still in the ring after its seal window ended")
+		t.Fatal("the revoked pair is still in the ring after its life ended")
 	}
 	for _, k := range ring.GetKeys() {
 		if k.GetKid() == pair.GetKid() {

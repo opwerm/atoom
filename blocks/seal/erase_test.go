@@ -17,7 +17,7 @@ import (
 )
 
 // The wraps of the scope "s" of the kit's seal purpose, in the store.
-const sWraps = "seal/wrap/s/"
+func sWraps() string { return wrapRoot() + "s/" }
 
 // A Rewrap pass lists the wraps, and an Erase on another instance lands between that listing and the pass's write of a missing wrap: the
 // write is guarded by the pass's own wrap of the key, which the Erase removed, so nothing is written, the erased key gets no wrap back,
@@ -51,7 +51,7 @@ func TestARewrapDoesNotWriteAWrapOfAKeyErasedAfterItsListing(t *testing.T) {
 	if res.GetWritten() != 0 {
 		t.Fatalf("the pass wrote %d wraps of an erased key", res.GetWritten())
 	}
-	if got := items.keysWith(sWraps); len(got) != 0 {
+	if got := items.keysWith(sWraps()); len(got) != 0 {
 		t.Fatalf("a wrap of the erased key was written after the Erase: %v", got)
 	}
 	if _, err := c.open("s", envl); reasonOf(err) != seal.ReasonOpen {
@@ -97,7 +97,7 @@ func TestAnEraseDeletesAWrapWrittenBetweenItsListingAndItsDelete(t *testing.T) {
 	if !raced.Load() || written.Load() != 1 {
 		t.Fatalf("the pass inside the Erase wrote %d wraps, want 1", written.Load())
 	}
-	if got := items.keysWith(sWraps); len(got) != 0 {
+	if got := items.keysWith(sWraps()); len(got) != 0 {
 		t.Fatalf("the Erase left a wrap that was written after its listing: %v", got)
 	}
 	if _, err := c.open("s", envl); reasonOf(err) != seal.ReasonOpen {
@@ -116,7 +116,7 @@ func TestAnEraseThatNeverEmptiesItsLineFails(t *testing.T) {
 		if len(req.GetDeletes()) == 0 {
 			return
 		}
-		items.set(fmt.Sprintf("%s%s/1/again-%d", sWraps, conformance.PurposeSeal, n.Add(1)))
+		items.set(fmt.Sprintf("%s%s/1/again-%d", sWraps(), conformance.PurposeSeal, n.Add(1)))
 	}
 	items.beforeTransact.Store(&hook)
 	err := e.eraseScope(t, "s")
@@ -168,7 +168,7 @@ func TestAnOpenThatAnEraseOvertakesDoesNotKeepTheKey(t *testing.T) {
 		t.Fatalf("an envelope of the erased key opens: %v", err)
 	}
 	fresh := e.seal(t, "s", "w")
-	if len(e.items.keysWith(sWraps)) == 0 {
+	if len(e.items.keysWith(sWraps())) == 0 {
 		t.Fatal("the Seal after the Erase wrote no wrap: it sealed under the erased key")
 	}
 	if got, err := e.open("s", fresh); err != nil || got != "w" {
@@ -211,8 +211,8 @@ func TestAnOpenThatAForgetOvertakesOpensTheKeyAgain(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the open did not end")
 	}
-	if n := e.keys.ecdhN.Load() - before; n != 2 {
-		t.Fatalf("%d ECDH calls, want 2: the key read before the Forget was kept", n)
+	if n := e.keys.ecdhN.Load() - before; n != 2*ecdhPerOpen() {
+		t.Fatalf("%d ECDH calls, want %d: the key read before the Forget was kept", n, 2*ecdhPerOpen())
 	}
 	if n := e.block.CachedKeys(); n != 1 {
 		t.Fatalf("%d keys cached, want the one opened after the Forget", n)

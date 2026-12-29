@@ -130,7 +130,7 @@ func TestTheCapabilitiesCase(t *testing.T) {
 }
 
 func TestTheSuiteHasItsCases(t *testing.T) {
-	if n := len(conformance.Suite()); n != 22 {
+	if n := len(conformance.Suite()); n != 23 {
 		t.Fatalf("%d cases", n)
 	}
 	if n, none := len(conformance.ReleaseSuite()), len(conformance.NoReleaseSuite()); n != 2 || none != 1 {

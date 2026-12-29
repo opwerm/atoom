@@ -75,6 +75,19 @@ type Block struct {
 	// sealBackoff is, for a pair whose retirement the seal block did not take, when this process may try again (refuseRetired). It is
 	// guarded by refusedMu, like refused, and an entry goes when the call succeeds or the pair leaves the ring.
 	sealBackoff map[refusedPair]*backoff
+
+	// revokedKids are the kids of Options.Revoked.
+	revokedKids map[string]bool
+	// What the block remembers of the proofs of ring entries (proof.go), guarded by proofMu: the keyed hashes by the digest of their input,
+	// the answers of CheckWrapped by the digest of what was asked, the pairs that could not be checked yet, and the kids it reported.
+	// macsSince is when the memory of the keyed hashes was last emptied (macsTTL).
+	proofMu   sync.Mutex
+	macs      map[[32]byte][]byte
+	macsSince time.Time
+	checked   map[[32]byte]bool
+	waits     map[[32]byte]*checkWait
+	told      map[refusedPair]struct{}
+	toldSince time.Time
 }
 
 // refusedPair names a wrapped pair of a ring purpose that the seal block was told to refuse.
@@ -118,6 +131,7 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 	}
 	served := map[string]*sealv1alpha1.PurposeInfo{}
 	start := "" // the seal block's start_id
+	provenWraps := false
 	if opts.Seal != nil {
 		caps, err := opts.Seal.Capabilities(ctx, connect.NewRequest(&sealv1alpha1.CapabilitiesRequest{}))
 		if err != nil {
@@ -126,12 +140,18 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 		for _, p := range caps.Msg.GetPurposes() {
 			served[p.GetName()] = p
 		}
-		start = caps.Msg.GetStartId()
+		start, provenWraps = caps.Msg.GetStartId(), caps.Msg.GetProvenWraps()
 	}
 	b := &Block{
 		opts: opts, purposes: map[string]Purpose{}, current: map[string]*currentKey{},
 		sealOverlap: map[string]time.Duration{}, refused: map[refusedPair]string{},
 		sealBackoff: map[refusedPair]*backoff{}, sealStart: start,
+		revokedKids: map[string]bool{}, macs: map[[32]byte][]byte{}, checked: map[[32]byte]bool{}, waits: map[[32]byte]*checkWait{},
+		told: map[refusedPair]struct{}{},
+	}
+	b.sealAsk = b.now().Add(SealStartEvery) // Capabilities was read just now
+	for _, kid := range opts.Revoked {
+		b.revokedKids[kid] = true
 	}
 	if err := b.checkRoots(ctx); err != nil {
 		return nil, err
@@ -145,6 +165,15 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 			if p.wrapped() != nil {
 				b.sealOverlap[p.Name] = time.Duration(served[p.Name].GetOverlapSeconds()) * time.Second
 			}
+		}
+	}
+	if opts.Seal != nil && slices.ContainsFunc(opts.Purposes, func(p Purpose) bool { return p.Ring != nil && b.checksProofs(p) }) {
+		if s := served[b.entryPurpose()]; s.GetUse() != sealv1alpha1.Use_USE_MAC || !s.GetCallerGeneration() {
+			return nil, fmt.Errorf("token: the seal block does not serve %q as a mac purpose with a caller generation, which proves the entries of a ring (token.SealPurposes declares it)", b.entryPurpose())
+		}
+		if opts.Entries == EntriesProven && !provenWraps {
+			// A proof is worth what its data key is worth, so the data key is one of proven wraps.
+			return nil, errors.New("token: Entries: EntriesProven needs a seal block that uses proven wraps (seal.WrapsProven); the seal block moves first")
 		}
 	}
 	b.opts.Purposes = make([]Purpose, 0, len(opts.Purposes))
@@ -208,6 +237,9 @@ func (b *Block) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
 
 func (b *Block) observeEvent(ctx context.Context, e Event) {
 	if b.opts.Observe != nil {
+		if e.Kid != "" {
+			e.Kid = factKid(e.Kid)
+		}
 		b.opts.Observe(ctx, e)
 	}
 }
@@ -453,6 +485,18 @@ func validKid(kid string) bool {
 	return !strings.ContainsFunc(kid, func(r rune) bool { return r < 0x20 || r > 0x7e })
 }
 
+// minterRefusal refuses a key set or a verification over a wrapped-pair ring on a minter in EntriesProven: it opens no pair, so it cannot
+// tell the entries of the ring that are proven from the others.
+func (b *Block) minterRefusal(ctx context.Context, op Op, ps []Purpose) error {
+	if b.opts.Role != RoleMinter || b.opts.Entries != EntriesProven {
+		return nil
+	}
+	if i := slices.IndexFunc(ps, func(p Purpose) bool { return p.wrapped() != nil }); i >= 0 {
+		return b.refuse(ctx, op, ps[i].Name, connect.CodeFailedPrecondition, ReasonRole, "")
+	}
+	return nil
+}
+
 // KeySet answers the JWK Set of the current key of each named purpose, read again from the seal block, and of the host's keys after
 // them. Two purposes on one key are one entry.
 func (b *Block) KeySet(ctx context.Context, req *connect.Request[tokenv1alpha1.KeySetRequest]) (*connect.Response[tokenv1alpha1.KeySetResponse], error) {
@@ -465,6 +509,9 @@ func (b *Block) KeySet(ctx context.Context, req *connect.Request[tokenv1alpha1.K
 		if _, ok := b.purposes[name]; !ok || len(chain.GetX5C()) > MaxChain {
 			return nil, b.refuse(ctx, OpKeySet, name, connect.CodeInvalidArgument, ReasonKeys, "chains")
 		}
+	}
+	if err := b.minterRefusal(ctx, OpKeySet, ps); err != nil {
+		return nil, err
 	}
 	if err := b.decide(ctx, Request{Op: OpKeySet}); err != nil {
 		return nil, err
@@ -530,6 +577,9 @@ func (b *Block) Verify(ctx context.Context, req *connect.Request[tokenv1alpha1.V
 	}
 	ps, err := b.purposesOf(ctx, OpVerify, m.GetPurposes())
 	if err != nil {
+		return nil, err
+	}
+	if err := b.minterRefusal(ctx, OpVerify, ps); err != nil {
 		return nil, err
 	}
 	if err := b.decide(ctx, Request{Op: OpVerify}); err != nil {

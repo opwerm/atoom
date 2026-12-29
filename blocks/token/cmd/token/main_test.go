@@ -81,7 +81,7 @@ func TestUsage(t *testing.T) {
 func TestTheMinterAndTheServerThatHostsItsSealBlockHardenTheProcess(t *testing.T) {
 	dir := shortDir(t)
 	decl := wrappedDeclaration(t, dir)
-	base := []string{"--socket", dir + "/t", "--purposes", decl, "--installation", "i", "--store-socket", dir + "/s"}
+	base := []string{"--socket", dir + "/t", "--purposes", decl, "--installation", "i", "--store-socket", dir + "/s", "--entries", "proven"}
 	old := hardenProcess
 	t.Cleanup(func() { hardenProcess = old })
 	var calls int
@@ -104,17 +104,17 @@ func TestTheMinterAndTheServerThatHostsItsSealBlockHardenTheProcess(t *testing.T
 		return code, errb.String()
 	}
 
-	code, msg := attempt(true, "--role", "server", "--key-socket", dir+"/k")
+	code, msg := attempt(true, "--role", "server", "--key-socket", dir+"/k", "--wraps", "proven")
 	if code != 1 || calls != 1 || !strings.Contains(msg, "the memory cannot be locked") {
 		t.Fatalf("a server that hosts its seal block, a step failing: exit %d, %d calls, %q; want exit 1, 1 call and the step's error", code, calls, msg)
 	}
-	if _, msg := attempt(false, "--role", "server", "--key-socket", dir+"/k"); calls != 1 || !strings.Contains(msg, "process hardened: dumpable: set") {
+	if _, msg := attempt(false, "--role", "server", "--key-socket", dir+"/k", "--wraps", "proven"); calls != 1 || !strings.Contains(msg, "process hardened: dumpable: set") {
 		t.Fatalf("a server that hosts its seal block, all steps applied: %d calls, %q; want 1 call and the report in the start line", calls, msg)
 	}
 	if accepts.AllowMemoryReadBySameUser {
 		t.Fatal("the setting of record 0085 is on by default")
 	}
-	if attempt(false, "--role", "server", "--key-socket", dir+"/k", "--"+harden.AllowFlag); !accepts.AllowMemoryReadBySameUser {
+	if attempt(false, "--role", "server", "--key-socket", dir+"/k", "--wraps", "proven", "--"+harden.AllowFlag); !accepts.AllowMemoryReadBySameUser {
 		t.Fatal("the setting of record 0085 did not reach the hardening")
 	}
 	if _, msg := attempt(true, "--role", "server", "--seal-socket", dir+"/q"); calls != 0 || strings.Contains(msg, "cannot be locked") {
@@ -138,7 +138,7 @@ func TestTheMinterAndTheServerThatHostsItsSealBlockHardenTheProcess(t *testing.T
 func TestAProcessThatHostsASealBlockHardensItself(t *testing.T) {
 	dir := shortDir(t)
 	decl := declarationFile(t, dir) // the kit's purposes: keys of the key port, rings of slots, no wrapped pair
-	args := []string{"--socket", dir + "/t", "--purposes", decl, "--key-socket", dir + "/k", "--store-socket", dir + "/s", "--installation", "i"}
+	args := []string{"--socket", dir + "/t", "--purposes", decl, "--key-socket", dir + "/k", "--store-socket", dir + "/s", "--installation", "i", "--wraps", "proven", "--entries", "proven"}
 	oldHarden, oldHook := hardenProcess, onSwapLoss
 	t.Cleanup(func() { hardenProcess, onSwapLoss = oldHarden, oldHook })
 	var order []string
@@ -187,7 +187,7 @@ func wrappedDeclaration(t *testing.T, dir string) string {
 func TestAWrappedPairRingNeedsItsRoleAndItsRoot(t *testing.T) {
 	dir := shortDir(t)
 	decl := wrappedDeclaration(t, dir)
-	base := []string{"serve", "--socket", dir + "/t", "--purposes", decl, "--store-socket", dir + "/s"}
+	base := []string{"serve", "--socket", dir + "/t", "--purposes", decl, "--store-socket", dir + "/s", "--entries", "proven"}
 	for name, extra := range map[string][]string{
 		"no role":                         {"--installation", "i", "--root-socket", "r"},
 		"a role that is none":             {"--role", "both", "--installation", "i", "--root-socket", "r"},
@@ -204,8 +204,28 @@ func TestAWrappedPairRingNeedsItsRoleAndItsRoot(t *testing.T) {
 	}
 	// A role on a declaration with no wrapped pair is a mistake too.
 	var out, errb bytes.Buffer
-	if code := run([]string{"serve", "--socket", dir + "/t", "--purposes", declarationFile(t, dir), "--seal-socket", "s", "--role", "server"}, &out, &errb); code != 2 {
+	if code := run([]string{"serve", "--socket", dir + "/t", "--purposes", declarationFile(t, dir), "--seal-socket", "s", "--role", "server", "--entries", "proven"}, &out, &errb); code != 2 {
 		t.Errorf("a role with no wrapped pair: exit %d, want 2 (%s)", code, errb.String())
+	}
+	// A ring needs its mode said, and there is no default.
+	for _, mode := range [][]string{nil, {"--entries", "both"}} {
+		args := append([]string{"serve", "--socket", dir + "/t", "--purposes", decl, "--store-socket", dir + "/s", "--role", "server", "--installation", "i", "--seal-socket", "q"}, mode...)
+		errb.Reset()
+		if code := run(args, &out, &errb); code != 2 || !strings.Contains(errb.String(), "--entries is unproven or proven") {
+			t.Errorf("--entries %q: exit %d, want 2 (%s)", mode, code, errb.String())
+		}
+	}
+	// So does a seal block that is hosted here, and the entries follow it.
+	for want, extra := range map[string][]string{
+		"--wraps is first-form or proven":       {"--key-socket", "k", "--entries", "unproven"},
+		"--wraps is for a seal block hosted":    {"--seal-socket", "q", "--entries", "unproven", "--wraps", "proven"},
+		"--entries proven needs --wraps proven": {"--key-socket", "k", "--entries", "proven", "--wraps", "first-form"},
+	} {
+		args := append([]string{"serve", "--socket", dir + "/t", "--purposes", decl, "--store-socket", dir + "/s", "--role", "server", "--installation", "i"}, extra...)
+		errb.Reset()
+		if code := run(args, &out, &errb); code != 2 || !strings.Contains(errb.String(), want) {
+			t.Errorf("%q: exit %d, want 2 and %q (%s)", extra, code, want, errb.String())
+		}
 	}
 	// The declaration checks, and a block that has no slot asks the key driver for no signing purpose of its own: the seal host that signs
 	// the pairs declares the ring's root, for decrypt only (a server holds no right to encrypt).
@@ -308,7 +328,7 @@ func TestServeHostsASealBlockAndPassesTheKit(t *testing.T) {
 	onSwapLoss = func(func(error)) {}
 	dir := shortDir(t)
 	k, s := keysAndStore(t, dir)
-	client := serveIn(t, "--socket", filepath.Join(dir, "t"), "--purposes", declarationFile(t, dir), "--key-socket", k, "--store-socket", s, "--installation", "thin-main-test")
+	client := serveIn(t, "--socket", filepath.Join(dir, "t"), "--purposes", declarationFile(t, dir), "--key-socket", k, "--store-socket", s, "--installation", "thin-main-test", "--wraps", "proven", "--entries", "proven")
 	var out bytes.Buffer
 	if err := conformance.RunCases(context.Background(), client, conformance.CasesWithoutRules(), &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
@@ -324,7 +344,7 @@ func TestServeOverASealBlockOnASocket(t *testing.T) {
 	sb, err := seal.New(ctx, seal.Options{
 		Keys:     keyv1alpha1connect.NewKeyStoreServiceClient(atoomsocket.Client(k), "http://key", call.ClientOptions()...),
 		Items:    storev1alpha1connect.NewItemServiceClient(atoomsocket.Client(s), "http://store", call.ClientOptions()...),
-		Purposes: sps, Rules: seal.AllowAll(), Installation: "thin-main-test",
+		Purposes: sps, Rules: seal.AllowAll(), Installation: "thin-main-test", Wraps: seal.WrapsProven,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +366,7 @@ func TestServeOverASealBlockOnASocket(t *testing.T) {
 	if code := serve(ctx, []string{"--socket", filepath.Join(dir, "t"), "--purposes", declarationFile(t, dir), "--seal-socket", sealSock}, &errb); code != 2 {
 		t.Fatalf("a ring without --store-socket: exit %d, want 2: %s", code, errb.String())
 	}
-	client := serveIn(t, "--socket", filepath.Join(dir, "t"), "--purposes", declarationFile(t, dir), "--seal-socket", sealSock, "--store-socket", s, "--node", "n1")
+	client := serveIn(t, "--socket", filepath.Join(dir, "t"), "--purposes", declarationFile(t, dir), "--seal-socket", sealSock, "--store-socket", s, "--node", "n1", "--entries", "proven")
 	var out bytes.Buffer
 	if err := conformance.RunCases(context.Background(), client, conformance.CasesWithoutRules(), &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
@@ -356,7 +376,7 @@ func TestServeOverASealBlockOnASocket(t *testing.T) {
 func TestServeFailsOverASealBlockThatDoesNotAnswer(t *testing.T) {
 	dir := shortDir(t)
 	var errb bytes.Buffer
-	code := serve(context.Background(), []string{"--socket", filepath.Join(dir, "t"), "--purposes", declarationFile(t, dir), "--seal-socket", filepath.Join(dir, "none"), "--store-socket", filepath.Join(dir, "none-store")}, &errb)
+	code := serve(context.Background(), []string{"--socket", filepath.Join(dir, "t"), "--purposes", declarationFile(t, dir), "--seal-socket", filepath.Join(dir, "none"), "--store-socket", filepath.Join(dir, "none-store"), "--entries", "proven"}, &errb)
 	if code != 1 {
 		t.Fatalf("exit %d, want 1: %s", code, errb.String())
 	}

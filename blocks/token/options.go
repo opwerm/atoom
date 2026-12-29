@@ -196,8 +196,8 @@ type Purpose struct {
 type Ring struct {
 	// Slots are the seal block's signing purposes that hold the purpose's keys on this node, in order; none is the purpose's own name.
 	// The host rotates with a key published before it signs by putting a new key in a spare slot and making it Current. The revoked keys
-	// of a ring of slots are never forgotten (record 0056): about 500 revocations fill the item (MaxRingItem) when the kids are MaxKid
-	// long, about 2,000 when they are about 100 octets, and the host then gives the purpose another RingPrefix.
+	// of a ring of slots are never forgotten (record 0056): about 400 revocations fill the item (MaxRingItem) when the kids are MaxKid
+	// long, about 1,400 when they are about 100 octets, and the host then gives the purpose another RingPrefix.
 	Slots []string
 	// Current is the slot whose key is to sign; the first slot when empty. Only its key joins the ring.
 	Current string
@@ -316,7 +316,7 @@ func AllowAll() Rules { return RulesFunc(func(context.Context, Request) error { 
 
 // Event is a fact the block reports to the host's Observe. It names no claim and no key.
 type Event struct {
-	Action  string // EventSign, EventRing, EventSealRevoke or EventRefuse
+	Action  string // EventSign, EventRing, EventSealRevoke, EventUntrustedKey (Purpose, Kid) or EventRefuse
 	Op      Op
 	Purpose string
 	Kid     string // EventSign: the kid of the token; EventRing, EventSealRevoke: the key that changed or was refused
@@ -379,8 +379,21 @@ type Options struct {
 	// Role is this instance's role on the wrapped pairs, RoleMinter or RoleServer: required when a purpose has a wrapped-pair ring, and
 	// there is no default (record 0049).
 	Role Role
+	// Entries says which entries of the rings the block believes, EntriesUnproven or EntriesProven: required when a purpose has a ring,
+	// and there is no default.
+	Entries Entries
+	// EntryPurpose is the seal block's purpose of the proofs of ring entries, DefaultEntryPurpose when empty: a seal.UseMac purpose with
+	// CallerGeneration (SealPurposes declares DefaultEntryPurpose; a host that names another declares it itself). Its rules admit mac of
+	// it for the identity of this block only: who may make a proof may put a key into a ring.
+	EntryPurpose string
+	// EntryScope is the first part of the scope of the proofs' data keys, of which each ring has its own (ProofScope): the scope that the
+	// host's data has in the seal block, or empty. At most 96 characters of A-Z, a-z, 0-9, '.', '_' and '-'.
+	EntryScope string
+	// Revoked are kids that are always refused, from the host's configuration: not published, not verified, not signed with, in every
+	// ring. A revocation that was taken out of the store holds through it.
+	Revoked []string
 	// Installation is the installation of the encryption context of the wrapped pairs: one operator, one customer and one environment;
-	// required with a wrapped-pair ring. A server's must be the installation the seal block was started with (seal.Options.Installation):
+	// required with a wrapped-pair ring. It is bound into the proofs of every ring, so the instances of a ring give the same. A server's must be the installation the seal block was started with (seal.Options.Installation):
 	// the seal block refuses a pair of another one (reason blob, field installation, which the server answers as reason key).
 	Installation string
 	// RingPrefix is the prefix of the rings' keys in the store; DefaultRingPrefix when empty. A ring is the item RingPrefix + purpose.
@@ -394,6 +407,9 @@ type Options struct {
 
 // DefaultRingPrefix is the prefix of the rings' keys when the host names none.
 const DefaultRingPrefix = "token-ring/"
+
+// entryScopePattern leaves room for what ProofScope adds: a scope of the seal block has at most 128 characters.
+var entryScopePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{0,96}$`)
 
 var typPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$`)
 
@@ -411,6 +427,22 @@ func (o Options) check() error {
 	rings := slices.ContainsFunc(o.Purposes, func(p Purpose) bool { return p.Ring != nil })
 	if rings && o.Items == nil {
 		add("Items: a purpose has a ring, and there is no client of the store port")
+	}
+	if !entryScopePattern.MatchString(o.EntryScope) {
+		add("EntryScope: at most 96 of A-Z, a-z, 0-9, '.', '_' and '-'")
+	}
+	if rings && o.Entries != EntriesUnproven && o.Entries != EntriesProven {
+		add("Entries: EntriesUnproven or EntriesProven; there is no default")
+	}
+	entryPurpose := o.EntryPurpose
+	if entryPurpose == "" {
+		entryPurpose = DefaultEntryPurpose
+	}
+	if rings && slices.ContainsFunc(o.Purposes, func(p Purpose) bool { return p.Name == entryPurpose || slices.Contains(slotsOf(p), entryPurpose) }) {
+		add("EntryPurpose: a purpose or a slot of the declaration has the name of the purpose of the proofs")
+	}
+	if slices.ContainsFunc(o.Revoked, func(k string) bool { return !validKid(k) }) {
+		add("Revoked: each is a kid, 1 to %d printable ASCII characters", MaxKid)
 	}
 	if wrapped {
 		switch o.Role {
@@ -602,9 +634,15 @@ func validKey(s string) bool {
 // seal.UseSignWrapped, of the purpose's own name, ClassWorking, with the ring's interval and the overlap SealOverlap, a few seconds (the
 // figures that a server's token.New checks against the seal block's Capabilities; the ring's own Overlap is not the seal block's). The
 // host adds its own seal purposes, and starts its key driver with seal.KeyPurposesRoot of the whole list, with the root that SealRoot
-// names.
+// names. With a ring it also declares DefaultEntryPurpose, the mac purpose of the proofs of ring entries.
 func SealPurposes(purposes []Purpose) ([]seal.Purpose, error) {
-	out := make([]seal.Purpose, 0, len(purposes))
+	out := make([]seal.Purpose, 0, len(purposes)+1)
+	if slices.ContainsFunc(purposes, func(p Purpose) bool { return p.Ring != nil }) {
+		if slices.ContainsFunc(purposes, func(p Purpose) bool { return slices.Contains(slotsOf(p), DefaultEntryPurpose) }) {
+			return nil, fmt.Errorf("token: a purpose or a slot is named %q, the purpose of the proofs of ring entries", DefaultEntryPurpose)
+		}
+		out = append(out, seal.Purpose{Name: DefaultEntryPurpose, Use: seal.UseMac, CallerGeneration: true})
+	}
 	for _, p := range purposes {
 		if purpose.DigestLen(p.Algorithm) == 0 {
 			return nil, fmt.Errorf("token: the purpose %q names no algorithm (ES384, ES256 or RS256)", p.Name)

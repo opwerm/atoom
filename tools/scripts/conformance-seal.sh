@@ -52,4 +52,6 @@ echo "conformance-seal: the seal kit over key/software and store/memory"
 "$tmp/seal-conformance" --key-socket "$tmp/k" --store-socket "$tmp/s"
 echo "conformance-seal: a second run against the same drivers"
 "$tmp/seal-conformance" --key-socket "$tmp/k" --store-socket "$tmp/s"
+echo "conformance-seal: with the wraps of the first form"
+"$tmp/seal-conformance" --key-socket "$tmp/k" --store-socket "$tmp/s" --wraps first-form
 echo "conformance-seal: done"

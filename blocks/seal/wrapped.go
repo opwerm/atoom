@@ -47,6 +47,9 @@ const (
 	MaxWrappedCache = 1024
 )
 
+// OpCheckWrapped is asked before the block opens a wrapped pair to say that it is the pair of a kid (CheckWrapped): it signs nothing.
+const OpCheckWrapped Op = "check_wrapped"
+
 // kidLen is the length of a kid: the base64url, without padding, of 32 octets.
 const kidLen = 43
 
@@ -418,26 +421,11 @@ func algorithmCurve(algorithm string) elliptic.Curve {
 //  7. the signature, which the block verifies under the opened key before it answers.
 func (b *Block) SignWrapped(ctx context.Context, req *connect.Request[sealv1alpha1.SignWrappedRequest]) (*connect.Response[sealv1alpha1.SignWrappedResponse], error) {
 	m := req.Msg
-	p, ok := b.purposeOf(m.GetPurpose(), UseSignWrapped)
-	if !ok {
-		return nil, b.refuse(ctx, OpSignWrapped, m.GetPurpose(), connect.CodeInvalidArgument, ReasonPurpose, "purpose")
+	p, err := b.wrappedForm(ctx, OpSignWrapped, m)
+	if err != nil {
+		return nil, err
 	}
-	if field := purpose.ValidateContext(&keyv1alpha1.EncryptionContext{
-		Domain: m.GetDomain(), Installation: m.GetInstallation(), Scope: m.GetScope(), Purpose: p.Name, Generation: m.GetGeneration(),
-	}); field != "" {
-		return nil, b.refuse(ctx, OpSignWrapped, p.Name, connect.CodeInvalidArgument, ReasonContext, strings.TrimPrefix(field, "context."))
-	}
-	switch {
-	case m.GetInstallation() != b.opts.Installation:
-		// A blob of another installation cannot open under this block's root; the block says so without asking.
-		return nil, b.refuse(ctx, OpSignWrapped, p.Name, connect.CodeInvalidArgument, ReasonBlob, "installation")
-	case len(m.GetBlob()) == 0 || len(m.GetBlob()) > MaxWrappedBlob:
-		return nil, b.refuse(ctx, OpSignWrapped, p.Name, connect.CodeInvalidArgument, ReasonBlob, "blob")
-	case !validKid(m.GetKid()):
-		return nil, b.refuse(ctx, OpSignWrapped, p.Name, connect.CodeFailedPrecondition, ReasonKey, "kid")
-	case (m.GetAlgorithm() != purpose.ES256 && m.GetAlgorithm() != purpose.ES384) || m.GetAlgorithm() != p.Algorithm:
-		return nil, b.refuse(ctx, OpSignWrapped, p.Name, connect.CodeInvalidArgument, ReasonAlgorithm, "algorithm")
-	case len(m.GetContent()) > MaxValue:
+	if len(m.GetContent()) > MaxValue {
 		return nil, b.refuse(ctx, OpSignWrapped, p.Name, connect.CodeInvalidArgument, ReasonSize, "content")
 	}
 	ref := pairRef{
@@ -472,7 +460,7 @@ func (b *Block) SignWrapped(ctx context.Context, req *connect.Request[sealv1alph
 		if e == nil {
 			var err error
 			if e, err = b.openPair(ctx, ref, p, m.GetKid(), end, epoch, m.GetBlob()); err != nil {
-				return nil, b.pairFailure(ctx, p.Name, err)
+				return nil, b.pairFailure(ctx, OpSignWrapped, p.Name, err)
 			}
 		}
 		if b.afterGet != nil {
@@ -490,7 +478,7 @@ func (b *Block) SignWrapped(ctx context.Context, req *connect.Request[sealv1alph
 			continue // the entry was wiped between get and use (it expired, or was dropped): open it again
 		}
 		if err != nil {
-			return nil, b.pairFailure(ctx, p.Name, err)
+			return nil, b.pairFailure(ctx, OpSignWrapped, p.Name, err)
 		}
 		raw, err := signature.DERToRaw(p.Algorithm, der)
 		if err != nil {
@@ -499,6 +487,86 @@ func (b *Block) SignWrapped(ctx context.Context, req *connect.Request[sealv1alph
 		return connect.NewResponse(&sealv1alpha1.SignWrappedResponse{SignatureDer: der, SignatureRaw: raw, Kid: m.GetKid(), Algorithm: p.Algorithm, StartId: b.startID}), nil
 	}
 	return nil, b.refuse(ctx, OpSignWrapped, p.Name, connect.CodeUnavailable, ReasonRoot, "")
+}
+
+// wrappedRequest is what SignWrapped and CheckWrapped say of a pair: the fields of its context, its blob, kid and algorithm.
+type wrappedRequest interface {
+	GetPurpose() string
+	GetScope() string
+	GetDomain() string
+	GetInstallation() string
+	GetGeneration() uint64
+	GetBlob() []byte
+	GetKid() string
+	GetAlgorithm() string
+}
+
+// wrappedForm checks the form of a call that names a pair, with no key and no root, and returns the purpose.
+func (b *Block) wrappedForm(ctx context.Context, op Op, m wrappedRequest) (Purpose, error) {
+	p, ok := b.purposeOf(m.GetPurpose(), UseSignWrapped)
+	if !ok {
+		return p, b.refuse(ctx, op, m.GetPurpose(), connect.CodeInvalidArgument, ReasonPurpose, "purpose")
+	}
+	if field := purpose.ValidateContext(&keyv1alpha1.EncryptionContext{
+		Domain: m.GetDomain(), Installation: m.GetInstallation(), Scope: m.GetScope(), Purpose: p.Name, Generation: m.GetGeneration(),
+	}); field != "" {
+		return p, b.refuse(ctx, op, p.Name, connect.CodeInvalidArgument, ReasonContext, strings.TrimPrefix(field, "context."))
+	}
+	switch {
+	case m.GetInstallation() != b.opts.Installation:
+		// A blob of another installation cannot open under this block's root; the block says so without asking.
+		return p, b.refuse(ctx, op, p.Name, connect.CodeInvalidArgument, ReasonBlob, "installation")
+	case len(m.GetBlob()) == 0 || len(m.GetBlob()) > MaxWrappedBlob:
+		return p, b.refuse(ctx, op, p.Name, connect.CodeInvalidArgument, ReasonBlob, "blob")
+	case !validKid(m.GetKid()):
+		return p, b.refuse(ctx, op, p.Name, connect.CodeFailedPrecondition, ReasonKey, "kid")
+	case (m.GetAlgorithm() != purpose.ES256 && m.GetAlgorithm() != purpose.ES384) || m.GetAlgorithm() != p.Algorithm:
+		return p, b.refuse(ctx, op, p.Name, connect.CodeInvalidArgument, ReasonAlgorithm, "algorithm")
+	}
+	return p, nil
+}
+
+// CheckWrapped says whether a blob opens under its context to the signing pair of a kid: who keeps the pairs can so tell one that the
+// root's holder made from one that was only written down. It signs nothing and answers nothing but success. The order is that of
+// SignWrapped: the form; the window, which here begins one Interval before the generation starts, so that a pair made ahead can be
+// checked, and ends where the generation's window ends; the set of the revoked; the host's rules (OpCheckWrapped); and the pair, opened
+// through the root, held to the kid and the curve, and wiped. It puts nothing in the cache of opened pairs, and takes nothing from it.
+func (b *Block) CheckWrapped(ctx context.Context, req *connect.Request[sealv1alpha1.CheckWrappedRequest]) (*connect.Response[sealv1alpha1.CheckWrappedResponse], error) {
+	m := req.Msg
+	p, err := b.wrappedForm(ctx, OpCheckWrapped, m)
+	if err != nil {
+		return nil, err
+	}
+	start, end, ok := window(p, m.GetGeneration())
+	if now := b.opts.Now(); !ok || now.Before(start.Add(-p.Interval)) || !now.Before(end) {
+		return nil, b.refuse(ctx, OpCheckWrapped, p.Name, connect.CodeFailedPrecondition, ReasonGeneration, "generation")
+	}
+	if b.isRevoked(revokedRef{purpose: p.Name, scope: m.GetScope(), generation: m.GetGeneration(), kid: m.GetKid()}) {
+		return nil, b.refuse(ctx, OpCheckWrapped, p.Name, connect.CodeFailedPrecondition, ReasonRevoked, "kid")
+	}
+	if _, err := b.decide(ctx, Request{
+		Op: OpCheckWrapped, Purpose: p.Name, Scope: m.GetScope(), PairGeneration: m.GetGeneration(), Domain: m.GetDomain(), KeyID: m.GetKid(),
+		Authorization: m.GetAuthorization(),
+	}, "purpose"); err != nil {
+		return nil, err
+	}
+	octx, cancel := context.WithTimeout(ctx, openTimeout)
+	defer cancel()
+	key, kid, err := b.decryptPair(octx, pairRef{
+		domain: m.GetDomain(), installation: m.GetInstallation(), scope: m.GetScope(), purpose: p.Name, generation: m.GetGeneration(),
+	}, m.GetBlob())
+	if err != nil {
+		return nil, b.pairFailure(ctx, OpCheckWrapped, p.Name, err)
+	}
+	curve := key.Curve
+	wipeScalar(key)
+	switch {
+	case kid != m.GetKid():
+		return nil, b.pairFailure(ctx, OpCheckWrapped, p.Name, errKidMismatch)
+	case curve != algorithmCurve(p.Algorithm):
+		return nil, b.pairFailure(ctx, OpCheckWrapped, p.Name, errCurve)
+	}
+	return connect.NewResponse(&sealv1alpha1.CheckWrappedResponse{}), nil
 }
 
 // RevokeWrapped refuses a wrapped pair from now on, whoever holds its blob. The pair is named by the purpose, the scope, the generation
@@ -579,29 +647,29 @@ func signWithPair(key *ecdsa.PrivateKey, kid, want, algorithm string, content []
 }
 
 // pairFailure turns the error of an open or a signature into the refusal of the call.
-func (b *Block) pairFailure(ctx context.Context, p string, err error) error {
+func (b *Block) pairFailure(ctx context.Context, op Op, p string, err error) error {
 	var ce *connect.Error
 	switch {
 	case errors.As(err, &ce):
 		return ce
 	case errors.Is(err, errPairBlob):
-		return b.refuse(ctx, OpSignWrapped, p, connect.CodeInvalidArgument, ReasonBlob, "blob")
+		return b.refuse(ctx, op, p, connect.CodeInvalidArgument, ReasonBlob, "blob")
 	case errors.Is(err, errKidMismatch):
-		return b.refuse(ctx, OpSignWrapped, p, connect.CodeFailedPrecondition, ReasonKey, "kid")
+		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonKey, "kid")
 	case errors.Is(err, errCurve):
-		return b.refuse(ctx, OpSignWrapped, p, connect.CodeFailedPrecondition, ReasonAlgorithm, "algorithm")
+		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonAlgorithm, "algorithm")
 	case errors.Is(err, errRoot):
-		return b.refuse(ctx, OpSignWrapped, p, connect.CodeUnavailable, ReasonRoot, "")
+		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonRoot, "")
 	case errors.Is(err, errRootKey):
-		return b.refuse(ctx, OpSignWrapped, p, connect.CodeFailedPrecondition, ReasonRoot, "")
+		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonRoot, "")
 	case errors.Is(err, errStale):
-		return b.refuse(ctx, OpSignWrapped, p, connect.CodeUnavailable, ReasonStale, "")
+		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonStale, "")
 	case errors.Is(err, context.Canceled):
 		return connect.NewError(connect.CodeCanceled, errors.New("canceled"))
 	case errors.Is(err, context.DeadlineExceeded):
 		return connect.NewError(connect.CodeDeadlineExceeded, errors.New("deadline exceeded"))
 	}
-	return b.refuse(ctx, OpSignWrapped, p, connect.CodeInternal, ReasonKey, "")
+	return b.refuse(ctx, op, p, connect.CodeInternal, ReasonKey, "")
 }
 
 // openPair opens the pair of ref from its blob, once for all the callers that ask for it at the same time, on the first caller's
