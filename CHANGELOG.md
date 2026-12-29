@@ -20,6 +20,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - **`blocks/token`: an entry of a ring carries a proof.** With it: `Options.Revoked` (`--revoked-kid`), kids that are always refused, whatever the ring's item says, `Options.ProofScope`, the scope of a ring's own data key for its proofs, and the fact `ring.untrusted_key`. A revocation of a wrapped pair is kept for the pair's whole life. What a read takes from the item is bounded, and one bad entry fails no other. A move to `EntriesProven` needs one run in `EntriesUnproven` over proven wraps ([the move](blocks/token/docs/token-block.md#the-proof-of-an-entry)).
 - **`blocks/seal`: the call `CheckWrapped`** says whether a blob is the wrapped pair of a kid. It signs nothing. The host's rules see it as `check_wrapped`.
 - **`key/conformance`: a key agrees with its own public half.** The case is new for every driver.
+- **`key/pair`, in Go and in Rust: a second form that proves which pair sealed a key**, `atoom-key-pair-proven-v1` ([on one page](key/pair/docs/proven.md), [record 0097](docs/decisions/0097-a-sealed-key-can-prove-who-made-it.md)), with `SealTo` and `OpenFrom`, `seal_to` and `open_from`. `atoom-key-pair-v1` is unchanged.
 
 ### Changed
 
@@ -32,6 +33,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Fixed
 
 - **`blocks/seal`: `Rotate` at the highest generation is refused.** The number ran over to 0.
+- **`key/pair` (Go): a `Public` that was never made by `NewPublic` or `ParsePublic` is refused by `Seal`** (`ErrPublic`), which panicked.
 - **`blob/fs`, `blob/fsreadonly` and `index/sqlite` take a directory with the setgid bit**, as every directory made in a Kubernetes volume with an `fsGroup` has it. They refused it, though the bit opens the directory to nobody.
 - **`blob/fs`, `blob/receiver` and `largefile/fs` keep that bit in the directories they make.** They cleared it, so what was written below lost the group that was to read it. A directory made by an earlier version stays as it is.
 - **`store/conformance` (Rust) needs far less stack.** The suite held all its cases on the stack; in a debug build the run needed nearly the 2 MiB of a test's thread. Each case is on the heap now.

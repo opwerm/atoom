@@ -14,8 +14,10 @@
 // one page, and testdata has test vectors that are never edited. Form names it, draft included. The name is bound into every sealed key,
 // so a key that was sealed under one form never opens under another.
 //
-// What it does not do: it keeps no key, makes none, knows no file and no store, and does not say who sealed something. Public keys are
-// enough to seal, so an opened key proves nothing about its origin.
+// Public keys are enough for Seal, so a key that Open opened proves nothing about its origin. Where the recipient must know who sealed,
+// the maker seals with its own pair (Private.SealTo) and the recipient names it (Private.OpenFrom); that form is FormProven.
+//
+// What it does not do: it keeps no key, makes none, and knows no file and no store.
 package pair
 
 import (
@@ -46,6 +48,8 @@ const (
 	EncapsulatedSize = 1568 + 97                // the sealed key of the pair: the ML-KEM ciphertext, then a fresh P-384 point
 	Overhead         = 16                       // what sealing adds to the key: the tag of AES-256-GCM
 	MaxKeySize       = 4096                     // the longest key that Seal takes
+
+	agreedSize = 48 // the shared secret of P-384: the X coordinate
 )
 
 var (
@@ -85,6 +89,9 @@ func ParsePublic(raw []byte) (*Public, error) {
 	return &Public{key: key, raw: bytes.Clone(raw)}, nil
 }
 
+// whole reports whether the value came from NewPublic or ParsePublic. The zero value holds no key.
+func (p *Public) whole() bool { return p != nil && len(p.raw) == PublicSize }
+
 // Bytes is both halves in one piece, ML-KEM first (PublicSize octets).
 func (p *Public) Bytes() []byte { return bytes.Clone(p.raw) }
 
@@ -108,6 +115,9 @@ func (p *Public) Label() string {
 // required, is not secret and is not stored here; it says what the key is for, in a way that two uses can never give the same octets (fields with
 // their lengths). A sealed key is fresh each time, also for the same input.
 func (p *Public) Seal(binding, key []byte) (encapsulated, sealed []byte, err error) {
+	if !p.whole() {
+		return nil, nil, ErrPublic
+	}
 	if len(binding) == 0 || len(key) == 0 || len(key) > MaxKeySize {
 		return nil, nil, ErrSize
 	}
@@ -123,7 +133,9 @@ func (p *Public) Seal(binding, key []byte) (encapsulated, sealed []byte, err err
 
 // info is the info of HPKE: the name of the form, one zero octet, the binding. No form has a zero octet in its name, so two forms never
 // give the same info.
-func info(binding []byte) []byte { return slices.Concat([]byte(Form), []byte{0}, binding) }
+func info(binding []byte) []byte { return formInfo(Form, binding) }
+
+func formInfo(form string, rest []byte) []byte { return slices.Concat([]byte(form), []byte{0}, rest) }
 
 // Agree is one key agreement on P-384 by whoever holds the private half: it returns the shared secret, the 48 octets of the X coordinate.
 // The context is the one of Open. The caller owns the result, and Open overwrites it.
@@ -175,24 +187,33 @@ func (k *Private) Open(ctx context.Context, binding, encapsulated, sealed []byte
 	if len(encapsulated) != EncapsulatedSize || len(sealed) <= Overhead || len(sealed) > MaxKeySize+Overhead {
 		return nil, ErrOpen
 	}
-	half := &elsewhere{ctx: ctx, k: k}
-	defer half.wipe()
-	private, err := hpke.NewHybridPrivateKey(k.pq, half)
+	r, err := k.recipient(ctx, encapsulated, hpke.AES256GCM(), info(binding))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrPrivate, err)
-	}
-	r, err := hpke.NewRecipient(encapsulated, private, hpke.HKDFSHA384(), hpke.AES256GCM(), info(binding))
-	if half.err != nil {
-		return nil, half.err
-	}
-	if err != nil {
-		return nil, ErrOpen
+		return nil, err
 	}
 	key, err := r.Open(nil, sealed)
 	if err != nil {
 		return nil, ErrOpen
 	}
 	return key, nil
+}
+
+// recipient is the receiving side of HPKE for an encapsulated key of the right length. It asks for one agreement.
+func (k *Private) recipient(ctx context.Context, encapsulated []byte, aead hpke.AEAD, info []byte) (*hpke.Recipient, error) {
+	half := &elsewhere{ctx: ctx, k: k}
+	defer half.wipe()
+	private, err := hpke.NewHybridPrivateKey(k.pq, half)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrPrivate, err)
+	}
+	r, err := hpke.NewRecipient(encapsulated, private, hpke.HKDFSHA384(), aead, info)
+	if half.err != nil {
+		return nil, half.err
+	}
+	if err != nil {
+		return nil, ErrOpen
+	}
+	return r, nil
 }
 
 // elsewhere is the P-384 half of one Open, as crypto/hpke wants it. It keeps the error of Agree, which must not become ErrOpen.
@@ -207,13 +228,7 @@ func (e *elsewhere) PublicKey() *ecdh.PublicKey { return e.k.point }
 func (e *elsewhere) Curve() ecdh.Curve          { return ecdh.P384() }
 
 func (e *elsewhere) ECDH(peer *ecdh.PublicKey) ([]byte, error) {
-	e.secret, e.err = e.k.agree(e.ctx, peer)
-	switch {
-	case e.err != nil:
-		e.err = fmt.Errorf("%w: %w", ErrAgree, e.err)
-	case len(e.secret) != 48:
-		e.err = fmt.Errorf("%w: %d octets, not 48", ErrAgree, len(e.secret))
-	}
+	e.secret, e.err = e.k.agreed(e.ctx, peer)
 	return e.secret, e.err
 }
 
