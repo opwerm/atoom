@@ -16,8 +16,13 @@
 //! Started by Lambda as the extension `atoom-source-file` (no argument, `AWS_LAMBDA_RUNTIME_API` set), it runs `serve` with the flags
 //! of `ATOOM_SOURCE_FILE_ARGS`, a JSON array (`["--dir","/opt/<project>/config"]`), on `/tmp/atoom/source-file.sock` unless they name
 //! `--socket`, registers with the Extensions API once the socket answers and stops on `SHUTDOWN` (`atoom_socket::lambda`, record 0038).
+//!
+//! `serve` has telemetry (`atoom-otel`): **nothing leaves the machine unless an address is set** in the standard variables of
+//! OpenTelemetry. `--metrics HOST:PORT|unix:PATH` gives the metrics to be read, and `--otel-allow-plain-http` lets an `http`
+//! address name a host that is not loopback. Neither the name of a document nor its bytes are sent or counted.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::Context;
 use atoom_socket::cli::{self, GuardArgs};
@@ -40,7 +45,7 @@ fn command() -> Command {
         .subcommand_required(true)
         .subcommand(cli::version_command())
         .subcommand(
-            GuardArgs::augment_args(Command::new("serve"))
+            atoom_otel::Args::augment_args(GuardArgs::augment_args(Command::new("serve")))
                 .about("Serve the source contract on a UNIX socket")
                 .arg(
                     Arg::new("socket")
@@ -76,29 +81,47 @@ async fn shutdown_signal() {
     }
 }
 
+/// Serves the source contract until SIGINT or SIGTERM.
+async fn serve(m: &clap::ArgMatches) -> anyhow::Result<()> {
+    let socket = m
+        .get_one::<PathBuf>("socket")
+        .context("--socket is required")?;
+    let dir = m.get_one::<PathBuf>("dir").context("--dir is required")?;
+    // The directory is checked before the socket exists: no directory, no service.
+    let dir = Dir::open(dir)?;
+    atoom_socket::serve(
+        GuardArgs::from_arg_matches(m)?.config(socket),
+        Service(dir).router(),
+        shutdown_signal(),
+    )
+    .await
+}
+
+/// What `serve` says of itself to the telemetry.
+fn telemetry() -> atoom_otel::Options {
+    let mut options = atoom_otel::Options::new("atoom-source-file");
+    options.version = atoom_socket::VERSION.to_owned();
+    options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
+    options.ports = Some(atoom_otel::Ports {
+        serves: vec!["atoom.source.v1alpha1.SourceService".to_owned()],
+        ..atoom_otel::Ports::default()
+    });
+    options
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
+    // Started by Lambda as the extension atoom-source-file, `serve` with the flags of ATOOM_SOURCE_FILE_ARGS (record 0038).
+    let matches = command().get_matches_from(atoom_socket::lambda::args_os(&["serve"]));
+    if let Some(("serve", m)) = matches.subcommand() {
+        let args = atoom_otel::Args::from_arg_matches(m)?;
+        return Ok(atoom_otel::run(telemetry(), &args, serve(m)).await);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
-    // Started by Lambda as the extension atoom-source-file, `serve` with the flags of ATOOM_SOURCE_FILE_ARGS (record 0038).
-    let matches = command().get_matches_from(atoom_socket::lambda::args_os(&["serve"]));
     match matches.subcommand() {
-        Some(("serve", m)) => {
-            let socket = m
-                .get_one::<PathBuf>("socket")
-                .context("--socket is required")?;
-            let dir = m.get_one::<PathBuf>("dir").context("--dir is required")?;
-            // The directory is checked before the socket exists: no directory, no service.
-            let dir = Dir::open(dir)?;
-            atoom_socket::serve(
-                GuardArgs::from_arg_matches(m)?.config(socket),
-                Service(dir).router(),
-                shutdown_signal(),
-            )
-            .await
-        }
         Some(("check", m)) => {
             let dir = m.get_one::<PathBuf>("dir").context("--dir is required")?;
             // A failed check is a refusal, not a crash: exit 3, so that a script tells it from a bad flag (1) and a usage error (2).
@@ -107,11 +130,11 @@ async fn main() -> anyhow::Result<()> {
                 std::process::exit(3);
             }
             println!("config directory ok");
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Some(("version", _)) => {
             cli::print_version("source-file");
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         _ => unreachable!("a subcommand is required"),
     }

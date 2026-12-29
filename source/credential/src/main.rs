@@ -14,8 +14,13 @@
 //! the process is the only caller) until SIGINT or SIGTERM. `check` opens the directory by the rules of `serve` and reads every
 //! credential in it by the rules of a `Read`, so that a directory systemd made in a way the driver refuses is found here and not by
 //! the first call; it exits 3 when the directory cannot be served.
+//!
+//! `serve` has telemetry (`atoom-otel`): **nothing leaves the machine unless an address is set** in the standard variables of
+//! OpenTelemetry. `--metrics HOST:PORT|unix:PATH` gives the metrics to be read, and `--otel-allow-plain-http` lets an `http`
+//! address name a host that is not loopback. Neither a name nor a value of a credential is sent or counted.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use atoom_socket::cli::{self, GuardArgs};
@@ -37,7 +42,7 @@ fn command() -> Command {
         .subcommand_required(true)
         .subcommand(cli::version_command())
         .subcommand(
-            GuardArgs::augment_args(Command::new("serve"))
+            atoom_otel::Args::augment_args(GuardArgs::augment_args(Command::new("serve")))
                 .about("Serve the source contract on a UNIX socket")
                 .arg(
                     Arg::new("socket")
@@ -87,33 +92,51 @@ async fn shutdown_signal() {
     }
 }
 
+/// Serves the source contract until SIGINT or SIGTERM.
+async fn serve(m: &clap::ArgMatches) -> anyhow::Result<()> {
+    let socket = m
+        .get_one::<PathBuf>("socket")
+        .context("--socket is required")?;
+    // The directory is checked before the socket exists: no directory, no service.
+    let dir = Dir::open(&dir(m)?)?;
+    atoom_socket::serve(
+        GuardArgs::from_arg_matches(m)?.config(socket),
+        Service(dir).router(),
+        shutdown_signal(),
+    )
+    .await
+}
+
+/// What `serve` says of itself to the telemetry.
+fn telemetry() -> atoom_otel::Options {
+    let mut options = atoom_otel::Options::new("atoom-source-credential");
+    options.version = atoom_socket::VERSION.to_owned();
+    options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
+    options.ports = Some(atoom_otel::Ports {
+        serves: vec!["atoom.source.v1alpha1.SourceService".to_owned()],
+        ..atoom_otel::Ports::default()
+    });
+    options
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
+    let matches = command().get_matches();
+    if let Some(("serve", m)) = matches.subcommand() {
+        let args = atoom_otel::Args::from_arg_matches(m)?;
+        return Ok(atoom_otel::run(telemetry(), &args, serve(m)).await);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
-    let matches = command().get_matches();
     match matches.subcommand() {
-        Some(("serve", m)) => {
-            let socket = m
-                .get_one::<PathBuf>("socket")
-                .context("--socket is required")?;
-            // The directory is checked before the socket exists: no directory, no service.
-            let dir = Dir::open(&dir(m)?)?;
-            atoom_socket::serve(
-                GuardArgs::from_arg_matches(m)?.config(socket),
-                Service(dir).router(),
-                shutdown_signal(),
-            )
-            .await
-        }
         Some(("check", m)) => {
             // A failed check is a refusal, not a crash: exit 3, so that a script tells it from a bad flag (1) and a usage error (2).
             match dir(m).and_then(|d| Dir::open(&d)).and_then(|d| d.verify()) {
                 Ok(n) => {
                     println!("credentials directory ok: {n} credentials readable");
-                    Ok(())
+                    Ok(ExitCode::SUCCESS)
                 }
                 Err(e) => {
                     eprintln!("source-credential: check failed: {e:#}");
@@ -123,7 +146,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(("version", _)) => {
             cli::print_version("source-credential");
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         _ => unreachable!("a subcommand is required"),
     }
