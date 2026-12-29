@@ -100,7 +100,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0092](0092-a-program-opens-its-sealed-keys-once-at-its-start.md) | A program opens its sealed keys once, at its start: the library `key/sealed`, and `serve --settings`, `seal-key` and `seal-root-version` in `key/software` | 2026-12-28 |
 | [0093](0093-large-files-are-a-port-of-their-own.md) | Large files in several stores are a port of their own, `largefile`, with streams and a file that is never replaced (step 1 built) | 2026-12-28 |
 | [0094](0094-a-key-driver-over-openbao-transit.md) | A key driver over OpenBao's Transit engine: keys the deployment makes, no key agreement, the data key pair made in the driver | 2026-12-28 |
-| [0095](0095-telemetry-with-the-official-libraries.md) | Telemetry with the official OpenTelemetry libraries, in mains and hosts alone: nothing leaves without an address, traces are off, programs that use keys never send (draft) | 2026-12-29 |
+| [0095](0095-telemetry-with-the-official-libraries.md) | Telemetry with the official OpenTelemetry libraries, in mains and hosts alone: nothing leaves without an address, traces are off, programs that use keys never send | 2026-12-29 |
 
 0039 is not used.
 
