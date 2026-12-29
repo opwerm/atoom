@@ -1,6 +1,6 @@
 # 0095. Telemetry with the official OpenTelemetry libraries, in mains and hosts alone
 
-Status: draft, 2026-12-29. Built in part: the hook ([`atoom.id/common/observe`](../../common/README.md)), the module [`otel`](../../otel/README.md) and the thin main of [`embed/openai`](../../embed/openai/README.md#telemetry); not released. It changes part of [0053](0053-a-block-moves-in-at-its-second-consumer-its-origin-adopts-it-and-an-unused-piece-leaves-the-release-table.md).
+Status: draft, 2026-12-29. Built in part: the hook ([`atoom.id/common/observe`](../../common/README.md), in Rust [`atoom_socket::observe`](../../socket/README.md)), the library [`otel`](../../otel/README.md) in Go and Rust, and the thin mains of [`embed/openai`](../../embed/openai/README.md#telemetry) and [`blob/fs`](../../blob/fs/README.md#telemetry); not released. It changes part of [0053](0053-a-block-moves-in-at-its-second-consumer-its-origin-adopts-it-and-an-unused-piece-leaves-the-release-table.md).
 
 ## Context
 
@@ -22,7 +22,7 @@ A program of atoom writes a log to stderr and nothing else. An operator who runs
 
 - A thin main gets telemetry with two flags and one call around its serving.
 - A driver module with a main requires the OpenTelemetry modules, so they are in the module graph of a consumer of the library, though none of their packages is linked.
-- Such a program is larger and uses more memory: `embed/openai` went from 10.0 to 14.4 MiB, and at rest from 10.0 to 14.6 MiB of memory without an address ([measured](../../embed/openai/README.md#telemetry)).
+- Such a program is larger and uses more memory: `embed/openai` went from 10.0 to 14.4 MiB, and at rest from 10.0 to 14.6 MiB of memory without an address ([measured](../../embed/openai/README.md#telemetry)). `blob/fs` in Rust went from 4.6 to 10.1 MiB, and at rest from 3.0 to 5.3 MiB ([measured](../../blob/fs/README.md#telemetry)).
 - The exporter of traces links gRPC, so a release is built with `-tags grpcnotrace`, which `just release-check-table` holds.
 - On AWS Lambda a frozen environment sends nothing until it runs again.
 
