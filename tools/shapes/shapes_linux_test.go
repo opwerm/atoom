@@ -139,15 +139,23 @@ func answers(url string) func() error {
 	}
 }
 
-// address is a loopback address where nothing listens now.
+// given are the addresses that address gave out: the system may give a port again before the program it was meant for listens.
+var given sync.Map
+
+// address is a loopback address where nothing listens now, and that no other test of this run was given.
 func address(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // closed at once
-	if err != nil {
-		t.Fatal(err)
+	for {
+		l, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // closed at once
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := l.Addr().String()
+		_ = l.Close()
+		if _, again := given.LoadOrStore(a, true); !again {
+			return a
+		}
 	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().String()
 }
 
 // short is a directory with a short path: the path of a socket holds about 108 bytes.
