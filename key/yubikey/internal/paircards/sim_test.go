@@ -1,3 +1,7 @@
+//go:build linux
+
+// The driver holds the PIN in memory that only Linux locks, so what starts it over a simulated card is for Linux.
+
 package paircards
 
 import (
