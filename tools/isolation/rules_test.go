@@ -344,3 +344,25 @@ func TestParseCargoMetadata(t *testing.T) {
 		t.Fatalf("the cross-driver crate dependency passed:\n%s", got)
 	}
 }
+
+// A Rust driver may require the library of a main when it has a binary of its own, outside the port key.
+func TestParseCargoMetadataMains(t *testing.T) {
+	root := t.TempDir()
+	crate := func(name, dir, kind string) string {
+		return `{"name": "` + name + `", "manifest_path": "` + root + `/` + dir + `/Cargo.toml", "targets": [{"kind": ["` + kind + `"]}],
+		  "dependencies": [{"name": "atoom-otel"}]}`
+	}
+	data := []byte(`{"packages": [
+	  {"name": "atoom-otel", "manifest_path": "` + root + `/otel/Cargo.toml", "dependencies": []},` +
+		crate("atoom-blob-fs", "blob/fs", "bin") + `,` + crate("atoom-blob-dir", "blob/dir", "lib") + `,` +
+		crate("atoom-key-software", "key/software", "bin") + `]}`)
+	libs, _, err := parseCargoMetadata(root, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(checkAll(libs, shared{}), "\n")
+	if strings.Contains(got, "blob/fs ") || !strings.Contains(got, "blob/dir (rust atoom-blob-dir): requires otel") ||
+		!strings.Contains(got, "key/software (rust atoom-key-software): requires otel") {
+		t.Fatalf("the library of a main:\n%s", got)
+	}
+}

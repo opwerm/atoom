@@ -427,7 +427,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "atoom-otel-rust"
+name = "atoom-otel"
 version = "0.37.0"
 dependencies = [
  "atoom-common",

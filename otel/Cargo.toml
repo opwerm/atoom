@@ -1,6 +1,5 @@
 [package]
-# The name the layout gives the directory otel/rust (tools/isolation); the library is atoom_otel.
-name = "atoom-otel-rust"
+name = "atoom-otel"
 description = "What a main calls once at its start to connect the official OpenTelemetry libraries: logs, metrics and traces over OTLP/HTTP, only where an address is set. The Rust twin of the Go module atoom.id/otel. No library of atoom depends on it."
 version.workspace = true
 edition.workspace = true
@@ -16,7 +15,7 @@ workspace = true
 name = "atoom_otel"
 
 [dependencies]
-atoom-socket = { path = "../../socket" }
+atoom-socket = { path = "../socket" }
 bytes = "1"
 # For `async_trait` alone, which the HTTP client trait of OpenTelemetry is written with. The same version as atoom-socket's.
 connectrpc = { version = "=0.9.1", default-features = false }
@@ -42,8 +41,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
 
 [dev-dependencies]
-atoom-common = { path = "../../common" }
-atoom-socket = { path = "../../socket", features = ["testing"] }
+atoom-common = { path = "../common" }
+atoom-socket = { path = "../socket", features = ["testing"] }
 connectrpc = { version = "=0.9.1", default-features = false, features = ["client", "server"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros"] }
