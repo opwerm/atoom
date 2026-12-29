@@ -223,9 +223,15 @@ func (j *job) Transcribe(ctx context.Context) (*transcribev1alpha1.TranscribeRes
 		if !heard.Sent {
 			return nil, transcribe.Refuse(reason)
 		}
-		return nil, transcribe.RefuseSent(reason, &transcribev1alpha1.Attempt{
+		attempt := &transcribev1alpha1.Attempt{
 			Engine: engine(d.speech.Info().Engine), Build: d.build, Usage: &transcribev1alpha1.Usage{}, SampleRead: read,
-		})
+		}
+		// A recording that used up its wall time meanwhile is slow, and no wait helps it.
+		if reason == transcribe.ReasonQuota && heard.RetryAfter > 0 {
+			ms := uint64(heard.RetryAfter.Milliseconds()) //nolint:gosec // above 0
+			attempt.RetryAfterMs = &ms
+		}
+		return nil, transcribe.RefuseSent(reason, attempt)
 	}
 	return d.response(heard.Transcript, ask), nil
 }

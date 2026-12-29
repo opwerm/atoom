@@ -106,6 +106,8 @@ type Heard struct {
 	Transcript Transcript
 	Status     int  // the HTTP status, 0 when there was no answer
 	Sent       bool // the recording left the client for the server
+	// RetryAfter is how long the server asks to wait, with the reason quota; 0 when it does not say.
+	RetryAfter time.Duration
 }
 
 // Transcribe asks for the transcript of one recording: one request, no retry. An error is a refusal made with [model.Refuse]
@@ -174,6 +176,7 @@ func (s *Speech) Transcribe(ctx context.Context, a Audio) (Heard, error) {
 	switch res.StatusCode {
 	case http.StatusOK:
 	case http.StatusTooManyRequests:
+		h.RetryAfter = retryAfter(res.Header.Get("Retry-After"), time.Now())
 		return fail(model.ReasonQuota, "status", start)
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 		return fail(model.ReasonDenied, "status", start)

@@ -351,6 +351,28 @@ func TestTheWallTimeEndsAtTheSample(t *testing.T) {
 	}
 }
 
+// A server that is busy says how long to wait, and the host reads it.
+func TestHowLongABusyServerAsksToWait(t *testing.T) {
+	for header, want := range map[string]uint64{"7": 7000, "": 0, "soon": 0} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			if header != "" {
+				w.Header().Set("Retry-After", header)
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		t.Cleanup(srv.Close)
+		o := options(t, &speechtest.Server{}, &logged{})
+		o.Client.Address = srv.URL
+		_, err := send(t, serve(t, o), "audio/wav", speechtest.File("audio/wav", "x"))
+		_, reason := transcribe.Classify(err)
+		a, sent := transcribe.AttemptOf(err)
+		if reason != transcribe.ReasonQuota || !sent || (a.RetryAfterMs != nil) != (want > 0) || a.GetRetryAfterMs() != want {
+			t.Errorf("Retry-After %q: %v, attempt %v", header, err, a)
+		}
+	}
+}
+
 // A recording whose header says it is longer than the driver takes is not sent.
 func TestARecordingThatSaysItIsTooLong(t *testing.T) {
 	stand := &speechtest.Server{}
