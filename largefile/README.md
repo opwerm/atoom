@@ -8,7 +8,7 @@ The large file port: large files that are written once, put and read as streams,
 | `atoom.id/largefile/conformance` | [the conformance kit](conformance/README.md), with `largefile-conformance` |
 | `atoom.id/largefile/fs` | [the driver for a local directory](fs/README.md): the library and its program `atoom-largefile-fs` |
 | `atoom.id/largefile/s3` | [the driver for Amazon S3](s3/README.md): a library, served by [`atoom-aws`](../programs/aws/README.md) |
-| `atoom.id/largefile/keep` | [what a host that keeps files needs](keep/README.md): the store for [`blob/copies`](../blob/copies/README.md) and its largest speed |
+| `atoom.id/largefile/keep` | [what a host that keeps files needs](keep/README.md): the store for [`blob/copies`](../blob/copies/README.md), its largest speed, and reading from several stores |
 
 The rules are in [the port page](docs/largefile-port.md). There is no Rust stub crate yet: a consumer in Rust generates its client from the proto.
 
@@ -19,6 +19,6 @@ err := largefile.Put(ctx, client, sums.File("files/7f3a"), source) // one chunk 
 r, size, err := largefile.Open(ctx, client, "files/7f3a", 0, 0)    // or a range
 ```
 
-**Built is step 1 of the record**, released in 0.37.0: `Capabilities`, `Create`, `Read`, `Stat` and `List`. There is no upload in pieces (a break starts the file again), no delete and no cache.
+**Built are steps 1 and 2 of the record.** Step 1, released in 0.37.0: `Capabilities`, `Create`, `Read`, `Stat` and `List`. Step 2: [reading from several stores](keep/README.md#reading) in `keep`. There is no upload in pieces (a break starts the file again), no delete and no cache.
 
 Status: v1alpha1. A field may change until the contract becomes v1beta1; a breaking change raises the minor version of the repository.
