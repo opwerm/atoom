@@ -45,7 +45,8 @@ type version struct {
 	marker bool
 }
 
-// Delete deletes every version of the object at path, delete markers too, and succeeds only when a listing after it finds none. In a
+// Delete deletes every version of the object at path, delete markers too, and succeeds only when a listing after it finds none. With
+// Options.Unversioned it asks for no version (unversioned.go). Without it, in a
 // bucket without versions the one object has the version "null". The versions that hold bytes go first and the markers last, and
 // the first delete that is refused ends the call: so a name that a marker hides does not come back to show an old version.
 //
@@ -63,6 +64,9 @@ func (d *Driver) Delete(ctx context.Context, path string) error {
 	if !ok {
 		return why("the S3 client cannot delete")
 	}
+	if d.o.Unversioned {
+		return d.deleteUnversioned(ctx, api, key)
+	}
 	found, err := d.versions(ctx, api, *key)
 	if err != nil || len(found) == 0 {
 		return err
@@ -77,11 +81,19 @@ func (d *Driver) Delete(ctx context.Context, path string) error {
 		return -1
 	})
 	for _, v := range found {
-		_, err := api.DeleteObject(ctx, &awss3.DeleteObjectInput{Bucket: aws.String(d.o.Bucket), Key: key, VersionId: aws.String(v.id)})
+		// "null" is not the name of one version for ever: a later file of the same name has it too, in a bucket without versions or
+		// with them suspended. So its delete is one attempt, as that of deleteUnversioned is.
+		var once []func(*awss3.Options)
+		if v.id == "null" {
+			once = append(once, oneAttempt)
+		}
+		_, err := api.DeleteObject(ctx, &awss3.DeleteObjectInput{Bucket: aws.String(d.o.Bucket), Key: key, VersionId: aws.String(v.id)}, once...)
 		switch {
 		case err == nil || code(err) == "NoSuchVersion" || code(err) == "NoSuchKey":
 		case status(err) == http.StatusForbidden:
 			return d.refused(ctx, api, key, v, err)
+		case ruleLocked(err):
+			return largefile.ErrLocked
 		default:
 			return fail("DeleteObject", err)
 		}

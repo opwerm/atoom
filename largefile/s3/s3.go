@@ -50,9 +50,9 @@ const (
 	keyMax = 1024
 )
 
-// API is the part of the S3 client the driver calls; *s3.Client is one. The driver makes the PutObject one attempt with a per-call
-// option, which *s3.Client applies over its own retryer; another implementation, or a wrapper that retries, must make it one
-// attempt too.
+// API is the part of the S3 client the driver calls; *s3.Client is one. The driver makes the PutObject, and a DeleteObject that
+// names no version or the version "null", one attempt with a per-call option, which *s3.Client applies over its own retryer;
+// another implementation, or a wrapper that retries, must make them one attempt too.
 type API interface {
 	PutObject(ctx context.Context, in *awss3.PutObjectInput, opts ...func(*awss3.Options)) (*awss3.PutObjectOutput, error)
 	GetObject(ctx context.Context, in *awss3.GetObjectInput, opts ...func(*awss3.Options)) (*awss3.GetObjectOutput, error)
@@ -74,6 +74,9 @@ type Options struct {
 	// SSEKMSKeyID, when not empty, is the KMS key every PutObject asks S3 to encrypt the object with (SSE-KMS). Empty: no encryption
 	// header, and the bucket's default encryption applies.
 	SSEKMSKeyID string
+	// Unversioned says that the store keeps no versions: a delete then names none and lists none. It is for a server of S3's
+	// protocol that has no versions. The driver never finds this out by itself. Off by default.
+	Unversioned bool
 	// Limits bound the waits for a caller.
 	Limits largefile.Limits
 	// Logger receives the lines of the driver; nil means slog.Default().

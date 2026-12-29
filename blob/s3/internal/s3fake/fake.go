@@ -6,7 +6,7 @@
 // refused, and a bucket can be made to require a checksum, as one with a default retention of S3 Object Lock does (RequireChecksum); no
 // default retention is applied. The fake records the server-side encryption headers of each write (Encryption) and answers them back; it encrypts
 // nothing and calls no KMS. It checks no signature. A test can lose the answer to a write the fake made (AfterPut), as a network or a
-// server that fails after S3 committed, and take a bucket away (DeleteBucket).
+// server that fails after S3 committed, and take a bucket away (DeleteBucket). It can be a server without versions (NoVersions).
 package s3fake
 
 import (
@@ -39,8 +39,12 @@ type Fake struct {
 	putRequests int
 	locked      map[string]bool // the buckets that require a checksum of a PutObject
 	// history holds, of each bucket with versions, every version of each key, the newest first (versions.go).
-	history map[string]map[string][]*version
-	nextID  int
+	history   map[string]map[string][]*version
+	suspended map[string]bool // the buckets whose versioning is suspended
+	nextID    int
+	// NoVersions, set before the fake serves, makes it a server without versions: the calls about versions and the locks of a
+	// version are 501 NotImplemented.
+	NoVersions bool
 }
 
 // RequireChecksum makes bucket refuse a PutObject that carries neither Content-MD5 nor an x-amz-checksum- header, as S3 does for a bucket
@@ -311,7 +315,12 @@ func (f *Fake) put(w http.ResponseWriter, r *http.Request, bucket, key string) {
 func (f *Fake) get(w http.ResponseWriter, r *http.Request, bucket, key string) {
 	f.mu.Lock()
 	o, ok := f.buckets[bucket][key]
+	versions := f.history[bucket][key]
 	f.mu.Unlock()
+	// In a bucket with versions S3 names the newest one, and says when it is a delete marker.
+	if len(versions) != 0 {
+		versionHeaders(w, versions[0])
+	}
 	if !ok {
 		if r.Method == http.MethodHead {
 			w.WriteHeader(http.StatusNotFound) // no body, so no code

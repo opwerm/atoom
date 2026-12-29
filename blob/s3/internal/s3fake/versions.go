@@ -4,7 +4,8 @@ package s3fake
 // those of S3: PutBucketVersioning, ListObjectVersions, DeleteObject with and without a versionId, and Put and Get of
 // ObjectRetention and ObjectLegalHold. A delete of a version that is locked is 403 AccessDenied, as on S3.
 //
-// Unlike S3, a lock needs no bucket made for it: any version of a bucket with versions can be locked.
+// Unlike S3, a lock needs no bucket made for it: any version of a bucket with versions can be locked. With Fake.NoVersions only
+// DeleteObject is left of these calls.
 
 import (
 	"encoding/xml"
@@ -40,7 +41,20 @@ func (f *Fake) keep(bucket, key string, o object, marker bool) {
 	f.nextID++
 	// "." and "+" in an id: a driver passes it through as it is.
 	v := &version{object: o, id: "v." + strconv.Itoa(f.nextID) + "+x", marker: marker}
+	if f.suspended[bucket] {
+		// A suspended bucket has one "null" version of a key, which a write or a delete replaces.
+		v.id = nullID
+		history[key] = slices.DeleteFunc(history[key], func(v *version) bool { return v.id == nullID })
+	}
 	history[key] = append([]*version{v}, history[key]...)
+}
+
+// versionHeaders names v in the headers of an answer, as S3 does in a bucket with versions.
+func versionHeaders(w http.ResponseWriter, v *version) {
+	w.Header().Set("X-Amz-Version-Id", v.id)
+	if v.marker {
+		w.Header().Set("X-Amz-Delete-Marker", "true")
+	}
 }
 
 // versionsOf is every version of key, newest first; the caller holds the lock. A bucket without versions has one, "null".
@@ -58,8 +72,10 @@ func (f *Fake) versionsOf(bucket, key string) []*version {
 func (f *Fake) extra(w http.ResponseWriter, r *http.Request, bucket, key string) bool {
 	q := r.URL.Query()
 	switch {
+	case f.NoVersions && (q.Has("versioning") || q.Has("versions") || q.Has("retention") || q.Has("legal-hold")):
+		fail(w, http.StatusNotImplemented, "NotImplemented")
 	case r.Method == http.MethodPut && key == "" && q.Has("versioning"):
-		f.enableVersions(w, bucket)
+		f.setVersioning(w, r, bucket)
 	case r.Method == http.MethodGet && key == "" && q.Has("versions"):
 		f.listVersions(w, r, bucket)
 	case (r.Method == http.MethodPut || r.Method == http.MethodGet) && key != "" && (q.Has("retention") || q.Has("legal-hold")):
@@ -72,9 +88,21 @@ func (f *Fake) extra(w http.ResponseWriter, r *http.Request, bucket, key string)
 	return true
 }
 
-func (f *Fake) enableVersions(w http.ResponseWriter, bucket string) {
+// setVersioning enables the versions of a bucket, or suspends them.
+func (f *Fake) setVersioning(w http.ResponseWriter, r *http.Request, bucket string) {
+	var in struct {
+		Status string `xml:"Status"`
+	}
+	if err := xml.NewDecoder(r.Body).Decode(&in); err != nil {
+		fail(w, http.StatusBadRequest, "MalformedXML")
+		return
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.suspended == nil {
+		f.suspended = map[string]bool{}
+	}
+	f.suspended[bucket] = in.Status == "Suspended"
 	if f.history == nil {
 		f.history = map[string]map[string][]*version{}
 	}
@@ -101,6 +129,7 @@ func (f *Fake) remove(w http.ResponseWriter, r *http.Request, bucket, key string
 		// A delete without a version only hides the object, also under a lock.
 		f.keep(bucket, key, object{at: time.Now()}, true)
 		delete(f.buckets[bucket], key)
+		versionHeaders(w, history[key][0])
 	default:
 		i := slices.IndexFunc(history[key], func(v *version) bool { return v.id == id })
 		if i < 0 {
