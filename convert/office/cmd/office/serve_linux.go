@@ -14,7 +14,9 @@ import (
 
 	"atoom.id/common/nodump"
 	"atoom.id/common/place"
+	"atoom.id/convert/gen/atoom/convert/v1alpha1/convertv1alpha1connect"
 	"atoom.id/convert/office"
+	"atoom.id/otel"
 	atoomsocket "atoom.id/socket"
 )
 
@@ -38,6 +40,14 @@ func serve(args []string, stderr io.Writer) int {
 	concurrency := fs.Uint("concurrency", uint(limits.Concurrency), "the files read at once")
 	fs.BoolVar(&opts.AllowUnconfined, "allow-unconfined", false, "start on a host that gives neither Landlock nor seccomp")
 	fs.StringVar(&opts.Service, "service", office.DefaultService, "where the engine runs, as every answer says")
+	tel := otel.Options{
+		Service: "atoom-convert-office",
+		Version: versionString(),
+		Ports:   &otel.Ports{Serves: []string{convertv1alpha1connect.ConvertServiceName}},
+	}
+	var metrics atoomsocket.Metrics
+	metrics.Register(fs)
+	tel.Register(fs)
 	usage := func(msg any) int {
 		_, _ = fmt.Fprintln(stderr, "office serve:", msg)
 		return 2
@@ -70,15 +80,18 @@ func serve(args []string, stderr io.Writer) int {
 	opts.AllowReadableChild = missing
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	d, err := office.New(ctx, opts)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	path, h := d.Handler()
-	if err := atoomsocket.Serve(ctx, cfg, path, h); err != nil {
-		_, _ = fmt.Fprintln(stderr, "office:", err)
-		return 1
-	}
-	return 0
+	// The driver is made inside, so that it takes the logger that sends.
+	return otel.Run(ctx, tel, &metrics, stderr, func(ctx context.Context) int {
+		d, err := office.New(ctx, opts)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+		path, h := d.Handler()
+		if err := atoomsocket.Serve(ctx, cfg, path, h); err != nil {
+			_, _ = fmt.Fprintln(stderr, "office:", err)
+			return 1
+		}
+		return 0
+	})
 }

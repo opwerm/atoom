@@ -4,7 +4,7 @@
 //	pdf [serve] --socket PATH [--input-bytes N] [--pages N] [--text-bytes N] [--output-bytes N] [--wall D] [--cpu D]
 //	            [--memory-bytes N] [--concurrency N] [--scratch DIR] [--service NAME]
 //	            [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
-//	            [--allow-memory-read-by-same-user]
+//	            [--allow-memory-read-by-same-user] [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	pdf licenses
 //	pdf version  (also --version)
 //
@@ -14,6 +14,10 @@
 //
 // Started by Lambda as the extension atoom-convert-pdf, it serves with the flags of ATOOM_CONVERT_PDF_ARGS, registers with the Extensions
 // API once its socket answers, and stops on SHUTDOWN (socket.LambdaMain, records 0038 and 0085).
+//
+// The log goes to stderr. Telemetry is sent only to the address the standard variables of OpenTelemetry name (atoom.id/otel), and
+// the metrics are read at /metrics only with --metrics. Only the process that serves does either: a child that reads a file starts
+// with an empty environment and starts no telemetry.
 package main
 
 import (
