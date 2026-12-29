@@ -19,6 +19,17 @@ The rules the cases hold a driver to are on the [port's page](../../docs/largefi
 | `a_listing_is_in_byte_order_over_pages_with_sizes` | `a-b` before `a/b`; page sizes of 1, 3, 8 and the default; prefixes that end in the middle of a segment |
 | `a_refusal_holds_no_value` | no refusal holds a path or the content |
 
+The cases of deleting:
+
+| Case | Runs | What it holds |
+| --- | --- | --- |
+| `without_the_delete_service_every_delete_is_refused` | when the driver was not asked for it | `unimplemented`, for a file and for no file; the file stays |
+| `a_delete_removes_the_file_and_no_other` | with it | the file is not read, stated or listed; longer names stay; absent is success, also the same delete again, a directory's name and a name below a file; a new `Create` of the name is taken |
+| `a_delete_of_a_path_that_is_not_one_is_refused` | with it | `path` |
+| `deletes_of_one_file_at_once_all_succeed` | with it | 8 at once, three times |
+| `a_refused_delete_holds_no_value` | with it | no refusal holds the path |
+| `a_locked_file_is_locked_and_stays` | with it, and a lock | `locked`, twice; the file is read; the refusal holds no value |
+
 `largefile-conformance` adds one check of its own: a malformed request is not echoed.
 
 What cannot be ordered through the contract (a process that is killed in a write, the memory, the times, what a backend answers) is held by a driver's own tests.

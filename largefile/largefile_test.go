@@ -2,13 +2,22 @@ package largefile
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"connectrpc.com/connect"
+
 	"atoom.id/common/refusal"
+	largefilev1alpha1 "atoom.id/largefile/gen/atoom/largefile/v1alpha1"
+	"atoom.id/largefile/gen/atoom/largefile/v1alpha1/largefilev1alpha1connect"
 )
 
 // chunks gives a stream of the chunks, and then end.
@@ -70,6 +79,82 @@ func TestTheBodyHandsOutTheEndOnlyOfTheFileThatWasSaid(t *testing.T) {
 				t.Fatal("a closed body was read:", err)
 			}
 		})
+	}
+}
+
+// every is a store that can do everything, so that what a handler answers is the handler's choice alone.
+type every struct {
+	Backend
+	err     error
+	deleted []string
+}
+
+func (e *every) Delete(_ context.Context, path string) error {
+	e.deleted = append(e.deleted, path)
+	return e.err
+}
+
+// TestOnlyTheDeleteHandlerDeletes: the first handler never answers Delete, whatever its Backend can do, and a host that mounts
+// only it has no delete.
+func TestOnlyTheDeleteHandlerDeletes(t *testing.T) {
+	store := &every{}
+	del := func(path string, h http.Handler, name string) error {
+		mux := http.NewServeMux()
+		mux.Handle(path, h)
+		server := httptest.NewServer(mux)
+		defer server.Close()
+		c := largefilev1alpha1connect.NewLargeFileDeleteServiceClient(server.Client(), server.URL)
+		_, err := c.Delete(context.Background(), connect.NewRequest(&largefilev1alpha1.DeleteRequest{Path: name}))
+		return err
+	}
+	first, h := NewHandler(store, Options{})
+	if err := del(first, h, "a"); connect.CodeOf(err) != connect.CodeUnimplemented || len(store.deleted) != 0 {
+		t.Fatalf("the first handler: %v, deleted %v", err, store.deleted)
+	}
+	// Also when the request is handed to the first handler itself, on the path of the delete service.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, largefilev1alpha1connect.LargeFileDeleteServiceDeleteProcedure, strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound || len(store.deleted) != 0 {
+		t.Fatalf("the first handler, asked directly: %d, deleted %v", rec.Code, store.deleted)
+	}
+
+	var logs bytes.Buffer
+	path, h := NewDeleteHandler(store, Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	for _, c := range []struct {
+		err    error
+		code   connect.Code
+		reason string
+	}{
+		{nil, 0, ""},
+		{ErrAbsent, 0, ""},
+		{fmt.Errorf("wrapped secret: %w", ErrLocked), connect.CodeFailedPrecondition, "locked"},
+		{ErrDenied, connect.CodePermissionDenied, "rule"},
+		{ErrPath, connect.CodeInvalidArgument, "path"},
+		{errors.New("secret text of the backend"), connect.CodeUnavailable, "engine"},
+	} {
+		store.err = c.err
+		err := del(path, h, "a")
+		reason, _ := refusal.Reason(err)
+		switch {
+		case c.reason == "" && err != nil, c.reason != "" && (connect.CodeOf(err) != c.code || reason != c.reason):
+			t.Errorf("%v: %v", c.err, err)
+		case err != nil && strings.Contains(err.Error(), "secret"):
+			t.Errorf("%v: the answer says it: %v", c.err, err)
+		}
+	}
+	if strings.Contains(logs.String(), "secret") {
+		t.Errorf("the log: %s", logs.String())
+	}
+	store.deleted, store.err = nil, nil
+	for _, p := range []string{"", "a/", "../a", ".a", "a/.tmp-1"} {
+		if err := del(path, h, p); !Refused(err, "path") {
+			t.Errorf("%q: %v", p, err)
+		}
+	}
+	if len(store.deleted) != 0 {
+		t.Errorf("the store was asked for %q", store.deleted)
 	}
 }
 

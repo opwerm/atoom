@@ -347,6 +347,214 @@ func TestNothingLeavesTheRoot(t *testing.T) {
 	}
 }
 
+// TestConformanceOfDeleting runs the kit with the delete service asked for, and without it.
+func TestConformanceOfDeleting(t *testing.T) {
+	d, c := open(t, fs.Options{Root: rootDir(t), Logger: slog.New(slog.DiscardHandler)})
+	asked, stop := conformance.InProcessDelete(d.DeleteHandler())
+	t.Cleanup(stop)
+	// The delete service's path on the handler of the first service: what a host has that did not ask.
+	_, h := d.Handler()
+	notAsked, stop := conformance.InProcessDelete("/", h)
+	t.Cleanup(stop)
+	for _, o := range []conformance.Options{{Delete: asked, Deletes: true}, {Delete: notAsked}} {
+		ran := 0
+		for _, res := range conformance.Run(context.Background(), c, o) {
+			if res.Err != nil {
+				t.Errorf("deletes %v: %s: %v", o.Deletes, res.Name, res.Err)
+			}
+			if res.Skipped == "" && strings.Contains(res.Name, "delete") {
+				ran++
+			}
+		}
+		if want := map[bool]int{true: 4, false: 1}[o.Deletes]; ran != want {
+			t.Errorf("deletes %v: %d cases of deleting ran; want %d", o.Deletes, ran, want)
+		}
+	}
+}
+
+// deleter opens a driver with both its services.
+func deleter(t *testing.T, o fs.Options) (*fs.Driver, largefile.Client, largefile.DeleteClient) {
+	t.Helper()
+	d, c := open(t, o)
+	dc, stop := conformance.InProcessDelete(d.DeleteHandler())
+	t.Cleanup(stop)
+	return d, c, dc
+}
+
+func del(c largefile.DeleteClient, path string) error {
+	_, err := c.Delete(context.Background(), connect.NewRequest(&largefilev1alpha1.DeleteRequest{Path: path}))
+	return err
+}
+
+// there are the names on the disk, all of them.
+func there(t *testing.T, dir string) (names []string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(p string, e iofs.DirEntry, err error) error {
+		if err == nil && p != dir {
+			rel, _ := filepath.Rel(dir, p)
+			if e.IsDir() {
+				rel += "/"
+			}
+			names = append(names, rel)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
+}
+
+// TestADeleteRemovesOneRegularFileAndNothingElse: no directory, no symlink, nothing behind a symlink, no temporary file.
+func TestADeleteRemovesOneRegularFileAndNothingElse(t *testing.T) {
+	root, outside := rootDir(t), t.TempDir()
+	d, _, dc := deleter(t, fs.Options{Root: root})
+	write := func(p string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(to, at string) {
+		t.Helper()
+		if err := os.Symlink(to, filepath.Join(root, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(outside, "f"))
+	write(filepath.Join(root, "dir/kept"))
+	write(filepath.Join(root, "dir/gone"))
+	write(filepath.Join(root, "dir/.tmp-1"))
+	if err := os.Mkdir(filepath.Join(root, "empty"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	link(filepath.Join(outside, "f"), "out")
+	link(outside, "outdir")
+	link("dir", "indir")
+	link("dir/kept", "alias")
+	before := there(t, root)
+
+	// Each of these holds no file of the port: success, and nothing is touched.
+	for _, p := range []string{"dir", "empty", "out", "alias", "outdir", "indir", "outdir/f", "indir/kept", "dir/kept/below", "none", "none/a"} {
+		if err := del(dc, p); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+		if err := d.Delete(context.Background(), p); !errors.Is(err, largefile.ErrAbsent) {
+			t.Errorf("%s: the driver says %v", p, err)
+		}
+	}
+	for _, p := range []string{"", "../f", "dir/../dir/kept", "dir/.tmp-1", ".", "/dir/kept", "dir/"} {
+		if err := del(dc, p); !largefile.Refused(err, "path") {
+			t.Errorf("%q: %v", p, err)
+		}
+		if err := d.Delete(context.Background(), p); !errors.Is(err, largefile.ErrPath) {
+			t.Errorf("%q: the driver says %v", p, err)
+		}
+	}
+	if after := there(t, root); !slices.Equal(after, before) {
+		t.Errorf("the root had %q and has %q", before, after)
+	}
+	if after := there(t, outside); !slices.Equal(after, []string{"f"}) {
+		t.Errorf("outside: %q", after)
+	}
+	if err := del(dc, "dir/gone"); err != nil {
+		t.Fatal(err)
+	}
+	if after := there(t, root); slices.Contains(after, "dir/gone") || len(after) != len(before)-1 {
+		t.Errorf("after the delete: %q", after)
+	}
+}
+
+// TestASecondNameKeepsTheFile: bytes that another name holds too would not be gone, so nothing is removed and the call fails.
+func TestASecondNameKeepsTheFile(t *testing.T) {
+	root := rootDir(t)
+	var logs syncBuffer
+	_, c, dc := deleter(t, fs.Options{Root: root, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	if err := put(c, "secret-name", "x"); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(root, ".tmp-left") // what a process leaves that dies between the link and the removal
+	if err := os.Link(filepath.Join(root, "secret-name"), other); err != nil {
+		t.Fatal(err)
+	}
+	if err := del(dc, "secret-name"); !largefile.Refused(err, "engine") {
+		t.Errorf("delete: %v", err)
+	}
+	if got := there(t, root); !slices.Equal(got, []string{".tmp-left", "secret-name"}) {
+		t.Errorf("the root: %q", got)
+	}
+	if s := logs.String(); !strings.Contains(s, "second name") || strings.Contains(s, "secret-name") {
+		t.Errorf("the log: %s", s)
+	}
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := del(dc, "secret-name"); err != nil || len(there(t, root)) != 0 {
+		t.Errorf("after the other name is gone: %v", err)
+	}
+}
+
+// TestADeleteBesideAWrite: a name whose file is on its way holds nothing yet, so the delete succeeds, and the write goes on.
+func TestADeleteBesideAWrite(t *testing.T) {
+	root := rootDir(t)
+	_, c, dc := deleter(t, fs.Options{Root: root})
+	body := strings.Repeat("x", 3*largefile.ChunkBytes)
+	r, w := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- largefile.Put(context.Background(), c, fileOf("dir/a", []byte(body)), r) }()
+	if _, err := io.WriteString(w, body[:2*largefile.ChunkBytes]); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if m, _ := filepath.Glob(filepath.Join(root, "dir", ".tmp-*")); len(m) == 1 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("no temporary file")
+		}
+	}
+	if err := del(dc, "dir/a"); err != nil {
+		t.Errorf("delete: %v", err)
+	}
+	if _, err := io.WriteString(w, body[2*largefile.ChunkBytes:]); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := there(t, root); !slices.Equal(got, []string{"dir/", "dir/a"}) {
+		t.Errorf("the root: %q", got)
+	}
+	// The empty directory stays, so its name is not free for a file.
+	if err := del(dc, "dir/a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(c, "dir", "x"); !largefile.Refused(err, "path") {
+		t.Errorf("a file at the name of an empty directory: %v", err)
+	}
+	if err := put(c, "dir/a", "y"); err != nil {
+		t.Errorf("the name again: %v", err)
+	}
+}
+
+// TestADeleteOfARootThatIsGone is a failure, never success.
+func TestADeleteOfARootThatIsGone(t *testing.T) {
+	root := rootDir(t)
+	_, _, dc := deleter(t, fs.Options{Root: root, Logger: slog.New(slog.DiscardHandler)})
+	if err := os.Rename(root, root+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"a", "a/b"} {
+		if err := del(dc, p); !largefile.Refused(err, "engine") {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}
+
 func TestNewRefusesARoot(t *testing.T) {
 	dir := t.TempDir()
 	wide, file, link := filepath.Join(dir, "wide"), filepath.Join(dir, "file"), filepath.Join(dir, "link")

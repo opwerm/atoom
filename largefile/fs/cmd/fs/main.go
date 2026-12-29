@@ -2,7 +2,7 @@
 // else. The library (atoom.id/largefile/fs) is the driver.
 //
 //	fs [serve] --socket PATH --root DIR [--max-file-bytes N] [--upload-idle D] [--upload-max D] [--download-idle D]
-//	           [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	           [--allow-delete] [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
 //	           [--allow-memory-read-by-same-user]
 //	           [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	fs version  (also --version)
@@ -20,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -80,7 +81,7 @@ type telemetry struct {
 }
 
 // settings reads the flags of serve into the options of the driver, the configuration of the socket and the telemetry.
-func settings(args []string, accepts *nodump.Options, tel *telemetry, stderr io.Writer) (fs.Options, atoomsocket.Config, error) {
+func settings(args []string, accepts *nodump.Options, tel *telemetry, allowDelete *bool, stderr io.Writer) (fs.Options, atoomsocket.Config, error) {
 	f := flag.NewFlagSet("fs serve", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	var guard atoomsocket.Flags
@@ -95,6 +96,7 @@ func settings(args []string, accepts *nodump.Options, tel *telemetry, stderr io.
 	f.DurationVar(&o.Limits.UploadIdle, "upload-idle", 0, "the longest one read of an upload may wait; 0 is 30s")
 	f.DurationVar(&o.Limits.UploadMax, "upload-max", 0, "the longest a whole upload may take; 0 is 6h")
 	f.DurationVar(&o.Limits.DownloadIdle, "download-idle", 0, "the longest one write of a download may wait; 0 is 2m")
+	f.BoolVar(allowDelete, "allow-delete", false, "serve the delete service too: without it nothing can be deleted")
 	if err := f.Parse(args); err != nil {
 		return o, atoomsocket.Config{}, err
 	}
@@ -115,10 +117,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		Version: versionString(),
 		Ports:   &otel.Ports{Serves: []string{largefilev1alpha1connect.LargeFileServiceName}},
 	}}
-	o, cfg, err := settings(args, &accepts, &tel, stderr)
+	var allowDelete bool
+	o, cfg, err := settings(args, &accepts, &tel, &allowDelete, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "fs serve:", err)
 		return 2
+	}
+	if allowDelete {
+		tel.options.Ports.Serves = append(tel.options.Ports.Serves, largefilev1alpha1connect.LargeFileDeleteServiceName)
 	}
 	// No core dump holds a byte of a file, and no other process of this user reads this one's memory or open files.
 	missing, err := nodump.ProcessWith(accepts)
@@ -138,6 +144,12 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		}
 		defer func() { _ = d.Close() }()
 		path, h := d.Handler()
+		if allowDelete {
+			mux := http.NewServeMux()
+			mux.Handle(path, h)
+			mux.Handle(d.DeleteHandler())
+			path, h = "/", mux
+		}
 		// No default deadline: a large file takes what it takes.
 		if err := atoomsocket.Serve(ctx, cfg, path, h); err != nil {
 			_, _ = fmt.Fprintln(stderr, "fs:", err)

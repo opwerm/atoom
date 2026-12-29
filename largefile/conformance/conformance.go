@@ -38,16 +38,40 @@ func InProcess(path string, h http.Handler) (Client, func()) {
 	return largefilev1alpha1connect.NewLargeFileServiceClient(hc, "http://largefile", call.ClientOptions()...), stop
 }
 
+// DeleteClient is the delete service of the driver under test.
+type DeleteClient = largefile.DeleteClient
+
+// DialDelete returns the client of the delete service on a UNIX socket, whether the driver there serves it or not.
+func DialDelete(path string) DeleteClient {
+	return largefilev1alpha1connect.NewLargeFileDeleteServiceClient(socket.Client(path), "http://largefile", call.ClientOptions()...)
+}
+
+// InProcessDelete is [InProcess] for the handler of a delete service.
+func InProcessDelete(path string, h http.Handler) (DeleteClient, func()) {
+	hc, stop := socket.InProcess(path, h)
+	return largefilev1alpha1connect.NewLargeFileDeleteServiceClient(hc, "http://largefile", call.ClientOptions()...), stop
+}
+
 // Options are the settings of a run.
 type Options struct {
 	// CallTimeout bounds one call; 0 is 2 minutes.
 	CallTimeout time.Duration
+	// Delete is a client of the delete service where the files of the driver are, whether it is served there or not. nil: the cases
+	// of deleting are skipped.
+	Delete DeleteClient
+	// Deletes says that the host asked the driver for its delete service. Without it every delete must be refused.
+	Deletes bool
+	// Lock puts the file of a path of the port under a lock of the store, so that it cannot be deleted. nil says that the driver
+	// cannot show "locked", and that case is skipped.
+	Lock func(ctx context.Context, path string) error
 }
 
 // Result is the outcome of one case.
 type Result struct {
 	Name string
 	Err  error
+	// Skipped, when not empty, says why the case did not run.
+	Skipped string
 }
 
 // Cases are the names of the cases, in their order.
@@ -69,12 +93,20 @@ type run struct {
 	client Client
 	max    uint64
 	// prefix is the case's own: the names of its files start with it.
-	prefix string
-	err    error
+	prefix  string
+	err     error
+	o       Options
+	skipped string
 }
 
 // stopped ends a case that cannot go on.
 type stopped struct{}
+
+// skip ends a case that this run cannot hold the driver to.
+func (r *run) skip(why string) {
+	r.skipped = why
+	panic(stopped{})
+}
 
 func (r *run) errorf(format string, args ...any) {
 	r.err = errors.Join(r.err, fmt.Errorf(format, args...))
@@ -101,7 +133,7 @@ func Run(ctx context.Context, c Client, o Options) []Result {
 	}
 	out := make([]Result, 0, len(cases))
 	for i, t := range cases {
-		r := &run{client: c, max: caps.Msg.GetMaxFileBytes(), prefix: fmt.Sprintf("%s%02d/", base, i)}
+		r := &run{client: c, o: o, max: caps.Msg.GetMaxFileBytes(), prefix: fmt.Sprintf("%s%02d/", base, i)}
 		func() {
 			cctx, cancel := context.WithTimeout(ctx, o.CallTimeout)
 			defer cancel()
@@ -115,7 +147,7 @@ func Run(ctx context.Context, c Client, o Options) []Result {
 			}()
 			t.run(r)
 		}()
-		out = append(out, Result{Name: t.name, Err: r.err})
+		out = append(out, Result{Name: t.name, Err: r.err, Skipped: r.skipped})
 	}
 	return out
 }

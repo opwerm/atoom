@@ -1,6 +1,6 @@
 # 0093. Large files in several stores: a port of their own
 
-Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)). **Changed 2026-12-29, the owner's decision:** a reserved name has no time limit ([section 7](#7-the-state-is-in-the-hosts-database)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
+Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)); of step 3 the delete service ([what it holds](#built-in-step-3-deleting)). **Changed 2026-12-29, the owner's decision:** a reserved name has no time limit ([section 7](#7-the-state-is-in-the-hosts-database)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
 
 ## Context
 
@@ -202,6 +202,18 @@ The order stays: deleting and repair come before going on after a break. Files o
 - A whole read with a wrong SHA-256 does not give out its last bytes, so also a caller that reads exactly the size sees the error. When every piece is right and the whole is not, the record is wrong and no store is reported.
 - A file without piece hashes is read whole by the checked call too, proven only at its end.
 - Failures go to a callback: store, path, offset, piece, and `wrong bytes`, `gone` or `unreachable`.
+
+## Built in step 3, deleting
+
+`LargeFileDeleteService` with `Delete`, and `locked`, in [the port](../../largefile/docs/largefile-port.md#deleting), [`fs`](../../largefile/fs/README.md#deleting), [`s3`](../../largefile/s3/README.md#deleting) and the [kit](../../largefile/conformance/README.md). Not built: `postgres`, orders, repair, retiring a store, and nothing in `keep`. Where the text above says more, or says nothing:
+
+- A library serves it by `DeleteHandler()`, `atoom-largefile-fs` with `--allow-delete`, an instance of `atoom-aws` with `"allowDelete": true`.
+- `atoom-aws` refuses `allowDelete` on a network listener: its allow list admits a caller to all that a listener serves, so the rule of section 1 would not hold. A network rule of its own for deleting is not built.
+- **`fs` does not delete a file that has a second name on the disk,** and answers `engine`. Section 5 says "removes the name", section 1 says success only when the bytes are gone: after a process died between `link()` and the removal of its temporary name, both cannot be had without removing a name that the caller did not give.
+- `fs` leaves empty directories.
+- `s3` needs `s3:ListBucketVersions` and `s3:DeleteObjectVersion`, and `s3:GetObjectRetention` and `s3:GetObjectLegalHold` to say `locked`. It deletes one version a call, the versions before the delete markers, and stops at the first refusal. A version that another writer adds in the meantime stays, and the call is `engine`.
+- The kit skips the case of `locked` for a driver that cannot lock a file.
+- Tried against an in-memory fake only: how S3 answers a delete under a lock is still **not tried** by this driver.
 
 ## Measured
 

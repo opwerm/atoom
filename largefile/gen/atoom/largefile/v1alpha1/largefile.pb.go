@@ -1,5 +1,6 @@
 // The large file port: a store of large files that are written once, put and read as streams (record 0093). The rules are in
-// largefile/docs/largefile-port.md. A file is never replaced, and there is no rename, no append and no delete in this service.
+// largefile/docs/largefile-port.md. A file is never replaced, and there is no rename, no append and no delete in
+// LargeFileService. Deleting is a service of its own, LargeFileDeleteService, which a driver serves only when its host asks.
 //
 // A path is a path of the blob port: segments joined by "/", none empty, none starting with a dot, no NUL, at most 255 bytes a
 // segment, 32 segments and 1024 bytes.
@@ -15,6 +16,7 @@
 //   digest   invalid_argument     the bytes do not have the size and the SHA-256 that were said
 //   taken    already_exists       the name holds a file
 //   absent   not_found            no file of that name
+//   locked   failed_precondition  Delete: a lock of the store holds the file; ask again later
 //   rule     permission_denied    the driver may not do it
 //   engine   unavailable          the backend failed
 
@@ -41,6 +43,87 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type DeleteRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteRequest) Reset() {
+	*x = DeleteRequest{}
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteRequest) ProtoMessage() {}
+
+func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
+func (*DeleteRequest) Descriptor() ([]byte, []int) {
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *DeleteRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+// DeleteResponse says that there are no bytes under the path.
+type DeleteResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteResponse) Reset() {
+	*x = DeleteResponse{}
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteResponse) ProtoMessage() {}
+
+func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteResponse.ProtoReflect.Descriptor instead.
+func (*DeleteResponse) Descriptor() ([]byte, []int) {
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{1}
+}
+
 type CapabilitiesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -49,7 +132,7 @@ type CapabilitiesRequest struct {
 
 func (x *CapabilitiesRequest) Reset() {
 	*x = CapabilitiesRequest{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[0]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -61,7 +144,7 @@ func (x *CapabilitiesRequest) String() string {
 func (*CapabilitiesRequest) ProtoMessage() {}
 
 func (x *CapabilitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[0]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -74,7 +157,7 @@ func (x *CapabilitiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilitiesRequest.ProtoReflect.Descriptor instead.
 func (*CapabilitiesRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{0}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{2}
 }
 
 type CapabilitiesResponse struct {
@@ -86,7 +169,7 @@ type CapabilitiesResponse struct {
 
 func (x *CapabilitiesResponse) Reset() {
 	*x = CapabilitiesResponse{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[1]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -98,7 +181,7 @@ func (x *CapabilitiesResponse) String() string {
 func (*CapabilitiesResponse) ProtoMessage() {}
 
 func (x *CapabilitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[1]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -111,7 +194,7 @@ func (x *CapabilitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilitiesResponse.ProtoReflect.Descriptor instead.
 func (*CapabilitiesResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{1}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *CapabilitiesResponse) GetMaxFileBytes() uint64 {
@@ -134,7 +217,7 @@ type CreateRequest struct {
 
 func (x *CreateRequest) Reset() {
 	*x = CreateRequest{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[2]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -146,7 +229,7 @@ func (x *CreateRequest) String() string {
 func (*CreateRequest) ProtoMessage() {}
 
 func (x *CreateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[2]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -159,7 +242,7 @@ func (x *CreateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRequest.ProtoReflect.Descriptor instead.
 func (*CreateRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{2}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *CreateRequest) GetContent() isCreateRequest_Content {
@@ -215,7 +298,7 @@ type Header struct {
 
 func (x *Header) Reset() {
 	*x = Header{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[3]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -227,7 +310,7 @@ func (x *Header) String() string {
 func (*Header) ProtoMessage() {}
 
 func (x *Header) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[3]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -240,7 +323,7 @@ func (x *Header) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Header.ProtoReflect.Descriptor instead.
 func (*Header) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{3}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Header) GetPath() string {
@@ -273,7 +356,7 @@ type CreateResponse struct {
 
 func (x *CreateResponse) Reset() {
 	*x = CreateResponse{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[4]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -285,7 +368,7 @@ func (x *CreateResponse) String() string {
 func (*CreateResponse) ProtoMessage() {}
 
 func (x *CreateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[4]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -298,7 +381,7 @@ func (x *CreateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateResponse.ProtoReflect.Descriptor instead.
 func (*CreateResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{4}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{6}
 }
 
 type ReadRequest struct {
@@ -312,7 +395,7 @@ type ReadRequest struct {
 
 func (x *ReadRequest) Reset() {
 	*x = ReadRequest{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[5]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -324,7 +407,7 @@ func (x *ReadRequest) String() string {
 func (*ReadRequest) ProtoMessage() {}
 
 func (x *ReadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[5]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -337,7 +420,7 @@ func (x *ReadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadRequest.ProtoReflect.Descriptor instead.
 func (*ReadRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{5}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ReadRequest) GetPath() string {
@@ -374,7 +457,7 @@ type ReadResponse struct {
 
 func (x *ReadResponse) Reset() {
 	*x = ReadResponse{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[6]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -386,7 +469,7 @@ func (x *ReadResponse) String() string {
 func (*ReadResponse) ProtoMessage() {}
 
 func (x *ReadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[6]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -399,7 +482,7 @@ func (x *ReadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadResponse.ProtoReflect.Descriptor instead.
 func (*ReadResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{6}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ReadResponse) GetContent() isReadResponse_Content {
@@ -452,7 +535,7 @@ type StatRequest struct {
 
 func (x *StatRequest) Reset() {
 	*x = StatRequest{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[7]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -464,7 +547,7 @@ func (x *StatRequest) String() string {
 func (*StatRequest) ProtoMessage() {}
 
 func (x *StatRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[7]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -477,7 +560,7 @@ func (x *StatRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatRequest.ProtoReflect.Descriptor instead.
 func (*StatRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{7}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *StatRequest) GetPath() string {
@@ -498,7 +581,7 @@ type StatResponse struct {
 
 func (x *StatResponse) Reset() {
 	*x = StatResponse{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[8]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -510,7 +593,7 @@ func (x *StatResponse) String() string {
 func (*StatResponse) ProtoMessage() {}
 
 func (x *StatResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[8]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -523,7 +606,7 @@ func (x *StatResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatResponse.ProtoReflect.Descriptor instead.
 func (*StatResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{8}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *StatResponse) GetSize() uint64 {
@@ -558,7 +641,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[9]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -570,7 +653,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[9]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -583,7 +666,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{9}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListRequest) GetPrefix() string {
@@ -617,7 +700,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[10]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -629,7 +712,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[10]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -642,7 +725,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{10}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListResponse) GetFiles() []*Entry {
@@ -670,7 +753,7 @@ type Entry struct {
 
 func (x *Entry) Reset() {
 	*x = Entry{}
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[11]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -682,7 +765,7 @@ func (x *Entry) String() string {
 func (*Entry) ProtoMessage() {}
 
 func (x *Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[11]
+	mi := &file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -695,7 +778,7 @@ func (x *Entry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Entry.ProtoReflect.Descriptor instead.
 func (*Entry) Descriptor() ([]byte, []int) {
-	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{11}
+	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Entry) GetPath() string {
@@ -723,7 +806,10 @@ var File_atoom_largefile_v1alpha1_largefile_proto protoreflect.FileDescriptor
 
 const file_atoom_largefile_v1alpha1_largefile_proto_rawDesc = "" +
 	"\n" +
-	"(atoom/largefile/v1alpha1/largefile.proto\x12\x18atoom.largefile.v1alpha1\"\x15\n" +
+	"(atoom/largefile/v1alpha1/largefile.proto\x12\x18atoom.largefile.v1alpha1\"#\n" +
+	"\rDeleteRequest\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"\x10\n" +
+	"\x0eDeleteResponse\"\x15\n" +
 	"\x13CapabilitiesRequest\"<\n" +
 	"\x14CapabilitiesResponse\x12$\n" +
 	"\x0emax_file_bytes\x18\x01 \x01(\x04R\fmaxFileBytes\"n\n" +
@@ -767,7 +853,9 @@ const file_atoom_largefile_v1alpha1_largefile_proto_rawDesc = "" +
 	"\x06Create\x12'.atoom.largefile.v1alpha1.CreateRequest\x1a(.atoom.largefile.v1alpha1.CreateResponse(\x01\x12W\n" +
 	"\x04Read\x12%.atoom.largefile.v1alpha1.ReadRequest\x1a&.atoom.largefile.v1alpha1.ReadResponse0\x01\x12U\n" +
 	"\x04Stat\x12%.atoom.largefile.v1alpha1.StatRequest\x1a&.atoom.largefile.v1alpha1.StatResponse\x12U\n" +
-	"\x04List\x12%.atoom.largefile.v1alpha1.ListRequest\x1a&.atoom.largefile.v1alpha1.ListResponseB\xf3\x01\n" +
+	"\x04List\x12%.atoom.largefile.v1alpha1.ListRequest\x1a&.atoom.largefile.v1alpha1.ListResponse2u\n" +
+	"\x16LargeFileDeleteService\x12[\n" +
+	"\x06Delete\x12'.atoom.largefile.v1alpha1.DeleteRequest\x1a(.atoom.largefile.v1alpha1.DeleteResponseB\xf3\x01\n" +
 	"\x1ccom.atoom.largefile.v1alpha1B\x0eLargefileProtoP\x01ZAatoom.id/largefile/gen/atoom/largefile/v1alpha1;largefilev1alpha1\xa2\x02\x03ALX\xaa\x02\x18Atoom.Largefile.V1alpha1\xca\x02\x18Atoom\\Largefile\\V1alpha1\xe2\x02$Atoom\\Largefile\\V1alpha1\\GPBMetadata\xea\x02\x1aAtoom::Largefile::V1alpha1b\x06proto3"
 
 var (
@@ -782,36 +870,40 @@ func file_atoom_largefile_v1alpha1_largefile_proto_rawDescGZIP() []byte {
 	return file_atoom_largefile_v1alpha1_largefile_proto_rawDescData
 }
 
-var file_atoom_largefile_v1alpha1_largefile_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_atoom_largefile_v1alpha1_largefile_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_atoom_largefile_v1alpha1_largefile_proto_goTypes = []any{
-	(*CapabilitiesRequest)(nil),  // 0: atoom.largefile.v1alpha1.CapabilitiesRequest
-	(*CapabilitiesResponse)(nil), // 1: atoom.largefile.v1alpha1.CapabilitiesResponse
-	(*CreateRequest)(nil),        // 2: atoom.largefile.v1alpha1.CreateRequest
-	(*Header)(nil),               // 3: atoom.largefile.v1alpha1.Header
-	(*CreateResponse)(nil),       // 4: atoom.largefile.v1alpha1.CreateResponse
-	(*ReadRequest)(nil),          // 5: atoom.largefile.v1alpha1.ReadRequest
-	(*ReadResponse)(nil),         // 6: atoom.largefile.v1alpha1.ReadResponse
-	(*StatRequest)(nil),          // 7: atoom.largefile.v1alpha1.StatRequest
-	(*StatResponse)(nil),         // 8: atoom.largefile.v1alpha1.StatResponse
-	(*ListRequest)(nil),          // 9: atoom.largefile.v1alpha1.ListRequest
-	(*ListResponse)(nil),         // 10: atoom.largefile.v1alpha1.ListResponse
-	(*Entry)(nil),                // 11: atoom.largefile.v1alpha1.Entry
+	(*DeleteRequest)(nil),        // 0: atoom.largefile.v1alpha1.DeleteRequest
+	(*DeleteResponse)(nil),       // 1: atoom.largefile.v1alpha1.DeleteResponse
+	(*CapabilitiesRequest)(nil),  // 2: atoom.largefile.v1alpha1.CapabilitiesRequest
+	(*CapabilitiesResponse)(nil), // 3: atoom.largefile.v1alpha1.CapabilitiesResponse
+	(*CreateRequest)(nil),        // 4: atoom.largefile.v1alpha1.CreateRequest
+	(*Header)(nil),               // 5: atoom.largefile.v1alpha1.Header
+	(*CreateResponse)(nil),       // 6: atoom.largefile.v1alpha1.CreateResponse
+	(*ReadRequest)(nil),          // 7: atoom.largefile.v1alpha1.ReadRequest
+	(*ReadResponse)(nil),         // 8: atoom.largefile.v1alpha1.ReadResponse
+	(*StatRequest)(nil),          // 9: atoom.largefile.v1alpha1.StatRequest
+	(*StatResponse)(nil),         // 10: atoom.largefile.v1alpha1.StatResponse
+	(*ListRequest)(nil),          // 11: atoom.largefile.v1alpha1.ListRequest
+	(*ListResponse)(nil),         // 12: atoom.largefile.v1alpha1.ListResponse
+	(*Entry)(nil),                // 13: atoom.largefile.v1alpha1.Entry
 }
 var file_atoom_largefile_v1alpha1_largefile_proto_depIdxs = []int32{
-	3,  // 0: atoom.largefile.v1alpha1.CreateRequest.header:type_name -> atoom.largefile.v1alpha1.Header
-	11, // 1: atoom.largefile.v1alpha1.ListResponse.files:type_name -> atoom.largefile.v1alpha1.Entry
-	0,  // 2: atoom.largefile.v1alpha1.LargeFileService.Capabilities:input_type -> atoom.largefile.v1alpha1.CapabilitiesRequest
-	2,  // 3: atoom.largefile.v1alpha1.LargeFileService.Create:input_type -> atoom.largefile.v1alpha1.CreateRequest
-	5,  // 4: atoom.largefile.v1alpha1.LargeFileService.Read:input_type -> atoom.largefile.v1alpha1.ReadRequest
-	7,  // 5: atoom.largefile.v1alpha1.LargeFileService.Stat:input_type -> atoom.largefile.v1alpha1.StatRequest
-	9,  // 6: atoom.largefile.v1alpha1.LargeFileService.List:input_type -> atoom.largefile.v1alpha1.ListRequest
-	1,  // 7: atoom.largefile.v1alpha1.LargeFileService.Capabilities:output_type -> atoom.largefile.v1alpha1.CapabilitiesResponse
-	4,  // 8: atoom.largefile.v1alpha1.LargeFileService.Create:output_type -> atoom.largefile.v1alpha1.CreateResponse
-	6,  // 9: atoom.largefile.v1alpha1.LargeFileService.Read:output_type -> atoom.largefile.v1alpha1.ReadResponse
-	8,  // 10: atoom.largefile.v1alpha1.LargeFileService.Stat:output_type -> atoom.largefile.v1alpha1.StatResponse
-	10, // 11: atoom.largefile.v1alpha1.LargeFileService.List:output_type -> atoom.largefile.v1alpha1.ListResponse
-	7,  // [7:12] is the sub-list for method output_type
-	2,  // [2:7] is the sub-list for method input_type
+	5,  // 0: atoom.largefile.v1alpha1.CreateRequest.header:type_name -> atoom.largefile.v1alpha1.Header
+	13, // 1: atoom.largefile.v1alpha1.ListResponse.files:type_name -> atoom.largefile.v1alpha1.Entry
+	2,  // 2: atoom.largefile.v1alpha1.LargeFileService.Capabilities:input_type -> atoom.largefile.v1alpha1.CapabilitiesRequest
+	4,  // 3: atoom.largefile.v1alpha1.LargeFileService.Create:input_type -> atoom.largefile.v1alpha1.CreateRequest
+	7,  // 4: atoom.largefile.v1alpha1.LargeFileService.Read:input_type -> atoom.largefile.v1alpha1.ReadRequest
+	9,  // 5: atoom.largefile.v1alpha1.LargeFileService.Stat:input_type -> atoom.largefile.v1alpha1.StatRequest
+	11, // 6: atoom.largefile.v1alpha1.LargeFileService.List:input_type -> atoom.largefile.v1alpha1.ListRequest
+	0,  // 7: atoom.largefile.v1alpha1.LargeFileDeleteService.Delete:input_type -> atoom.largefile.v1alpha1.DeleteRequest
+	3,  // 8: atoom.largefile.v1alpha1.LargeFileService.Capabilities:output_type -> atoom.largefile.v1alpha1.CapabilitiesResponse
+	6,  // 9: atoom.largefile.v1alpha1.LargeFileService.Create:output_type -> atoom.largefile.v1alpha1.CreateResponse
+	8,  // 10: atoom.largefile.v1alpha1.LargeFileService.Read:output_type -> atoom.largefile.v1alpha1.ReadResponse
+	10, // 11: atoom.largefile.v1alpha1.LargeFileService.Stat:output_type -> atoom.largefile.v1alpha1.StatResponse
+	12, // 12: atoom.largefile.v1alpha1.LargeFileService.List:output_type -> atoom.largefile.v1alpha1.ListResponse
+	1,  // 13: atoom.largefile.v1alpha1.LargeFileDeleteService.Delete:output_type -> atoom.largefile.v1alpha1.DeleteResponse
+	8,  // [8:14] is the sub-list for method output_type
+	2,  // [2:8] is the sub-list for method input_type
 	2,  // [2:2] is the sub-list for extension type_name
 	2,  // [2:2] is the sub-list for extension extendee
 	0,  // [0:2] is the sub-list for field type_name
@@ -822,11 +914,11 @@ func file_atoom_largefile_v1alpha1_largefile_proto_init() {
 	if File_atoom_largefile_v1alpha1_largefile_proto != nil {
 		return
 	}
-	file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[2].OneofWrappers = []any{
+	file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[4].OneofWrappers = []any{
 		(*CreateRequest_Header)(nil),
 		(*CreateRequest_Chunk)(nil),
 	}
-	file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[6].OneofWrappers = []any{
+	file_atoom_largefile_v1alpha1_largefile_proto_msgTypes[8].OneofWrappers = []any{
 		(*ReadResponse_Size)(nil),
 		(*ReadResponse_Chunk)(nil),
 	}
@@ -836,9 +928,9 @@ func file_atoom_largefile_v1alpha1_largefile_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_largefile_v1alpha1_largefile_proto_rawDesc), len(file_atoom_largefile_v1alpha1_largefile_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   14,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_atoom_largefile_v1alpha1_largefile_proto_goTypes,
 		DependencyIndexes: file_atoom_largefile_v1alpha1_largefile_proto_depIdxs,

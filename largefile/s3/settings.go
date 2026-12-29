@@ -21,6 +21,8 @@ type Settings struct {
 	SSEKMSKeyID string `json:"sseKmsKeyId"`
 	// MaxFileBytes is Options.MaxFileBytes.
 	MaxFileBytes int64 `json:"maxFileBytes"`
+	// AllowDelete says that the program serves the delete service too ([Driver.DeleteHandler]). Off by default.
+	AllowDelete bool `json:"allowDelete"`
 	// UploadIdle, UploadMax and DownloadIdle are those of Options.Limits, as Go durations ("30s", "6h"); empty is the default.
 	UploadIdle   string `json:"uploadIdle"`
 	UploadMax    string `json:"uploadMax"`

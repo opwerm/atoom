@@ -26,6 +26,11 @@ type service interface {
 	Handler(...connect.HandlerOption) (string, http.Handler)
 }
 
+// deleter is a driver that serves a delete service beside its own, when its settings say so.
+type deleter interface {
+	DeleteHandler(...connect.HandlerOption) (string, http.Handler)
+}
+
 // driverSpec is the entry of a driver.
 type driverSpec struct {
 	// key says that the driver serves keys: it does not run beside other drivers unless the file says so.
@@ -40,6 +45,8 @@ type driverSpec struct {
 type loaded struct {
 	// material says that key material passes through this process in the clear: the process is hardened before any client is made.
 	material bool
+	// deletes says that the settings ask for the driver's delete service ([deleter]).
+	deletes bool
 	// readMax is the read limit of the server; 0 is the default of package socket.
 	readMax int64
 	// open makes the driver.
@@ -144,6 +151,7 @@ var drivers = map[string]driverSpec{
 			return loaded{}, err
 		}
 		return loaded{
+			deletes: s.AllowDelete,
 			open: func(_ context.Context, cfg aws.Config, log *slog.Logger) (service, error) {
 				return largefiles3.Open(cfg, s, log)
 			},

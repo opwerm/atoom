@@ -12,6 +12,8 @@
 //   - Only NoSuchKey, or a 404 of HeadObject that a listing of the bucket confirms, is an absent file: a wrong or missing bucket
 //     never reads as an empty one.
 //
+// Nothing is deleted, unless a host mounts [Driver.DeleteHandler] too (delete.go).
+//
 // One PutObject takes at most 5 GiB. A larger file needs the upload in pieces, which the port does not have yet (record 0093).
 //
 // The bucket, the prefix, the KMS key, the client and its credentials are the host's.
@@ -28,6 +30,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"connectrpc.com/connect"
@@ -81,7 +84,10 @@ type Options struct {
 var ErrOptions = errors.New("s3: the options are incomplete or out of range")
 
 // Driver is the store over one bucket and prefix.
-type Driver struct{ o Options }
+type Driver struct {
+	o     Options
+	named sync.Map // the rights that a line of the log has named (lacks)
+}
 
 var _ largefile.Backend = (*Driver)(nil)
 
