@@ -27,7 +27,7 @@ type Reader struct {
 	// Read takes is not counted.
 	Idle time.Duration
 	// Failed, when set, hears of each failure of a store, so that the host can order a repair. It is called by the goroutine that
-	// reads, before the next store is asked.
+	// reads, before the next store is asked, so it must not block, and readings side by side call it side by side.
 	Failed func(Failure)
 }
 

@@ -34,7 +34,7 @@ The host's loop: it ends a running pass through its context, and then calls no `
 ```go
 r := keep.Reader{
     Stores: []keep.Copy{{Name: "house", Client: houseClient}, {Name: "vault", Client: vaultClient}},
-    Failed: func(f keep.Failure) { repairs <- f }, // which store, which file and place, and how
+    Failed: func(f keep.Failure) { orderRepair(f) }, // which store, which file and place, and how; it must not block
 }
 body, err := r.Open(ctx, keep.File{Path: rec.Path, Sums: rec.Sums}, offset, length) // length 0: to the end
 if err != nil {
