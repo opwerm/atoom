@@ -15,8 +15,10 @@ workspace = true
 name = "atoom_otel"
 
 [dependencies]
-atoom-socket = { path = "../socket" }
+atoom-socket = { path = "../socket", features = ["cli"] }
 bytes = "1"
+# The flags of a thin main (`Args`). The same as atoom-socket's.
+clap = { version = "4", features = ["derive", "string"] }
 # For `async_trait` alone, which the HTTP client trait of OpenTelemetry is written with. The same version as atoom-socket's.
 connectrpc = { version = "=0.9.1", default-features = false }
 http = "1"
@@ -38,7 +40,7 @@ rustls-native-certs = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt", "registry", "std"] }
 
 [dev-dependencies]
 atoom-common = { path = "../common" }
@@ -46,4 +48,3 @@ atoom-socket = { path = "../socket", features = ["testing"] }
 connectrpc = { version = "=0.9.1", default-features = false, features = ["client", "server"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros"] }
-tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt"] }

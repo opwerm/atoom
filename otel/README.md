@@ -8,7 +8,7 @@
 | Rust crate | `atoom-otel`, the library `atoom_otel` (the same libraries for Rust, on `atoom-socket`). Not published |
 | Who takes it | a main, or a host that wants the same. No library of atoom takes it: a driver with a main of its own requires it for that main alone, never one of the port `key` ([the isolation check](../tools/isolation), `just check-telemetry`) |
 | Library (Go) | `Run(ctx, Options, MetricsListener, stderr, serve)`, `Options.Register`, `Start(ctx, Options)`, `Telemetry.Logger`, `MeterProvider`, `TracerProvider`, `MetricsHandler`, `Shutdown`; `Ports`; `FastBuckets`, `ModelBuckets` |
-| Library (Rust) | `start(&Options)`, `start_with`, `Telemetry::log_layer`, `meter_provider`, `tracer_provider`, `metrics_text`, `shutdown`; `Ports`; `FAST_BUCKETS`, `MODEL_BUCKETS` |
+| Library (Rust) | `run(options, &Args, serve)`, `Args`, `start(&Options)`, `start_with`, `Telemetry::log_layer`, `meter_provider`, `tracer_provider`, `metrics_text`, `shutdown`; `Ports`; `FAST_BUCKETS`, `MODEL_BUCKETS` |
 
 A thin main of atoom does it with `Run`, as [`embed/openai`](../embed/openai/cmd/openai/main.go) does:
 
@@ -107,6 +107,15 @@ A collector that is away, refuses or never answers makes nothing fail and no cal
 
 ## In Rust
 
+A thin main of atoom does it with `run`, as [`blob/fs`](../blob/fs/src/main.rs) does. It takes the flags `--metrics` (of [`atoom-socket`](../socket/README.md)) and `--otel-allow-plain-http`, sets the subscriber of the process, listens, runs the future of the serving and ends after it:
+
+```rust,ignore
+let args = atoom_otel::Args::from_arg_matches(matches)?; // `Args::augment_args` adds the flags to a command
+return Ok(atoom_otel::run(options, &args, serve(matches)).await);
+```
+
+A host that does more calls `start` itself:
+
 ```rust,ignore
 let mut options = atoom_otel::Options::new("atoom-blob-fs");
 options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
@@ -122,11 +131,11 @@ telemetry.shutdown(None); // or Some(limit); a `Telemetry` that is only dropped 
 
 The settings, the names, the attributes, the buckets, what `rpc.method` may be, `traceparent` and the limit of the end are as above. Both languages read the list of atoom's procedures from [testdata/procedures.txt](testdata/procedures.txt) and the list of fields from [testdata/fields.txt](testdata/fields.txt). What differs:
 
-- **Logs** are `tracing` events, filtered by what the subscriber of the main lets through. Only events of crates named `atoom_*`, and of those in `Options::targets`, are sent: the lines of other libraries are put together from values. No field of a span is sent.
+- **Logs** are `tracing` events, filtered by what the subscriber of the main lets through: under `run` the level of `RUST_LOG`, which without it is errors alone (and the faults of the telemetry), where Go sends from `INFO`. Only events of crates named `atoom_*`, and of those in `Options::targets`, are sent: the lines of other libraries are put together from values. No field of a span is sent.
 - **Lines that the collector does not take are dropped.** A batch is tried once; a full queue (2,048, `OTEL_BLRP_MAX_QUEUE_SIZE`) drops at once. stderr has every line. The drop is told in the program's own log, at most one line a minute: `log_lines_lost`, the count since the start, and the kind.
 - **Only the durations of calls** get atoom's buckets and no smallest and no largest value. A histogram of the program's own keeps the library's default bounds, and its smallest and largest value.
 - **A trace follows the call, not the task.** A call made from a task that a handler spawned starts a new trace. A handler in the process of its host runs within its caller's call.
-- **The metrics are a text**, `metrics_text`, not an HTTP handler.
+- **The metrics are a text**, `metrics_text`, not an HTTP handler; the listener takes a function that gives it.
 - **The end:** the library itself waits 5 seconds for metrics whatever it is told, so a limit above that sends them once more first, and a thread that still waits at the limit is left to the end of the process.
 - The exporters run on a runtime of one thread of their own; TLS is rustls with aws-lc, which `atoom-socket` links already.
 
