@@ -4,12 +4,16 @@
 //
 //	file serve --socket PATH --dir DIR
 //	           [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	           [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	file check --dir DIR
 //	file version  (also --version)
 //
 // The socket is guarded (atoom.id/socket, docs/socket-guard.md): mode 0600 and the uid of the process by default;
 // --allow-uid names the callers, and a caller outside the set is refused with the reason caller. check opens the directory and says whether
 // it can be served; it exits 3 when it cannot. The exit status is 0 on success, 1 on a failure, 2 on a usage error.
+//
+// The log of serve goes to stderr. Telemetry is sent only to the address the standard variables of OpenTelemetry name
+// (atoom.id/otel), and the metrics are read at /metrics only with --metrics.
 package main
 
 import (
@@ -23,7 +27,9 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"atoom.id/otel"
 	"atoom.id/source/file"
+	"atoom.id/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
 
 	atoomsocket "atoom.id/socket"
 )
@@ -71,6 +77,14 @@ func serve(args []string, stderr io.Writer) int {
 	guard.Register(fs)
 	socket := fs.String("socket", "", "the UNIX socket to serve on (required)")
 	dir := fs.String("dir", "", "the directory of config documents, <name>.jws (required)")
+	tel := otel.Options{
+		Service: "atoom-source-file",
+		Version: versionString(),
+		Ports:   &otel.Ports{Serves: []string{sourcev1alpha1connect.SourceServiceName}},
+	}
+	var metrics atoomsocket.Metrics
+	metrics.Register(fs)
+	tel.Register(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -83,23 +97,26 @@ func serve(args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "file serve:", err)
 		return 2
 	}
-	// The directory is opened before the socket exists: no directory, no service.
-	d, err := file.Open(*dir)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "file: the config directory:", err)
-		return 1
-	}
-	defer func() { _ = d.Close() }()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	host := file.Host{Serve: func(ctx context.Context, path string, h http.Handler) error {
-		return atoomsocket.Serve(ctx, cfg, path, h)
-	}}
-	if err := file.Run(ctx, file.Options{Dir: d}, host); err != nil {
-		_, _ = fmt.Fprintln(stderr, "file:", err)
-		return 1
-	}
-	return 0
+	// The driver is made inside, so that it takes the logger that sends.
+	return otel.Run(ctx, tel, &metrics, stderr, func(ctx context.Context) int {
+		// The directory is opened before the socket exists: no directory, no service.
+		d, err := file.Open(*dir)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "file: the config directory:", err)
+			return 1
+		}
+		defer func() { _ = d.Close() }()
+		host := file.Host{Serve: func(ctx context.Context, path string, h http.Handler) error {
+			return atoomsocket.Serve(ctx, cfg, path, h)
+		}}
+		if err := file.Run(ctx, file.Options{Dir: d}, host); err != nil {
+			_, _ = fmt.Fprintln(stderr, "file:", err)
+			return 1
+		}
+		return 0
+	})
 }
 
 // check opens the directory. A directory that cannot be served is a refusal, not a crash: exit 3, so that a script tells it from a bad flag

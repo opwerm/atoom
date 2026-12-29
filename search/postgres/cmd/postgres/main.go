@@ -4,6 +4,7 @@
 //
 //	postgres serve --declaration FILE --socket PATH --read-socket PATH [connection] [--schema NAME] [--approximate-vectors]
 //	               [--allow-uid UID]... [--read-allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
+//	               [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	postgres version  (also --version)
 //
 // The connection is --dsn (a libpq connection string; without it the libpq environment variables PGHOST, PGSSLMODE and the others),
@@ -13,6 +14,9 @@
 // they are absent and refuses those of another build (exit 3). The two sockets serve the vector services too, which refuse their calls
 // in a database without the extension vector. The sockets are guarded (atoom.id/socket, docs/socket-guard.md). The exit
 // status is 0 on success, 1 on a failure, 2 on a usage error, 3 for a schema of another build.
+//
+// The log goes to stderr. Telemetry is sent only to the address the standard variables of OpenTelemetry name (atoom.id/otel), and
+// the metrics are read at /metrics only with --metrics.
 package main
 
 import (
@@ -26,9 +30,12 @@ import (
 	"syscall"
 	"time"
 
+	"atoom.id/otel"
 	"atoom.id/search/engine"
 	"atoom.id/search/engine/host"
+	"atoom.id/search/gen/atoom/search/v1alpha1/searchv1alpha1connect"
 	"atoom.id/search/postgres"
+	atoomsocket "atoom.id/socket"
 )
 
 // version is stamped at build time (-ldflags "-X main.version=..."); a build without it reports the module version.
@@ -76,6 +83,17 @@ func serve(args []string, stderr io.Writer) int {
 	conns := fs.Uint("max-conns", 0, "how many queries run at once; 0 is the pool's default")
 	schema := fs.String("schema", postgres.DefaultSchema, "the PostgreSQL schema of the search's tables")
 	approximate := fs.Bool("approximate-vectors", false, "make and ask an approximate index of the vectors (needs pgvector 0.8 or newer)")
+	tel := otel.Options{
+		Service: "atoom-search-postgres",
+		Version: host.Version(version),
+		Ports: &otel.Ports{Serves: []string{
+			searchv1alpha1connect.SearchWriteServiceName, searchv1alpha1connect.SearchReadServiceName,
+			searchv1alpha1connect.SearchVectorWriteServiceName, searchv1alpha1connect.SearchVectorReadServiceName,
+		}},
+	}
+	var metrics atoomsocket.Metrics
+	metrics.Register(fs)
+	tel.Register(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -96,24 +114,27 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	d, err := open(ctx, postgres.Options{Settings: s, PGSchema: *schema, Schema: h.Schema, WordLists: h.WordLists, ApproximateVectors: *approximate}, stderr)
-	if errors.Is(err, engine.ErrWords) {
-		return fail(2, err)
-	}
-	if errors.Is(err, engine.ErrBuild) {
-		return fail(3, err)
-	}
-	if err != nil {
-		return fail(1, err)
-	}
-	defer d.Close()
-	write, read := host.Side{}, host.Side{}
-	write.Path, write.Handler = d.VectorWriteHandler()
-	read.Path, read.Handler = d.VectorReadHandler()
-	if err := h.ServeWith(ctx, d.Service, []host.Side{write}, []host.Side{read}); err != nil {
-		return fail(1, err)
-	}
-	return 0
+	// The driver is made inside, so that it takes the logger that sends.
+	return otel.Run(ctx, tel, &metrics, stderr, func(ctx context.Context) int {
+		d, err := open(ctx, postgres.Options{Settings: s, PGSchema: *schema, Schema: h.Schema, WordLists: h.WordLists, ApproximateVectors: *approximate}, stderr)
+		if errors.Is(err, engine.ErrWords) {
+			return fail(2, err)
+		}
+		if errors.Is(err, engine.ErrBuild) {
+			return fail(3, err)
+		}
+		if err != nil {
+			return fail(1, err)
+		}
+		defer d.Close()
+		write, read := host.Side{}, host.Side{}
+		write.Path, write.Handler = d.VectorWriteHandler()
+		read.Path, read.Handler = d.VectorReadHandler()
+		if err := h.ServeWith(ctx, d.Service, []host.Side{write}, []host.Side{read}); err != nil {
+			return fail(1, err)
+		}
+		return 0
+	})
 }
 
 // open tries again every second for startWait.
