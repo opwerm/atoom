@@ -1782,17 +1782,27 @@ impl Suite {
     /// held, under its own ceiling. The add that makes a counter gives it its expiry; a later add keeps it, whatever it
     /// passes.
     async fn counter_expiry(&self) -> anyhow::Result<()> {
-        let k = self.key("counter-ttl", "c");
-        let expires = soon();
-        ensure!(
-            self.add(&k, 4, 10, Some(expires)).await? == (4, 1),
-            "the first add does not answer counter 4 at version 1"
-        );
-        let got = self.get(&k, true).await?;
-        ensure!(
-            got.expires_at.as_option().map(rules::ts_to_ms) == Some(expires),
-            "the counter does not hold the expiry its add gave"
-        );
+        let mut run = 1;
+        let (k, expires) = loop {
+            let k = self.key("counter-ttl", &format!("c{run}"));
+            let expires = soon();
+            let added = self.add(&k, 4, 10, Some(expires)).await;
+            let got = self.get(&k, true).await;
+            // On a busy machine the answers can come after the expiry: such a run says nothing about a live counter.
+            if now_ms() >= expires && run < TIMELY_RUNS {
+                run += 1;
+                continue;
+            }
+            ensure!(
+                added? == (4, 1),
+                "the first add does not answer counter 4 at version 1"
+            );
+            ensure!(
+                got?.expires_at.as_option().map(rules::ts_to_ms) == Some(expires),
+                "the counter does not hold the expiry its add gave"
+            );
+            break (k, expires);
+        };
         wait_past(expires).await;
         ensure!(
             is_absent(self.get(&k, true).await),
@@ -2581,6 +2591,9 @@ async fn wait_past(expiry_ms: i64) {
         tokio::time::sleep(Duration::from_millis(ms)).await;
     }
 }
+
+/// How many runs `counter_expiry` makes to read a counter before it expires.
+const TIMELY_RUNS: u32 = 5;
 
 /// How many runs `version_never_decreases` makes when each one may have met a sweep.
 const SWEPT_RUNS: u32 = 3;
