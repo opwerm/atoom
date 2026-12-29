@@ -19,6 +19,7 @@ members = [
   "index/conformance",
   "index/sqlite",
   "key/pair",
+  "otel/rust",
   "policy",
   "socket",
   "source",
