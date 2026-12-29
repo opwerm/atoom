@@ -39,6 +39,7 @@ report, err := c.Report(ctx, lines)    // words, dates, the age of the oldest fi
 - **"There already" is not enough.** The copy is read and compared. Other bytes raise `differs` and stop the line. A receiver compares by itself.
 - **Only adds.** A damaged copy stays as it is and loses its word (`bad in a copy`). Repair the store yourself, then call `LookAgain`. A copy that is **gone** also loses its word, and the next `Copy` adds it again: that replaces nothing.
 - **Lost state.** When the marks of a line are empty, the store is listed, and what is there is compared and not sent. A receiver cannot be listed: the files are sent again, and it says which are there.
+- **A state that is never lost.** A new line has no marks either, so with one file in each line every pass with a new file lists the store. `Options.StateKept` says that empty marks mean a new line: its files are sent with no listing. A name that is taken is still read and compared, so a wrong setting costs time, the sending of what is there, and never a wrong word. Set it only when the state is as safe as the host's list of files: in the same database, restored as a whole, for one. Not with `NewMemoryState`.
 - **A finished line** costs the reading of its marks: no call to a store, no open file, no goroutine.
 
 ## What is gone, without reading
@@ -46,14 +47,16 @@ report, err := c.Report(ctx, lines)    // words, dates, the age of the oldest fi
 `ReadBack` reads, and so it is slow to notice a copy that is lost. `FindGone` uses the store's listing, one page at a time, in the order of the names.
 
 - The host gives the lines with a file in the range of the page, through a `Lines` function: every file it knows there, also one that is on its way.
+- `Lines` may give them all at once, or in batches: it is called again after the greatest name of the range that it gave, until it gives none further. A batch is complete up to its greatest name, so no file below it comes later. With one file a line, that is the next lines in the order of the names. The last page has no upper end: give batches when the host knows many names behind it.
 - A file that was put before the listing began, is not in the page, and is not found when asked for by name, loses its word. The next `Copy` adds it.
 - A copy of another size is damaged: it loses its word and stays. A store of the blob port says no sizes.
 - A name the host does not know raises `unknown in a store`, and stays.
 - The call returns where it came to. The host keeps that one string; a lost one starts from the beginning, and `""` comes back after the last page.
+- **A store that lost much**, or came back empty: a call that has found 100 copies gone stops, raises `much gone from a store` once, and returns the position it was given. Only those 100 lost their words, each asked for by name; the others keep theirs, and no name is called unknown. So one call asks at most 100 times for a copy that is not there. The next call goes on behind them and stops after 100 more. Look at the store when you hear it: until you stop calling, the words are taken back 100 at a time, and `Copy` adds those files again.
 
 ## Alerts
 
-`differs`, `bad at the source`, `bad in a copy`, `source missing`, `unknown in a store`. An alert names the store, the line and the file; `unknown in a store` has no line. It is repeated by each pass that finds the same. An alert is not an error: the calls return the failures of stores, the source and the state.
+`differs`, `bad at the source`, `bad in a copy`, `source missing`, `unknown in a store`, `much gone from a store`. An alert names the store, the line and the file; `unknown in a store` has no line, and `much gone from a store` has neither. It is repeated by each pass that finds the same. An alert is not an error: the calls return the failures of stores, the source and the state.
 
 ## Stores
 

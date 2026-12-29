@@ -140,9 +140,11 @@ const (
 	BadCopy       Kind = "bad in a copy"      // a copy that was right is damaged or gone: its word is taken back
 	SourceMissing Kind = "source missing"     // the source has no such file
 	Unknown       Kind = "unknown in a store" // a store holds a name the host does not know; it stays. Line is empty
+	// MuchGone says that so many copies of a store are gone that [Copier.FindGone] stopped early. Line and File are empty.
+	MuchGone Kind = "much gone from a store"
 )
 
-// Alert tells the host about one file. It is repeated by each pass that finds the same.
+// Alert tells the host about one file, or with [MuchGone] about a store. It is repeated by each pass that finds the same.
 type Alert struct {
 	Kind              Kind
 	Store, Line, File string
@@ -156,6 +158,11 @@ type Options struct {
 	Targets []Target
 	// State is where the marks are kept. Required.
 	State State
+	// StateKept says that the state is never lost, so a line without marks is new: [Copier.CopyStore] sends its files and does not
+	// list the store to find them there. A name that is taken is still read and compared, so a wrong setting costs time and never a
+	// wrong word. Set it only when the state is as safe as the host's list of files, as in one database that is restored as a whole.
+	// Off, a line without marks has the store listed.
+	StateKept bool
 	// Alert is told of each alert. It may be called from several goroutines at once, and runs inside the work on a store: it does
 	// not block, and does not call the Copier's work from within. nil drops them.
 	Alert func(Alert)
