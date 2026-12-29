@@ -59,6 +59,35 @@ _, err = io.Copy(w, body) // an error here means that what was written is not th
 
 It repairs nothing: the host decides what to do with a `Failure`.
 
+## The keeper
+
+A host that keeps its list of files and marks in a database (`Files`, as `atoom.id/largefile/postgres` has it) does not run `copies` by itself: a `Keeper` is the work on one store. It starts no timer; the host calls its methods in a loop.
+
+```go
+k, err := keep.NewKeeper(keep.KeeperOptions{
+    Name: "vault", Client: vaultClient, Delete: vaultDeletes, // Delete may be nil
+    From: []keep.Copy{{Name: "house", Client: houseClient}},  // nearest first
+    Word: copies.Outside, ReadBack: 90 * 24 * time.Hour, Files: db,
+    Alert: func(a keep.Alert) { ... },
+})
+for run.Err() == nil { // pausing the store ends run
+    report(errors.Join(k.Copy(run), k.ReadBack(run), k.FindGone(run)))
+    wait(run, interval)
+}
+```
+
+| Call | What it does |
+| --- | --- |
+| `Copy` | 100 files with no good copy: copies them from another store, or reads what the store has under the name; a bad copy waits for `Replace` |
+| `ReadBack` | 100 copies that are due are read again |
+| `FindGone` | one page of the listing; at its end one alert with the number of unknown names, which `Unknown` lists |
+| `Replace` | good bytes in the hand: deletes a bad copy under a permit, and uploads |
+
+- **`Upload(ctx, client, f, open)`** sends a file and is nil only when the store holds exactly its bytes; other bytes are `ErrDiffers`, and nothing changes.
+- **Keep the bytes until `Replace` returns nil.** Between the delete and the upload they may be the only good ones. `*WaitError` says that a delete got no answer: call again after that time.
+- **A copy that no longer matches its name is never deleted** unless the right bytes are with the caller, and nothing is uploaded while a delete may still land.
+- The speed of a `Keeper` is not limited: `Limit` is for a `copies.Store`.
+
 ## Not built
 
-The later steps of the record: the state of each file with orders to delete, repair, the upload in pieces and the cache.
+The later steps of the record: deleting for good with its orders, repair from another store without the bytes in hand, the upload in pieces and the cache.
