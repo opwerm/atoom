@@ -64,12 +64,15 @@ type rig struct {
 	puts   []http.Header
 	// answer, when set, answers a request in place of the store: false lets it through.
 	answer func(w http.ResponseWriter, r *http.Request) bool
+	// store passes a request on to the store.
+	store http.Handler
 }
 
-func start(t *testing.T) *rig {
+// start runs a store, with the flags of s3server given.
+func start(t *testing.T, flags ...string) *rig {
 	t.Helper()
 	urlFile := filepath.Join(t.TempDir(), "url")
-	cmd := exec.Command(server, "--url-file", urlFile, "--bucket", bucket) //nolint:gosec // the binary built above
+	cmd := exec.Command(server, append([]string{"--url-file", urlFile, "--bucket", bucket}, flags...)...) //nolint:gosec // the binary built above
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -92,6 +95,7 @@ func start(t *testing.T) *rig {
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) },
 		ErrorLog:     slog.NewLogLogger(slog.DiscardHandler, slog.LevelError),
 	}
+	r.store = proxy
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		if req.Method == http.MethodPut {

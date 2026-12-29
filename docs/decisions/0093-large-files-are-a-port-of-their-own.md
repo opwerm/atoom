@@ -212,6 +212,7 @@ The order stays: deleting and repair come before going on after a break. Files o
 - **`fs` does not delete a file that has a second name on the disk,** and answers `engine`. Section 5 says "removes the name", section 1 says success only when the bytes are gone: after a process died between `link()` and the removal of its temporary name, both cannot be had without removing a name that the caller did not give.
 - `fs` leaves empty directories.
 - `s3` needs `s3:ListBucketVersions` and `s3:DeleteObjectVersion`, and `s3:GetObjectRetention` and `s3:GetObjectLegalHold` to say `locked`. It deletes one version a call, the versions before the delete markers, and stops at the first refusal. A version that another writer adds in the meantime stays, and the call is `engine`.
+- For a store that keeps no versions the host says `unversioned`; `s3` then deletes by name, in one attempt, between two `HeadObject`, and refuses a bucket that answers with a version. It never chooses this by itself.
 - The kit skips the case of `locked` for a driver that cannot lock a file.
 - Tried against an in-memory fake only: how S3 answers a delete under a lock is still **not tried** by this driver.
 

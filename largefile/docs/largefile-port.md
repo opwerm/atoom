@@ -27,6 +27,7 @@
 
 - **One name.** A delete removes the file of exactly this path: never a longer name, a directory or a file behind a link.
 - **Success** says the bytes are gone or were not there; so a delete can be sent again. Any other answer says nothing is known to be gone, and part of it may be: ask again.
+- **Success also says that no attempt of this call is still on its way,** in every driver. A driver that asks a store over a network sends a delete that names only the file, not one version of it, once: a request without an answer can arrive later and remove a new file of the same name. So a lost answer is a failure, also when the file is found gone. It says nothing of an earlier call: one that failed may still be on its way when a later one succeeds.
 - **`locked`** (`failed_precondition`) says that a lock of the store is proven to hold the file: ask again later. A driver never passes a lock. When a refusal cannot be told from a missing right, it is `rule`.
 - **A name can be written again** after a delete, at the port's level. A host that keeps a list of files does not do that: it gives a name once.
 - **A delete does not stop a write.** A file that gets the name while a delete runs may stay, whatever the delete answers, or be the one that is deleted. A host that must know orders the two itself.

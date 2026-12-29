@@ -2,7 +2,7 @@
 // blob port (tools/scripts/conformance-blob.sh): atoom-aws is pointed at it. It is a test program, not a driver, and it
 // is not released.
 //
-//	s3server --url-file PATH --bucket NAME
+//	s3server --url-file PATH --bucket NAME [--no-versions]
 //
 // It writes the URL it serves on to --url-file once it is ready, and serves until SIGINT or SIGTERM.
 package main
@@ -25,6 +25,7 @@ import (
 func main() {
 	urlFile := flag.String("url-file", "", "where to write the URL served on (required)")
 	bucket := flag.String("bucket", "", "the bucket the fake holds (required)")
+	noVersions := flag.Bool("no-versions", false, "be a server without versions")
 	flag.Parse()
 	if *urlFile == "" || *bucket == "" {
 		_, _ = fmt.Fprintln(os.Stderr, "s3server: --url-file and --bucket are required")
@@ -35,7 +36,9 @@ func main() {
 		_, _ = fmt.Fprintln(os.Stderr, "s3server:", err)
 		os.Exit(1)
 	}
-	srv := &http.Server{Handler: s3fake.New(*bucket), ReadHeaderTimeout: 10 * time.Second}
+	fake := s3fake.New(*bucket)
+	fake.NoVersions = *noVersions
+	srv := &http.Server{Handler: fake, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			_, _ = fmt.Fprintln(os.Stderr, "s3server:", err)

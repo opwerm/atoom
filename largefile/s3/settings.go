@@ -23,6 +23,8 @@ type Settings struct {
 	MaxFileBytes int64 `json:"maxFileBytes"`
 	// AllowDelete says that the program serves the delete service too ([Driver.DeleteHandler]). Off by default.
 	AllowDelete bool `json:"allowDelete"`
+	// Unversioned is Options.Unversioned.
+	Unversioned bool `json:"unversioned"`
 	// UploadIdle, UploadMax and DownloadIdle are those of Options.Limits, as Go durations ("30s", "6h"); empty is the default.
 	UploadIdle   string `json:"uploadIdle"`
 	UploadMax    string `json:"uploadMax"`
@@ -54,7 +56,7 @@ func (s Settings) Check() error {
 }
 
 func (s Settings) options(api API, log *slog.Logger) (Options, error) {
-	o := Options{S3: api, Bucket: s.Bucket, Prefix: s.Prefix, SSEKMSKeyID: s.SSEKMSKeyID, MaxFileBytes: s.MaxFileBytes, Logger: log}
+	o := Options{S3: api, Bucket: s.Bucket, Prefix: s.Prefix, SSEKMSKeyID: s.SSEKMSKeyID, MaxFileBytes: s.MaxFileBytes, Unversioned: s.Unversioned, Logger: log}
 	for _, d := range []struct {
 		name, value string
 		into        *time.Duration
