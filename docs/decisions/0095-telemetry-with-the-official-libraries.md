@@ -22,7 +22,7 @@ A program of atoom writes a log to stderr and nothing else. An operator who runs
 
 - A thin main gets telemetry with two flags and one call around its serving.
 - A driver module with a main requires the OpenTelemetry modules, so they are in the module graph of a consumer of the library, though none of their packages is linked.
-- Such a program is larger and uses more memory: `embed/openai` went from 10.0 to 14.4 MiB, and at rest from 10.0 to 14.6 MiB of memory without an address ([measured](../../embed/openai/README.md#telemetry)). `blob/fs` in Rust went from 4.6 to 10.1 MiB, and at rest from 3.0 to 5.3 MiB ([measured](../../blob/fs/README.md#telemetry)).
+- Such a program is larger and uses more memory: `embed/openai` went from 10.0 to 14.4 MiB, and at rest from 10.0 to 14.6 MiB of memory without an address ([measured](../../embed/openai/README.md#telemetry)). `blob/fs` in Rust went from 4.6 to 10.1 MiB, and at rest from 3.0 to 5.3 MiB ([measured](../../blob/fs/README.md#telemetry)). Most of that is pages of the executable: of its own, `embed/openai` holds some 1 MiB more without an address and some 4 MiB more with one, on both architectures ([measured](../../otel/README.md#what-it-costs-a-program)).
 - The exporter of traces links gRPC, so a release is built with `-tags grpcnotrace`, which `just release-check-table` holds.
 - On AWS Lambda a frozen environment sends nothing until it runs again.
 

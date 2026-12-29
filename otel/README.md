@@ -171,6 +171,15 @@ Measured on 2026-12-29, Linux amd64, Go 1.27.5, the release flags: resident memo
 
 A child of `convert/office` then lived 4.7 ms in place of 3.3 ms (mean of 100, three times). At the least `memory_bytes`, 128 MiB, the same files are read before and with it.
 
+**What of it is the program's own memory.** Resident memory counts the pages of the executable too, which the kernel can drop and read again, and how many it maps differs from run to run and machine to machine. The rest is what the program itself holds. Measured on 2026-12-29 with v0.37.0 and with the library, median of three, 5 s after the program serves, metrics sent every second:
+
+| Program | Machine | Resident, MiB: before, no address, an address | Of it its own, MiB |
+| --- | --- | --- | --- |
+| `embed/openai` (Go) | arm64, a Rockchip RK3588 board, Linux 6.18 | 9.2, 12.9, 17.0 | 1.7, 2.6, 5.2 |
+| `embed/openai` (Go) | amd64, Linux 7.0 | 10.2, 14.0, 18.9 | 2.1, 2.9, 6.3 |
+| `blob/fs` (Rust) | arm64, the same board | 2.8, 4.2, 5.4 | 0.2, 0.3, 0.8 |
+| `blob/fs` (Rust) | amd64, the same machine | 3.9, 7.5, 8.1 | 0.5, 0.5, 1.0 |
+
 ## Installation shapes
 
 | Shape | Here |
