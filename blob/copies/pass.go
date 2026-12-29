@@ -101,8 +101,9 @@ func (p *pass) line(ctx context.Context, l Line) (err error) {
 	if n == len(l.Files) {
 		return nil
 	}
-	// The state knows nothing of this line: the store may, and listing it saves sending what is there.
-	if len(marks) == 0 && !p.s.LookOnly {
+	// The state knows nothing of this line: the store may, and listing it saves sending what is there. A state that is never lost
+	// knows that the line is new.
+	if len(marks) == 0 && !p.s.LookOnly && !p.c.o.StateKept {
 		if err := p.list(ctx); err != nil {
 			return err
 		}

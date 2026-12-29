@@ -167,6 +167,7 @@ type bench struct {
 	state          copies.State
 	clock          *clock
 	c              *copies.Copier
+	kept           bool // Options.StateKept
 
 	mu     sync.Mutex
 	alerts []copies.Alert
@@ -182,9 +183,10 @@ func newBench(t *testing.T, files ...string) *bench {
 func (b *bench) open(t *testing.T) {
 	t.Helper()
 	c, err := copies.New(copies.Options{
-		Source: b.src,
-		State:  b.state,
-		Now:    b.clock.now,
+		Source:    b.src,
+		State:     b.state,
+		StateKept: b.kept,
+		Now:       b.clock.now,
 		Alert: func(a copies.Alert) {
 			b.mu.Lock()
 			defer b.mu.Unlock()

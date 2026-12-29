@@ -12,7 +12,15 @@ import (
 // Lines gives the host's files of a range of names, for [Copier.FindGone]: every line that has a file whose name is after after and,
 // unless last is "", not after last, in byte order. Each line is whole, as for [Copier.Copy]. It gives every file the host knows in
 // the range, also one that is on its way: a name the store holds and the host does not give is an alert.
+//
+// It may give them all at once, or a batch: it is called again with after set to the greatest name of the range that it gave, until
+// it gives no name after that. A batch is complete up to its greatest name: every file the host knows after after and up to there
+// is in it. With one file a line, that is the next lines in the order of the names.
 type Lines func(ctx context.Context, after, last string) ([]Line, error)
+
+// goneAtOnce is after how many copies found gone one call of [Copier.FindGone] stops: a store that lost so much, or came back
+// empty, is one thing to say, and not one for each file.
+const goneAtOnce = 100
 
 // position is where FindGone came to: the store's own page token, and the last name of the pages before it.
 type position struct {
@@ -27,6 +35,10 @@ type position struct {
 // A file that was put before the listing began, is not in its page, and is not found when asked for by name, loses its word
 // ([BadCopy]) and the next [Copier.Copy] adds it. A copy of another size is damaged: it loses its word and stays. A name that the
 // host does not know raises [Unknown], and stays.
+//
+// A call that has found 100 copies gone stops there, raises [MuchGone] and returns from as it was. It has taken back the words of
+// those 100 only, each asked for by name; the rest keep theirs, and no name is called unknown. The next call goes on behind them,
+// for they are not asked for again.
 func (c *Copier) FindGone(ctx context.Context, name, from string, lines Lines) (string, error) {
 	s, err := c.store(name)
 	if err != nil {
@@ -83,18 +95,36 @@ func (c *Copier) findGone(ctx context.Context, s *store, from string, lines Line
 	if token != "" {
 		end = last
 	}
-	ls, err := lines(ctx, at.After, end)
-	if err != nil {
-		return "", err
-	}
-	known := map[string]bool{}
-	for _, l := range ls {
-		for _, f := range l.Files {
-			known[f.Name] = true
-		}
-		if err := c.findInLine(ctx, s, l, there, began, at.After, end); err != nil {
+	known := make(map[string]bool, len(page)) // the names of the page that the host gave
+	gone := 0
+	for after := at.After; ; {
+		ls, err := lines(ctx, after, end)
+		if err != nil {
 			return "", err
 		}
+		came := after // the greatest name of the range that was given
+		for _, l := range ls {
+			for _, f := range l.Files {
+				if _, ok := there[f.Name]; ok {
+					known[f.Name] = true
+				}
+				if f.Name > came && (end == "" || f.Name <= end) {
+					came = f.Name
+				}
+			}
+			if err := c.findInLine(ctx, s, l, there, began, at.After, end, &gone); err != nil {
+				return "", err
+			}
+			if gone >= goneAtOnce {
+				c.o.Alert(Alert{Kind: MuchGone, Store: s.Name})
+				return from, nil
+			}
+		}
+		// Nothing further: also the end of a host that gives the same lines whatever after is.
+		if came == after || came == end {
+			break
+		}
+		after = came
 	}
 	for _, e := range page {
 		if !known[e.Name] {
@@ -104,7 +134,7 @@ func (c *Copier) findGone(ctx context.Context, s *store, from string, lines Line
 	return next, nil
 }
 
-func (c *Copier) findInLine(ctx context.Context, s *store, l Line, there map[string]Entry, began time.Time, after, end string) (err error) {
+func (c *Copier) findInLine(ctx context.Context, s *store, l Line, there map[string]Entry, began time.Time, after, end string, found *int) (err error) {
 	marks, err := c.o.State.Get(ctx, s.Name, l.Name)
 	if err != nil {
 		return err
@@ -116,6 +146,9 @@ func (c *Copier) findInLine(ctx context.Context, s *store, l Line, there map[str
 		}
 	}()
 	for i := range marked(marks, l.Files) {
+		if *found >= goneAtOnce {
+			break
+		}
 		f, m := l.Files[i], &marks[i]
 		if f.Name <= after || (end != "" && f.Name > end) || m.Missing {
 			continue
@@ -133,6 +166,7 @@ func (c *Copier) findInLine(ctx context.Context, s *store, l Line, there map[str
 			case gone:
 				m.Bad, m.Missing, changed = true, true, true
 				c.alert(BadCopy, s, l, f)
+				*found++
 				continue
 			}
 		}
