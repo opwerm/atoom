@@ -11,7 +11,7 @@ use connectrpc::client::ClientBody;
 use connectrpc::compression::CompressionRegistry;
 use connectrpc::error::ErrorDetail;
 use connectrpc::{ConnectError, ErrorCode};
-use http::{HeaderMap, Request, StatusCode, header};
+use http::{HeaderMap, HeaderValue, Request, StatusCode, header};
 use hyper::body::Frame;
 
 use super::{Call, Op, Outcome, Side, classify, outcome_of};
@@ -103,6 +103,23 @@ pub(crate) fn start(request: &Request<ClientBody>) -> Option<Watch> {
     })
 }
 
+/// Puts the trace of this call on the request when the observer carries traces: a `traceparent` that the request had is taken off,
+/// so that only the one of a recorded span leaves.
+pub(crate) fn carry(request: &mut Request<ClientBody>, watch: Option<&mut Watch>) {
+    let Some(installed) = super::installed() else {
+        return;
+    };
+    if installed.propagator().is_none() {
+        return;
+    }
+    request.headers_mut().remove(super::TRACEPARENT);
+    if let Some(value) = watch.and_then(|w| w.call.traceparent())
+        && let Ok(value) = HeaderValue::from_str(&value)
+    {
+        request.headers_mut().insert(super::TRACEPARENT, value);
+    }
+}
+
 /// The code that the Connect protocol gives an HTTP status with no error of its own.
 fn code_of(status: StatusCode) -> ErrorCode {
     match status.as_u16() {
@@ -138,6 +155,11 @@ fn outcome_of_wire(e: WireError, status: StatusCode) -> Outcome {
 }
 
 impl Watch {
+    /// Runs `f`, a part of the call's work in this process, in the context of the call.
+    pub(crate) fn within<T>(&mut self, f: impl FnOnce() -> T) -> T {
+        self.call.within(f)
+    }
+
     /// The call ended with no answer.
     pub(crate) fn failed(self, e: &ConnectError) {
         self.call.end(outcome_of(e));

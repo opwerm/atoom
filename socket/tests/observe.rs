@@ -555,3 +555,104 @@ async fn a_panicking_observer_is_switched_off_and_the_call_goes_on() {
     }
     s.down().await;
 }
+
+thread_local! {
+    /// The procedure of the call whose context this thread is in.
+    static INSIDE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Sends the given `traceparent` with a client's calls, and keeps what servers were handed and the call each call started in.
+#[derive(Default)]
+struct Traced {
+    sends: Option<&'static str>,
+    handed: Mutex<Vec<String>>,
+    under: Mutex<Vec<(Side, String, String)>>,
+}
+
+struct TracedCall {
+    sends: Option<&'static str>,
+    procedure: String,
+}
+
+impl Observer for Traced {
+    fn start(&self, op: &Op<'_>) -> Option<Box<dyn Ongoing>> {
+        let parent = INSIDE.with_borrow(Clone::clone);
+        lock(&self.under).push((op.side, op.procedure.to_owned(), parent));
+        Some(Box::new(TracedCall {
+            sends: self.sends.filter(|_| op.side == Side::Client),
+            procedure: op.procedure.to_owned(),
+        }))
+    }
+
+    fn propagator(&self) -> Option<&dyn observe::Propagator> {
+        Some(self)
+    }
+}
+
+impl observe::Propagator for Traced {
+    fn incoming(&self, traceparent: &str, f: &mut dyn FnMut()) {
+        lock(&self.handed).push(traceparent.to_owned());
+        f();
+    }
+}
+
+impl Ongoing for TracedCall {
+    fn within(&mut self, f: &mut dyn FnMut()) {
+        let before = INSIDE.replace(self.procedure.clone());
+        f();
+        INSIDE.set(before);
+    }
+
+    fn traceparent(&self) -> Option<String> {
+        self.sends.map(str::to_owned)
+    }
+
+    fn end(self: Box<Self>, _: Outcome) {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_propagator_gets_the_traceparent_of_the_call_and_no_other() {
+    const OURS: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    const THEIRS: &str = "00-11111111111111111111111111111111-2222222222222222-01";
+    let _turn = TURN.lock().await;
+    let s = up(router(None), Allow::SameUid).await;
+    let with_theirs = || CallOptions::default().with_header("traceparent", THEIRS);
+    for (sends, want) in [(Some(OURS), &[OURS][..]), (None, &[])] {
+        let traced = Arc::new(Traced {
+            sends,
+            ..Traced::default()
+        });
+        let previous = observe::set(Some(traced.clone()), None);
+        call(&s.client, ANSWER, Refusal::default(), with_theirs())
+            .await
+            .expect("an answer");
+        previous.restore();
+        assert_eq!(*lock(&traced.handed), want, "{sends:?}");
+    }
+    s.down().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_handler_in_the_process_runs_within_the_call_of_its_client() {
+    let _turn = TURN.lock().await;
+    let traced = Arc::new(Traced::default());
+    let previous = observe::set(Some(traced.clone()), None);
+    let inside = in_process(router(Some(in_process(router(None)))));
+    call(&inside, RELAY, Refusal::default(), CallOptions::default())
+        .await
+        .expect("an answer");
+    previous.restore();
+    let under: Vec<_> = lock(&traced.under).clone();
+    let relay = "atoom.test.v1.Observed/Relay";
+    assert_eq!(
+        under,
+        [
+            (Side::Client, relay.to_owned(), String::new()),
+            (
+                Side::Client,
+                "atoom.test.v1.Observed/Answer".to_owned(),
+                relay.to_owned()
+            ),
+        ]
+    );
+}
