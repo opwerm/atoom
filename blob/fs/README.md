@@ -19,7 +19,7 @@ Dependencies: the port, [`atoom-blob-fsdir`](../fsdir/README.md), `tempfile` (th
 
 ## Telemetry
 
-`serve` of the thin main writes its log to stderr. **Nothing leaves the machine unless an address is set** in the standard variables of OpenTelemetry, such as `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. With one, the log is also sent, at the level of `RUST_LOG` (errors alone without it), with the count and duration of the calls of the port; `OTEL_TRACES_EXPORTER=otlp` adds a span for each call. No path, no byte of an object and no etag is sent ([what is sent](../../otel/README.md)). The library itself has no telemetry and requires none.
+`serve` of the thin main writes its log to stderr. **Nothing leaves the machine unless an address is set** in the standard variables of OpenTelemetry, such as `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. With one, the log is also sent, at the level of `RUST_LOG` (from `info` without it, where stderr has errors alone), with the count and duration of the calls of the port; `OTEL_TRACES_EXPORTER=otlp` adds a span for each call. No path, no byte of an object and no etag is sent ([what is sent](../../otel/README.md)). The library itself has no telemetry and requires none.
 
 | Flag | Default | What it is |
 | --- | --- | --- |

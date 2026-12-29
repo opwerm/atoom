@@ -87,7 +87,7 @@ struct Ran {
 
 /// Starts `blob-fs serve` with `env` and none of the machine's telemetry, creates one object, reads the metrics when asked to, and
 /// stops it as a service manager does.
-fn program(metrics: bool, env: &[(&str, String)]) -> Ran {
+fn program(metrics: bool, level: Option<&str>, env: &[(&str, String)]) -> Ran {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("root");
     std::fs::create_dir(&root).unwrap();
@@ -112,7 +112,11 @@ fn program(metrics: bool, env: &[(&str, String)]) -> Ran {
             command.env_remove(name);
         }
     }
-    command.env("RUST_LOG", "info").envs(env.iter().cloned());
+    command.env_remove("RUST_LOG");
+    if let Some(level) = level {
+        command.env("RUST_LOG", level);
+    }
+    command.envs(env.iter().cloned());
     let mut child = Running(command.spawn().expect("run the binary"));
     let until = Instant::now() + Duration::from_secs(20);
     while UnixStream::connect(&socket).is_err() {
@@ -185,7 +189,11 @@ fn without_an_address_there_is_no_connection() {
     } else {
         eprintln!("127.0.0.1:4318 is in use: the connections cannot be counted");
     }
-    let ran = program(false, &[("OTEL_TRACES_EXPORTER", "otlp".to_owned())]);
+    let ran = program(
+        false,
+        Some("info"),
+        &[("OTEL_TRACES_EXPORTER", "otlp".to_owned())],
+    );
     assert!(
         ran.stderr
             .contains("temporary files of an earlier run removed"),
@@ -211,7 +219,9 @@ fn the_log_and_the_calls_arrive_and_no_object_does() {
         if traces {
             env.push(("OTEL_TRACES_EXPORTER", "otlp".to_owned()));
         }
-        let ran = program(true, &env);
+        // Without RUST_LOG: stderr has errors alone, and the log is sent from INFO.
+        let ran = program(true, None, &env);
+        assert!(!ran.stderr.contains("temporary files"), "{}", ran.stderr);
         let sent = sent.lock().unwrap().clone();
         let mut got: Vec<String> = sent
             .iter()
@@ -243,4 +253,17 @@ fn the_log_and_the_calls_arrive_and_no_object_does() {
         assert!(!holds(&sent, CANARY) && !holds(&sent, CANARY_BASE64));
         assert!(!ran.page.contains(CANARY));
     }
+}
+
+#[test]
+fn rust_log_is_the_level_of_what_is_sent_too() {
+    let (port, sent) = collector();
+    let env = [(
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        format!("http://127.0.0.1:{port}"),
+    )];
+    program(false, Some("error"), &env);
+    let sent = sent.lock().unwrap();
+    assert!(holds(&sent, "atoom-blob-fs"), "nothing is sent");
+    assert!(!holds(&sent, "temporary files"), "a line below the level");
 }
