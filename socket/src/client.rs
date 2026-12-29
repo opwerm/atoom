@@ -210,9 +210,18 @@ impl Body for ResponseBody {
         let this = self.get_mut();
         let polled = match &mut this.source {
             Source::Socket(b) => Pin::new(b).poll_frame(cx),
-            Source::InProcess(b) => Pin::new(b.get_mut())
-                .poll_frame(cx)
-                .map(|o| o.map(|r| r.map_err(|e: Infallible| match e {}))),
+            Source::InProcess(b) => {
+                // The handler of this process works while its answer is read: within the call of the client.
+                let mut poll = || {
+                    Pin::new(b.get_mut())
+                        .poll_frame(cx)
+                        .map(|o| o.map(|r| r.map_err(|e: Infallible| match e {})))
+                };
+                match this.watch.as_mut() {
+                    Some(watch) => watch.within(poll),
+                    None => poll(),
+                }
+            }
         };
         if this.watch.is_some() {
             let at_end = matches!(&this.source, Source::Socket(b) if b.is_end_stream());
@@ -248,11 +257,15 @@ impl ClientTransport for Transport {
     ) -> BoxFuture<'static, Result<Response<Self::ResponseBody>, Self::Error>> {
         // What a handler's calls inherit, then the one place every client of a port passes: the hook of the client side.
         crate::call::pass_on(&mut request);
-        let watch = observe::start(&request);
+        let mut watch = observe::start(&request);
+        observe::carry(&mut request, watch.as_mut());
         let sent = self.send_to(request);
         match watch {
             None => sent,
-            Some(watch) => Box::pin(followed(sent, watch)),
+            Some(watch) => {
+                let here = matches!(self.inner, Inner::InProcess(_));
+                Box::pin(followed(sent, watch, here))
+            }
         }
     }
 }
@@ -263,12 +276,19 @@ type Sent = BoxFuture<
     Result<Response<ResponseBody>, <SharedHttp2Connection as ClientTransport>::Error>,
 >;
 
-/// The answer of `sent`, followed for the observer: the call ends here, or goes on with the body.
+/// The answer of `sent`, followed for the observer: the call ends here, or goes on with the body. `here`: the handler runs in this
+/// process, inside `sent`, and does so within the call.
 async fn followed(
-    sent: Sent,
-    watch: Watch,
+    mut sent: Sent,
+    mut watch: Watch,
+    here: bool,
 ) -> Result<Response<ResponseBody>, <SharedHttp2Connection as ClientTransport>::Error> {
-    match sent.await {
+    let answer = if here {
+        std::future::poll_fn(|cx| watch.within(|| sent.as_mut().poll(cx))).await
+    } else {
+        sent.await
+    };
+    match answer {
         Ok(mut r) => {
             let mut watch = watch.answered(r.status(), r.headers());
             if r.body().is_end_stream()

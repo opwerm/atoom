@@ -17,7 +17,15 @@
 //! and nothing is measured.
 //!
 //! A driver in the process of its host ([`in_process`](crate::in_process)) is counted once, on the side of the client: its server does
-//! not observe. Over a real socket both sides are seen, also in one process.
+//! not observe. Over a real socket both sides are seen, also in one process. The handler of such a driver runs within the call of the
+//! client ([`Ongoing::within`]), so what it calls is under that call: the twin of what the Go host takes from an in-process caller.
+//!
+//! # Traces
+//!
+//! An observer that is also a [`Propagator`] carries the trace of a call in the `traceparent` header of W3C Trace Context, and only
+//! that one value: `tracestate` and `baggage` are never read or written here. A server hands the value of its caller to
+//! [`Propagator::incoming`], which takes it or not. A client sends what [`Ongoing::traceparent`] of its call gives, and takes off a
+//! `traceparent` that the request had. Without such an observer no header is read, written or removed.
 //!
 //! A server's unary call ends when its handler returns, a stream of a server when the stream of its answers ends. A unary call of a
 //! client ends when the body of its answer has been read, a stream of a client when the end of the stream arrives. A call that is
@@ -174,7 +182,22 @@ fn outcome_of(e: &ConnectError) -> Outcome {
 pub trait Observer: Send + Sync + 'static {
     /// Begins one call. `None`: this call is not observed further.
     fn start(&self, op: &Op<'_>) -> Option<Box<dyn Ongoing>>;
+
+    /// This observer as a [`Propagator`], when it carries traces.
+    fn propagator(&self) -> Option<&dyn Propagator> {
+        None
+    }
 }
+
+/// What an [`Observer`] may also be: the twin of the Go `observe.Propagator`. Its methods keep the rules of [`Observer`].
+pub trait Propagator {
+    /// Runs `f`, in which a server's call is started, in the context of the caller's `traceparent` when the program takes it, else as
+    /// it is. It calls `f` once. What the call keeps of that context holds for the whole call.
+    fn incoming(&self, traceparent: &str, f: &mut dyn FnMut());
+}
+
+/// The header of the trace, the one value of W3C Trace Context that is carried.
+const TRACEPARENT: &str = "traceparent";
 
 /// One call that an [`Observer`] follows.
 pub trait Ongoing: Send {
@@ -183,6 +206,12 @@ pub trait Ongoing: Send {
     /// its handler; the calls that the handler makes are started inside.
     fn within(&mut self, f: &mut dyn FnMut()) {
         f();
+    }
+
+    /// The `traceparent` that the request of a client's call sends; `None` for none, which is the answer for a call with no recorded
+    /// span. Asked once, before the request is sent, and only of a [`Propagator`]'s calls.
+    fn traceparent(&self) -> Option<String> {
+        None
     }
 
     /// Ends the call. It is called at most once.
@@ -210,6 +239,33 @@ impl Installed {
                 None
             }
         }
+    }
+
+    /// Runs `f` inside `wrap`, a method of the observer that calls its argument once. `f` runs once whatever the observer does, and
+    /// a panic of `f` is the call's own, not the observer's.
+    fn around<T>(&self, wrap: impl FnOnce(&mut dyn FnMut()), f: impl FnOnce() -> T) -> T {
+        let mut f = Some(f);
+        let mut out = None;
+        self.guard(|| {
+            wrap(&mut || {
+                if let Some(f) = f.take() {
+                    out = Some(catch_unwind(AssertUnwindSafe(f)));
+                }
+            });
+        });
+        match out {
+            Some(Ok(v)) => v,
+            Some(Err(panic)) => resume_unwind(panic),
+            None => match f {
+                Some(f) => f(),
+                None => unreachable!("f is taken only where its result is kept"),
+            },
+        }
+    }
+
+    /// The observer as a [`Propagator`], when it is one.
+    fn propagator(&self) -> Option<&dyn Propagator> {
+        self.guard(|| self.observer.propagator()).flatten()
     }
 }
 
@@ -308,29 +364,19 @@ impl Call {
 
     /// Runs `f` in the context of the call ([`Ongoing::within`]).
     pub fn within<T>(&mut self, f: impl FnOnce() -> T) -> T {
-        let mut f = Some(f);
-        let mut out = None;
-        if let Some(ongoing) = self.ongoing.as_mut()
-            && !self.installed.off.load(Ordering::Relaxed)
-        {
-            let ongoing = ongoing.get_mut();
-            self.installed.guard(|| {
-                ongoing.within(&mut || {
-                    // A panic of `f` is the call's own, not the observer's.
-                    if let Some(f) = f.take() {
-                        out = Some(catch_unwind(AssertUnwindSafe(f)));
-                    }
-                });
-            });
+        match self.ongoing.as_mut() {
+            Some(ongoing) if !self.installed.off.load(Ordering::Relaxed) => {
+                let ongoing = ongoing.get_mut();
+                self.installed.around(|g| ongoing.within(g), f)
+            }
+            _ => f(),
         }
-        match out {
-            Some(Ok(v)) => v,
-            Some(Err(panic)) => resume_unwind(panic),
-            None => match f {
-                Some(f) => f(),
-                None => unreachable!("f is taken only where its result is kept"),
-            },
-        }
+    }
+
+    /// What the request of this client's call sends as `traceparent`.
+    fn traceparent(&mut self) -> Option<String> {
+        let ongoing = self.ongoing.as_mut()?.get_mut();
+        self.installed.guard(|| ongoing.traceparent()).flatten()
     }
 
     /// Ends the call.
@@ -382,12 +428,18 @@ pub(crate) fn start_server(ctx: &RequestContext, stream: bool) -> Option<Call> {
         return None;
     }
     let procedure = ctx.path()?.trim_start_matches('/');
-    start(&Op {
+    let op = Op {
         side: Side::Server,
         procedure,
         stream,
-    })
-    .map(|c| c.with_deadline(ctx.deadline()))
+    };
+    let installed = installed()?;
+    let sent = ctx.headers().get(TRACEPARENT).and_then(|v| v.to_str().ok());
+    let call = match (installed.propagator(), sent) {
+        (Some(p), Some(v)) => installed.around(|f| p.incoming(v, f), || start(&op)),
+        _ => start(&op),
+    };
+    call.map(|c| c.with_deadline(ctx.deadline()))
 }
 
 /// Runs a unary call of a server under the hook.
