@@ -85,7 +85,7 @@ The counters of the named procedures start at 0 (of the error types: `deadline_e
 Every line goes to `Options.Stderr`, unchanged. A **filtered copy** goes to the collector, at the same level:
 
 - A field is sent only when its name is in [the list](testdata/fields.txt) (tests hold [`fields.go`](fields.go) and [`src/logs.rs`](src/logs.rs) to it).
-- Its value is a number, a bool, a duration or a time. A string is sent only when it has the shape the list gives the field: a word of a closed list, a procedure of a port, a release version, a duration or an RFC 3339 time.
+- Its value is a number, a bool, a duration or a time. A string is sent only when it has the shape the list gives the field: a word of a closed list, the code of a database error (such as `SQLSTATE 23505`), a procedure of a port, a release version, a duration or an RFC 3339 time.
 - An error, under any name, is sent as `error.type`: the code word of Connect, or `other`. So is the text under `err`, `error` or `cause`. Never its text.
 - A group gives no name of its own; its fields are judged one by one.
 - No source file and line. The trace id goes along when the line is logged with the context of a span.

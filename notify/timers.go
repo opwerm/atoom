@@ -9,7 +9,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"time"
 
@@ -287,6 +286,6 @@ func (s *Service) own(ctx context.Context, name, destination string, values map[
 		}
 	}
 	s.log.LogAttrs(ctx, slog.LevelInfo, "notify: own", slog.String("template", name), slog.String("destination", destination),
-		slog.String("outcome", outcome), slog.String("started_anew", strconv.Itoa(s.timers.anew)))
+		slog.String("outcome", outcome), slog.Int("started_anew", s.timers.anew))
 	return sent
 }

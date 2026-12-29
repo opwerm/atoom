@@ -31,6 +31,8 @@ enum Shape {
     Number,
     /// A word of the list below.
     Word,
+    /// A word of the list below, or what a database calls an error: a SQLSTATE (also after its name) or SQLITE and a number.
+    Code,
     /// A procedure of a port, such as `atoom.store.v1alpha1.ItemService/Get`.
     Procedure,
     /// A release, such as `v1.2.3`.
@@ -50,8 +52,10 @@ const FIELDS: &[(&str, Shape)] = &[
     ("bound", Shape::Number),
     ("buttons_removed", Shape::Number),
     ("bytes", Shape::Number),
-    ("code", Shape::Word),
+    ("call", Shape::Word),
+    ("code", Shape::Code),
     ("cut", Shape::Number),
+    ("depth", Shape::Number),
     ("dimensions", Shape::Number),
     ("driver_holds_pin", Shape::Number),
     (ERROR_TYPE, Shape::Word),
@@ -63,8 +67,10 @@ const FIELDS: &[(&str, Shape)] = &[
     ("hold", Shape::Duration),
     ("input_tokens", Shape::Number),
     ("keys", Shape::Number),
+    ("kind", Shape::Word),
     ("known", Shape::Number),
     ("looped", Shape::Number),
+    ("method", Shape::Word),
     ("ms", Shape::Number),
     ("not_after", Shape::Number),
     ("outcome", Shape::Word),
@@ -82,7 +88,10 @@ const FIELDS: &[(&str, Shape)] = &[
     ("segments", Shape::Number),
     ("sent", Shape::Number),
     ("since", Shape::Time),
+    ("sqlstate", Shape::Code),
+    ("started_anew", Shape::Number),
     ("status", Shape::Number),
+    ("stream_sequence", Shape::Number),
     ("swept", Shape::Number),
     ("texts", Shape::Number),
     ("took", Shape::Number),
@@ -159,6 +168,46 @@ const WORDS: &[&str] = &[
     "request",
     "size",
     "status",
+    // What a driver asked of its store, queue or index when that failed.
+    "Ack",
+    "Add",
+    "Consumer",
+    "Create",
+    "CreateStream",
+    "DeleteMessageBatch",
+    "Erase",
+    "Export",
+    "Fetch",
+    "Get",
+    "GetCursor",
+    "GetObject",
+    "List",
+    "ListObjectsV2",
+    "Publish",
+    "PutObject",
+    "Query",
+    "Read",
+    "ReceiveMessage",
+    "Restore",
+    "SendMessage",
+    "Stat",
+    "TailLog",
+    "Transact",
+    // The kinds of an error of the file system, as Rust names them.
+    "AlreadyExists",
+    "Interrupted",
+    "InvalidData",
+    "InvalidInput",
+    "IsADirectory",
+    "NotADirectory",
+    "NotFound",
+    "Other",
+    "PermissionDenied",
+    "ReadOnlyFilesystem",
+    "StorageFull",
+    "TimedOut",
+    "Uncategorized",
+    "UnexpectedEof",
 ];
 
 /// The names under which atoom's code logs the text of an error.
@@ -166,6 +215,17 @@ const ERROR_FIELDS: &[&str] = &["cause", "err", "error"];
 
 fn digits(s: &str) -> bool {
     (1..=6).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `23505`, `SQLSTATE 23505` or `SQLITE 5`.
+fn database_code(s: &str) -> bool {
+    if let Some(n) = s.strip_prefix("SQLITE ") {
+        return digits(n);
+    }
+    let s = s.strip_prefix("SQLSTATE ").unwrap_or(s);
+    s.len() == 5
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
 }
 
 /// `v1.2.3`, with `-rc.1`, `-alpha`, `-beta` or `-dev` after it, or the pseudo-version of a Go module, and `+dirty`; or
@@ -292,6 +352,7 @@ impl Shape {
         match self {
             Self::Number => false,
             Self::Word => WORDS.contains(&v),
+            Self::Code => WORDS.contains(&v) || database_code(v),
             Self::Procedure => procedure(v),
             Self::Version => version(v),
             Self::Duration => duration(v),
@@ -481,6 +542,11 @@ mod tests {
             (Shape::Time, "2026-01-02T15:04:05Z"),
             (Shape::Time, "2026-01-02T15:04:05.25+01:00"),
             (Shape::Word, "not_found"),
+            (Shape::Word, "NotFound"),
+            (Shape::Code, "not_found"),
+            (Shape::Code, "40P01"),
+            (Shape::Code, "SQLSTATE 23505"),
+            (Shape::Code, "SQLITE 5"),
         ];
         for (shape, v) in yes {
             assert!(shape.allows(v), "{shape:?} {v}");
@@ -495,6 +561,10 @@ mod tests {
             (Shape::Time, "yesterday"),
             (Shape::Number, "1"),
             (Shape::Word, "a text"),
+            (Shape::Word, "23505"),
+            (Shape::Code, "a text"),
+            (Shape::Code, "SQLSTATE 235051"),
+            (Shape::Code, "SQLITE full"),
         ];
         for (shape, v) in no {
             assert!(!shape.allows(v), "{shape:?} {v}");

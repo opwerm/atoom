@@ -4,8 +4,10 @@ field audio_bytes number
 field bound number
 field buttons_removed number
 field bytes number
-field code word
+field call word
+field code code
 field cut number
+field depth number
 field dimensions number
 field driver_holds_pin number
 field error.type word
@@ -17,8 +19,10 @@ field freed number
 field hold duration
 field input_tokens number
 field keys number
+field kind word
 field known number
 field looped number
+field method word
 field ms number
 field not_after number
 field outcome word
@@ -36,7 +40,10 @@ field requests number
 field segments number
 field sent number
 field since time
+field sqlstate code
+field started_anew number
 field status number
+field stream_sequence number
 field swept number
 field texts number
 field took number
@@ -44,6 +51,44 @@ field tries number
 field values_at_least number
 field version version
 field wait duration
+word Ack
+word Add
+word AlreadyExists
+word Consumer
+word Create
+word CreateStream
+word DeleteMessageBatch
+word Erase
+word Export
+word Fetch
+word Get
+word GetCursor
+word GetObject
+word Interrupted
+word InvalidData
+word InvalidInput
+word IsADirectory
+word List
+word ListObjectsV2
+word NotADirectory
+word NotFound
+word Other
+word PermissionDenied
+word Publish
+word PutObject
+word Query
+word Read
+word ReadOnlyFilesystem
+word ReceiveMessage
+word Restore
+word SendMessage
+word Stat
+word StorageFull
+word TailLog
+word TimedOut
+word Transact
+word Uncategorized
+word UnexpectedEof
 word aborted
 word absent
 word accepted

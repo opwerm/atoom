@@ -115,6 +115,13 @@ func TestFilter(t *testing.T) {
 			slog.String("procedure", "atoom.store.v1alpha1.ItemService/Get"), slog.String("version", "v0.37.1-0.20261229000000-0123456789ab"),
 			slog.String("wait", "1.5s"), slog.String("since", "2026-12-29T10:00:00Z"),
 		}, "procedure=atoom.store.v1alpha1.ItemService/Get version=v0.37.1-0.20261229000000-0123456789ab wait=1.5s since=2026-12-29T10:00:00Z"},
+		"a failed call": {[]slog.Attr{slog.String("call", "PutObject"), slog.String("method", "Transact"), slog.String("kind", "NotFound")},
+			"call=PutObject method=Transact kind=NotFound"},
+		"a code of PostgreSQL": {[]slog.Attr{slog.String("sqlstate", "40P01"), slog.String("code", "SQLSTATE 23505")}, "sqlstate=40P01 code=SQLSTATE 23505"},
+		"a code of SQLite":     {[]slog.Attr{slog.String("code", "SQLITE 5")}, "code=SQLITE 5"},
+		"not a code": {[]slog.Attr{
+			slog.String("code", "*errors.errorString"), slog.String("sqlstate", "a text"), slog.String("call", "23505"),
+		}, ""},
 		"not of the shape": {[]slog.Attr{
 			slog.String("procedure", "a.b/C"), slog.String("version", "1.2.3-some-words"), slog.String("wait", "soon"), slog.String("bytes", "3"),
 		}, ""},
