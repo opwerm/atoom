@@ -27,6 +27,8 @@ const (
 	shapeNone shape = "number"
 	// shapeWord: a word of the list below.
 	shapeWord shape = "word"
+	// shapeCode: a word of the list below, or what a database calls an error: a SQLSTATE (also after its name) or SQLITE and a number.
+	shapeCode shape = "code"
 	// shapeProcedure: a procedure of a port, such as atoom.store.v1alpha1.ItemService/Get.
 	shapeProcedure shape = "procedure"
 	// shapeVersion: a release, such as v1.2.3, or a pseudo-version, or (devel).
@@ -46,8 +48,10 @@ var fields = map[string]shape{
 	"bound":                   shapeNone,
 	"buttons_removed":         shapeNone,
 	"bytes":                   shapeNone,
-	"code":                    shapeWord,
+	"call":                    shapeWord,
+	"code":                    shapeCode,
 	"cut":                     shapeNone,
+	"depth":                   shapeNone,
 	"dimensions":              shapeNone,
 	"driver_holds_pin":        shapeNone,
 	errorTypeKey:              shapeWord,
@@ -59,8 +63,10 @@ var fields = map[string]shape{
 	"hold":                    shapeDuration,
 	"input_tokens":            shapeNone,
 	"keys":                    shapeNone,
+	"kind":                    shapeWord,
 	"known":                   shapeNone,
 	"looped":                  shapeNone,
+	"method":                  shapeWord,
 	"ms":                      shapeNone,
 	"not_after":               shapeNone,
 	"outcome":                 shapeWord,
@@ -78,7 +84,10 @@ var fields = map[string]shape{
 	"segments":                shapeNone,
 	"sent":                    shapeNone,
 	"since":                   shapeTime,
+	"sqlstate":                shapeCode,
+	"started_anew":            shapeNone,
 	"status":                  shapeNone,
+	"stream_sequence":         shapeNone,
 	"swept":                   shapeNone,
 	"texts":                   shapeNone,
 	"took":                    shapeNone,
@@ -103,10 +112,18 @@ var words = []string{
 	"killed", "quota", "reach", "schema", "slow", "template", "unfit",
 	// Where a request to a model failed.
 	"body", "connection", "finish_reason", "read", "request", "size", "status",
+	// What a driver asked of its store, queue or index when that failed.
+	"Ack", "Add", "Consumer", "Create", "CreateStream", "DeleteMessageBatch", "Erase", "Export", "Fetch", "Get", "GetCursor",
+	"GetObject", "List", "ListObjectsV2", "Publish", "PutObject", "Query", "Read", "ReceiveMessage", "Restore", "SendMessage",
+	"Stat", "TailLog", "Transact",
+	// The kinds of an error of the file system, as Rust names them.
+	"AlreadyExists", "Interrupted", "InvalidData", "InvalidInput", "IsADirectory", "NotADirectory", "NotFound", "Other",
+	"PermissionDenied", "ReadOnlyFilesystem", "StorageFull", "TimedOut", "Uncategorized", "UnexpectedEof",
 }
 
 var (
 	procedureForm = regexp.MustCompile(`^atoom(\.[a-z][a-z0-9_]{0,30}){1,5}\.[A-Z][A-Za-z]{0,60}Service/[A-Z][A-Za-z]{0,60}$`)
+	codeForm      = regexp.MustCompile(`^((SQLSTATE )?[0-9A-Z]{5}|SQLITE [0-9]{1,6})$`)
 	versionForm   = regexp.MustCompile(`^(\(devel\)|v?[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-(rc|alpha|beta|dev)(\.?[0-9]{1,6})?|-([0-9]+\.)?[0-9]{14}-[0-9a-f]{12})?(\+dirty)?)$`)
 )
 
@@ -115,6 +132,8 @@ func (s shape) allows(v string) bool {
 	switch s {
 	case shapeWord:
 		return slices.Contains(words, v)
+	case shapeCode:
+		return slices.Contains(words, v) || codeForm.MatchString(v)
 	case shapeProcedure:
 		return procedureForm.MatchString(v)
 	case shapeVersion:
