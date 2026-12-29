@@ -1,350 +1,220 @@
-# The state of large files in the host's database
+# The state of large files in the host's database, version 1
 
-The design of `atoom.id/largefile/postgres` and of what [`keep`](../keep/README.md) still needs, for step 3 of [record 0093](../../docs/decisions/0093-large-files-are-a-port-of-their-own.md), sections 6 and 7. **Not built, and no SQL of this page was run.** Where it goes further than the record it says **(Q1)** and so on: [the open questions](#8-open-questions), whose proposals the text follows. It assumes the delete service of the same step: `largefile.DeleteClient`, whose `Delete(path)` succeeds when the bytes are gone or were not there, and is refused with `locked` or `rule`.
-
-A **file** is one name. A **mark** is what is known of a file in one store. An **order** is a deletion that must happen in one store. A **claim** is the right of one uploader to a reserved name. A **turn** is the right of one process to work on one store. **Late** is a setting, 12 hours by default: the longest time after which a call that was sent to a store can still take effect. It must be longer than every driver's largest time for an upload (6 h by default), with room for the store's own work **(Q3)**.
+The design of `atoom.id/largefile/postgres` and of what [`keep`](../keep/README.md) still needs, for step 3 of [record 0093](../../docs/decisions/0093-large-files-are-a-port-of-their-own.md). **Not built, and no SQL of this page was run.** **(Q1)** and so on point to [the open questions](#9-open-questions), whose proposals the text follows. **In version 1** files are reserved, recorded and adopted; copied to several stores, read back and looked for; and a bad copy is replaced when the same bytes come in again. **Nothing is deleted for good** ([left for later](#8-left-for-later)). It fits a host with one store, and one whose names are made from the content, so that a file always has the same name and the same bytes. It assumes the delete service of the port, which only `Replace` uses, and three changes of `copies`: `StateKept` (no marks mean a new file, not a lost state), `Lines` in batches, and one alert for a store that lost much. A **mark** is what is known of a file in one store. **Late** is a setting, one hour by default: the longest time after which a delete that got no answer can still take effect **(Q3)**.
 
 ## 1. The tables
 
-They are in a PostgreSQL schema of their own, which the host names. Names have the collation `C`, byte by byte, as `copies` compares them.
-
-```text
-          Reserve            Record             Order             the last order closed
-  (none) ─────────► reserved ───────► recorded ───────► ordered ──────────────────────► done
-                       └───── GiveUp, GiveUpLate ─────────► ▲ └◄── found by a listing ───┘
-```
+In a PostgreSQL schema of their own, which the host names. Names have the collation `C`, byte by byte, as `copies` compares them. A file goes from nothing to `reserved` to `recorded`, or straight to `recorded`; giving up removes a reserved row.
 
 ```sql
 CREATE TABLE versions (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
--- One row, only to be locked: FOR SHARE by whoever makes a row for each store, FOR UPDATE by whoever changes the list of stores.
+-- One row, only to be locked: FOR SHARE by whoever makes a mark for each store, FOR UPDATE by whoever adds a store.
 CREATE TABLE gate (id smallint PRIMARY KEY CHECK (id = 1)); INSERT INTO gate VALUES (1);
 CREATE TABLE stores (
   name text COLLATE "C" PRIMARY KEY CHECK (octet_length(name) BETWEEN 1 AND 63),
-  filled_to text COLLATE "C" NOT NULL DEFAULT '', filled_at timestamptz, -- how far AddStore came with older files, and when it ended
-  turn uuid, turn_until timestamptz,                                     -- who works on the store
-  position text NOT NULL DEFAULT '',                                     -- where FindGone came to
-  retired_at timestamptz,                                                -- the row stays, so the name is never used again
-  CHECK ((turn IS NULL) = (turn_until IS NULL)), CHECK (retired_at IS NULL OR turn IS NULL)
+  filled_to text COLLATE "C" NOT NULL DEFAULT '', filled_at timestamptz,  -- how far AddStore came with older files, and when it ended
+  position text NOT NULL DEFAULT '', unknown bigint NOT NULL DEFAULT 0    -- where FindGone came to, and what it counted on the way
 );
 CREATE TABLE files (
   name text COLLATE "C" PRIMARY KEY CHECK (octet_length(name) BETWEEN 1 AND 1024),
-  state text NOT NULL CHECK (state IN ('reserved', 'recorded', 'ordered', 'done')),
-  size bigint NOT NULL CHECK (size >= 0), sha256 bytea CHECK (octet_length(sha256) = 32),
+  state text NOT NULL CHECK (state IN ('reserved', 'recorded')), reserved_at timestamptz, recorded_at timestamptz,
+  size bigint NOT NULL CHECK (size >= 0), sha256 bytea NOT NULL CHECK (octet_length(sha256) = 32),
   piece_bytes bigint NOT NULL CHECK (piece_bytes >= 0), pieces bytea NOT NULL, -- 32 octets a piece, joined; empty: recorded without
-  first_store text COLLATE "C" NOT NULL REFERENCES stores (name), claim uuid, claim_until timestamptz,
-  reserved_at timestamptz NOT NULL, recorded_at timestamptz, ordered_at timestamptz, done_at timestamptz,
-  repair_store text COLLATE "C" REFERENCES stores (name),                -- the one store whose bad copy may be deleted now
-  repair_at timestamptz,                                                 -- when a delete for a repair was last sent
-  CHECK ((state = 'reserved') = (claim IS NOT NULL)), CHECK ((claim IS NULL) = (claim_until IS NULL)),
-  CHECK (state <> 'recorded' OR recorded_at IS NOT NULL),
-  CHECK ((state IN ('ordered', 'done')) = (ordered_at IS NOT NULL)), CHECK ((state = 'done') = (done_at IS NOT NULL)),
-  CHECK (sha256 IS NOT NULL OR state IN ('ordered', 'done')), CHECK (repair_store IS NULL OR state = 'recorded'),
+  CHECK ((state = 'recorded') = (recorded_at IS NOT NULL)), CHECK (state = 'recorded' OR reserved_at IS NOT NULL),
   CHECK (octet_length(pieces) = 0 OR (size > 0 AND piece_bytes > 0 AND octet_length(pieces) = 32 * ((size - 1) / piece_bytes + 1)))
 );
-CREATE INDEX files_reserved ON files (claim_until, name) WHERE state = 'reserved';
-CREATE INDEX files_repair ON files (repair_store, name) WHERE repair_store IS NOT NULL;
--- One row for each recorded file and each store that is not retired, made with the record: put_at NULL is "not there yet".
+CREATE INDEX files_reserved ON files (reserved_at) WHERE state = 'reserved';
+-- One row for each recorded file and each store, made with the record: put_at NULL is "not there yet".
 CREATE TABLE marks (
   name text COLLATE "C" NOT NULL REFERENCES files (name), store text COLLATE "C" NOT NULL REFERENCES stores (name),
-  recorded_at timestamptz NOT NULL,                                      -- that of the file, for the index
+  recorded_at timestamptz NOT NULL,                                       -- that of the file, for the index
   put_at timestamptz, found_at timestamptz, bad boolean NOT NULL DEFAULT false, missing boolean NOT NULL DEFAULT false, -- copies.Mark
-  look boolean NOT NULL DEFAULT false,                                   -- somebody saw it fail: read it again soon
-  PRIMARY KEY (name, store),
-  CHECK (put_at IS NOT NULL OR (found_at IS NULL AND NOT bad AND NOT look)), CHECK (bad OR NOT missing)
+  read_from timestamptz NOT NULL DEFAULT '-infinity',                     -- from when the time to the next reading counts
+  look boolean NOT NULL DEFAULT false, rev bigint NOT NULL DEFAULT 0,     -- somebody saw it fail: read it soon; raised by each change
+  delete_id uuid, delete_at timestamptz,                                  -- a delete that was sent and has no answer
+  PRIMARY KEY (name, store), CHECK (bad OR NOT missing), CHECK ((delete_id IS NULL) = (delete_at IS NULL)),
+  CHECK (put_at IS NOT NULL OR (found_at IS NULL AND NOT bad AND NOT look AND delete_at IS NULL))
 );
 CREATE INDEX marks_open ON marks (store, recorded_at, name) WHERE put_at IS NULL OR bad OR look;
-CREATE INDEX marks_due ON marks (store, COALESCE(found_at, timestamptz '-infinity'), name) WHERE put_at IS NOT NULL AND NOT bad;
-CREATE TABLE orders (
-  name text COLLATE "C" NOT NULL REFERENCES files (name), store text COLLATE "C" NOT NULL REFERENCES stores (name),
-  ordered_at timestamptz NOT NULL, next_at timestamptz NOT NULL, deleted_at timestamptz, -- asked next; the first delete that succeeded
-  refused text CHECK (refused IN ('locked', 'denied', 'failed')),        -- the last answer, when it was no success
-  closed_at timestamptz, ended text CHECK (ended IN ('deleted', 'store destroyed')),
-  PRIMARY KEY (name, store), CHECK ((closed_at IS NULL) = (ended IS NULL))
-);
-CREATE INDEX orders_open ON orders (store, next_at, name) WHERE closed_at IS NULL;
+CREATE INDEX marks_due ON marks (store, read_from, name) WHERE put_at IS NOT NULL AND NOT bad;
 ```
 
-| Index | The query that needs it |
-| --- | --- |
-| `files` key | a file by name; the names in the range of a listing's page; filling a new store; "never used again" |
-| `files_reserved`, `files_repair` | reserved rows whose time and further wait have passed; the claims for a repair that a store still holds |
-| `marks` key | the marks of one file in every store: to read it, to find the good copy, to order it. With the store: `State.Get` and `State.Put` |
-| `marks_open`, `marks_due` | a pass: what is not there, gone, damaged or to be looked at, the oldest first, and the age of the oldest file that is not outside; what is due to be read back, the longest unread first |
-| `orders` key, `orders_open` | whether a file has an order left; the open orders of a store that are due |
-
-**"Paused" is not in the tables:** it is the host's. The rows of `marks` that exist from the start make "nothing to do" an empty range of an index, and not a search through all files; a store that is added later must be filled. When a file is done its hashes are removed, and name, size and dates stay **(Q9)**.
+**What needs each index.** The key of `files`: a file by name, the names of a listing's page, filling a new store. `files_reserved`: `GiveUpLate`. The key of `marks`: one mark, or those of one file in every store. `marks_open`: a pass, and the age of the oldest file without a good copy in a store. `marks_due`: what is due to be read back, the longest waiting first.
 
 ## 2. The transactions
 
-- **Whose.** `Reserve`, `Record`, `Order` and `Retire` run in the host's (`pgx.Tx`). All others are short ones of the library's own. None is open while a store is called.
-- **Isolation: READ COMMITTED, everywhere,** because a statement after a lock must see what its last holder committed. The calls in the host's transaction refuse another one with `ErrIsolation` **(Q12)**.
-- **Locks in one order:** `gate`, `stores`, `files` by name, then `marks` and `orders`. A host calls the library **last** in its transaction, so that its own rows always come before ours. A deadlock that it makes all the same is PostgreSQL's `40P01`: it runs its transaction again.
-- **The clock is the database's:** `clock_timestamp()` in the host's transaction, which may have begun long ago, and `now()` in the library's own. Only the dates in `marks` are of the host's clock (`copies.Options.Now`), and are compared only with it.
-- **Durability.** Every call that writes raises `synchronous_commit` to `on` for its transaction when it is `off` or `local`: an order that a crash forgets after the bytes are gone is the worst case. `fsync` off is refused at the start, as in [`store/postgres`](../../store/postgres/docs/design.md). **A crash** before a commit leaves what was there before; below is only what more there is to say.
+- **Whose.** `Reserve`, `Record` and `Adopt` run in the host's (`pgx.Tx`), at **READ COMMITTED**; another isolation is refused with `ErrIsolation`. All others are short ones of the library's own. None is open while a store is called.
+- **Locks in one order:** `gate`, `files` by name, `marks`. A host calls the library last in its transaction. A deadlock that it makes all the same is `40P01`, and it runs its transaction again.
+- **Clocks.** The database's for `reserved_at`, `recorded_at` and `delete_at`: `clock_timestamp()` in the host's transaction, `now()` in our own. The host's (`copies.Options.Now`) for `put_at`, `found_at` and `read_from`, which are compared only with it.
+- **Durability.** Every write raises `synchronous_commit` to `on` for its transaction when it is `off` or `local`. `fsync` off is refused at the start, as in [`store/postgres`](../../store/postgres/docs/design.md). A crash before a commit leaves what was there before; below is only what more there is to say.
 
-**Reserve** (host's, committed **before** the upload starts). One statement takes a free name, or **takes over** a row whose time has passed:
+**Reserve** (host's, committed **before** the upload), so that an object is known before it is there:
 
 ```sql
-INSERT INTO files (name, state, size, sha256, piece_bytes, pieces, first_store, claim, claim_until, reserved_at)
-SELECT $1, 'reserved', $2, $3, $4, $5, s.name, $7, clock_timestamp() + $8, clock_timestamp() FROM stores s WHERE s.name = $6 AND s.retired_at IS NULL
-ON CONFLICT (name) DO UPDATE SET claim = EXCLUDED.claim, claim_until = EXCLUDED.claim_until, first_store = EXCLUDED.first_store
-  WHERE files.state = 'reserved' AND files.claim_until <= clock_timestamp() AND files.size = EXCLUDED.size AND files.sha256 = EXCLUDED.sha256
-    AND files.piece_bytes = EXCLUDED.piece_bytes AND files.pieces = EXCLUDED.pieces
-RETURNING name;
+INSERT INTO files (name, state, size, sha256, piece_bytes, pieces, reserved_at) VALUES ($1, 'reserved', $2, $3, $4, $5, clock_timestamp())
+ON CONFLICT (name) DO UPDATE SET reserved_at = EXCLUDED.reserved_at
+  WHERE files.state = 'reserved' AND files.size = EXCLUDED.size AND files.sha256 = EXCLUDED.sha256 RETURNING name;
+SELECT f.state, f.size, f.sha256, m.store FROM files f LEFT JOIN marks m ON m.name = f.name AND m.bad WHERE f.name = $1; -- when no row came
 ```
 
-No row: a second statement says why. `ErrBusy` (in time: ask later), `ErrRecorded` (use the file that is there), `ErrGone` (ordered or done) and `ErrOther` (another file): take a new name, `ErrStore` (unknown or retired). It locks the file's row; a second caller waits for the commit, then hears `ErrBusy`, or gets the name after a rollback. A crash after the commit leaves a reserved row, to be taken over or given up. After a take over the store may answer `taken`: the uploader compares the copy with its own hash (`Stat` is enough when the store has checked the SHA-256). Right: `Record`. Wrong: `GiveUp`, and a new name.
+A row that is reserved already is a success: two uploads of the same bytes may run at once, and the store lets one win **(Q2)**. **Recorded with the same bytes** is `*RecordedError{Damaged}`, with the stores whose copy is bad or missing. None: there is nothing to send. Else the host calls `Replace` for each, with the bytes in its hand. Another size or hash is `ErrOther`: for a name made from the content, a fault of the host. A second caller waits for the first to commit. A crash after the commit leaves a reserved row, for the next try or for `GiveUpLate`. **Upload** (`keep.Upload`, no transaction): `Put`; on `taken` it reads the copy to its end and compares (`Stat` is enough when the store checked the SHA-256). The same bytes: a success. Other bytes: `ErrDiffers`, and nothing is changed **(Q5)**. No answer: an error; the next try puts it, or hears `taken`.
 
-**Renew** (own). `UPDATE files SET claim_until = now() + $3 WHERE name = $1 AND claim = $2 AND state = 'reserved'`; no row is `ErrLost`. `keep.Upload` renews every third of the lease (2 minutes by default) and **ends the upload** on `ErrLost`, or when two thirds have passed since it **sent** the last renewal that succeeded. It counts from before the sending on its own steady clock, so the row lasts at least as long as it believes. A renewal that is late is good while nobody took the row.
+**GiveUp, GiveUpLate** (own): `DELETE FROM files WHERE name = $1 AND state = 'reserved'`, and the same for all with `reserved_at < now() - $older`. The name is free again, **and nothing is sent to the store.** An upload that still runs can land later, whole or not at all, because the driver checks size and hash. **Nobody tries again:** an object that nobody knows, and `FindGone` counts it. **The same file comes again:** `Reserve`, `taken`, compared, `Record`. **Beside a new upload of the name:** the store lets one win; the other hears `taken`, or a failure and tries again, and compares: both brought the same bytes. **Its own uploader calls `Record` after all:** recorded, because `Record` needs no reserved row.
 
-**GiveUp** (own; one name by its claim) and **GiveUpLate** (own; by time):
+**Record** (host's, after the upload, with the message) and **Adopt** (host's, for files that are in a store already) are the same SQL, over arrays:
 
 ```sql
 SELECT 1 FROM gate WHERE id = 1 FOR SHARE;
-SELECT name FROM files WHERE state = 'reserved' AND claim_until < now() - $late ORDER BY claim_until, name LIMIT 100 FOR NO KEY UPDATE SKIP LOCKED;
-UPDATE files SET state = 'ordered', ordered_at = now(), claim = NULL, claim_until = NULL WHERE name = ANY($1) AND state = 'reserved';
-INSERT INTO orders (name, store, ordered_at, next_at)
-SELECT f.name, s.name, now(), now() FROM unnest($1::text[]) AS f(name) CROSS JOIN stores s WHERE s.retired_at IS NULL ON CONFLICT DO NOTHING;
+INSERT INTO files (name, state, size, sha256, piece_bytes, pieces, recorded_at)
+SELECT n, 'recorded', s, h, b, p, clock_timestamp() FROM unnest($1::text[], $2::bigint[], $3::bytea[], $4::bigint[], $5::bytea[]) AS t(n, s, h, b, p) ORDER BY n
+ON CONFLICT (name) DO UPDATE SET state = 'recorded', recorded_at = EXCLUDED.recorded_at
+  WHERE files.state = 'reserved' AND files.size = EXCLUDED.size AND files.sha256 = EXCLUDED.sha256;
+SELECT count(*) FROM unnest($1::text[], $2::bigint[], $3::bytea[]) AS t(n, s, h) JOIN files f ON f.name = n AND f.size = s AND f.sha256 = h;
+INSERT INTO marks (name, store, recorded_at, put_at, read_from) -- $6: the store, $7: the host's clock, $8: spread (0 for Record), $9: how many files
+SELECT f.name, s.name, f.recorded_at, CASE WHEN s.name = $6 THEN $7::timestamptz END, CASE WHEN s.name = $6 AND $8 > interval '0'
+         THEN $7 - $8 + $8 * (row_number() OVER (PARTITION BY s.name ORDER BY f.name)::float8 / $9) ELSE '-infinity' END
+  FROM files f CROSS JOIN stores s WHERE f.name = ANY($1)
+ON CONFLICT (name, store) DO UPDATE SET put_at = EXCLUDED.put_at, read_from = EXCLUDED.read_from, rev = marks.rev + 1
+  WHERE marks.put_at IS NULL AND EXCLUDED.put_at IS NOT NULL;
 ```
 
-`GiveUp` has no second statement, and its `UPDATE` has `AND claim = $2`: no row is `ErrLost`, and no order is made. Every store gets an order, since a take over may have named another first store. Two sweeps skip each other's rows. With no store left, the file is done at once (the last statement of "close an order"; also for `Order`).
+- A count below the number given is `ErrOther`, and **the host must roll back.** What is recorded already with the same bytes is a success, and its marks stay as they are: so a batch may be given twice, for example after a crash.
+- **Adopt spreads the reading back.** The marks are put and never read, and an empty `found_at` says so. `read_from` is a date in the past, another one for each file, so that each batch comes due evenly from now until `spread` from now; the host gives its `ReadBack` time. A date from which the time counts, and not a due date, follows a changed `ReadBack` at once. **It costs** 8 octets in each mark. 500,000 files in 90 days are 5,600 readings a day, 230 an hour; a round reads at most 100, so rounds must come at least every 25 minutes.
+- **Adopt asks no store.** The first whole listing after it finds what is not there or has another size, with nothing read. A batch of 5,000 takes these four statements: 100 batches for 500,000 files. A new file that is recorded is due at once, as `copies` has it: the next round reads it back.
 
-**Record** (host's, after the upload, with the message):
+**AddStore** (own), at every start for each store; one read when it is there and filled. Else (1) lock the gate `FOR UPDATE` and insert the store: from this commit `Record` makes marks for it; (2) in transactions of 5,000 names after `filled_to`, insert the marks of recorded files with `ON CONFLICT DO NOTHING` and set `filled_to`; with no name left, set `filled_at`. A crash goes on from `filled_to`. Because of the gate, no `Record` that did not see the store commits after the filling began.
+
+**What a pass reads** (own, one statement each, no lock), in pages with a cursor, so that files which are stuck in front hold up nothing:
 
 ```sql
-SELECT 1 FROM gate WHERE id = 1 FOR SHARE;
-UPDATE files f SET state = 'recorded', recorded_at = clock_timestamp(), claim = NULL, claim_until = NULL FROM stores s
- WHERE f.name = $1 AND f.claim = $2 AND f.state = 'reserved' AND s.name = f.first_store AND s.retired_at IS NULL RETURNING f.recorded_at, f.first_store;
-INSERT INTO marks (name, store, recorded_at, put_at) -- $5: the host's clock
-SELECT $1, s.name, $3, CASE WHEN s.name = $4 THEN $5::timestamptz END FROM stores s WHERE s.retired_at IS NULL;
+-- Unfinished; `wait` is what is left of `late` for a delete without an answer. Copy leaves out those that wait.
+SELECT f.name, f.size, f.sha256, m.*, GREATEST(m.delete_at + $late - now(), interval '0') AS wait FROM marks m JOIN files f ON f.name = m.name
+ WHERE m.store = $1 AND (m.put_at IS NULL OR m.bad OR m.look) AND (m.recorded_at, m.name) > ($2, $3) ORDER BY m.recorded_at, m.name LIMIT $4;
+-- Due: the same columns; $2 is the host's clock less ReadBack.
+ WHERE m.store = $1 AND m.put_at IS NOT NULL AND NOT m.bad AND m.read_from <= $2 AND (m.read_from, m.name) > ($3, $4) ORDER BY m.read_from, m.name LIMIT $5;
+-- Between: every file the host knows in a range of names, the reserved ones too.
+SELECT f.name, f.size, f.sha256, m.* FROM files f LEFT JOIN marks m ON m.name = f.name AND m.store = $1
+ WHERE f.name > $2 AND ($3 = '' OR f.name <= $3) ORDER BY f.name LIMIT $4;
 ```
 
-No row from the `UPDATE` is `ErrLost`, and **the host must roll back.** A row whose time has passed, and that nobody took or gave up, is recorded all the same. Several claims go in one call, sorted by name. A second caller (a take over, a give-up) waits, then finds it recorded. A crash before the commit leaves the reserved row and the object: the next try takes them over.
-
-**Order** (host's, with the removal of its own rows):
+**PutMark, Permit, Answered** (own). A finding counts only when nobody changed the mark since it was read, which is before the store was asked:
 
 ```sql
-SELECT 1 FROM gate WHERE id = 1 FOR SHARE;
-SELECT name, state FROM files WHERE name = ANY($1) ORDER BY name FOR NO KEY UPDATE;
-UPDATE files SET state = 'ordered', ordered_at = clock_timestamp(), repair_store = NULL WHERE name = ANY($1) AND state = 'recorded';
-DELETE FROM marks WHERE name = ANY($1);
-INSERT INTO orders ...; -- as in GiveUp, for the names that were recorded, with clock_timestamp()
+UPDATE marks SET put_at = $3, found_at = $4, bad = $5, missing = $6, read_from = COALESCE($4, timestamptz '-infinity'), look = false, rev = rev + 1,
+  delete_id = CASE WHEN delete_at > now() - $late THEN delete_id END, delete_at = CASE WHEN delete_at > now() - $late THEN delete_at END -- old: forgotten
+ WHERE name = $1 AND store = $2 AND rev = $7; -- PutMark
+UPDATE marks SET delete_id = $4, delete_at = now(), rev = rev + 1
+ WHERE name = $1 AND store = $2 AND rev = $3 AND bad AND NOT missing AND (delete_at IS NULL OR delete_at <= now() - $late); -- Permit
+UPDATE marks SET missing = missing OR $4, delete_id = NULL, delete_at = NULL, rev = rev + 1 WHERE name = $1 AND store = $2 AND delete_id = $3; -- Answered
 ```
 
-Ordered or done already is a success, so a second caller waits and then succeeds. An unknown name is `ErrUnknown`, a reserved one `ErrReserved` **(Q17)**. **Every store that is not retired gets an order, with a mark or without:** a copy may be on its way. A running pass learns of it when its next write finds no mark. After the commit the first loop that runs works on it.
+No row from `PutMark`: the finding is old and is dropped, with its alert. Without `rev`, a reading of the old bad copy that ends late would write "bad" over a copy that was just replaced. An answer that comes after its note was forgotten changes nothing. `Look` sets only `look`. **FindGone** (own): `UPDATE stores SET position = $3, unknown = $4 WHERE name = $1 AND position = $2`, after each page. Position and count change together, so a crash repeats a page and counts nothing twice. `Keeper` counts the `unknown in a store` of `copies`, and at the end of a listing raises **one alert with the number** when it is not 0. `Keeper.Unknown` lists the names: a new walk through the listing, each page asked against `files`, so what was recorded meanwhile is not in it.
 
-**What a pass reads** (own, one statement each, no lock). A page is a view of one moment, and every write checks again. A pass goes on from page to page with a cursor, so files that are stuck in front hold up nothing.
+## 3. Replace
 
-```sql
--- Unfinished, the oldest first, after the cursor ($2, $3).
-SELECT f.name, f.size, f.sha256, m.recorded_at, m.put_at, m.found_at, m.bad, m.missing, m.look FROM marks m JOIN files f ON f.name = m.name
- WHERE m.store = $1 AND (m.put_at IS NULL OR m.bad OR m.look) AND (m.recorded_at, m.name) > ($2, $3) AND f.state = 'recorded'
- ORDER BY m.recorded_at, m.name LIMIT $4;
--- Due to be read back: the same columns; $2 is the host's clock less Target.ReadBack. With r = COALESCE(m.found_at, timestamptz '-infinity'):
- WHERE m.store = $1 AND m.put_at IS NOT NULL AND NOT m.bad AND r <= $2 AND (r, m.name) > ($3, $4) AND f.state = 'recorded' ORDER BY r, m.name LIMIT $5;
--- Open orders.
-SELECT name FROM orders WHERE store = $1 AND closed_at IS NULL AND next_at <= now() ORDER BY next_at, name LIMIT $2;
--- Between: every file the host knows in a range of names, for FindGone. A name whose order in this store is closed is not "known".
-SELECT f.name, f.size, f.sha256, f.state, m.* FROM files f LEFT JOIN marks m ON m.name = f.name AND m.store = $1
- WHERE f.name > $2 AND ($3 = '' OR f.name <= $3) AND (f.state IN ('reserved', 'recorded')
-       OR EXISTS (SELECT 1 FROM orders o WHERE o.name = f.name AND o.store = $1 AND o.closed_at IS NULL)) ORDER BY f.name LIMIT $4;
-```
+`Replace(ctx, name, open)`: here are good bytes for a recorded file whose copy in this store is bad or missing. With one store there is no second good copy, so **from the delete until the upload has ended the host's bytes are the only ones: they lie in a file, synced, until `Replace` returns nil (Q1).**
 
-**Put a mark** (own, `State.Put`). `UPDATE marks SET put_at = $3, found_at = $4, bad = $5, missing = $6, look = false WHERE store = $1 AND name = $2`. It never inserts: **no row means that the file was ordered to go meanwhile, which is no error,** and the order removes the copy. An `Order` at the same moment waits for it, or makes it wait and find nothing. A crash after the copy and before the mark: the next pass sends again, hears `taken`, compares, and marks. `Look(store, name)` sets `look` on a mark that is put and not bad.
+| | Step | A crash after it, and what the next call finds |
+| --- | --- | --- |
+| 1 | **Check the new bytes** to their end against the size and the SHA-256 of the *record*. Wrong: `ErrDigest`, end | nothing was changed |
+| 2 | **Read the mark** with its `rev`. A delete has no answer, and `late` has not passed: `*WaitError{For}`, end | nothing was changed |
+| 3 | **Read the copy again,** all of it. Right: marked good with a new date, end: it was bad for a moment only. Gone: marked missing, go to 6. Wrong: marked bad. No answer, or a stream that breaks, is never "bad": an error, end | the mark says what was found |
+| 4 | **Permit,** with the `rev` of step 3. No row: somebody changed the mark. From 2 again, three times, then `ErrBusy` | the bad copy is there, with the note of a delete that was not sent: `WaitError` until `late` has passed, then from 3 |
+| 5 | **Delete,** with a deadline of one minute that began *before* the permit and is checked again before sending. Success: `Answered`, missing. `locked` or `rule`: `Answered`, the bad copy stays, an error. **No answer: the note stays, `WaitError`** | not noted: the same wait. Noted: the mark is missing, and the next call uploads at once |
+| 6 | **Upload** the new bytes, as `Upload` above | nothing is there, or the whole file: `taken`, and the same bytes |
+| 7 | **Mark:** put, not bad, not missing, due at once | the copy is good and the mark says missing: the next call or the next round marks it |
 
-**Close an order** (own, after a delete that succeeded):
+- **Upload only when no delete can still land:** each delete that was sent has answered, or `late` has passed. So the note is written before the delete, and every other process waits for it too.
+- **A copy that is right** is deleted only when it was read wrong twice, for the mark and in step 3. Even then the same bytes come back in step 6. When the mark said good, `Replace` works too, with the one reading of step 3. **With no delete service** a missing copy can be uploaded, and a bad one is `ErrNoDelete` and stays.
+- **Missing copies in a round:** when another store has a good copy, `Copy` adds it from there. When none has, `Copy` asks the store for the name. It is there (a crash after step 6): read and marked. It is not: it waits for `Replace`, with no alert "source missing".
+- **What stays possible:** a delete that lands more than `late` after it was sent, for example one from a machine that was suspended at that moment. The next listing finds the copy gone, and the same bytes must come in once more.
 
-```sql
-SELECT 1 FROM files WHERE name = $1 FOR NO KEY UPDATE;
-UPDATE orders SET deleted_at = COALESCE(deleted_at, now()), next_at = now() + $late, refused = NULL,
-       closed_at = CASE WHEN deleted_at <= now() - $late THEN now() END, ended = CASE WHEN deleted_at <= now() - $late THEN 'deleted' END
- WHERE name = $1 AND store = $2 AND closed_at IS NULL;
-UPDATE files f SET state = 'done', done_at = now(), sha256 = NULL, pieces = '', piece_bytes = 0
- WHERE f.name = $1 AND f.state = 'ordered' AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.name = f.name AND o.closed_at IS NULL);
-```
-
-- **The second delete closes it, `late` after the first (Q2).** The bytes go at the first; the second removes a copy that was still on its way.
-- **The lock on the file** lets two stores that close the last two orders at one moment go one after the other. Without it neither sees the other's, and the file is never done.
-- **Refused:** `UPDATE orders SET refused = $3, next_at = now() + $retry` (1 hour by default). `locked` waits; `denied` and `failed` wait with an alert. **A crash** between the delete and this: it is deleted again, and what is absent is a success.
-- **Reopen,** for names that a listing found and `Between` did not give: it locks the files; for the ordered and done ones it inserts an order for this store, or sets `closed_at`, `ended` and `deleted_at` of the closed one to NULL and `next_at` to `now()`; the files become `ordered`, with `done_at` NULL. It returns the names it knew. The others are the alert `unknown in a store`.
-
-**Take, renew and leave a turn** (own) **(Q4)**. `UPDATE stores SET turn = $2, turn_until = now() + $3 WHERE name = $1 AND retired_at IS NULL AND filled_at IS NOT NULL AND (turn IS NULL OR turn = $2 OR turn_until <= now())`. No row is `ErrHeld` or `ErrStore`. To leave sets both columns to NULL. `Keeper.Hold` renews it as `Upload` renews a claim, and ends the work when it is lost.
-
-**Repair** (own; the steps are in section 5). Two stores that claim one file go one after the other on its row, and the second gets nothing.
-
-```sql
--- claim
-UPDATE files f SET repair_store = $1 WHERE f.name = $2 AND f.state = 'recorded'
-   AND (f.repair_store = $1 OR (f.repair_store IS NULL AND (f.repair_at IS NULL OR f.repair_at <= now() - $late)))
-   AND EXISTS (SELECT 1 FROM marks m WHERE m.name = f.name AND m.store = $1 AND m.bad AND NOT m.missing)
-   AND EXISTS (SELECT 1 FROM marks m WHERE m.name = f.name AND m.store <> $1 AND m.put_at IS NOT NULL AND NOT m.bad);
--- permit, right before the delete
-UPDATE files f SET repair_at = now() FROM stores s
- WHERE f.name = $2 AND f.state = 'recorded' AND f.repair_store = $1 AND s.name = $1 AND s.turn = $3 AND s.turn_until > now();
--- end; when nothing was deleted, only the last statement. repair_at is never cleared: a delete whose answer was lost may still land.
-SELECT 1 FROM files WHERE name = $2 FOR NO KEY UPDATE;
-UPDATE marks SET missing = true WHERE name = $2 AND store = $1 AND bad;
-UPDATE files SET repair_store = NULL WHERE name = $2 AND repair_store = $1;
-```
-
-**AddStore** (own), called for each store at every start; one read when the store is there and filled. Else: (1) lock the gate `FOR UPDATE` and insert the store; a retired name is `ErrRetired`. From this commit `Record` and `Order` make rows for it. (2) In transactions of 5,000 names after `filled_to`: read the names without a lock, take `FOR SHARE` on those files that are `recorded`, in order, insert their marks with `ON CONFLICT DO NOTHING`, set `filled_to`; with no name left, set `filled_at`. After a crash it goes on from `filled_to`; two that fill at once do the same work twice.
-
-**Retire** (host's; the store is destroyed only **after** the commit): (1) lock the gate `FOR UPDATE`, then the store `FOR NO KEY UPDATE`. A turn in time is `ErrHeld`: only a paused store is retired. Retired already is a success. (2) Count the files whose only good copy is there: more than none is `ErrOnlyCopy` with the number, unless `AcceptLoss` is set **(Q6)**. (3) Lock the files with an open order there or a `repair_store` that names it; close those orders as `store destroyed`, clear those repairs, set files with no open order to done. (4) `DELETE FROM marks WHERE store = $1`; set `retired_at`, and the turn to NULL. `Record` and `Order` wait until the host commits: reckoned in seconds for a million marks, not measured.
-
-## 3. The races
+## 4. The races
 
 | Race | Outcome | What guarantees it |
 | --- | --- | --- |
-| record against give-up | one wins: the give-up finds no reserved row, or `Record` is `ErrLost` and the host rolls back | the lock on the file's row, and the state in the `WHERE` |
-| renew against the row's time | late but not taken: it lives on. Taken over or given up: `ErrLost`, the upload ends, and its `Record` is `ErrLost` too | the same row, and another claim; the uploader stops itself at two thirds of the lease |
-| order against a running copy | the copy ends, its mark finds no row, and the delete of the same loop comes after it | an order for every store; one loop; `State.Put` never inserts |
-| order against reading back, or against the source of a copy | the reading ends or fails, and no mark comes back | the same. The loop drops an alert about a file that has an order by then |
-| order against a new store | the order is made for it, or the file is never copied to it | the gate, and `FOR SHARE` while filling |
-| repair against an order | not permitted; a delete that was sent is what the order wants too | the state in the permit |
-| two stores repair one file | one waits, also for `late` after the other's delete | `repair_store`, `repair_at` |
-| two processes with the loop of one store | `ErrHeld`. One that stalls and loses its turn stops at its next call; what it had sent is one of the next two rows | the turn; the permit asks the database |
-| a late copy after a delete | the second delete removes it. Later than `late`: a listing finds it, and the order opens again | two deletes; `Reopen` |
-| a late delete after a repair | the new copy is gone and its mark says "put": `FindGone` or `ReadBack` finds it, and it is added again | no other store deletes this file for a repair within `late` |
-| retire against an open order | the order first: closed as destroyed. `Retire` first: no order for that store | the gate |
-| retire against a running loop, or a repair that reads there | `ErrHeld`; `ErrOnlyCopy`, for the store under repair has no good mark | the turn; the marks |
-| the database's clock jumps (another server takes over) | forward: a claim or a turn ends early, as above; a wait of `late` gets shorter by the jump. Backward: things wait longer | `late` is far longer than such a jump; a longer one is not covered |
-| a clock of the host differs from the database's | an uploader's: nothing. A loop's: copies are read back too early or late, and `FindGone` skips a file that was just put | an uploader measures a duration and compares no time; dates in `marks` start no deletion |
+| two uploads of one name; record against give-up; `Adopt` against an upload | recorded once, and each caller of `Record` hears a success | the store writes a name once; `Record` needs no reserved row |
+| record against a new store | the file has a mark there | the gate |
+| two `Replace` of one file at once | one gets the permit; the other starts again and finds "wait", "missing" or "right". Both may upload: one wins, the other compares | `rev` in the permit |
+| one of them stalls | after reading the bad copy: its finding or its permit meets another `rev`, and it deletes nothing. After the permit: the others wait for `late`, and when it wakes its deadline has passed | `rev`; the note and the deadline |
+| `Replace` against `ReadBack`, `FindGone` or `Copy` | an old finding is dropped; nothing is added while a delete has no answer | `rev`; `wait` |
+| two loops of one store | double work; each finding counts once, and the listing goes on from one of them | `rev`; the position in the `WHERE`; a name is written once |
+| a clock of the host differs from the database's; the database's jumps forward | read back too early or late; the wait after a lost answer is shorter by the jump, which is **not covered** beyond `late` | the database alone measures `late` |
 
-## 4. The Go API
+**There is no turn for a store,** a lease that lets one process work on it. It protected deletes in a loop. Now a loop only reads and creates: the store writes a name once, and `rev` drops an old finding. The one delete is guarded in its own row. What a turn would still save is double work, so it is out, and comes back with the first loop that deletes.
 
-In `keep`, two interfaces, `Files` and `Reservations`, for what the library reads and writes in the background. Both are safe for use from several goroutines. **Each call also takes a `ctx` first and returns an `error` last,** left out here:
+## 5. The Go API
 
-| | Calls |
-| --- | --- |
-| `Files`: what a pass reads | `Unfinished(store string, after Cursor, limit int) []Kept`, `Due(store string, before time.Time, after Cursor, limit int) []Kept`, `Between(store, after, last string, limit int) []Kept` |
-| marks | `copies.State` (a line is a file: `Get` gives no mark or one, and `Put` of more is an error), `File(name string) (f File, good []string)` (a recorded file and the stores whose mark is good), `Look(store, name string)` (also for what `Reader.Failed` hears, but not from within it), `Position(store string) string`, `SetPosition(store, position string)` |
-| orders | `OpenOrders(store string, limit int) []string`, `Deleted(store, name string, late time.Duration)`, `Refused(store, name string, r Refusal, retry time.Duration)`, `Reopen(store string, names []string) (known []string)` |
-| the turn; repair | `Take(turn Turn, lease time.Duration)` (also renews), `Leave(turn Turn)`; `Repairs(store string, limit int) []Kept` (the claims the store still holds), `ClaimRepair(store, name string, late time.Duration) bool`, `PermitRepair(turn Turn, name string) bool`, `EndRepair(store, name string, deleted bool)` |
-| `Reservations` | `Renew(c Claim, lease time.Duration)`, `GiveUp(c Claim)`, `GiveUpLate(late time.Duration) int` |
+In `keep`, the interface `Files`, for what runs in the background. Each call also takes a `ctx` first and returns an `error` last, left out here: `Unfinished(store string, after Cursor, limit int) []Kept`, `Due(store string, before time.Time, after Cursor, limit int) []Kept`, `Between(store, after, last string, limit int) []Kept`, `File(name string) (f File, good []string)` (with the stores whose mark is good), `Mark(store, name string) Kept`, `PutMark(store, name string, m copies.Mark, rev int64) (ok bool)`, `Look(store, name string)`, `Listing(store string) (position string, unknown int64)`, `SetListing(store, old, position string, unknown int64) (ok bool)`, `Known(names []string) []string`, `Permit(store, name string, rev int64, id [16]byte) (ok bool)`, `Answered(store, name string, id [16]byte, deleted bool)`. `Cursor` is a time and a name; `Kept` is a `copies.File` with `Recorded`, `Mark` (zero: not there yet), `Look`, `Rev` and `Wait`.
 
-```go
-type (
-	Claim   struct { Name string; ID [16]byte }
-	Turn    struct { Store string; ID [16]byte }
-	Cursor  struct { Time time.Time; Name string }
-	Kept    struct { copies.File; Recorded time.Time; Mark copies.Mark; Look bool } // Mark is zero when the copy is not there yet
-	Refusal string                                                                  // "locked", "denied", "failed"
-)
-// Upload runs put while it renews the claim, and ends put's context when the claim is lost.
-func Upload(ctx context.Context, r Reservations, c Claim, lease time.Duration, put func(context.Context) error) error
-```
-
-`Keeper` is the work on **one** store, each call one bounded batch (100 files; one page for `FindGone`), so an order does not wait behind all copies. It holds a `copies.Copier` with this store as its one target. The source is a `Reader` over the other stores whose mark is good, nearest first; when all say `gone` it answers `copies.ErrAbsent`. `Copy` also calls `LookAgain` for the marks with `look`. In `postgres`:
+A `Keeper` is the work on one store: its client, the delete client or nil, the other stores to copy from, `ReadBack`, `Files`, and an alert callback with a count. It holds a `copies.Copier` with this one target, and gives it a state that answers `Get` from the page just read and sends `Put` to `PutMark`. It starts no timer. Its calls are `Copy(ctx)` (100 files; also the marks with `look`), `ReadBack(ctx)` (100), `FindGone(ctx)` (one page), `Unknown(ctx, each func(copies.Entry) error)` and `Replace(ctx, name, open)`. In `postgres`, where `*DB` is `keep.Files`:
 
 ```go
 func Migrate(ctx context.Context, pool *pgxpool.Pool, schema string) error // and Check, with the same parameters
-func Script(schema string, from int) (string, error) // the migrations after from, for the host's own tool
-func New(o Options) (*DB, error)                     // Options{Pool, Schema}; *DB is keep.Files and keep.Reservations
-func (d *DB) Reserve(ctx context.Context, tx pgx.Tx, f keep.File, first string, lease time.Duration) (keep.Claim, error)
-func (d *DB) Record(ctx context.Context, tx pgx.Tx, claims ...keep.Claim) error
-func (d *DB) Order(ctx context.Context, tx pgx.Tx, names ...string) error
-func (d *DB) Retire(ctx context.Context, tx pgx.Tx, store string, o RetireOptions) error // RetireOptions{AcceptLoss bool}
+func Script(schema string, from int) (string, error)                       // the same SQL, for the host's own tool
+func New(o Options) (*DB, error)                                           // Options{Pool, Schema, Late}
+func (d *DB) Reserve(ctx context.Context, tx pgx.Tx, f keep.File) error
+func (d *DB) Record(ctx context.Context, tx pgx.Tx, store string, files ...keep.File) error
+func (d *DB) Adopt(ctx context.Context, tx pgx.Tx, store string, spread time.Duration, files []keep.File) error
+func (d *DB) GiveUp(ctx context.Context, name string) error // and GiveUpLate(ctx, older), which says how many
 func (d *DB) AddStore(ctx context.Context, store string) error
-func (d *DB) OldestMissingIn(ctx context.Context, stores ...string) (time.Time, error) // the oldest file without a good copy in one of them
-```
+func (d *DB) OldestMissingIn(ctx context.Context, stores ...string) (time.Time, error)
 
-It is a library with no program, for every [installation shape](../../docs/installation-shapes.md) that reaches a PostgreSQL; on Lambda a scheduled call runs one round. `keep` does not import pgx. **The host's loop for one store;** one more loop calls `GiveUpLate`:
-
-```go
-k, err := keep.NewKeeper(keep.KeeperOptions{
-	Name: "vault", Word: copies.Outside, Store: vault, Delete: vaultDelete, // Delete nil: orders and bad copies wait, with an alert
-	From: []keep.Copy{house, spare}, Files: db, ReadBack: 90 * 24 * time.Hour, Late: 12 * time.Hour, Alert: alert,
-})
-for ctx.Err() == nil {
-	run, stop := pauses.Context(ctx, "vault")            // the host's: ended while the store is paused
-	err := k.Hold(run, func(ctx context.Context) error { // takes the turn, renews it, ends ctx when it is lost
-		return errors.Join(k.Copy(ctx), k.Repair(ctx), k.Delete(ctx), k.ReadBack(ctx), k.FindGone(ctx)) // one after the other
-	})
-	stop()
-	report(err) // keep.ErrHeld: another process has the turn
-	wait(ctx, interval)
+// The host. A file comes in, and its bytes lie in a synced file that open reads.
+var there *keep.RecordedError
+switch err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return db.Reserve(ctx, tx, f) }); {
+case errors.As(err, &there): // known: only a damaged copy needs these bytes
+	for _, store := range there.Damaged {
+		failed(store, keepers[store].Replace(ctx, f.Path, open)) // *keep.WaitError: keep the bytes, and call again
+	}
+case err == nil:
+	failed("vault", keep.Upload(ctx, vault, f, open)) // when nil, in the message's transaction: db.Record(ctx, tx, "vault", f)
+}
+for run.Err() == nil { // the loop of one store; pausing it ends run
+	report(errors.Join(k.Copy(run), k.ReadBack(run), k.FindGone(run)))
+	wait(run, interval)
 }
 ```
 
-**`copies.State` in rows:** `Get` is one row of `marks`, and `put_at` NULL or no row is no mark. `Put` is the `UPDATE` above; with no marks, and for `Forget`, it sets the row back to "not there yet". For **1,000,000 files and three stores** there are 1,000,000 rows in `files` and 3,000,000 in `marks`: with names of 40 bytes about 0.3 GB and 0.9 GB with their indexes, reckoned from the widths of the columns and **not measured**.
-
-| Work | Queries |
-| --- | --- |
-| a round with nothing to do | for each store 7: the turn, unfinished (for `Copy` and for `Repair`), claims, orders, due, leaving. The five searches each find an empty range of an index. 21 for three stores, and no call to a store. `FindGone` adds one page of the listing and 3 queries |
-| the listing of a whole store | 1,000 pages of 1,000 names, 3 queries each (`Position`, `Between`, `SetPosition`) |
-| a new file | about 5 in the host's transactions, then 1 `Put` for each other store |
-| `copies` given all files each time | 1,000,000 `Get` for each store and pass: never do this |
-
-`Keeper` gives `copies` a state that answers `Get` from the page that was just read, and passes `Put` on; without it a listing asks 1,000,000 times. That is safe because one loop writes the marks of a store, and `Put` only updates.
-
-## 5. Repair
-
-When store X has the delete service: first each claim that X still holds, then each unfinished file whose mark in X is bad and not missing. A held claim whose mark is not bad any more, or that step 1 refuses, is ended, so that it blocks no other store.
-
-| | Step | A crash after it |
-| --- | --- | --- |
-| 1 | **Claim** the file for X. Refused when no other store has a good mark, another store has the claim, or a delete for a repair was sent within `late`: an alert, and later again | the claim stays, and X's next round goes on with it. It has no time limit: one that ran out could let two stores delete |
-| 2 | **Look again** at X (`Copier.LookAgain`) **(Q7)**. Right: the word comes back, end. Gone: it is `missing`, end. No answer: the next round | as after 1 |
-| 3 | **Read a good copy to its end, now:** all of it from one store Y with a good mark, against size and SHA-256. Wrong: `Look(Y)`, and the next store. None: an alert, end | as after 1: it is read again |
-| 4 | **Permit:** the file is recorded, X has the claim, this process has the turn; `repair_at` is noted | as after 1 |
-| 5 | **Delete** in X, with a deadline of one minute. `locked`, `denied`: it stays, with an alert, end; again after `late`. No answer: the next round, from 2 | X has no copy and its mark says bad: step 2 finds it gone |
-| 6 | **End:** the mark is `missing`, the claim is free | the next `Copy` adds the file from a good store |
-
-**What stops it from deleting the last good copy:**
-
-- **A mark is never enough.** Another copy was read to its end, in this claim, against the hash that the host recorded. Two stores that differ start nothing.
-- **One store at a time.** While X has the claim, Y's copy cannot be deleted for a repair. Without this, two stores with a wrong "bad" could each prove the other good, and both delete **(Q5)**.
-- **After the claim** X is `missing`, so it is no proof for Y. When X is filled again, Y first waits for `late`, and then reads X to its end.
-- **What stays possible:** Y goes bad by itself between step 3 and the next copy; or a delete lands later than `late` after it was sent, when Y's copy was deleted in a repair of its own. An order deletes every copy: that is what it is for.
+**What it costs.** 500,000 files in one store are 500,000 rows in each of two tables, about 0.3 GB with the indexes for names of 40 octets: reckoned from the widths of the columns, **not measured**. A round with nothing to do is 2 queries that find an empty range of an index, and one page of the listing with 3 more. A whole listing is 500 pages. A second store doubles the marks.
 
 ## 6. Migrations
 
-- **Files** `migrations/0001_tables.sql`, `0002_….sql`, embedded: plain SQL without the schema's name. The number is the version, without gaps. A released file never changes. The token of an upload in pieces (step 4 of the record) is a column of a later one.
-- **`Migrate`** runs `Check` first and does nothing when the tables are right, so a role that may not create tables can start. Else one transaction for all missing versions: `pg_advisory_xact_lock` of the schema's name (as `store/postgres`, with a word of its own), a `lock_timeout` of 10 s, `SET LOCAL search_path`, the version read again under the lock, each file and its row in `versions`. Two that start at once: the second waits and finds nothing to do. A crash leaves the old version whole. **`Script`** is the same as text.
-- **A start with other tables is refused** by `Check`, which the host calls before `New`: `ErrOlder` (run `Migrate`), `ErrNewer` (an older program after a newer one), `ErrForeign` (one of our tables without `versions`). Also a server with `fsync` off, a standby, and a database whose encoding is not UTF-8.
-- **Forward, and keep the data.** The way back is a backup. A migration leaves the statements of the release before it working, because its processes may still run: first add, and remove a release later **(Q13)**. For the tests: each released version leaves a `testdata/v<n>.sql` with rows in every state; each is migrated to the newest, and every file, mark, order, date and position is read back and compared.
+- `migrations/0001_tables.sql` and on, embedded: plain SQL without the schema's name; the number is the version. **`Migrate`** does nothing when `Check` is content, so a role that may not create tables can start. Else one transaction: `pg_advisory_xact_lock` of the schema's name, a `lock_timeout` of 10 s, `SET LOCAL search_path`, the version read again, each missing file and its row in `versions`. A second one waits and finds nothing to do. A crash leaves the old version whole.
+- **`Check` refuses other tables:** `ErrOlder` (run `Migrate`), `ErrNewer`, `ErrForeign` (one of our tables without `versions`); also `fsync` off, a standby, and an encoding other than UTF-8.
+- **Forward, and keep the data.** A released file never changes. A migration leaves the statements of the release before it working: first add, and remove a release later. Each released version leaves a `testdata/v<n>.sql` with rows in every state; the tests migrate each to the newest and compare all of it.
 
 ## 7. The tests
 
-Against a real PostgreSQL in a container, as `store/postgres`. "Two connections": one transaction is held open, and the other is seen to wait. "Killed": a process of its own ends with SIGKILL at a named point.
+Against a real PostgreSQL in a container, as `store/postgres`. "Killed" is a process of its own that ends with SIGKILL at a named point. Beside those below: `TestAcknowledgedIsThereAfterACrash`, `TestOtherIsolationIsRefused`, `TestMigrateEachReleasedVersion`, `TestMigrateAtOnce`, `TestOtherTablesAreRefused`.
 
 | Test | What it proves |
 | --- | --- |
-| `TestOneNameIsReservedOnce`, `TestATakeOverWaitsForTheTime` | 20 callers, one claim; before the time `ErrBusy`, after it only the same size and hashes; a done name is `ErrGone` |
-| `TestAnUploadEndsWhenItsClaimIsLost`, `TestRecordAgainstGiveUp`, `TestGiveUpWaitsForLate` | taken over, or the database away: `put` ends within two thirds of the lease; two connections, both orders: one wins; a row in time or within `late` is never ordered |
-| `TestAFileAndItsMessageAreOneTransaction` | rolled back: neither is there. Killed between upload and commit: a reserved row, and a known object |
-| `TestAnOrderNamesEveryStore`, `TestAPutNeverMakesAMark` | also a store without a mark, never a retired one; after an order no mark comes back |
-| `TestOrderAgainstARunningCopy`, `TestOrderAgainstReadingBack` | ordered while a store blocks in `Create` or `Open`: the bytes are gone after the round, with no alert |
-| `TestTheSecondDeleteRemovesALateCopy`, `TestAnObjectUnderADoneOrderIsDeletedAgain` | a store that ends a cancelled `Create` later: gone after the second delete, and only then done. Later still: found by the listing, ordered and done again; an unknown name stays, with an alert |
-| `TestALockedOrderWaits`, `TestTheLastTwoOrdersCloseTogether` | `locked` without an alert, `denied` with one, neither asked before its time; two connections: the file is done |
-| `TestOneTurnForAStore` | two processes: one works. Stopped with SIGSTOP before the permit and past its lease, it goes on and deletes nothing |
-| `TestRepair`, `TestRepairLooksAgainFirst`, `TestRepairWithoutAGoodCopy` | bad here and good there: right after the next copy. Right after all: kept. No copy that is read right: nothing is deleted |
-| `TestRepairKilledAtEachStep`, `TestTwoStoresNeverRepairAtOnce` | after each of the six steps the next process ends it. Both marked bad and both right, 1,000 mixed runs. In both tests there is a good copy at every moment |
-| `TestRetire`, `TestAStoreIsAddedWhileFilesComeAndGo` | orders closed as destroyed; refused with a turn or an only copy. Filling killed in the middle: at the end one mark for each recorded file |
-| `TestAStuckFileHoldsUpNothing`, `TestARoundWithNothingToDo` | 300 bad ones in front of a good one; 100,000 files: the number of queries, and by `EXPLAIN` the index of each |
-| `TestTheStateOfCopies`, `TestAWrongClock` | `copies` runs on these rows as on its memory state; the host's clock a day off gives up, takes over and deletes nothing |
-| `TestAcknowledgedIsThereAfterACrash`, `TestOtherIsolationIsRefused` | the server killed: every committed record and order is there; `ErrIsolation`, and nothing written |
-| `TestMigrateEachReleasedVersion`, `TestMigrationsDoNotChange`, `TestMigrateAtOnce`, `TestOtherTablesAreRefused` | the data is kept; a released file has its hash; four processes start together; older, newer and foreign tables |
+| `TestAFileAndItsMessageAreOneTransaction`, `TestReserveSaysWhatIsDamaged` | rolled back: neither is there; killed between upload and commit: the next try records it. A damaged store is named; other bytes: `ErrOther` |
+| `TestAGivenUpUploadLandsLater` | alone, and beside a new upload: recorded once with the right bytes; never recorded: counted as unknown |
+| `TestAdopt`, `TestAdoptIsSpread` | a batch twice, with uploads beside it; `found_at` is empty; none is due at once, and in each tenth of the time a tenth |
+| `TestReplace` | bad: replaced; missing: uploaded; right after all: kept; no answer to the reading: nothing deleted; wrong new bytes: nothing touched |
+| `TestReplaceKilledAtEachStep`, `TestADeleteWithoutAnAnswerLandsLater` | after each step the next call ends it with the right bytes. A store that deletes just before `late` ends: the new copy is there afterwards |
+| `TestReplaceTwiceAtOnce`, `TestAnOldFindingIsDropped` | two processes, one stopped with SIGSTOP after step 3 or 4 until the other is done: the good copy is never deleted. A late reading of the bad copy changes no mark |
+| `TestTwoLoopsOfOneStore`, `TestUnknownIsOneAlert` | the marks and the count are those of one loop; 1,000 unknown objects: one alert with 1,000, also when killed in the middle, and `Unknown` gives the names |
+| `TestAStoreIsAddedWhileFilesCome`, `TestARoundWithNothingToDo`, `TestAStuckFileHoldsUpNothing` | killed while filling: one mark for each file and store; the number of queries, and by `EXPLAIN` the index of each; 300 bad ones in front of a new one |
 
-## 8. Open questions
+## 8. Left for later
+
+Version 1 blocks none of these: each adds columns, tables or values of `state` in a later migration.
+
+- **Deletion for good** needs an order for each store. A copy on its way can land after the delete, so one delete is not enough for "done". A database restored from an older backup forgets orders, and a copy that was still locked then brings the file back. "A name is never used again" cannot hold for names made from the content. A running upload must be safe from an order, so its reserved row needs a claim with a time again.
+- **A loop that deletes** needs one process for each store, and nothing holds a host to that today: the turn. **Repair from another store:** two stores with a wrong "bad" could each prove the other good, and both delete. It needs one claim for the whole file; the permit of version 1 is for one store.
+- **Retiring a store** must refuse, or be told, when the only good copy of a file is there. **Upload in pieces** needs a column for its token in the reserved row.
+
+## 9. Open questions
 
 | | The question | Proposal, and why |
 | --- | --- | --- |
-| Q1 | **`copies` lists the whole store for a new file.** `CopyStore` lists when the marks of a line are empty, as after a lost state. With a line for each file that is every pass with a new one: 1,000 pages for a million names, all in memory | an option of `copies`, `StateKept`: empty marks mean a new file, sent without a listing. `taken` is still read and compared. To be built **before** the loop |
-| Q2 | **"So a late copy cannot bring back what a delete just removed" is not true as written.** The loop knows when its call ended, not when the store did: a `PutObject` whose bytes have arrived can end after the caller gave up, or died | delete twice, `late` apart; "done" only then. The other way is the record's: done at the first success, and the listing as the only net. Less code, but "done" is then sometimes wrong |
-| Q3 | **No driver says how long a call can still take effect.** The largest time of an upload bounds the arrival of the bytes, not the store's work after it; `Capabilities` says neither | one setting, 12 h by default. Later a field in `Capabilities`, so that a wrong setting is refused |
-| Q4 | **"One loop for each store, in one process": the record does not say who holds a host to it.** A rolling update runs two | the turn, a row with a time. It is new beside the record. An advisory lock hangs on one connection, and does not work through a pooler that shares connections |
-| Q5 | **The record's repair can delete the last good copy:** two stores repair at once, each with a wrong "bad" (a fault in memory or on the way), and each reads the other as good | the claim, with no time limit, and the wait after it. A store that is paused in the middle holds up the repair of that file elsewhere, with an alert; only that store or `Retire` can end it safely |
-| Q6 | **Retiring the store with the only good copy:** the record is silent. And "only a paused one" cannot be checked, because pausing is the host's | refuse with the number of files, unless the host accepts the loss. "Paused" is checked as "nobody has the turn" |
-| Q7 | **Is a bad copy read again before it is deleted?** The record goes from "found bad" to deleting | yes: one more reading, against deleting a right copy for one bad moment |
-| Q8 | **A store that came back empty floods `FindGone`:** after the last page `copies` asks for all files to the end of the names at once: a million lines in memory, a million questions by name, a million alerts | in `copies`, `Lines` is called again after the last name it gave, until it gives none. Until that is built `Keeper` calls `Between` until the range is complete, for a name that is left out would raise a false `unknown in a store`. To stop after the first 1,000 gone files with one alert would be better still: **not decided here** |
-| Q9 | **What is kept of a deleted file?** The record keeps done orders and says nothing of the hash. For an object that was never sealed, the hash says what it was | remove the hashes when it is done; keep name, size and dates |
-| Q10 | **A database restored from an older backup forgets orders.** A file whose copy was still locked somewhere is then copied to every store again: **a deleted file comes back** | the library cannot see it. The README says: after a restore start with every store paused, and give the lost orders again from the host's own log. For a host that must prove a deletion this may not be enough: **not solved here** |
-| Q11 | **Files from before the library** have no reserved row, and the record, which wants old objects to stay possible, has no call for them | later `Adopt(tx, file, stores)`: recorded, with marks that are put and `look` set, so that each copy is read. **Not in the first version,** unless its first user needs it |
-| Q12 | **The isolation of the host's transaction.** Under `REPEATABLE READ` an order could miss a store that was added a moment ago | refuse all but READ COMMITTED. A host that needs more loses "in the same transaction": **is there one?** |
-| Q13 | **"A start with other tables is refused" during a rolling update:** an old process that starts again after the migration is refused | yes. Those that run are kept working by "first add, remove a release later" |
-| Q14 | **`Differs` is never repaired.** A name that holds other bytes at the first copy gets no mark, so it is not "a copy found bad"; and it is read on both sides in every pass | it stays, with its alert, as "never because two stores differ" asks. `Keeper` tries a stuck file again only after the retry time, kept in memory |
-| Q15 | **`copies.Report` asks for each file in each store:** 3,000,000 queries here | not for these files: `OldestMissingIn` is one look at an index for each store, and `File` says one file |
-| Q16 | **A store without the delete service, or one that only adds,** never closes an order, so the file is never done | right, and it must be seen: an alert at each retry. The host mounts the service for a while, or retires the store. Removing a copy by hand closes nothing |
-| Q17 | **An order for a file that is still being uploaded** | `ErrReserved`: the record never deletes a row in time. The host gives it up with its claim, or waits |
-| Q18 | **"Starts no timer"** against renewing claims and turns | the timers live as long as the call (`Upload`, `Hold`), as those of `Reader`; `keep`'s package comment allows that |
+| Q1 | **Between delete and upload the host's bytes are the only copy.** If its disk dies then, and the old copy was right after all, a good file is lost | the rule above: a synced file until nil. The other way, the new bytes under a second name in the store first, is safe also then, but needs names, listing and removal of such objects. Only for a host that cannot get the bytes again |
+| Q2 | **No claim, no renewal and no "ask again later" for a reserved row,** unlike section 7 of the record | leave them out: with no deletes they only save a second upload of the same bytes. The record must then be changed in this point |
+| Q3 | **How long can a delete without an answer still land?** No driver says it. Meanwhile the file may be missing, and the host must keep the bytes | one hour: a delete has no body, and a deadline of one minute. A choice, **not a measurement** |
+| Q4 | **"Success" of `Delete` must mean that no attempt is still on its way.** An S3 client that tries again by itself can succeed with the second attempt while the first still travels | a rule of the port for the delete service: one attempt for each call, as `Create` of `s3` does. **To be settled there before `Replace` is built** |
+| Q5 | **Other bytes under a name that has no record.** A host whose names come from the content cannot take a new name: the file is stuck | an error. The way out needs no new code: `Adopt`, then `Replace`, which finds the copy bad and replaces it. A person decides it, not the host by itself |
+| Q6 | **`Reserve` believes a mark that says good.** When the copy went bad since its last reading, good bytes come in and are thrown away | accept it: reading a copy again for each file that comes twice costs more. A host that wants it calls `Replace` when the date is old |
+| Q7 | **Adopted files have no piece hashes,** so a part of one cannot be checked | later: `ReadBack` reads the whole file anyway, and could compute them. Version 1 leaves them empty |
