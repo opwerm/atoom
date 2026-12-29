@@ -1,6 +1,6 @@
 # 0093. Large files in several stores: a port of their own
 
-Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
+Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)). **Changed 2026-12-29, the owner's decision:** a reserved name has no time limit ([section 7](#7-the-state-is-in-the-hosts-database)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
 
 ## Context
 
@@ -138,7 +138,7 @@ Unlike a log, the list of files cannot be made again from the stores: which mess
 
 | | |
 | --- | --- |
-| **Interfaces** (in `keep`) | what the library reads and writes in the background: `copies.State`; the files not finished, or due to be read; the open orders; the reserved rows, their renewal and their token |
+| **Interfaces** (in `keep`) | what the library reads and writes in the background: `copies.State`; the files not finished, or due to be read; the open orders; the token of a reserved row |
 | **Not an interface** | reserving and recording a file, ordering a deletion and retiring a store: these are calls of the implementation that take the host's transaction |
 | **Ready implementation** | the module `atoom.id/largefile/postgres` |
 | **Migrations** | numbered SQL files inside that module, for a schema the host names, with a version table of their own. The host calls `Migrate`, or takes the script into its own tool; a start with other tables is refused. They go forward and keep the data, unlike `store/postgres`, whose tables can be filled again |
@@ -147,12 +147,14 @@ Unlike a log, the list of files cannot be made again from the stores: which mess
 
 | | |
 | --- | --- |
-| Two uploads of one name | one row wins. The other is told to ask again later, and then finds the file recorded, or the row free to take over |
+| Two uploads of one name | with the same size and hash both go on: the store writes the name once, and the other compares the bytes and succeeds too. Another size or hash is refused |
 | Two names for one content | both are known; the one the host does not record is given up |
-| A running upload | renews its row, by the database's clock, well within the row's time. When it cannot, it ends its own call. A row in time is never given up and never deleted |
-| Given up | the uploader says so; or the row's time has passed, and after it a further wait that the host sets, longer than the driver's largest time for an upload |
-| Before that wait ends | a new upload of the same name, size and hash takes the row over, and the object if it is there |
-| Then | in one transaction the row becomes an order to delete. A later record of it is refused. The next try takes a new name |
+| A running upload | renews nothing. Its row stays however long it takes |
+| **No time limit** | a row stays reserved until its file is recorded or somebody gives the name up. The library never does so by itself. It lists the rows with their age, the oldest first, and the host or a person decides about each |
+| After a crash | the name stays reserved. The next try with the same bytes goes on with it; for other bytes it must be given up first |
+| Given up | the reserved row is removed and the name is free; nothing is sent to the store. An object that landed all the same is found by the listing as one that nobody knows, and stays, with an alert |
+
+Until 2026-12-29 this section gave each row a time that a running upload renewed. That would remove what a crash leaves by itself, but a slow upload could lose its name halfway, and without deletes it only saves a second upload of the same bytes. Deleting for good (step 4) needs an answer for an upload that still runs, and decides then.
 
 Until the ready implementation is there (step 3), the host keeps this row itself.
 

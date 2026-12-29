@@ -1,6 +1,6 @@
 # The state of large files in the host's database, version 1
 
-The design of `atoom.id/largefile/postgres` and of what [`keep`](../keep/README.md) still needs, for step 3 of [record 0093](../../docs/decisions/0093-large-files-are-a-port-of-their-own.md). **Not built, and no SQL of this page was run.** **(Q1)** and so on point to [the open questions](#9-open-questions), whose proposals the text follows. **In version 1** files are reserved, recorded and adopted; copied to several stores, read back and looked for; and a bad copy is replaced when the same bytes come in again. **Nothing is deleted for good** ([left for later](#8-left-for-later)). It fits a host with one store, and one whose names are made from the content, so that a file always has the same name and the same bytes. It assumes the delete service of the port, which only `Replace` uses, and three changes of `copies`: `StateKept` (no marks mean a new file, not a lost state), `Lines` in batches, and one alert for a store that lost much. A **mark** is what is known of a file in one store. **Late** is a setting, one hour by default: the longest time after which a delete that got no answer can still take effect **(Q3)**.
+The design of `atoom.id/largefile/postgres` and of what [`keep`](../keep/README.md) still needs, for step 3 of [record 0093](../../docs/decisions/0093-large-files-are-a-port-of-their-own.md). **Not built, and no SQL of this page was run.** **(Q1)** and so on point to [the open questions](#9-open-questions), whose proposals the text follows; all are settled so for version 1. **In version 1** files are reserved, recorded and adopted; copied to several stores, read back and looked for; and a bad copy is replaced when the same bytes come in again. **Nothing is deleted for good** ([left for later](#8-left-for-later)). It fits a host with one store, and one whose names are made from the content, so that a file always has the same name and the same bytes. It assumes the delete service of the port, which only `Replace` uses, and three changes of `copies`: `StateKept` (no marks mean a new file, not a lost state), `Lines` in batches, and one alert for a store that lost much. A **mark** is what is known of a file in one store. **Late** is a setting, one hour by default: the longest time after which a delete that got no answer can still take effect **(Q3)**.
 
 ## 1. The tables
 
@@ -23,7 +23,7 @@ CREATE TABLE files (
   CHECK ((state = 'recorded') = (recorded_at IS NOT NULL)), CHECK (state = 'recorded' OR reserved_at IS NOT NULL),
   CHECK (octet_length(pieces) = 0 OR (size > 0 AND piece_bytes > 0 AND octet_length(pieces) = 32 * ((size - 1) / piece_bytes + 1)))
 );
-CREATE INDEX files_reserved ON files (reserved_at) WHERE state = 'reserved';
+CREATE INDEX files_reserved ON files (reserved_at, name) WHERE state = 'reserved';
 -- One row for each recorded file and each store, made with the record: put_at NULL is "not there yet".
 CREATE TABLE marks (
   name text COLLATE "C" NOT NULL REFERENCES files (name), store text COLLATE "C" NOT NULL REFERENCES stores (name),
@@ -39,7 +39,7 @@ CREATE INDEX marks_open ON marks (store, recorded_at, name) WHERE put_at IS NULL
 CREATE INDEX marks_due ON marks (store, read_from, name) WHERE put_at IS NOT NULL AND NOT bad;
 ```
 
-**What needs each index.** The key of `files`: a file by name, the names of a listing's page, filling a new store. `files_reserved`: `GiveUpLate`. The key of `marks`: one mark, or those of one file in every store. `marks_open`: a pass, and the age of the oldest file without a good copy in a store. `marks_due`: what is due to be read back, the longest waiting first.
+**What needs each index.** The key of `files`: a file by name, the names of a listing's page, filling a new store. `files_reserved`: `Reserved`. The key of `marks`: one mark, or those of one file in every store. `marks_open`: a pass, and the age of the oldest file without a good copy in a store. `marks_due`: what is due to be read back, the longest waiting first.
 
 ## 2. The transactions
 
@@ -57,9 +57,9 @@ ON CONFLICT (name) DO UPDATE SET reserved_at = EXCLUDED.reserved_at
 SELECT f.state, f.size, f.sha256, m.store FROM files f LEFT JOIN marks m ON m.name = f.name AND m.bad WHERE f.name = $1; -- when no row came
 ```
 
-A row that is reserved already is a success: two uploads of the same bytes may run at once, and the store lets one win **(Q2)**. **Recorded with the same bytes** is `*RecordedError{Damaged}`, with the stores whose copy is bad or missing. None: there is nothing to send. Else the host calls `Replace` for each, with the bytes in its hand. Another size or hash is `ErrOther`: for a name made from the content, a fault of the host. A second caller waits for the first to commit. A crash after the commit leaves a reserved row, for the next try or for `GiveUpLate`. **Upload** (`keep.Upload`, no transaction): `Put`; on `taken` it reads the copy to its end and compares (`Stat` is enough when the store checked the SHA-256). The same bytes: a success. Other bytes: `ErrDiffers`, and nothing is changed **(Q5)**. No answer: an error; the next try puts it, or hears `taken`.
+A row that is reserved already is a success: two uploads of the same bytes may run at once, and the store lets one win. **A reserved row has no time limit and nothing renews it (Q2).** **Recorded with the same bytes** is `*RecordedError{Damaged}`, with the stores whose copy is bad or missing. None: there is nothing to send. Else the host calls `Replace` for each, with the bytes in its hand. Another size or hash is `ErrOther`: for a name made from the content, a fault of the host. A second caller waits for the first to commit. A crash after the commit leaves a reserved row, for the next try or for `GiveUp`. **Upload** (`keep.Upload`, no transaction): `Put`; on `taken` it reads the copy to its end and compares (`Stat` is enough when the store checked the SHA-256). The same bytes: a success. Other bytes: `ErrDiffers`, and nothing is changed **(Q5)**. No answer: an error; the next try puts it, or hears `taken`.
 
-**GiveUp, GiveUpLate** (own): `DELETE FROM files WHERE name = $1 AND state = 'reserved'`, and the same for all with `reserved_at < now() - $older`. The name is free again, **and nothing is sent to the store.** An upload that still runs can land later, whole or not at all, because the driver checks size and hash. **Nobody tries again:** an object that nobody knows, and `FindGone` counts it. **The same file comes again:** `Reserve`, `taken`, compared, `Record`. **Beside a new upload of the name:** the store lets one win; the other hears `taken`, or a failure and tries again, and compares: both brought the same bytes. **Its own uploader calls `Record` after all:** recorded, because `Record` needs no reserved row.
+**Reserved, GiveUp** (own). `Reserved` lists the reserved rows with their dates, the longest reserved first, in pages after `(reserved_at, name)`. `GiveUp` frees one name: `DELETE FROM files WHERE name = $1 AND state = 'reserved'`. No call gives up by age, and the library never calls `GiveUp` itself: the host or a person decides about each name. The name is free again, **and nothing is sent to the store.** An upload that still runs can land later, whole or not at all, because the driver checks size and hash. **Nobody tries again:** an object that nobody knows, and `FindGone` counts it. **The same file comes again:** `Reserve`, `taken`, compared, `Record`. **Beside a new upload of the name:** the store lets one win; the other hears `taken`, or a failure and tries again, and compares: both brought the same bytes. **Its own uploader calls `Record` after all:** recorded, because `Record` needs no reserved row.
 
 **Record** (host's, after the upload, with the message) and **Adopt** (host's, for files that are in a store already) are the same SQL, over arrays:
 
@@ -156,7 +156,8 @@ func New(o Options) (*DB, error)                                           // Op
 func (d *DB) Reserve(ctx context.Context, tx pgx.Tx, f keep.File) error
 func (d *DB) Record(ctx context.Context, tx pgx.Tx, store string, files ...keep.File) error
 func (d *DB) Adopt(ctx context.Context, tx pgx.Tx, store string, spread time.Duration, files []keep.File) error
-func (d *DB) GiveUp(ctx context.Context, name string) error // and GiveUpLate(ctx, older), which says how many
+func (d *DB) Reserved(ctx context.Context, after keep.Cursor, limit int) ([]Reservation, error) // name, size, SHA-256 and since when
+func (d *DB) GiveUp(ctx context.Context, name string) (freed bool, err error)
 func (d *DB) AddStore(ctx context.Context, store string) error
 func (d *DB) OldestMissingIn(ctx context.Context, stores ...string) (time.Time, error)
 
@@ -191,6 +192,7 @@ Against a real PostgreSQL in a container, as `store/postgres`. "Killed" is a pro
 | Test | What it proves |
 | --- | --- |
 | `TestAFileAndItsMessageAreOneTransaction`, `TestReserveSaysWhatIsDamaged` | rolled back: neither is there; killed between upload and commit: the next try records it. A damaged store is named; other bytes: `ErrOther` |
+| `TestAReservedNameHasNoTimeLimit` | a row reserved a year ago is listed first, is still there after every call of the library, is taken over by the same bytes and refuses others until `GiveUp` |
 | `TestAGivenUpUploadLandsLater` | alone, and beside a new upload: recorded once with the right bytes; never recorded: counted as unknown |
 | `TestAdopt`, `TestAdoptIsSpread` | a batch twice, with uploads beside it; `found_at` is empty; none is due at once, and in each tenth of the time a tenth |
 | `TestReplace` | bad: replaced; missing: uploaded; right after all: kept; no answer to the reading: nothing deleted; wrong new bytes: nothing touched |
@@ -212,7 +214,7 @@ Version 1 blocks none of these: each adds columns, tables or values of `state` i
 | | The question | Proposal, and why |
 | --- | --- | --- |
 | Q1 | **Between delete and upload the host's bytes are the only copy.** If its disk dies then, and the old copy was right after all, a good file is lost | the rule above: a synced file until nil. The other way, the new bytes under a second name in the store first, is safe also then, but needs names, listing and removal of such objects. Only for a host that cannot get the bytes again |
-| Q2 | **No claim, no renewal and no "ask again later" for a reserved row,** unlike section 7 of the record | leave them out: with no deletes they only save a second upload of the same bytes. The record must then be changed in this point |
+| Q2 | **No claim, no renewal and no "ask again later" for a reserved row,** unlike section 7 of the record | leave them out: with no deletes they only save a second upload of the same bytes. **Settled, 2026-12-29, the owner's decision;** the record is changed |
 | Q3 | **How long can a delete without an answer still land?** No driver says it. Meanwhile the file may be missing, and the host must keep the bytes | one hour: a delete has no body, and a deadline of one minute. A choice, **not a measurement** |
 | Q4 | **"Success" of `Delete` must mean that no attempt is still on its way.** An S3 client that tries again by itself can succeed with the second attempt while the first still travels | a rule of the port for the delete service: one attempt for each call where a delete names no version, as `Create` of `s3` does. A delete of a version is harmless when it comes late. **Settled: it is built so** |
 | Q5 | **Other bytes under a name that has no record.** A host whose names come from the content cannot take a new name: the file is stuck | an error. The way out needs no new code: `Adopt`, then `Replace`, which finds the copy bad and replaces it. A person decides it, not the host by itself |
