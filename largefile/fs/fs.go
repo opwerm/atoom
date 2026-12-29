@@ -118,7 +118,7 @@ func (d *Driver) MaxFileBytes() int64 { return d.o.MaxFileBytes }
 // that another program made. Removing one name would leave the bytes, so neither is removed.
 type linked struct{}
 
-func (linked) Error() string { return "fs: the file has a second name on the disk" }
+func (linked) Error() string      { return "fs: the file has a second name on the disk" }
 func (l linked) LogCause() string { return l.Error() + ", so it is not deleted: remove the other name" }
 
 // parent opens the directory of name from the root, one segment at a time, and follows no symlink: nil when one of the segments is
