@@ -11,7 +11,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 - **`otel`, a new library in Go and in Rust (`atoom-otel`): telemetry with the official OpenTelemetry libraries, for mains and hosts** ([record 0095](docs/decisions/0095-telemetry-with-the-official-libraries.md), a draft). Nothing is sent without an address, and traces are off unless they are asked for. A program over a driver of the port `key` does not take it.
 - **`common/observe`, in Rust `atoom_socket::observe`: the hook through which every port reports its calls**, with `traceparent`. No library of atoom links a telemetry library: a host connects its own.
-- **`embed/openai` and `blob/fs`: the thin mains send their log and the calls of the port where an address is set.** New flags: `--metrics` and `--otel-allow-plain-http`.
+- **The thin mains of the Go drivers, and in Rust `blob/fs`, send their log and the calls of their port where an address is set** (all but those of the port `key`). New flags: `--metrics` and `--otel-allow-plain-http`. A Go program grows by some 4 to 5 MiB, and by 4 to 6 MiB of memory at rest ([measured](otel/README.md#what-it-costs-a-program)). A child of `convert/office` or `convert/pdf` starts no telemetry and holds some 3 to 5 MiB more. These modules now require `atoom.id/otel`, for their mains alone.
 - **`socket`: `Metrics`, in Rust `metrics::MetricsArgs`: the flag `--metrics` with a listener of its own.**
 
 ### Changed

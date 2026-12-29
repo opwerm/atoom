@@ -1,6 +1,6 @@
 # 0095. Telemetry with the official OpenTelemetry libraries, in mains and hosts alone
 
-Status: draft, 2026-12-29. Built in part: the hook ([`atoom.id/common/observe`](../../common/README.md), in Rust [`atoom_socket::observe`](../../socket/README.md)), the library [`otel`](../../otel/README.md) in Go and Rust, and the thin mains of [`embed/openai`](../../embed/openai/README.md#telemetry) and [`blob/fs`](../../blob/fs/README.md#telemetry); not released. It changes part of [0053](0053-a-block-moves-in-at-its-second-consumer-its-origin-adopts-it-and-an-unused-piece-leaves-the-release-table.md).
+Status: draft, 2026-12-29. Built in part: the hook ([`atoom.id/common/observe`](../../common/README.md), in Rust [`atoom_socket::observe`](../../socket/README.md)), the library [`otel`](../../otel/README.md) in Go and Rust, the thin mains of the Go drivers, and in Rust that of [`blob/fs`](../../blob/fs/README.md#telemetry); not released. It changes part of [0053](0053-a-block-moves-in-at-its-second-consumer-its-origin-adopts-it-and-an-unused-piece-leaves-the-release-table.md).
 
 ## Context
 
