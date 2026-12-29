@@ -74,6 +74,13 @@ fn skip_case(name: &'static str, why: &str) -> Case {
     }
 }
 
+/// A case on the heap, made in a frame of its own: a suite that makes its cases itself keeps room for each of them on the stack, which in
+/// a debug build came to nearly the 2 MiB of a thread.
+#[inline(never)]
+fn boxed<F: Future>(case: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(case())
+}
+
 async fn run_case(name: &'static str, fut: impl Future<Output = anyhow::Result<()>>) -> Case {
     match suite::bounded(fut).await {
         Ok(()) => Case {
