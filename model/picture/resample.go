@@ -11,34 +11,88 @@ type view struct {
 	src  image.RGBA64Image
 	w, h int
 	at   func(x, y int) color.RGBA64
+	from func(x, y int) (int, int) // the point of src that is shown at x, y
 }
 
 // upright turns src by the EXIF orientation 1 to 8.
 func upright(src image.RGBA64Image, orientation int) view {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
-	raw := func(x, y int) color.RGBA64 { return src.RGBA64At(b.Min.X+x, b.Min.Y+y) }
-	v := view{src: src, w: w, h: h, at: raw}
+	v := view{src: src, w: w, h: h}
 	if orientation >= 5 {
 		v.w, v.h = h, w
 	}
+	var turn func(x, y int) (int, int)
 	switch orientation {
 	case 2: // mirrored
-		v.at = func(x, y int) color.RGBA64 { return raw(w-1-x, y) }
+		turn = func(x, y int) (int, int) { return w - 1 - x, y }
 	case 3: // half turn
-		v.at = func(x, y int) color.RGBA64 { return raw(w-1-x, h-1-y) }
+		turn = func(x, y int) (int, int) { return w - 1 - x, h - 1 - y }
 	case 4: // upside down, mirrored
-		v.at = func(x, y int) color.RGBA64 { return raw(x, h-1-y) }
+		turn = func(x, y int) (int, int) { return x, h - 1 - y }
 	case 5: // transposed
-		v.at = func(x, y int) color.RGBA64 { return raw(y, x) }
+		turn = func(x, y int) (int, int) { return y, x }
 	case 6: // shown after a quarter turn clockwise
-		v.at = func(x, y int) color.RGBA64 { return raw(y, h-1-x) }
+		turn = func(x, y int) (int, int) { return y, h - 1 - x }
 	case 7: // transposed the other way
-		v.at = func(x, y int) color.RGBA64 { return raw(w-1-y, h-1-x) }
+		turn = func(x, y int) (int, int) { return w - 1 - y, h - 1 - x }
 	case 8: // shown after a quarter turn counterclockwise
-		v.at = func(x, y int) color.RGBA64 { return raw(w-1-y, x) }
+		turn = func(x, y int) (int, int) { return w - 1 - y, x }
+	default:
+		turn = func(x, y int) (int, int) { return x, y }
 	}
+	v.from = func(x, y int) (int, int) {
+		sx, sy := turn(x, y)
+		return b.Min.X + sx, b.Min.Y + sy
+	}
+	v.at = func(x, y int) color.RGBA64 { return src.RGBA64At(v.from(x, y)) }
 	return v
+}
+
+// opaque writes v with the colour of every pixel as it is stored and no transparency. It looks at ctx before each row.
+func opaque(ctx context.Context, v view) (*image.RGBA, error) {
+	// Where a source has transparency, its colour is read before it is weighed by it.
+	colour := func(x, y int) (uint8, uint8, uint8) {
+		c := v.src.RGBA64At(x, y)
+		return high(uint64(c.R)), high(uint64(c.G)), high(uint64(c.B))
+	}
+	switch s := v.src.(type) {
+	case *image.NRGBA:
+		colour = func(x, y int) (uint8, uint8, uint8) {
+			c := s.NRGBAAt(x, y)
+			return c.R, c.G, c.B
+		}
+	case *image.NRGBA64:
+		colour = func(x, y int) (uint8, uint8, uint8) {
+			c := s.NRGBA64At(x, y)
+			return high(uint64(c.R)), high(uint64(c.G)), high(uint64(c.B))
+		}
+	case *image.Paletted:
+		colour = func(x, y int) (uint8, uint8, uint8) {
+			i := int(s.ColorIndexAt(x, y))
+			if i >= len(s.Palette) {
+				return 0, 0, 0
+			}
+			if c, ok := s.Palette[i].(color.NRGBA); ok {
+				return c.R, c.G, c.B
+			}
+			r, g, b, _ := s.Palette[i].RGBA()
+			return high(uint64(r)), high(uint64(g)), high(uint64(b))
+		}
+	}
+	out := image.NewRGBA(image.Rect(0, 0, v.w, v.h))
+	for y := range v.h {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		row := out.Pix[y*out.Stride:]
+		for x := range v.w {
+			p := row[4*x : 4*x+4]
+			p[0], p[1], p[2] = colour(v.from(x, y))
+			p[3] = 0xff
+		}
+	}
+	return out, nil
 }
 
 // high is the upper byte of a channel of 16 bits.

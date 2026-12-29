@@ -121,4 +121,7 @@ type Attempt struct {
 	Build      string
 	Usage      Usage
 	RetryAfter time.Duration // with quota, when the service says; else 0
+	// Status is the HTTP status of a service that refused the request, and 0 for any other failure. A driver that asks in pieces
+	// tells by it the piece that the server does not take.
+	Status int
 }

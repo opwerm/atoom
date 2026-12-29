@@ -26,6 +26,7 @@ The table of what is released is [`tools/release/drivers.tsv`](../tools/release/
 | `destination/dir` | `atoom-destination-dir` | `atoom-driver-destination-dir` | `atoom-destination-dir` | linux | no: Lambda has no lasting local disk |
 | `convert/pdf` | `atoom-convert-pdf` | `atoom-driver-convert-pdf` | `atoom-convert-pdf` | linux | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open) |
 | `convert/office` | `atoom-convert-office` | `atoom-driver-convert-office` | `atoom-convert-office` | linux | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open) |
+| `convert/scan-blocks` | `atoom-convert-scan-blocks` | `atoom-driver-convert-scan-blocks` | `atoom-convert-scan-blocks` | linux, darwin | no extension zip yet: not tried; a Go function links the library instead |
 | `convert/scan-openai` | `atoom-convert-scan-openai` | `atoom-driver-convert-scan-openai` | `atoom-convert-scan-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
 | `describe/openai` | `atoom-describe-openai` | `atoom-driver-describe-openai` | `atoom-describe-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |
 | `embed/openai` | `atoom-embed-openai` | `atoom-driver-embed-openai` | `atoom-embed-openai` | linux, darwin | extension zip, with [a setting](#a-program-whose-memory-lambda-leaves-open); a Go function links the library instead |

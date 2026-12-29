@@ -262,6 +262,9 @@ func (d *Client) Ask(ctx context.Context, q *model.Question) (*model.Result, err
 		var attempt *model.Attempt
 		if o.sent {
 			attempt = &model.Attempt{Engine: engine, Build: d.build, Usage: *o.usage, RetryAfter: o.retryAfter}
+			if o.status != http.StatusOK {
+				attempt.Status = o.status
+			}
 		}
 		return nil, model.Refuse(o.reason, attempt)
 	}

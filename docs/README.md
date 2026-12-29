@@ -91,6 +91,7 @@ Each driver has a README and a docs folder.
 | convert | pdf | [README](../convert/pdf/README.md) | none |
 | convert | office | [README](../convert/office/README.md) | none |
 | convert | scan-openai | [README](../convert/scan-openai/README.md) | none |
+| convert | scan-blocks | [README](../convert/scan-blocks/README.md) | none |
 | describe | openai | [README](../describe/openai/README.md) | none |
 | embed | openai | [README](../embed/openai/README.md) | none |
 | rerank | openai | [README](../rerank/openai/README.md) | none |
