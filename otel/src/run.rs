@@ -7,9 +7,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use atoom_socket::metrics::MetricsArgs;
-use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
+use tracing_subscriber::{EnvFilter, Layer as _};
 
 use crate::{Options, start};
 
@@ -30,8 +30,9 @@ pub struct Args {
 /// that is in place. The exit status is 0, 2 when a setting is wrong, and 1 when the metrics cannot be listened for (`serve` does not
 /// run then) or `serve` fails.
 ///
-/// The log stays on stderr as `tracing_subscriber::fmt` writes it, at the level of `RUST_LOG`; where logs are sent, the same lines
-/// are sent, filtered. Without `RUST_LOG` that is errors, and the faults of the telemetry itself.
+/// The log stays on stderr as `tracing_subscriber::fmt` writes it, at the level of `RUST_LOG`; without it that is errors, and the
+/// faults of the telemetry itself. Where logs are sent, `RUST_LOG` is their level too; without it they are sent from `INFO`, as the Go
+/// module sends them.
 ///
 /// # Panics
 ///
@@ -50,15 +51,20 @@ pub async fn run<E: fmt::Debug>(
             return ExitCode::from(2);
         }
     };
-    let filter = if std::env::var_os("RUST_LOG").is_some_and(|v| !v.is_empty()) {
-        EnvFilter::from_default_env()
-    } else {
-        EnvFilter::new("error,atoom_otel::report=warn")
+    let level = |default: &str| {
+        if std::env::var_os("RUST_LOG").is_some_and(|v| !v.is_empty()) {
+            EnvFilter::from_default_env()
+        } else {
+            EnvFilter::new(default)
+        }
     };
     tracing_subscriber::registry()
-        .with(filter)
-        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
-        .with(telemetry.log_layer())
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_filter(level("error,atoom_otel::report=warn")),
+        )
+        .with(telemetry.log_layer().map(|l| l.with_filter(level("info"))))
         .init();
     let page = telemetry.page();
     let listener = args

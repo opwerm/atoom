@@ -392,8 +392,8 @@ impl Visit for Kept {
     }
 }
 
-/// The layer that sends a filtered copy of the events. A main adds it to its subscriber, beside the layer that writes stderr, and
-/// puts the filter of levels on the whole subscriber, so that both see the same events.
+/// The layer that sends a filtered copy of the events. A main adds it to its subscriber, beside the layer that writes stderr. It
+/// sends every level it sees: the main puts a filter of levels on it, or on the whole subscriber.
 #[derive(Debug)]
 pub struct LogLayer {
     pub(crate) logger: SdkLogger,
