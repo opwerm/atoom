@@ -18,6 +18,7 @@ var services = map[string]string{
 	"atoom.key.pinrelease.v1alpha1.PinReleaseService": "Begin Finish Seal",
 	"atoom.key.v1alpha1.KeyStoreService":              "Attest Capabilities Decrypt Ecdh Encrypt Ensure GenerateDataKey GenerateDataKeyPairWithoutPlaintext PublicKey Sign VerifyAttestation",
 	"atoom.key.v1alpha1.UnlockService":                "Lock Status Unlock",
+	"atoom.largefile.v1alpha1.LargeFileDeleteService": "Delete",
 	"atoom.largefile.v1alpha1.LargeFileService":       "Capabilities Create List Read Stat",
 	"atoom.notify.v1alpha1.NotifyService":             "Capabilities Send",
 	"atoom.rerank.v1alpha1.RerankService":             "Capabilities Rerank",

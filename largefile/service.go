@@ -78,7 +78,17 @@ var (
 	ErrDenied = errors.New("largefile: the store does not allow it")
 	ErrPath   = errors.New("largefile: the store cannot hold this path")
 	ErrDigest = errors.New("largefile: the bytes do not have the size and the hash that were said")
+	ErrLocked = errors.New("largefile: a lock of the store holds the file")
 )
+
+// Deleter is a store that can delete. A driver serves it through [NewDeleteHandler], by a call of its own: no handler of
+// [NewHandler] ever deletes, whatever its Backend can do.
+type Deleter interface {
+	// Delete deletes the file. nil says that its bytes are gone, or were not there ([ErrAbsent] says the same). [ErrLocked] says
+	// that a lock is proven to hold it, and [ErrDenied] that the store does not allow it for another reason, or for one that is not
+	// known. A Deleter never removes anything that path does not name, and never passes a lock.
+	Delete(ctx context.Context, path string) error
+}
 
 // Options are the settings of the service of one driver.
 type Options struct {
@@ -97,9 +107,36 @@ func NewHandler(b Backend, o Options, opts ...connect.HandlerOption) (string, ht
 	return path, limit(o.Limits, h)
 }
 
+// NewDeleteHandler returns the path and the handler of the delete service over d, with the codecs that echo nothing, nothing
+// compressed and at most [ReadMaxBytes] of a message. It is a second service on a path of its own: a host that does not mount it
+// cannot delete. Of the options only the Logger is used.
+func NewDeleteHandler(d Deleter, o Options, opts ...connect.HandlerOption) (string, http.Handler) {
+	own := []connect.HandlerOption{connect.WithReadMaxBytes(ReadMaxBytes), connect.WithCompression("gzip", nil, nil)}
+	s := &deleteService{d: d, service: service{logger: o.Logger}}
+	return largefilev1alpha1connect.NewLargeFileDeleteServiceHandler(s, codec.HandlerOptions(append(own, opts...)...)...)
+}
+
 type service struct {
 	b      Backend
 	logger *slog.Logger
+}
+
+// deleteService shares the refusals and the log of [service], and nothing of its calls.
+type deleteService struct {
+	service service
+	d       Deleter
+}
+
+var _ largefilev1alpha1connect.LargeFileDeleteServiceHandler = (*deleteService)(nil)
+
+func (s *deleteService) Delete(ctx context.Context, req *connect.Request[largefilev1alpha1.DeleteRequest]) (*connect.Response[largefilev1alpha1.DeleteResponse], error) {
+	if !ValidPath(req.Msg.GetPath()) {
+		return nil, refused(connect.CodeInvalidArgument, "path", "path")
+	}
+	if err := s.d.Delete(ctx, req.Msg.GetPath()); err != nil && !errors.Is(err, ErrAbsent) {
+		return nil, s.service.refusalOf(ctx, "Delete", err)
+	}
+	return connect.NewResponse(&largefilev1alpha1.DeleteResponse{}), nil
 }
 
 var _ largefilev1alpha1connect.LargeFileServiceHandler = (*service)(nil)
@@ -132,6 +169,8 @@ func (s *service) refusalOf(ctx context.Context, call string, err error) error {
 		return refused(connect.CodeInvalidArgument, "path", "path")
 	case errors.Is(err, ErrDigest):
 		return digest()
+	case errors.Is(err, ErrLocked):
+		return refused(connect.CodeFailedPrecondition, "locked", "path")
 	}
 	// A call that the caller gave up is not a failure of the store.
 	switch {

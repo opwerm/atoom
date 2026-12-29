@@ -234,6 +234,11 @@ func (in *instance) check(entry *strictjson.Object) error {
 	if err != nil {
 		return err
 	}
+	// A listener's allow list admits a caller to everything the listener serves, and a caller of the first service is not thereby
+	// one that may delete.
+	if load.deletes && in.Listen != nil {
+		return errors.New("settings.allowDelete is for a socket: every caller of listen.allow could delete")
+	}
 	in.load = load
 	return nil
 }

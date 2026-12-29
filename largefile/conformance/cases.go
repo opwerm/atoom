@@ -366,18 +366,156 @@ var cases = []testCase{
 				r.errorf("call %d was not refused", i)
 				continue
 			}
-			text := err.Error()
-			var ce *connect.Error
-			if errors.As(err, &ce) {
-				for _, d := range ce.Details() {
-					text += fmt.Sprintf(" %q", d.Bytes())
-				}
-			}
-			if strings.Contains(text, secret) || strings.Contains(text, r.prefix) {
-				r.errorf("call %d echoes a value", i)
-			}
+			r.holdsNoValue(i, err, secret)
 		}
 	}},
+}
+
+func init() { cases = append(cases, deleteCases...) }
+
+// The cases of deleting (record 0093, section 8).
+
+func (r *run) delete(path string) error {
+	_, err := r.o.Delete.Delete(r.ctx, connect.NewRequest(&largefilev1alpha1.DeleteRequest{Path: path}))
+	return err
+}
+
+// deleting ends the case when the driver was not asked for the delete service.
+func (r *run) deleting() {
+	switch {
+	case r.o.Delete == nil:
+		r.skip("no client of the delete service")
+	case !r.o.Deletes:
+		r.skip("the driver was not asked for the delete service")
+	}
+}
+
+var deleteCases = []testCase{
+	{"without_the_delete_service_every_delete_is_refused", func(r *run) {
+		switch {
+		case r.o.Delete == nil:
+			r.skip("no client of the delete service")
+		case r.o.Deletes:
+			r.skip("the driver was asked for the delete service")
+		}
+		path, d := r.name("a"), []byte("x")
+		r.mustPut(path, d)
+		for name, p := range map[string]string{"a file": path, "no file": r.name("none")} {
+			if err := r.delete(p); connect.CodeOf(err) != connect.CodeUnimplemented {
+				r.errorf("%s: %v; want %v", name, err, connect.CodeUnimplemented)
+			}
+		}
+		r.holds("after the deletes", path, d)
+	}},
+
+	{"a_delete_removes_the_file_and_no_other", func(r *run) {
+		r.deleting()
+		kept := []string{"a-b", "a.b", "a0", "b/a"}
+		for i, n := range kept {
+			r.mustPut(r.name(n), data(i+1))
+		}
+		path := r.name("a")
+		r.mustPut(path, data(100))
+		if err := r.delete(path); err != nil {
+			r.fatalf("delete: %v", err)
+		}
+		r.nothing("after the delete", path)
+		// Absent is success: the same again, a name that never was, a name that others are below, and a name below a file.
+		for _, n := range []string{"a", "none", "none/a", "b", "a-b/below"} {
+			if err := r.delete(r.name(n)); err != nil {
+				r.errorf("delete of %q, which holds no file: %v", n, err)
+			}
+		}
+		var listed []string
+		for _, f := range r.list(r.prefix, 0) {
+			listed = append(listed, strings.TrimPrefix(f.GetPath(), r.prefix))
+		}
+		if !slices.Equal(listed, kept) {
+			r.errorf("listed %v; want %v", listed, kept)
+		}
+		for i, n := range kept {
+			r.holds(n, r.name(n), data(i+1))
+		}
+		// The name is free again.
+		d := data(200)
+		r.mustPut(path, d)
+		r.holds("put again", path, d)
+	}},
+
+	{"a_delete_of_a_path_that_is_not_one_is_refused", func(r *run) {
+		r.deleting()
+		for _, p := range []string{"", "/a", "a/", "a//b", "../a", "a/../../b", ".a", "a/.tmp-1", "a\x00b", strings.Repeat("x", 256),
+			strings.Repeat("a/", 32) + "a", strings.Repeat("abcdefg/", 130)} {
+			r.refused("delete", r.delete(p), connect.CodeInvalidArgument, "path")
+		}
+	}},
+
+	{"deletes_of_one_file_at_once_all_succeed", func(r *run) {
+		r.deleting()
+		for _, n := range []string{"a", "b", "c"} {
+			path := r.name(n)
+			r.mustPut(path, data(100))
+			errs := make([]error, 8)
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for i := range errs {
+				wg.Go(func() {
+					<-start
+					errs[i] = r.delete(path)
+				})
+			}
+			close(start)
+			wg.Wait()
+			if err := errors.Join(errs...); err != nil {
+				r.errorf("delete: %v", err)
+			}
+			r.nothing("after the deletes", path)
+		}
+	}},
+
+	{"a_refused_delete_holds_no_value", func(r *run) {
+		r.deleting()
+		const secret = "value-that-must-not-come-back"
+		err := r.delete("../" + secret)
+		r.refused("delete", err, connect.CodeInvalidArgument, "path")
+		r.holdsNoValue(0, err, secret)
+	}},
+
+	{"a_locked_file_is_locked_and_stays", func(r *run) {
+		r.deleting()
+		if r.o.Lock == nil {
+			r.skip("the driver cannot show locked")
+		}
+		const secret = "value-that-must-not-come-back"
+		path, d := r.name(secret), []byte(secret)
+		r.mustPut(path, d)
+		if err := r.o.Lock(r.ctx, path); err != nil {
+			r.fatalf("lock: %v", err)
+		}
+		for range 2 {
+			err := r.delete(path)
+			r.refused("delete", err, connect.CodeFailedPrecondition, "locked")
+			r.holdsNoValue(0, err, secret)
+		}
+		r.holds("after the refused deletes", path, d)
+	}},
+}
+
+// holdsNoValue says what is wrong when the refusal of call i repeats secret, or a name of the case.
+func (r *run) holdsNoValue(i int, err error, secret string) {
+	if err == nil {
+		return
+	}
+	text := err.Error()
+	var ce *connect.Error
+	if errors.As(err, &ce) {
+		for _, d := range ce.Details() {
+			text += fmt.Sprintf(" %q", d.Bytes())
+		}
+	}
+	if strings.Contains(text, secret) || strings.Contains(text, r.prefix) {
+		r.errorf("call %d echoes a value", i)
+	}
 }
 
 type broken struct{ err error }

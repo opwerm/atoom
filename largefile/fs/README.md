@@ -21,12 +21,23 @@ A file and a directory cannot have one name: `Create` of `a/b` where `a` is a fi
 
 `List` reads the directories on the way to a page, each one whole: give a store of many files some depth.
 
+## Deleting
+
+**Off unless asked for:** the flag `--allow-delete`, or in a Go process `DeleteHandler()` mounted beside `Handler()` ([the port](../docs/largefile-port.md#deleting)).
+
+- The name of one **regular file** is removed and its directory synced. A directory, a symlink, a name below a symlink and a temporary name (it starts with a dot, so it is no path) are never removed; for each the answer is success, as there is no such file. The directory of the name is opened from the root one segment at a time, following no link.
+- **The directories stay,** also the empty ones. So after `a/b` is deleted, a file named `a` is still `path`.
+- **A file with a second name on the disk is not deleted** (`engine`, and the log says why): its bytes would stay. A process that dies between linking a file and removing its temporary name leaves one; remove the `.tmp-` file and ask again. A backup made with hard links does the same. A write that is just ending can cause it for a moment.
+- A download that is open goes on to its end, and the space is free after it. The bytes are not overwritten on the disk.
+- A `Create` of the name while it is deleted is not stopped: the delete succeeds or finds the new file.
+
 ## Settings
 
 | Flag | Default | What it is |
 | --- | --- | --- |
 | `--socket`, `--root` | required | the socket, and the directory |
 | `--max-file-bytes` | 5 GiB | the largest file of one `Create` |
+| `--allow-delete` | off | serve [the delete service](#deleting) too, to every caller that the socket admits |
 | `--upload-idle` | 30 s | the longest one read of an upload may wait |
 | `--upload-max` | 6 h | the longest a whole upload may take |
 | `--download-idle` | 2 min | the longest one write of a download may wait |
@@ -38,4 +49,4 @@ The socket flags (`--allow-uid`, `--allow-any-uid`, `--socket-gid`, `--socket-mo
 
 ## Tests
 
-`go test ./...`: a 256 MiB file through the in-process transport with the heap watched, a driver process killed in the middle of an upload, symlinks, a disk that fails, the three times. `just conformance` runs the [kit](../conformance/README.md) against the program. A measurement by hand: `ATOOM_LARGEFILE_MEASURE=<dir> go test -run TestMeasure -v .` (the numbers are in [record 0093](../../docs/decisions/0093-large-files-are-a-port-of-their-own.md#measured)).
+`go test ./...`: a 256 MiB file through the in-process transport with the heap watched, a driver process killed in the middle of an upload, symlinks, a disk that fails, the three times, and what a delete leaves alone. `just conformance` runs the [kit](../conformance/README.md) against the program. A measurement by hand: `ATOOM_LARGEFILE_MEASURE=<dir> go test -run TestMeasure -v .` (the numbers are in [record 0093](../../docs/decisions/0093-large-files-are-a-port-of-their-own.md#measured)).

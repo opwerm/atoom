@@ -273,6 +273,16 @@ func open(ctx context.Context, in *instance) (server, error) {
 		return server{}, err
 	}
 	path, h := svc.Handler()
+	if in.load.deletes {
+		d, ok := svc.(deleter)
+		if !ok {
+			return server{}, errors.New("the driver has no delete service")
+		}
+		mux := http.NewServeMux()
+		mux.Handle(path, h)
+		mux.Handle(d.DeleteHandler())
+		path, h = "/", mux
+	}
 	bound, err := bind(ctx, in, log)
 	if err != nil {
 		return server{}, err

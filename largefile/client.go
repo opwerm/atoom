@@ -18,6 +18,9 @@ import (
 // Client is a driver of the port: on a socket, or mounted in this process.
 type Client = largefilev1alpha1connect.LargeFileServiceClient
 
+// DeleteClient is the delete service of a driver that serves it. A driver that does not answers every call unimplemented.
+type DeleteClient = largefilev1alpha1connect.LargeFileDeleteServiceClient
+
 // Put sends the file f, whose bytes r gives, with one message of [ChunkBytes] in memory. The driver checks the bytes against f, so
 // an r that changed since f was computed is refused. When r returns an error the stream is broken off, nothing is written, and
 // that error is returned. The refusals of the driver are those of the port: taken, when the name holds a file.
@@ -169,7 +172,7 @@ func (d *download) Close() error {
 	return nil
 }
 
-// Refused says whether err is the refusal of that reason: "taken", "absent", "digest" and the others of the port.
+// Refused says whether err is the refusal of that reason: "taken", "absent", "digest", "locked" and the others of the port.
 func Refused(err error, reason string) bool {
 	got, ok := refusal.Reason(err)
 	return ok && got == reason

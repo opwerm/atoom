@@ -1,5 +1,6 @@
 // The large file port: a store of large files that are written once, put and read as streams (record 0093). The rules are in
-// largefile/docs/largefile-port.md. A file is never replaced, and there is no rename, no append and no delete in this service.
+// largefile/docs/largefile-port.md. A file is never replaced, and there is no rename, no append and no delete in
+// LargeFileService. Deleting is a service of its own, LargeFileDeleteService, which a driver serves only when its host asks.
 //
 // A path is a path of the blob port: segments joined by "/", none empty, none starting with a dot, no NUL, at most 255 bytes a
 // segment, 32 segments and 1024 bytes.
@@ -15,6 +16,7 @@
 //   digest   invalid_argument     the bytes do not have the size and the SHA-256 that were said
 //   taken    already_exists       the name holds a file
 //   absent   not_found            no file of that name
+//   locked   failed_precondition  Delete: a lock of the store holds the file; ask again later
 //   rule     permission_denied    the driver may not do it
 //   engine   unavailable          the backend failed
 
@@ -43,6 +45,8 @@ const _ = connect.IsAtLeastVersion1_13_0
 const (
 	// LargeFileServiceName is the fully-qualified name of the LargeFileService service.
 	LargeFileServiceName = "atoom.largefile.v1alpha1.LargeFileService"
+	// LargeFileDeleteServiceName is the fully-qualified name of the LargeFileDeleteService service.
+	LargeFileDeleteServiceName = "atoom.largefile.v1alpha1.LargeFileDeleteService"
 )
 
 // These constants are the fully-qualified names of the RPCs defined in this package. They're
@@ -64,6 +68,9 @@ const (
 	LargeFileServiceStatProcedure = "/atoom.largefile.v1alpha1.LargeFileService/Stat"
 	// LargeFileServiceListProcedure is the fully-qualified name of the LargeFileService's List RPC.
 	LargeFileServiceListProcedure = "/atoom.largefile.v1alpha1.LargeFileService/List"
+	// LargeFileDeleteServiceDeleteProcedure is the fully-qualified name of the LargeFileDeleteService's
+	// Delete RPC.
+	LargeFileDeleteServiceDeleteProcedure = "/atoom.largefile.v1alpha1.LargeFileDeleteService/Delete"
 )
 
 // LargeFileServiceClient is a client for the atoom.largefile.v1alpha1.LargeFileService service.
@@ -251,4 +258,79 @@ func (UnimplementedLargeFileServiceHandler) Stat(context.Context, *connect.Reque
 
 func (UnimplementedLargeFileServiceHandler) List(context.Context, *connect.Request[v1alpha1.ListRequest]) (*connect.Response[v1alpha1.ListResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.largefile.v1alpha1.LargeFileService.List is not implemented"))
+}
+
+// LargeFileDeleteServiceClient is a client for the atoom.largefile.v1alpha1.LargeFileDeleteService
+// service.
+type LargeFileDeleteServiceClient interface {
+	// Delete deletes one file. It succeeds only when the bytes are gone, or were not there.
+	Delete(context.Context, *connect.Request[v1alpha1.DeleteRequest]) (*connect.Response[v1alpha1.DeleteResponse], error)
+}
+
+// NewLargeFileDeleteServiceClient constructs a client for the
+// atoom.largefile.v1alpha1.LargeFileDeleteService service. By default, it uses the Connect protocol
+// with the binary Protobuf Codec, asks for gzipped responses, and sends uncompressed requests. To
+// use the gRPC or gRPC-Web protocols, supply the connect.WithGRPC() or connect.WithGRPCWeb()
+// options.
+//
+// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
+// http://api.acme.com or https://acme.com/grpc).
+func NewLargeFileDeleteServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) LargeFileDeleteServiceClient {
+	baseURL = strings.TrimRight(baseURL, "/")
+	largeFileDeleteServiceMethods := v1alpha1.File_atoom_largefile_v1alpha1_largefile_proto.Services().ByName("LargeFileDeleteService").Methods()
+	return &largeFileDeleteServiceClient{
+		delete: connect.NewClient[v1alpha1.DeleteRequest, v1alpha1.DeleteResponse](
+			httpClient,
+			baseURL+LargeFileDeleteServiceDeleteProcedure,
+			connect.WithSchema(largeFileDeleteServiceMethods.ByName("Delete")),
+			connect.WithClientOptions(opts...),
+		),
+	}
+}
+
+// largeFileDeleteServiceClient implements LargeFileDeleteServiceClient.
+type largeFileDeleteServiceClient struct {
+	delete *connect.Client[v1alpha1.DeleteRequest, v1alpha1.DeleteResponse]
+}
+
+// Delete calls atoom.largefile.v1alpha1.LargeFileDeleteService.Delete.
+func (c *largeFileDeleteServiceClient) Delete(ctx context.Context, req *connect.Request[v1alpha1.DeleteRequest]) (*connect.Response[v1alpha1.DeleteResponse], error) {
+	return c.delete.CallUnary(ctx, req)
+}
+
+// LargeFileDeleteServiceHandler is an implementation of the
+// atoom.largefile.v1alpha1.LargeFileDeleteService service.
+type LargeFileDeleteServiceHandler interface {
+	// Delete deletes one file. It succeeds only when the bytes are gone, or were not there.
+	Delete(context.Context, *connect.Request[v1alpha1.DeleteRequest]) (*connect.Response[v1alpha1.DeleteResponse], error)
+}
+
+// NewLargeFileDeleteServiceHandler builds an HTTP handler from the service implementation. It
+// returns the path on which to mount the handler and the handler itself.
+//
+// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
+// and JSON codecs. They also support gzip compression.
+func NewLargeFileDeleteServiceHandler(svc LargeFileDeleteServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
+	largeFileDeleteServiceMethods := v1alpha1.File_atoom_largefile_v1alpha1_largefile_proto.Services().ByName("LargeFileDeleteService").Methods()
+	largeFileDeleteServiceDeleteHandler := connect.NewUnaryHandler(
+		LargeFileDeleteServiceDeleteProcedure,
+		svc.Delete,
+		connect.WithSchema(largeFileDeleteServiceMethods.ByName("Delete")),
+		connect.WithHandlerOptions(opts...),
+	)
+	return "/atoom.largefile.v1alpha1.LargeFileDeleteService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case LargeFileDeleteServiceDeleteProcedure:
+			largeFileDeleteServiceDeleteHandler.ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+// UnimplementedLargeFileDeleteServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedLargeFileDeleteServiceHandler struct{}
+
+func (UnimplementedLargeFileDeleteServiceHandler) Delete(context.Context, *connect.Request[v1alpha1.DeleteRequest]) (*connect.Response[v1alpha1.DeleteResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.largefile.v1alpha1.LargeFileDeleteService.Delete is not implemented"))
 }

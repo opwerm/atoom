@@ -7,6 +7,8 @@
 //   - No path of a caller starts a segment with a dot, so no caller reads, lists or takes a temporary file. A process that dies in
 //     a write can leave one; nothing removes it.
 //   - Every path is opened through an [os.Root] of the directory, so that no name leaves it, and a symlink is served as nothing.
+//   - Nothing is deleted, unless a host mounts [Driver.DeleteHandler] too. A delete removes the name of one regular file and syncs
+//     its directory. It follows no symlink, and removes no directory and no temporary file.
 //
 // Linux is where it is released and tried. A file that its host did not write (another program in the directory) is served as it
 // is.
@@ -29,6 +31,7 @@ import (
 	"unicode/utf8"
 
 	"connectrpc.com/connect"
+	"golang.org/x/sys/unix"
 
 	"atoom.id/largefile"
 )
@@ -62,7 +65,10 @@ type Driver struct {
 	o    Options
 }
 
-var _ largefile.Backend = (*Driver)(nil)
+var (
+	_ largefile.Backend = (*Driver)(nil)
+	_ largefile.Deleter = (*Driver)(nil)
+)
 
 // New checks the options and opens the directory.
 func New(o Options) (*Driver, error) {
@@ -99,8 +105,84 @@ func (d *Driver) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
 	return largefile.NewHandler(d, largefile.Options{Limits: d.o.Limits, Logger: d.o.Logger}, opts...)
 }
 
+// DeleteHandler returns the path and the handler of the delete service, for a host that wants files to be deleted: it mounts it
+// beside [Driver.Handler], or on a server of its own. Without this call nothing is deleted.
+func (d *Driver) DeleteHandler(opts ...connect.HandlerOption) (string, http.Handler) {
+	return largefile.NewDeleteHandler(d, largefile.Options{Logger: d.o.Logger}, opts...)
+}
+
 // MaxFileBytes is the largest file of one Create.
 func (d *Driver) MaxFileBytes() int64 { return d.o.MaxFileBytes }
+
+// linked is a file that has a second name on the disk: a temporary name that a write left behind when its process died, or a link
+// that another program made. Removing one name would leave the bytes, so neither is removed.
+type linked struct{}
+
+func (linked) Error() string { return "fs: the file has a second name on the disk" }
+func (l linked) LogCause() string { return l.Error() + ", so it is not deleted: remove the other name" }
+
+// parent opens the directory of name from the root, one segment at a time, and follows no symlink: nil when one of the segments is
+// not there, or is not a directory.
+func (d *Driver) parent(name string) (*os.File, error) {
+	dir, err := d.root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	segments := strings.Split(name, "/")
+	for _, s := range segments[:len(segments)-1] {
+		fd, err := unix.Openat(int(dir.Fd()), s, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		_ = dir.Close()
+		switch {
+		case errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP):
+			return nil, nil
+		case err != nil:
+			return nil, err
+		}
+		dir = os.NewFile(uintptr(fd), "parent")
+	}
+	return dir, nil
+}
+
+// Delete removes the name of a file and syncs its directory. Only a regular file is removed: for a name that holds nothing, a
+// directory or a symlink, and for a name below a symlink, there is no file, and nothing is touched ([largefile.ErrAbsent]). The
+// directories stay, also the empty ones. A download that is open goes on to its end, and the disk takes the space back after it.
+func (d *Driver) Delete(ctx context.Context, name string) (err error) {
+	if !largefile.ValidPath(name) {
+		return largefile.ErrPath // no temporary name is a path, and no name that leaves the root
+	}
+	dir, err := d.parent(name)
+	if err != nil {
+		return err
+	}
+	if dir == nil {
+		return d.missing()
+	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+	base := name[strings.LastIndexByte(name, '/')+1:]
+	var st unix.Stat_t
+	switch err := unix.Fstatat(int(dir.Fd()), base, &st, unix.AT_SYMLINK_NOFOLLOW); {
+	case errors.Is(err, unix.ENOENT):
+		// A call before this one may have removed the name and ended before its sync.
+		if err := dir.Sync(); err != nil {
+			return err
+		}
+		return d.missing()
+	case err != nil:
+		return err
+	case st.Mode&unix.S_IFMT != unix.S_IFREG:
+		return d.missing()
+	case st.Nlink > 1:
+		return linked{}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Unlinkat with no flags removes no directory, also when one took the place of the file since.
+	if err := unix.Unlinkat(int(dir.Fd()), base, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	return dir.Sync()
+}
 
 // parents says whether every directory above name is a directory, and not a symlink or a file: false when one is not there or is
 // something else.

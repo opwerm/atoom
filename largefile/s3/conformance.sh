@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the conformance kit of the large file port against this driver as atoom-aws serves it, through its UNIX socket, over the
 # in-memory S3 fake of the blob driver's tests run as a process (just conformance). Nothing reaches AWS: the endpoint is the fake's,
-# and the credentials are placeholders the fake does not check.
+# and the credentials are placeholders the fake does not check. It runs the kit twice: against an instance as it is, which refuses
+# every delete, and against one with "allowDelete".
 #
 #   largefile/s3/conformance.sh PATH-TO-largefile-conformance
 set -euo pipefail
@@ -31,10 +32,15 @@ wait_for() { # what, test...
 "$tmp/s3server" --url-file "$tmp/s3.url" --bucket conformance &
 pids+=($!)
 wait_for "the S3 fake" test -s "$tmp/s3.url"
-printf '{"drivers":[{"name":"kit","driver":"largefile-s3","socket":"%s","endpoint":"%s","settings":{"bucket":"conformance","prefix":"kit/","pathStyle":true}}]}\n' \
-    "$tmp/s" "$(cat "$tmp/s3.url")" >"$tmp/s3.json"
+instance='{"name":"%s","driver":"largefile-s3","socket":"%s","endpoint":"%s","settings":{"bucket":"conformance","prefix":"%s/","pathStyle":true%s}}'
+# shellcheck disable=SC2059 # the format is the one above
+printf "{\"drivers\":[$instance,$instance]}\n" \
+    kit "$tmp/s" "$(cat "$tmp/s3.url")" kit "" \
+    delete "$tmp/d" "$(cat "$tmp/s3.url")" delete ',"allowDelete":true' >"$tmp/s3.json"
 AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=conformance AWS_SECRET_ACCESS_KEY=conformance \
     "$tmp/atoom-aws" serve --config "$tmp/s3.json" &
 pids+=($!)
 wait_for "the driver" test -S "$tmp/s"
+wait_for "the driver that deletes" test -S "$tmp/d"
 "$kit" --socket "$tmp/s"
+"$kit" --socket "$tmp/d" --delete

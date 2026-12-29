@@ -1,10 +1,10 @@
 // Package s3fake is an in-process fake of the part of S3 the S3 drivers call (blob/s3 and, through cmd/s3server, largefile/s3), for
 // their tests and conformance runs: PutObject with If-None-Match: * and If-Match, GetObject (also of a range), HeadObject and
-// ListObjectsV2 (with encoding-type=url), on path-style URLs (/bucket/key). Objects are kept
-// in memory. The ETag is the MD5 of the bytes, quoted, as S3 answers for an object written in one part without KMS; an object written with
+// ListObjectsV2 (with encoding-type=url), on path-style URLs (/bucket/key), and the calls of versions.go: versions, deletes and
+// the locks of an object. Objects are kept in memory. The ETag is the MD5 of the bytes, quoted, as S3 answers for an object written in one part without KMS; an object written with
 // SSE-KMS gets an ETag that is not the MD5 of its bytes, as on S3. A PutObject whose x-amz-checksum-sha256 is not that of its body is
 // refused, and a bucket can be made to require a checksum, as one with a default retention of S3 Object Lock does (RequireChecksum); no
-// retention is kept. The fake records the server-side encryption headers of each write (Encryption) and answers them back; it encrypts
+// default retention is applied. The fake records the server-side encryption headers of each write (Encryption) and answers them back; it encrypts
 // nothing and calls no KMS. It checks no signature. A test can lose the answer to a write the fake made (AfterPut), as a network or a
 // server that fails after S3 committed, and take a bucket away (DeleteBucket).
 package s3fake
@@ -38,6 +38,9 @@ type Fake struct {
 	puts        int
 	putRequests int
 	locked      map[string]bool // the buckets that require a checksum of a PutObject
+	// history holds, of each bucket with versions, every version of each key, the newest first (versions.go).
+	history map[string]map[string][]*version
+	nextID  int
 }
 
 // RequireChecksum makes bucket refuse a PutObject that carries neither Content-MD5 nor an x-amz-checksum- header, as S3 does for a bucket
@@ -125,11 +128,12 @@ func (f *Fake) PutRequests() int {
 	return f.putRequests
 }
 
-// Delete removes the object at key, if any (a test's fixture: the driver never deletes).
+// Delete removes the object at key and all its versions, if any (a test's fixture: it asks no lock).
 func (f *Fake) Delete(bucket, key string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.buckets[bucket], key)
+	delete(f.history[bucket], key)
 }
 
 // DeleteBucket removes a bucket and its objects: every later call on it is 404 NoSuchBucket.
@@ -151,7 +155,9 @@ func (f *Fake) Object(bucket, key string) ([]byte, bool) {
 func (f *Fake) Set(bucket, key string, data []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.buckets[bucket][key] = object{data: data, etag: etag(data), at: time.Now()}
+	o := object{data: data, etag: etag(data), at: time.Now()}
+	f.buckets[bucket][key] = o
+	f.keep(bucket, key, o, false)
 }
 
 func etag(d []byte) string {
@@ -190,6 +196,9 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	if !ok {
 		fail(w, http.StatusNotFound, "NoSuchBucket")
+		return
+	}
+	if f.extra(w, r, bucketName, key) {
 		return
 	}
 	switch {
@@ -278,6 +287,7 @@ func (f *Fake) put(w http.ResponseWriter, r *http.Request, bucket, key string) {
 		return
 	}
 	f.buckets[bucket][key] = o
+	f.keep(bucket, key, o, false)
 	f.puts++
 	after := f.AfterPut
 	f.mu.Unlock()
