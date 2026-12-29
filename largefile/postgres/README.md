@@ -24,11 +24,14 @@ A file comes in, and its bytes lie in a synced file that `open` reads. The host 
 ```go
 var there *keep.RecordedError
 switch err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return db.Reserve(ctx, tx, f) }); {
-case errors.As(err, &there): // known: only a damaged copy needs these bytes
+case errors.As(err, &there): // the file is known: only a damaged copy needs these bytes
     for _, store := range there.Damaged {
         failed(store, keepers[store].Replace(ctx, f.Path, open)) // *keep.WaitError: keep the bytes, and call again
     }
-case err == nil:
+    report(saveMessage(ctx)) // the message is new all the same: it goes into the host's own table
+case err != nil:
+    return err // keep.ErrOther, a deadlock, a lost connection: nothing is reserved, so upload nothing, and try again later
+default:
     failed("vault", keep.Upload(ctx, vault, f, open)) // when nil, in the message's transaction: db.Record(ctx, tx, "vault", f)
 }
 for run.Err() == nil { // the loop of one store; pausing it ends run
@@ -37,20 +40,28 @@ for run.Err() == nil { // the loop of one store; pausing it ends run
 }
 ```
 
-`failed`, `report` and `wait` are the host's. `keep.Keeper` and `keep.Upload` are [`keep`](../keep/README.md)'s.
+`saveMessage`, `failed`, `report` and `wait` are the host's. `keep.Keeper` and `keep.Upload` are [`keep`](../keep/README.md)'s.
 
 ## The calls that are not of `keep.Files`
 
 | Call | What it does |
 | --- | --- |
-| `Reserve`, `Record`, `Adopt` | in the host's `pgx.Tx`, at READ COMMITTED. Call them last in it. After a deadlock (`40P01`) run the transaction again; after `ErrOther` from `Record` or `Adopt` roll it back |
+| `Reserve`, `Record`, `Adopt` | in the host's `pgx.Tx`, at READ COMMITTED. Call them last in it. After a deadlock (`40P01`) run the transaction again. After `ErrOther` from `Record` or `Adopt` roll it back: the error is a `*keep.OtherError` with the names |
 | `Reserved`, `GiveUp` | the names that are reserved and not recorded, the oldest first, and freeing one. **A reserved name has no time limit**; only the host or a person gives one up |
 | `AddStore` | makes a store known, and marks the older files in batches of 5,000. It goes on where a broken call came to |
 | `Adopt` | records files that are in a store already, asking no store. It spreads their first reading back over the given time |
 | `OldestMissingIn` | when the oldest file without a good copy in one of the stores was recorded |
 | `Migrate`, `Check`, `Script` | the tables; `Script` is the same SQL for the host's own tool |
 
-Files have names of 1 to 1,024 octets of UTF-8 without NUL, stores of 1 to 63.
+A file's name is a path of the port (segments joined by `/`, none empty or starting with a dot, at most 1,024 octets), so that every store can hold it. A store's name is 1 to 63 octets of UTF-8 without NUL.
+
+## `Options.Late`
+
+The longest time after which a delete that got no answer can still take effect; one hour when the host sets none, and never below `keep.MinLate` (10 minutes: the delete itself has one). While it runs, nothing is uploaded under that name. **Every process that works on one schema gives the same value.** A longer one is the safe side: it only makes a damaged copy wait longer for its new bytes.
+
+## What a host watches
+
+The alerts, and `OldestMissingIn` for the stores that must have everything: it says how long the oldest file has been without a good copy. An alert about a bad or missing copy comes again with each round of `Copy` that passes it, so one that was lost with a process is heard later.
 
 ## The database
 

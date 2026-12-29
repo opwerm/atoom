@@ -1,6 +1,8 @@
 package keep_test
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"atoom.id/blob/copies"
+	"atoom.id/largefile"
 	"atoom.id/largefile/keep"
 )
 
@@ -69,8 +72,8 @@ func TestCopyReadsWhatIsThere(t *testing.T) {
 	if s.count("create") != 0 {
 		t.Error("uploaded from nowhere")
 	}
-	// The one alert is that of the wrong bytes: a copy that waits for Replace says nothing.
-	w.said(copies.BadCopy)
+	// The wrong bytes, and the copy that is gone and that no store can give.
+	w.said(copies.BadCopy, copies.BadCopy)
 }
 
 // A copy that somebody asked to look at is read.
@@ -344,6 +347,285 @@ func TestTwoLoopsOfOneStore(t *testing.T) {
 	}
 }
 
+// Everything of a keeper that goes to its store or comes from it shares one speed; a listing and the question for one name do not.
+func TestKeeperLimit(t *testing.T) {
+	const size, rate = 256 << 10, 1 << 20 // a quarter of a second each way
+	w := newWorld(t)
+	content := bytes.Repeat([]byte("x"), size)
+	wrong := bytes.Repeat([]byte("y"), size)
+	h := largefile.NewHasher(0)
+	_, _ = h.Write(content)
+	sums := h.Sum()
+	for _, name := range []string{"big", "other"} {
+		w.files.record(keep.File{Path: name, Sums: sums}, "a", "b")
+	}
+	w.shelves["b"].set("big", content)
+	w.files.set("b", "big", copies.Mark{Name: "big", Put: w.now(), Found: w.now()})
+	k := w.keeper(func(o *keep.KeeperOptions) { o.BytesPerSecond = rate })
+	// takes requires that call took the time of so many times the size.
+	takes := func(what string, times int, call func() error) {
+		t.Helper()
+		start := time.Now()
+		if err := call(); err != nil {
+			t.Fatal(what, err)
+		}
+		if took := time.Since(start); took < time.Duration(times)*size*time.Second/rate {
+			t.Errorf("%s: %d times %d bytes at %d a second took %v", what, times, size, rate, took)
+		}
+	}
+	replace := func(name string) error { return k.Replace(ctx, name, opens(content)) }
+
+	takes("what Copy sends", 1, func() error { return k.Copy(ctx) }) // "big" from b; "other" is nowhere
+	w.pass(2 * time.Hour)
+	takes("what ReadBack reads", 1, func() error { return k.ReadBack(ctx) })
+	if err := w.files.Look(ctx, "a", "big"); err != nil {
+		t.Fatal(err)
+	}
+	takes("what Copy reads", 1, func() error { return k.Copy(ctx) })
+	takes("the upload of Replace", 1, func() error { return replace("other") })
+	w.shelves["a"].set("big", wrong)
+	takes("the reading and the upload of Replace", 2, func() error { return replace("big") })
+
+	// One limit for both: a reading beside an upload of Replace, and the two take the time of both.
+	w.shelves["a"].set("other", nil)
+	w.files.set("a", "other", copies.Mark{Name: "other", Put: w.now(), Bad: true, Missing: true})
+	w.pass(2 * time.Hour)
+	began := make(chan struct{})
+	w.shelves["a"].create = func(string) error { close(began); return nil }
+	takes("an upload beside a reading", 2, func() error {
+		done := make(chan error, 1)
+		go func() { done <- replace("other") }()
+		select {
+		case <-began:
+		case err := <-done:
+			return fmt.Errorf("nothing was uploaded: %w", err)
+		}
+		return errors.Join(k.ReadBack(ctx), <-done)
+	})
+	w.shelves["a"].create = nil
+
+	// The listing and the question for a name are not slowed: at one byte a second anything paced would not end.
+	slow := w.keeper(func(o *keep.KeeperOptions) { o.BytesPerSecond, o.From = 1, nil })
+	w.record("nowhere")
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := errors.Join(slow.FindGone(short), slow.Copy(short)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Wrong bytes under the name, where another store has a good copy: the copy is read against the record and marked bad, so that it
+// comes to Replace and not to every round of Copy.
+func TestCopyMarksWrongBytesBad(t *testing.T) {
+	for name, start := range map[string]func(*world){"not there yet": func(*world) {}, "gone before": func(w *world) { w.missing("f") }} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.record("f")
+			start(w)
+			w.shelves["a"].set("f", []byte("rot"))
+			w.shelves["b"].set("f", data("f"))
+			w.files.set("b", "f", copies.Mark{Name: "f", Put: w.now()})
+			k := w.keeper()
+			if err := k.Copy(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if m := w.files.row("a", "f").mark; !m.Bad || m.Missing {
+				t.Fatalf("the mark: %+v", m)
+			}
+			w.said(copies.Differs, copies.BadCopy)
+			if len(w.shelves["a"].gone) != 0 {
+				t.Error("deleted")
+			}
+			if err := replace(k, "f"); err != nil {
+				t.Fatal(err)
+			}
+			w.isRight("f")
+		})
+	}
+}
+
+// A process may end between writing a finding and saying it, so each round says again what it passes: a bad copy, also one whose
+// delete is waited for, and a missing one that no other store can give.
+func TestAnAlertIsSaidAgain(t *testing.T) {
+	w := newWorld(t)
+	w.record("bad", "waited", "lost", "rotten source", "coming", "new")
+	w.bad("bad")
+	w.bad("waited")
+	w.missing("lost")
+	w.missing("rotten source")
+	w.missing("coming")
+	w.shelves["b"].set("coming", data("coming"))
+	w.files.set("b", "coming", copies.Mark{Name: "coming", Put: w.now()})
+	w.shelves["b"].set("rotten source", []byte("rot"))
+	w.files.set("b", "rotten source", copies.Mark{Name: "rotten source", Put: w.now()})
+	if ok, err := w.files.Permit(ctx, "a", "waited", w.files.row("a", "waited").rev, [16]byte{1}); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	k := w.keeper()
+	for round := range 2 {
+		// The source that gives wrong bytes is an error of the round as well.
+		if err := k.Copy(ctx); err == nil {
+			t.Error("no error")
+		}
+		var said []string
+		for _, a := range w.heard() {
+			if a.Kind == copies.BadCopy {
+				said = append(said, a.File)
+			}
+		}
+		slices.Sort(said)
+		if want := []string{"bad", "lost", "rotten source", "waited"}; !slices.Equal(said, want) {
+			t.Errorf("round %d: %q", round, said)
+		}
+	}
+	w.isRight("coming")
+}
+
+// A name whose question fails does not hold up the listing: the position moves, and the error is returned.
+func TestFindGoneGoesOnPastAName(t *testing.T) {
+	w := newWorld(t)
+	w.record("broken", "gone")
+	w.good("broken")
+	w.good("gone")
+	s := w.shelves["a"]
+	s.set("broken", nil)
+	s.set("gone", nil)
+	for i := range 9 { // pages of two names, as the store of this test lists
+		s.set(fmt.Sprintf("nobody/%d", i), []byte("x"))
+	}
+	s.stat = func(path string) error {
+		if path == "broken" {
+			return errBroken
+		}
+		return nil
+	}
+	w.pass(time.Minute)
+	k := w.keeper()
+	if err := k.FindGone(ctx); err == nil {
+		t.Fatal("no error")
+	}
+	if at, unknown, _ := w.files.Listing(ctx, "a"); at == "" || unknown == 0 {
+		t.Fatalf("the listing did not move: %q, %d unknown", at, unknown)
+	}
+	for range 100 {
+		if at, _, _ := w.files.Listing(ctx, "a"); at == "" {
+			break
+		}
+		if err := k.FindGone(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !w.files.row("a", "gone").mark.Missing || w.files.row("a", "broken").mark.Bad {
+		t.Error("the marks")
+	}
+	var said int64
+	for _, a := range w.heard() {
+		if a.Kind == copies.Unknown {
+			said = a.Count
+		}
+	}
+	if said != 9 {
+		t.Errorf("%d unknown", said)
+	}
+}
+
+// A call about one file does not wait while another call of the same Keeper reads another file.
+func TestReplaceWaitsForNoOtherFile(t *testing.T) {
+	w := newWorld(t)
+	w.record("big", "f")
+	w.good("big")
+	w.missing("f")
+	w.pass(2 * time.Hour)
+	inside, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	w.shelves["a"].open = func(path string) error {
+		if path == "big" {
+			once.Do(func() { close(inside) })
+			<-release
+		}
+		return nil
+	}
+	k := w.keeper()
+	read := make(chan error, 1)
+	go func() { read <- k.ReadBack(ctx) }()
+	<-inside
+	done := make(chan error, 1)
+	go func() { done <- replace(k, "f") }()
+	select {
+	case err := <-done:
+		close(release)
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Error("Replace waited for the reading of another file")
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if err := <-read; err != nil {
+		t.Error(err)
+	}
+	w.isRight("f")
+	w.isRight("big")
+}
+
+// ends notes the calls that write what is known: how long each may take when the caller's context has no end.
+type ends struct {
+	keep.Files
+	mu   sync.Mutex
+	took map[string]time.Duration // the time until the deadline; 0: none
+}
+
+func (e *ends) note(c context.Context, call string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var left time.Duration
+	if at, ok := c.Deadline(); ok {
+		left = time.Until(at)
+	}
+	e.took[call] = left
+}
+
+func (e *ends) PutMark(c context.Context, store, name string, m copies.Mark, rev int64) (bool, error) {
+	e.note(c, "PutMark")
+	return e.Files.PutMark(c, store, name, m, rev)
+}
+
+func (e *ends) Answered(c context.Context, store, name string, id [16]byte, deleted bool) error {
+	e.note(c, "Answered")
+	return e.Files.Answered(c, store, name, id, deleted)
+}
+
+// The writes that go on after the caller has given up have an end of their own.
+func TestWritesHaveADeadline(t *testing.T) {
+	w := newWorld(t)
+	w.record("read", "put", "deleted")
+	w.good("read")
+	w.missing("put")
+	w.bad("deleted")
+	w.pass(2 * time.Hour)
+	e := &ends{Files: w.files, took: map[string]time.Duration{}}
+	k := w.keeper(func(o *keep.KeeperOptions) { o.Files = e })
+	for _, step := range []struct {
+		call string
+		run  func() error
+	}{
+		{"PutMark", func() error { return k.ReadBack(ctx) }},
+		{"PutMark", func() error { return replace(k, "put") }},
+		{"Answered", func() error { return replace(k, "deleted") }},
+	} {
+		clear(e.took)
+		if err := step.run(); err != nil {
+			t.Fatal(err)
+		}
+		if left := e.took[step.call]; left <= 0 || left > 10*time.Second {
+			t.Errorf("%s may take %v", step.call, left)
+		}
+	}
+}
+
 func TestKeeperOptions(t *testing.T) {
 	w := newWorld(t)
 	for name, change := range map[string]func(*keep.KeeperOptions){
@@ -352,6 +634,7 @@ func TestKeeperOptions(t *testing.T) {
 		"no files":           func(o *keep.KeeperOptions) { o.Files = nil },
 		"no word":            func(o *keep.KeeperOptions) { o.Word = "" },
 		"a negative time":    func(o *keep.KeeperOptions) { o.ReadBack = -1 },
+		"a negative speed":   func(o *keep.KeeperOptions) { o.BytesPerSecond = -1 },
 		"from itself":        func(o *keep.KeeperOptions) { o.From = []keep.Copy{{Name: "a", Client: w.clients["b"]}} },
 		"from without a one": func(o *keep.KeeperOptions) { o.From = []keep.Copy{{Name: "b"}} },
 		"from twice":         func(o *keep.KeeperOptions) { o.From = append(o.From, o.From[0]) },

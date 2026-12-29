@@ -47,6 +47,10 @@ type Files interface {
 	Answered(ctx context.Context, store, name string, id [16]byte, deleted bool) error
 }
 
+// MinLate is the shortest time that an implementation may take as the latest at which a delete without an answer can still take
+// effect. [Keeper.Replace] gives a delete one minute; the rest is what a request may take on its way after its sender gave up.
+const MinLate = 10 * time.Minute
+
 // Cursor is a place in a list: a time, and among equal times a name. The zero one is before the first. Give that of the last one
 // that came ([Kept.Cursor]) for the next page.
 type Cursor struct {
@@ -78,6 +82,20 @@ var (
 	// ErrNoDelete says that the copy is bad and that the store has no delete service: it stays.
 	ErrNoDelete = errors.New("keep: the copy is bad, and nothing may delete it")
 )
+
+// OtherError is [ErrOther] about several files of one call: errors.Is finds that in it.
+type OtherError struct {
+	// Names are the files that did not fit.
+	Names []string
+}
+
+// Error says how many there are and gives no name.
+func (e *OtherError) Error() string {
+	return fmt.Sprintf("keep: names of %d files are those of files with other bytes: roll the transaction back", len(e.Names))
+}
+
+// Is says that this is [ErrOther].
+func (e *OtherError) Is(target error) bool { return target == ErrOther }
 
 // RecordedError is the answer to reserving a name whose file is recorded already with the same bytes.
 type RecordedError struct {

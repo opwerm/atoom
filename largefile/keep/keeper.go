@@ -39,6 +39,10 @@ type KeeperOptions struct {
 	// Idle is the longest that a call about one file may go on with no byte moving; 0 is five minutes, and 30 seconds for a store
 	// of From that is read.
 	Idle time.Duration
+	// BytesPerSecond is the largest speed of the store; 0 is none. It is one limit, as of [Limit], for everything that goes to the
+	// store and comes from it: what Copy sends, what Copy, ReadBack and Replace read, and the upload of Replace. A listing and the
+	// question for one name are not slowed. What [Limit] says of the driver's times holds here too.
+	BytesPerSecond int64
 	// Now is the clock of the dates of the marks; nil means time.Now.
 	Now func() time.Time
 	// Alert is told of each alert; nil drops them. It may be called from several goroutines, and does not call the Keeper's work.
@@ -54,19 +58,26 @@ type Alert struct {
 
 // Keeper is the work on one store: it copies what is missing, reads back, looks for what is gone, and replaces a bad copy. It starts
 // no timer of its own: the host calls its methods, again and again, and pausing the store is not calling them. It is safe for use
-// from several goroutines, and several processes may run it for one store: [Kept.Rev] decides what counts. Where the next round
-// goes on in the list is kept in memory, so after a restart it starts from the front.
+// from several goroutines, and no call waits for the file of another. Several processes may run it for one store: [Kept.Rev] decides
+// what counts. Where the next round goes on in the list is kept in memory, so after a restart it starts from the front.
 type Keeper struct {
-	o      KeeperOptions
-	store  copies.Store
-	copier *copies.Copier
+	o     KeeperOptions
+	store copies.Store
+	// pace is the one limit of the store's speed; nil for none.
+	pace *pace
 
-	// mu lets one file at a time be in the copier's hands, and w is what is known of it.
-	mu sync.Mutex
-	w  *work
-
+	// at guards the places of the rounds. It is never held while a store or the list is asked.
 	at            sync.Mutex
 	copyAt, dueAt Cursor
+}
+
+// writeTime is the longest that writing what is known may take. Such a write goes on after the caller has given up, so it needs an
+// end of its own.
+const writeTime = 10 * time.Second
+
+// writing is ctx for such a write.
+func writing(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), writeTime)
 }
 
 // work is what the copier is given of one call, and what came out of it.
@@ -74,6 +85,7 @@ type work struct {
 	files   map[string]Kept // as read before the store was asked: the rev of each decides whether a finding counts
 	look    bool            // a mark is given also for a file that has none, so that its copy is read
 	quiet   bool            // a bad copy is known already: no alert
+	dry     bool            // the finding is taken and not written
 	file    File            // the record of the one file that is sent
 	sources []Copy          // the stores that it may be sent from
 	failed  []string        // those of them that gave wrong bytes or none
@@ -98,6 +110,8 @@ func NewKeeper(o KeeperOptions) (*Keeper, error) {
 		return nil, errors.New("keep: a name, a client and the list of files are required")
 	case o.ReadBack < 0 || o.Idle < 0:
 		return nil, errors.New("keep: a negative time")
+	case o.BytesPerSecond < 0:
+		return nil, errors.New("keep: a negative speed")
 	}
 	o.From = slices.Clone(o.From)
 	seen := map[string]bool{o.Name: true}
@@ -113,16 +127,25 @@ func NewKeeper(o KeeperOptions) (*Keeper, error) {
 	if o.Alert == nil {
 		o.Alert = func(Alert) {}
 	}
-	k := &Keeper{o: o, store: Store(o.Client)}
+	p := paceOf(o.BytesPerSecond)
+	k := &Keeper{o: o, store: limitTo(Store(o.Client), p), pace: p}
+	if _, err := k.copier(newWork()); err != nil {
+		return nil, err
+	}
+	return k, nil
+}
+
+// copier is the copier of one call, over w. Each call has its own, with its own state, source and alerts: a copier lets one call at a
+// time work on a store, and a Replace must not wait for the reading of another file. They share the store, and so its speed.
+func (k *Keeper) copier(w *work) (*copies.Copier, error) {
 	c, err := copies.New(copies.Options{
-		Source: source{k}, State: marks{k}, StateKept: true, Alert: k.hear, Idle: o.Idle, Now: o.Now,
-		Targets: []copies.Target{{Name: o.Name, Word: o.Word, Store: k.store, ReadBack: o.ReadBack}},
+		Source: source{k, w}, State: marks{k, w}, StateKept: true, Alert: w.hear, Idle: k.o.Idle, Now: k.o.Now,
+		Targets: []copies.Target{{Name: k.o.Name, Word: k.o.Word, Store: k.store, ReadBack: k.o.ReadBack}},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("keep: %w", err)
 	}
-	k.copier = c
-	return k, nil
+	return c, nil
 }
 
 func (k *Keeper) stall() time.Duration {
@@ -134,7 +157,11 @@ func (k *Keeper) stall() time.Duration {
 
 // Copy makes one round over files that have no good copy in the store, and reads the copies that somebody asked to look at. A file
 // that is missing is copied from a store of From whose mark is good. When there is none, the store is asked for the name: a copy that
-// is there is read and marked, and one that is not waits for [Keeper.Replace]. So does a bad copy.
+// is there is read and marked, and one that is not waits for [Keeper.Replace]. So does a bad copy. When the store holds other bytes
+// under the name and does not take the copy, those are read once against the record and marked, so that they come to Replace too.
+//
+// Each round says [copies.BadCopy] again for the bad copies that it passes, one whose delete is waited for included, and for a
+// missing one that no other store gives: a process may end between writing such a finding and saying it.
 //
 // One round takes 100 files, and the next goes on behind them, so files that stay unfinished hold up nothing: with n of them a new
 // file is reached after at most n/100+1 rounds. After the last one the rounds start from the front again.
@@ -189,13 +216,23 @@ func (k *Keeper) round(ctx context.Context, cursor *Cursor, list func(after Curs
 	return errors.Join(errs...)
 }
 
+// sayBad says again that the copy of a file is bad or gone. A process may end between writing such a finding and saying it, so,
+// as in blob/copies, each round that passes one says it.
+func (k *Keeper) sayBad(f Kept) {
+	k.o.Alert(Alert{Alert: copies.Alert{Kind: copies.BadCopy, Store: k.o.Name, Line: f.Name, File: f.Name}})
+}
+
 func (k *Keeper) copyOne(ctx context.Context, f Kept) error {
 	if f.Wait > 0 {
-		return nil // a delete may still land: nothing is added, and nothing is said of the copy
+		if f.Mark.Bad {
+			k.sayBad(f)
+		}
+		return nil // a delete may still land: nothing is added
 	}
 	if !f.Mark.Put.IsZero() && !f.Mark.Missing {
 		if !f.Look {
-			return nil // a bad copy, for Replace
+			k.sayBad(f) // for Replace
+			return nil
 		}
 		_, err := k.look(ctx, f, false)
 		return err
@@ -214,11 +251,17 @@ func (k *Keeper) copyOne(ctx context.Context, f Kept) error {
 		return k.send(ctx, f, file, sources)
 	}
 	there, err := k.there(ctx, f.Name)
-	if err != nil || !there {
+	switch {
+	case err != nil:
 		return err
+	case !there:
+		if f.Mark.Missing {
+			k.sayBad(f)
+		}
+		return nil
 	}
-	// Also a mark that says gone: what is there is read. A copy that is gone again meanwhile is known already.
-	_, err = k.look(ctx, f, f.Mark.Missing)
+	// Also a mark that says gone: what is there is read.
+	_, err = k.look(ctx, f, false)
 	return err
 }
 
@@ -247,7 +290,17 @@ func line(f Kept) copies.Line { return copies.Line{Name: f.Name, Files: []copies
 func (k *Keeper) send(ctx context.Context, f Kept, file File, sources []Copy) error {
 	w := newWork(f)
 	w.file, w.sources = file, sources
-	err := k.do(w, func() error { return k.copier.CopyStore(ctx, k.o.Name, []copies.Line{line(f)}) })
+	err := k.do(w, func(c *copies.Copier) error { return c.CopyStore(ctx, k.o.Name, []copies.Line{line(f)}) })
+	switch {
+	case slices.ContainsFunc(w.alerts, func(a copies.Alert) bool { return a.Kind == copies.Differs }):
+		// The store holds other bytes under the name. That another store has a good copy says nothing against them: they are read
+		// once, against the record, and marked, so that the copy comes to Replace.
+		_, lerr := k.look(ctx, f, false)
+		err = errors.Join(err, lerr)
+	case f.Mark.Missing && w.wrote == nil && !w.old[f.Name]:
+		// Nothing was brought, and nothing else changed the mark: what was missing is still so.
+		k.sayBad(f)
+	}
 	// A store that was marked good and did not give the file is looked at soon, so that it is not asked in every round.
 	for _, store := range w.failed {
 		err = errors.Join(err, k.o.Files.Look(ctx, store, f.Name))
@@ -260,17 +313,25 @@ func (k *Keeper) send(ctx context.Context, f Kept, file File, sources []Copy) er
 func (k *Keeper) look(ctx context.Context, f Kept, quiet bool) (found *copies.Mark, err error) {
 	w := newWork(f)
 	w.look, w.quiet = true, quiet
-	err = k.do(w, func() error { return k.copier.LookAgain(ctx, k.o.Name, line(f), f.Name) })
+	err = k.do(w, func(c *copies.Copier) error { return c.LookAgain(ctx, k.o.Name, line(f), f.Name) })
 	return w.wrote, err
 }
 
-// do runs the copier over w, and tells the host of the alerts whose finding counted.
-func (k *Keeper) do(w *work, run func() error) error {
-	k.mu.Lock()
-	k.w = w
-	err := run()
-	k.w = nil
-	k.mu.Unlock()
+// readAgain reads the copy of one file as look does, and writes nothing: the rev of the mark stays as it was before.
+func (k *Keeper) readAgain(ctx context.Context, f Kept) (found *copies.Mark, err error) {
+	w := newWork(f)
+	w.look, w.quiet, w.dry = true, true, true
+	err = k.do(w, func(c *copies.Copier) error { return c.LookAgain(ctx, k.o.Name, line(f), f.Name) })
+	return w.wrote, err
+}
+
+// do runs a copier over w, and tells the host of the alerts whose finding counted.
+func (k *Keeper) do(w *work, run func(*copies.Copier) error) error {
+	c, err := k.copier(w)
+	if err != nil {
+		return err
+	}
+	err = run(c)
 	for _, a := range w.alerts {
 		if !w.old[a.File] && (!w.quiet || a.Kind != copies.BadCopy) {
 			k.o.Alert(Alert{Alert: a})
@@ -279,22 +340,25 @@ func (k *Keeper) do(w *work, run func() error) error {
 	return err
 }
 
-// hear takes the alerts of the copier; it runs inside [Keeper.do]. The unknown names of a listing are counted, not said one by one.
-func (k *Keeper) hear(a copies.Alert) {
+// hear takes the alerts of the copier. The unknown names of a listing are counted, not said one by one.
+func (w *work) hear(a copies.Alert) {
 	if a.Kind == copies.Unknown {
-		k.w.unknown++
+		w.unknown++
 		return
 	}
-	k.w.alerts = append(k.w.alerts, a)
+	w.alerts = append(w.alerts, a)
 }
 
 // marks is the copier's state: the marks of the files in the work, one line a file.
-type marks struct{ k *Keeper }
+type marks struct {
+	k *Keeper
+	w *work
+}
 
 var _ copies.State = marks{}
 
 func (s marks) Get(_ context.Context, _, name string) ([]copies.Mark, error) {
-	f, ok := s.k.w.files[name]
+	f, ok := s.w.files[name]
 	switch {
 	case !ok:
 		return nil, nil
@@ -302,14 +366,14 @@ func (s marks) Get(_ context.Context, _, name string) ([]copies.Mark, error) {
 		m := f.Mark
 		m.Name = name
 		return []copies.Mark{m}, nil
-	case s.k.w.look:
+	case s.w.look:
 		return []copies.Mark{{Name: name, Put: s.k.o.Now()}}, nil
 	}
 	return nil, nil
 }
 
 func (s marks) Put(ctx context.Context, store, name string, found []copies.Mark) error {
-	w := s.k.w
+	w := s.w
 	f, ok := w.files[name]
 	if !ok || len(found) != 1 {
 		return errors.New("keep: a finding about a file that was not read")
@@ -319,7 +383,13 @@ func (s marks) Put(ctx context.Context, store, name string, found []copies.Mark)
 	if f.Mark.Missing && !m.Missing {
 		m.Put = s.k.o.Now()
 	}
-	ok, err := s.k.o.Files.PutMark(ctx, store, name, m, f.Rev)
+	if w.dry {
+		w.wrote = &m
+		return nil
+	}
+	wctx, cancel := writing(ctx)
+	defer cancel()
+	ok, err := s.k.o.Files.PutMark(wctx, store, name, m, f.Rev)
 	switch {
 	case err != nil:
 		return err
@@ -334,10 +404,13 @@ func (s marks) Put(ctx context.Context, store, name string, found []copies.Mark)
 func (marks) Forget(context.Context, string, string) error { return nil }
 
 // source reads the file in the work from the stores that have a good copy, nearest first, each piece checked.
-type source struct{ k *Keeper }
+type source struct {
+	k *Keeper
+	w *work
+}
 
 func (s source) Open(ctx context.Context, _ string) (io.ReadCloser, error) {
-	w := s.k.w
+	w := s.w
 	r := Reader{Stores: w.sources, Idle: s.k.o.Idle, Failed: func(f Failure) {
 		if f.Fault != Unreachable && !slices.Contains(w.failed, f.Store) {
 			w.failed = append(w.failed, f.Store)
@@ -349,7 +422,14 @@ func (s source) Open(ctx context.Context, _ string) (io.ReadCloser, error) {
 // FindGone looks for copies that are gone or have another size, without reading them: one page of the store's listing, from where
 // the last call of any process ended. Names that the host does not know are counted on the way, and at the end of a listing one
 // alert says how many there were; [Keeper.Unknown] names them. [copies.ErrMuchGone] says that the call stopped early: the next one
-// goes on behind the copies that it found gone.
+// goes on behind the copies that it found gone. One call asks [Files.Between] at most 10 times, so a page of few names over very
+// many files takes several calls.
+//
+// A name whose question fails does not hold up the listing: the position moves, the error is returned, and the next listing asks for
+// that name again.
+//
+// Of processes that read one page, the one that moves the position counts it and says the alert. A listing of one page leaves the
+// position where it was, so two processes can both raise the alert about unknown names.
 func (k *Keeper) FindGone(ctx context.Context) error {
 	at, unknown, err := k.o.Files.Listing(ctx, k.o.Name)
 	if err != nil {
@@ -357,8 +437,8 @@ func (k *Keeper) FindGone(ctx context.Context) error {
 	}
 	w := newWork()
 	var next string
-	err = k.do(w, func() (err error) {
-		next, err = k.copier.FindGone(ctx, k.o.Name, at, func(ctx context.Context, after, last string) ([]copies.Line, error) {
+	err = k.do(w, func(c *copies.Copier) (err error) {
+		next, err = c.FindGone(ctx, k.o.Name, at, func(ctx context.Context, after, last string) ([]copies.Line, error) {
 			files, err := k.o.Files.Between(ctx, k.o.Name, after, last, between)
 			if err != nil {
 				return nil, err
@@ -371,8 +451,14 @@ func (k *Keeper) FindGone(ctx context.Context) error {
 		})
 		return err
 	})
+	var failed error
 	if err != nil {
-		return fmt.Errorf("keep: %w", err)
+		failed = fmt.Errorf("keep: %w", err)
+		// The call came no further. An error beside a new position is about single names, and the listing moves on; at its start and
+		// end both positions are "", and then what is written below says nothing that was not known.
+		if at != "" && next == at {
+			return failed
+		}
 	}
 	total := unknown + w.unknown
 	keep := total
@@ -381,13 +467,13 @@ func (k *Keeper) FindGone(ctx context.Context) error {
 	}
 	ok, err := k.o.Files.SetListing(ctx, k.o.Name, at, next, keep)
 	if err != nil {
-		return fmt.Errorf("keep: store %q: %w", k.o.Name, err)
+		return errors.Join(failed, fmt.Errorf("keep: store %q: %w", k.o.Name, err))
 	}
 	// Who did not move the position read a page that another one counts.
 	if ok && next == "" && total > 0 {
 		k.o.Alert(Alert{Alert: copies.Alert{Kind: copies.Unknown, Store: k.o.Name}, Count: total})
 	}
-	return nil
+	return failed
 }
 
 // Unknown walks the whole listing of the store and calls each with every entry that the host does not know, in the order of the

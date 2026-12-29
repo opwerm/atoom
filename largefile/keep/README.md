@@ -80,13 +80,14 @@ for run.Err() == nil { // pausing the store ends run
 | --- | --- |
 | `Copy` | 100 files with no good copy: copies them from another store, or reads what the store has under the name; a bad copy waits for `Replace` |
 | `ReadBack` | 100 copies that are due are read again |
-| `FindGone` | one page of the listing; at its end one alert with the number of unknown names, which `Unknown` lists |
-| `Replace` | good bytes in the hand: deletes a bad copy under a permit, and uploads |
+| `FindGone` | one page of the listing, and at most 10 calls of `Files.Between`: a page of few names over very many files takes several calls. At the end of the listing one alert with the number of unknown names, which `Unknown` lists. A name whose question fails is returned as an error and does not stop the listing |
+| `Replace` | good bytes in the hand: deletes a copy that it read wrong twice, under a permit, and uploads |
 
 - **`Upload(ctx, client, f, open)`** sends a file and is nil only when the store holds exactly its bytes; other bytes are `ErrDiffers`, and nothing changes.
 - **Keep the bytes until `Replace` returns nil.** Between the delete and the upload they may be the only good ones. `*WaitError` says that a delete got no answer: call again after that time.
 - **A copy that no longer matches its name is never deleted** unless the right bytes are with the caller, and nothing is uploaded while a delete may still land.
-- The speed of a `Keeper` is not limited: `Limit` is for a `copies.Store`.
+- **Alerts are said again.** Each round of `Copy` that passes a bad copy, or a missing one that no other store gives, says `bad in a copy` again: a process may end between writing a finding and saying it.
+- **No call waits for the file of another,** so a `Replace` does not wait for a long reading. `BytesPerSecond` is one limit over everything that a `Keeper` sends to its store and reads from it; a listing and the question for one name are not slowed.
 
 ## Not built
 

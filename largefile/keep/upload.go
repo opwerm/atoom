@@ -26,10 +26,11 @@ var errStall = fmt.Errorf("keep: no byte moved for the idle time: %w", context.D
 // name is taken. open may be called again after it, so it reads the file from its start each time. A store that moves no byte for
 // five minutes has failed; the whole upload has no largest time here.
 func Upload(ctx context.Context, client largefile.Client, f File, open func() (io.ReadCloser, error)) error {
-	return upload(ctx, client, f, open, defaultStall)
+	return upload(ctx, client, f, open, defaultStall, nil)
 }
 
-func upload(ctx context.Context, client largefile.Client, f File, open func() (io.ReadCloser, error), idle time.Duration) error {
+// upload is [Upload] with an idle time, and a pace for the bytes that go to the store and come from it; nil has none.
+func upload(ctx context.Context, client largefile.Client, f File, open func() (io.ReadCloser, error), idle time.Duration, p *pace) error {
 	r, err := open()
 	if err != nil {
 		return fmt.Errorf("keep: the file to upload: %w", err)
@@ -37,18 +38,18 @@ func upload(ctx context.Context, client largefile.Client, f File, open func() (i
 	defer func() { _ = r.Close() }()
 	s := newStall(ctx, idle)
 	defer s.stop()
-	err = largefile.Put(s.ctx, client, f.File(f.Path), s.reader(r))
+	err = largefile.Put(s.ctx, client, f.File(f.Path), s.reader(p.reader(s.ctx, r)))
 	switch {
 	case err == nil:
 		return nil
 	case largefile.Refused(err, "taken"):
-		return compare(ctx, client, f, idle)
+		return compare(ctx, client, f, idle, p)
 	}
 	return fmt.Errorf("keep: upload: %w", s.why(err))
 }
 
 // compare says whether the copy under the name is the file: nil, or [ErrDiffers], or why that is not known.
-func compare(ctx context.Context, client largefile.Client, f File, idle time.Duration) error {
+func compare(ctx context.Context, client largefile.Client, f File, idle time.Duration, p *pace) error {
 	s := newStall(ctx, idle)
 	defer s.stop()
 	res, err := client.Stat(s.ctx, connect.NewRequest(&largefilev1alpha1.StatRequest{Path: f.Path}))
@@ -68,7 +69,7 @@ func compare(ctx context.Context, client largefile.Client, f File, idle time.Dur
 		return fmt.Errorf("keep: the name is taken: %w", s.why(err))
 	}
 	defer func() { _ = r.Close() }()
-	ok, err := right(s.reader(r), f.Size, f.SHA256)
+	ok, err := right(s.reader(p.reader(s.ctx, r)), f.Size, f.SHA256)
 	switch {
 	case err != nil:
 		return fmt.Errorf("keep: the name is taken, and its copy was not read: %w", s.why(err))

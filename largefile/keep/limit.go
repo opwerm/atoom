@@ -18,10 +18,23 @@ const limitedRead = 64 << 10
 // The waits are part of the upload, so a driver's largest time for one (largefile.Limits.UploadMax) must allow for the largest
 // file at this speed; and a read of 64 KiB must not take longer than the driver's idle time (30s by default: over 3 KB/s).
 func Limit(s copies.Store, bytesPerSecond int64) copies.Store {
+	return limitTo(s, paceOf(bytesPerSecond))
+}
+
+// paceOf is the pace of a speed; nil, which slows nothing, for 0 or less.
+func paceOf(bytesPerSecond int64) *pace {
 	if bytesPerSecond <= 0 {
+		return nil
+	}
+	return &pace{rate: float64(bytesPerSecond)}
+}
+
+// limitTo is [Limit] with a pace that others may share.
+func limitTo(s copies.Store, p *pace) copies.Store {
+	if p == nil {
 		return s
 	}
-	l := limited{Store: s, pace: &pace{rate: float64(bytesPerSecond)}}
+	l := limited{Store: s, pace: p}
 	if f, ok := s.(copies.Finder); ok {
 		return limitedFinder{l, f}
 	}
@@ -77,6 +90,14 @@ func (p *pace) wait(ctx context.Context, n int) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// reader is r at the pace, or r itself when there is none.
+func (p *pace) reader(ctx context.Context, r io.Reader) io.Reader {
+	if p == nil {
+		return r
+	}
+	return &slowed{ctx: ctx, r: r, pace: p}
 }
 
 type slowed struct {
