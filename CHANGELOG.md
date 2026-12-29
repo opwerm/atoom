@@ -9,10 +9,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Added
 
-- **`otel`, a new Go module: telemetry with the official OpenTelemetry libraries, for mains and hosts** ([record 0095](docs/decisions/0095-telemetry-with-the-official-libraries.md), a draft). Nothing is sent without an address, and traces are off unless they are asked for. A program over a driver of the port `key` does not take it.
-- **`common/observe`: the hook through which every port reports its calls**, with `traceparent`. No library of atoom links a telemetry library: a host connects its own.
-- **`embed/openai`: the thin main sends its log and the calls of the port where an address is set.** New flags: `--metrics` and `--otel-allow-plain-http`.
-- **`socket`: `Metrics`, the flag `--metrics` with a listener of its own.**
+- **`otel`, a new library in Go and in Rust (`atoom-otel`): telemetry with the official OpenTelemetry libraries, for mains and hosts** ([record 0095](docs/decisions/0095-telemetry-with-the-official-libraries.md), a draft). Nothing is sent without an address, and traces are off unless they are asked for. A program over a driver of the port `key` does not take it.
+- **`common/observe`, in Rust `atoom_socket::observe`: the hook through which every port reports its calls**, with `traceparent`. No library of atoom links a telemetry library: a host connects its own.
+- **`embed/openai` and `blob/fs`: the thin mains send their log and the calls of the port where an address is set.** New flags: `--metrics` and `--otel-allow-plain-http`.
+- **`socket`: `Metrics`, in Rust `metrics::MetricsArgs`: the flag `--metrics` with a listener of its own.**
 
 ### Changed
 
