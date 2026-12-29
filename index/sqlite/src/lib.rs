@@ -115,7 +115,7 @@ fn pragmas(c: &Connection, read_only: bool) -> rusqlite::Result<()> {
 impl Index {
     /// Opens the index in `dir` under the host's declaration, `schema`. The directory must be a
     /// directory (not a symlink) owned by this process's uid and closed to others (no wider than
-    /// 0750); it is checked at every start. A new file is made with the tables of the declaration; a
+    /// 0750; the setgid bit may be set); it is checked at every start. A new file is made with the tables of the declaration; a
     /// file of another schema version, another tokenizer or another declaration is refused, because
     /// the index is derived data and a rebuild, not a migration, is the way.
     ///
@@ -135,7 +135,8 @@ impl Index {
                 m.uid()
             );
         }
-        if m.mode() & !(0o40000 | DIR_MODE) != 0 {
+        // The setgid bit opens the directory to nobody, and a Kubernetes volume with an `fsGroup` has it.
+        if m.mode() & !(0o40000 | 0o2000 | DIR_MODE) != 0 {
             bail!(
                 "the state directory has mode {:o}, wider than {DIR_MODE:o}",
                 m.mode() & 0o7777

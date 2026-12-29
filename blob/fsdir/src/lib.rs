@@ -38,6 +38,9 @@ pub const MAX_DEPTH: usize = 32;
 
 const FILE_MODE: u32 = 0o640;
 const DIR_MODE: u32 = 0o750;
+/// The setgid bit of a directory: what is made in it gets its group. It opens the directory to nobody, and a Kubernetes volume with an
+/// `fsGroup` has it, with every directory made in it.
+const SETGID: u32 = 0o2000;
 const MAX_PATH: usize = 1024;
 const MAX_PAGE: usize = 10_000;
 const DEFAULT_PAGE: usize = 1000;
@@ -108,7 +111,7 @@ pub struct Fs {
 
 impl Fs {
     /// Opens `root`, which must be a directory (not a symlink), owned by this process's uid and
-    /// closed to others (mode no wider than 0750). It is checked at every start.
+    /// closed to others (mode no wider than 0750; the setgid bit may be set). It is checked at every start.
     ///
     /// # Errors
     ///
@@ -143,7 +146,7 @@ impl Fs {
                 m.uid()
             );
         }
-        if m.mode() & !(0o40000 | DIR_MODE) != 0 {
+        if m.mode() & !(0o40000 | SETGID | DIR_MODE) != 0 {
             bail!(
                 "the blob root has mode {:o}, wider than {DIR_MODE:o}",
                 m.mode() & 0o7777
@@ -337,7 +340,7 @@ impl Fs {
                     Ok(()) => {
                         // A new directory must outlive a crash, and so must its entry.
                         let new = open_dir(&cur, part)?;
-                        rustix::fs::fchmod(&new, Mode::from_raw_mode(DIR_MODE))?;
+                        share(&new)?;
                         rustix::fs::fsync(&cur)?;
                         cur = new;
                         continue;
@@ -349,6 +352,22 @@ impl Fs {
             cur = open_dir(&cur, part)?;
         }
         Ok(cur)
+    }
+}
+
+/// Gives a new directory its mode, whatever the umask of the process made of it, and keeps the setgid bit it took from its parent: a
+/// `chmod` without the bit clears it, and what is made below would lose the group that reads it.
+fn share(dir: &OwnedFd) -> std::result::Result<(), Errno> {
+    let mode = Mode::from_raw_mode(rustix::fs::fstat(dir)?.st_mode);
+    let plain = Mode::from_raw_mode(DIR_MODE);
+    let want = plain | (mode & Mode::SGID);
+    if mode == want {
+        return Ok(());
+    }
+    match rustix::fs::fchmod(dir, want) {
+        // systemd's RestrictSUIDSGID= refuses a chmod that names the bit.
+        Err(Errno::PERM) if want != plain => rustix::fs::fchmod(dir, plain),
+        done => done,
     }
 }
 
@@ -724,6 +743,36 @@ mod tests {
             assert!(matches!(fs.get("none/b/c"), Err(Error::Absent)));
             assert_eq!(fs.list("a/", "", 10).unwrap().0, vec!["a/b/c".to_owned()]);
         });
+    }
+
+    #[test]
+    fn a_new_directory_keeps_the_setgid_bit_of_the_root() {
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().mode() & 0o7777;
+        let chmod = |p: &Path, m| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        for (root_mode, want) in [(0o750, 0o750), (0o2750, 0o2750), (0o2700, 0o2750)] {
+            let t = root();
+            chmod(t.path(), root_mode);
+            let fs = Fs::open(t.path()).unwrap();
+            fs.create("a/b/file", b"x").unwrap();
+            assert_eq!(mode(&t.path().join("a")), want);
+            assert_eq!(mode(&t.path().join("a/b")), want);
+            assert_eq!(mode(&t.path().join("a/b/file")), 0o640);
+        }
+        // What a narrow umask leaves of a new directory.
+        for (left, want) in [(0o700, 0o750), (0o2700, 0o2750)] {
+            let t = root();
+            chmod(t.path(), left);
+            share(&OwnedFd::from(File::open(t.path()).unwrap())).unwrap();
+            assert_eq!(mode(t.path()), want);
+        }
+        // The bit lets nobody else in: a wider mode is refused with it too, and so is every other special bit.
+        for wide in [0o2770, 0o2755, 0o4750, 0o1750] {
+            let t = root();
+            chmod(t.path(), wide);
+            assert!(Fs::open(t.path()).is_err(), "{wide:o}");
+        }
     }
 
     #[test]

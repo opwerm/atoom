@@ -107,12 +107,31 @@ func (d disk) create(name string, data []byte) error {
 	return found
 }
 
+// chmodDir gives a new directory its mode, whatever the umask of the process made of it, and keeps the setgid bit it took from its parent
+// (a Kubernetes volume with an fsGroup has it): a chmod without the bit clears it, and what is made below would lose the group that reads
+// it.
+func chmodDir(root *os.Root, name string) error {
+	fi, err := root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	setgid := fi.Mode() & os.ModeSetgid
+	if fi.Mode().Perm() == dirMode {
+		return nil
+	}
+	err = root.Chmod(name, dirMode|setgid)
+	if setgid != 0 && errors.Is(err, fs.ErrPermission) {
+		return root.Chmod(name, dirMode) // systemd's RestrictSUIDSGID= refuses a chmod that names the bit
+	}
+	return err
+}
+
 // mkdir makes the directory, or finds it there. Anything else under the name, a symlink too, is a path the store cannot hold.
 func (d disk) mkdir(name string) error {
 	err := d.root.Mkdir(name, dirMode)
 	switch {
 	case err == nil:
-		return d.root.Chmod(name, dirMode) // the umask of the process does not decide who reads the copy
+		return chmodDir(d.root, name)
 	case !errors.Is(err, fs.ErrExist):
 		return err
 	}

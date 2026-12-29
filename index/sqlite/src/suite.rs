@@ -181,6 +181,9 @@ pub fn run_temp() -> Result<()> {
         Index::open(wide.path(), &declaration()).is_err(),
         "a directory of mode 0770 was accepted"
     );
+    let shared = tempfile::tempdir()?;
+    std::fs::set_permissions(shared.path(), std::fs::Permissions::from_mode(0o2750))?;
+    Index::open(shared.path(), &declaration())?;
     let link = dir.path().join("dir-link");
     std::os::unix::fs::symlink(dir.path(), &link)?;
     ensure!(
