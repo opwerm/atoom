@@ -114,6 +114,8 @@ let args = atoom_otel::Args::from_arg_matches(matches)?; // `Args::augment_args`
 return Ok(atoom_otel::run(options, &args, serve(matches)).await);
 ```
 
+One test holds every Rust thin main to this: `atoom_otel::testing::Main::check`, behind the feature `testing`, which a main takes as a development dependency alone ([`src/testing.rs`](src/testing.rs)).
+
 A host that does more calls `start` itself:
 
 ```rust,ignore

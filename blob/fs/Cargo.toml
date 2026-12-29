@@ -48,7 +48,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = tr
 atoom-blob = { path = ".." }
 atoom-blob-conformance = { path = "../conformance" }
 atoom-common = { path = "../../common" }
+# The test of the telemetry of the main.
+atoom-otel = { path = "../../otel", features = ["testing"] }
 atoom-socket = { path = "../../socket" }
-# SIGTERM to the program under test.
-rustix = { version = "1", features = ["process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
