@@ -21,7 +21,7 @@ func TestSettings(t *testing.T) {
 		"--region", "eu-1", "--region", "eu-2", "--server-batch", "2", "--candidates", "3", "--question-bytes", "4",
 		"--pair-bytes", "5", "--call-bytes", "6", "--wall", "7s", "--concurrency", "8", "--check-every", "1m",
 		"--token-file", "/t", "--price-currency", "EUR", "--price-input-micros", "10", "--price-output-micros", "11"},
-		&accepts, io.Discard)
+		&accepts, new(telemetry), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestReach(t *testing.T) {
 		"machine": model.ReachMachine, "network": model.ReachNetwork, "hosted": model.ReachHosted, "moon": 0,
 	} {
 		// The last word of a flag said twice holds.
-		o, _, err := settings(append(slices.Clone(base), "--reach", word), new(nodump.Options), io.Discard)
+		o, _, err := settings(append(slices.Clone(base), "--reach", word), new(nodump.Options), new(telemetry), io.Discard)
 		if err != nil || o.Client.Reach != want {
 			t.Errorf("%q: %v %v", word, o.Client.Reach, err)
 		}
@@ -56,7 +56,7 @@ func TestReach(t *testing.T) {
 
 // With no flag but the required ones the limits are those of the port, and nothing of safety is off.
 func TestDefaults(t *testing.T) {
-	o, _, err := settings(base, new(nodump.Options), io.Discard)
+	o, _, err := settings(base, new(nodump.Options), new(telemetry), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestBadSettings(t *testing.T) {
 		{"--server-batch", "0"}, {"--server-batch", "1025"}, {"--candidates", over}, {"--concurrency", over},
 		{"--price-input-micros", "1"}, {"--price-output-micros", "1"}, {"an-argument"}, {"--wall", "0"},
 	} {
-		if _, _, err := settings(append(slices.Clone(base), more...), new(nodump.Options), io.Discard); err == nil {
+		if _, _, err := settings(append(slices.Clone(base), more...), new(nodump.Options), new(telemetry), io.Discard); err == nil {
 			t.Errorf("%v: taken", more)
 		}
 	}
