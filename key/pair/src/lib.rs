@@ -17,7 +17,10 @@
 //! The form is on one page in `docs/README.md`, with fixed test vectors in `testdata/` that the Go twin, the module `atoom.id/key/pair`, runs
 //! too. [`FORM`] names it, and the name is bound into every sealed key. All cryptography is AWS-LC's.
 //!
-//! What it does not do: it keeps no key, makes none, knows no file and no store, and does not say who sealed something.
+//! Public keys are enough to seal in that form, so it says nothing about who sealed. Where the recipient must know it and the maker has a pair
+//! too, [`Private::seal_to`] and [`Private::open_from`] write and read a second form, [`FORM_PROVEN`], on one page in `docs/proven.md`.
+//!
+//! What it does not do: it keeps no key, makes none, knows no file and no store, and does not choose whom to trust as a maker.
 
 mod seed;
 
@@ -33,6 +36,10 @@ pub use zeroize::Zeroizing;
 /// draft-ietf-hpke-pq-05. When the draft changes, the new form gets a new name, with the same keys, and this one can still be opened. A host
 /// stores the name beside the sealed key and refuses one that it does not know.
 pub const FORM: &str = "atoom-key-pair-v1";
+
+/// The name of the form that [`Private::seal_to`] writes and [`Private::open_from`] reads, version included: the keys of [`FORM`], and a
+/// proof of which pair sealed. The host stores this name too.
+pub const FORM_PROVEN: &str = "atoom-key-pair-proven-v1";
 
 /// The private ML-KEM-1024 half: the seed of FIPS 203, `d` and then `z`.
 pub const SEED_SIZE: usize = 64;
@@ -52,8 +59,11 @@ pub const MAX_KEY_SIZE: usize = 4096;
 const CIPHERTEXT_SIZE: usize = 1568;
 /// The shared secret of P-384: the X coordinate.
 const AGREED_SIZE: usize = 48;
-/// "HPKE" and the numbers of the KEM, the KDF and the AEAD.
-const SUITE: [u8; 10] = [b'H', b'P', b'K', b'E', 0x00, 0x51, 0x00, 0x02, 0x00, 0x02];
+/// HPKE's numbers of the two AEADs: AES-256-GCM for [`FORM`], "export only" for [`FORM_PROVEN`].
+const AEAD_AES_256_GCM: u16 = 0x0002;
+const AEAD_EXPORT_ONLY: u16 = 0xFFFF;
+/// The output of HKDF-SHA384: the length of the exporter secret and of what is exported.
+const HASH_SIZE: usize = 48;
 
 /// Why a key agreement failed, in the words of whoever holds the P-384 half.
 pub type AgreeError = Box<dyn std::error::Error + Send + Sync>;
@@ -68,7 +78,8 @@ pub enum Error {
     Private,
     /// A key to seal that is empty or too long, or an empty binding.
     Size,
-    /// A sealed key that this pair does not open: another pair, another binding, another form or a changed octet. Which one it is cannot be told.
+    /// A sealed key that this pair does not open: another pair, another maker, another binding, another form or a changed octet. Which one it is
+    /// cannot be told.
     Open,
     /// The key agreement failed or gave no shared secret of P-384. So a card that nobody touched is not taken for a key that does not open.
     Agree(AgreeError),
@@ -168,9 +179,22 @@ impl Public {
     /// binding is required, is not secret and is not stored here. It says what the key is for, in a way that two uses can never give the same
     /// octets (fields with their lengths). A sealed key is fresh each time, also for the same input.
     pub fn seal(&self, binding: &[u8], key: &[u8]) -> Result<Sealed, Error> {
-        if binding.is_empty() || key.is_empty() || key.len() > MAX_KEY_SIZE {
-            return Err(Error::Size);
-        }
+        sealable(binding, key)?;
+        let (encapsulated, shared) = self.encapsulate()?;
+        let sealed = encrypt(message_key(&shared, binding)?, key)?;
+        Ok(Sealed {
+            encapsulated,
+            sealed,
+        })
+    }
+
+    /// The P-384 half as the function that agrees takes it.
+    fn point(&self) -> Result<&[u8; P384_SIZE], Error> {
+        self.p384().try_into().map_err(|_| Error::Public)
+    }
+
+    /// The KEM of the draft towards this pair: the encapsulated key and the shared secret.
+    fn encapsulate(&self) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), Error> {
         let (ciphertext, first) = kem::EncapsulationKey::new(&ML_KEM_1024, self.mlkem1024())
             .map_err(|_| Error::Public)?
             .encapsulate()
@@ -183,18 +207,7 @@ impl Public {
             Error::Library,
             |second| Ok(combine(first.as_ref(), second, point.as_ref(), self.p384())),
         )?;
-
-        let (cipher, nonce) = schedule(&shared, binding)?;
-        // The key is encrypted where it lies, in a buffer that is long enough from the start: no copy of the open key stays behind.
-        let mut sealed = Zeroizing::new(Vec::with_capacity(key.len() + OVERHEAD));
-        sealed.extend_from_slice(key);
-        cipher
-            .seal_in_place_append_tag(nonce, Aad::empty(), &mut *sealed)
-            .map_err(|_| Error::Library)?;
-        Ok(Sealed {
-            encapsulated: [ciphertext.as_ref(), point.as_ref()].concat(),
-            sealed: std::mem::take(&mut *sealed),
-        })
+        Ok(([ciphertext.as_ref(), point.as_ref()].concat(), shared))
     }
 }
 
@@ -244,37 +257,95 @@ where
         if binding.is_empty() {
             return Err(Error::Size);
         }
-        if encapsulated.len() != ENCAPSULATED_SIZE
-            || sealed.len() <= OVERHEAD
-            || sealed.len() > MAX_KEY_SIZE + OVERHEAD
-        {
-            return Err(Error::Open);
+        let (ciphertext, point) = parts(encapsulated, sealed)?;
+        let shared = self.decapsulate(ciphertext, point)?;
+        decrypt(message_key(&shared, binding)?, sealed)
+    }
+
+    /// Seals a small key for the pair `to` as this pair, in the form [`FORM_PROVEN`]: [`Private::open_from`] of `to` gives it back only when it
+    /// is told this pair as the maker, with the same binding. `to` may be this pair itself. The binding and the key are those of
+    /// [`Public::seal`]. It asks for one key agreement, of the own P-384 half with the one of `to`.
+    ///
+    /// A pair whose function answers for another key than its public half gets no error here and seals something that never opens. A maker sees
+    /// it when it seals a key for itself, once at its start, and opens it. A host that replaces a sealed key keeps the old one until the
+    /// recipient has opened the new one.
+    ///
+    /// Only the maker or the recipient can have made such a key, and the recipient can show that to nobody else. Whoever can use the
+    /// recipient's own P-384 half, once is enough, can name a maker to that recipient.
+    pub fn seal_to(&self, to: &Public, binding: &[u8], key: &[u8]) -> Result<Sealed, Error> {
+        sealable(binding, key)?;
+        let length = length_of(binding)?;
+        let (encapsulated, shared) = to.encapsulate()?;
+        let second = self.agreed(to.point()?)?;
+        let message = proven_key(
+            &shared,
+            &second,
+            [&self.public, to],
+            (length, binding),
+            &encapsulated,
+        )?;
+        let sealed = encrypt(message, key)?;
+        Ok(Sealed {
+            encapsulated,
+            sealed,
+        })
+    }
+
+    /// Opens what `maker` sealed for this pair with [`Private::seal_to`]. Take `maker` from what you trust, your own configuration for instance,
+    /// and never from where the sealed key lies. Whoever can use the own P-384 half, once is enough, can name a maker to this pair.
+    ///
+    /// Where the maker must be known, call this alone. Your configuration decides that, never the name of a form that
+    /// is stored beside the key. `docs/proven.md` says what else the caller must do.
+    ///
+    /// It asks for two key agreements, with the encapsulated point and then with the maker's, and for none when a length is impossible or the
+    /// point is not on the curve. The result is wiped when it is dropped.
+    pub fn open_from(
+        &self,
+        maker: &Public,
+        binding: &[u8],
+        encapsulated: &[u8],
+        sealed: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        if binding.is_empty() {
+            return Err(Error::Size);
         }
-        let (ciphertext, point) = encapsulated.split_at(CIPHERTEXT_SIZE);
-        let peer: &[u8; P384_SIZE] = point.try_into().map_err(|_| Error::Open)?;
-        if !on_the_curve(peer) {
-            return Err(Error::Open);
+        let length = length_of(binding)?;
+        let (ciphertext, point) = parts(encapsulated, sealed)?;
+        let shared = self.decapsulate(ciphertext, point)?;
+        let second = self.agreed(maker.point()?)?;
+        let message = proven_key(
+            &shared,
+            &second,
+            [maker, &self.public],
+            (length, binding),
+            encapsulated,
+        )?;
+        decrypt(message, sealed)
+    }
+
+    /// One agreement of the own P-384 half.
+    fn agreed(&self, peer: &[u8; P384_SIZE]) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let shared = (self.agree)(peer).map_err(Error::Agree)?;
+        if shared.len() != AGREED_SIZE {
+            return Err(Error::Agree(
+                format!("{} octets, not {AGREED_SIZE}", shared.len()).into(),
+            ));
         }
+        Ok(shared)
+    }
+
+    /// The KEM of the draft, the other way: one agreement.
+    fn decapsulate(
+        &self,
+        ciphertext: &[u8],
+        point: &[u8; P384_SIZE],
+    ) -> Result<Zeroizing<[u8; 32]>, Error> {
         let first = self
             .kem
             .decapsulate(ciphertext.into())
             .map_err(|_| Error::Open)?;
-        let second = (self.agree)(peer).map_err(Error::Agree)?;
-        if second.len() != AGREED_SIZE {
-            return Err(Error::Agree(
-                format!("{} octets, not {AGREED_SIZE}", second.len()).into(),
-            ));
-        }
-        let shared = combine(first.as_ref(), &second, peer, self.public.p384());
-
-        let (cipher, nonce) = schedule(&shared, binding)?;
-        let mut key = Zeroizing::new(sealed.to_vec());
-        let length = cipher
-            .open_in_place(nonce, Aad::empty(), &mut key)
-            .map_err(|_| Error::Open)?
-            .len();
-        key.truncate(length);
-        Ok(key)
+        let second = self.agreed(point)?;
+        Ok(combine(first.as_ref(), &second, point, self.public.p384()))
     }
 }
 
@@ -344,7 +415,8 @@ fn on_the_curve(point: &[u8]) -> bool {
         })
 }
 
-/// The KEM of the draft makes one secret from the two.
+/// The KEM of the draft makes one secret from the two. `aws-lc-rs` gives a hash by value and wipes no copy of it, so one stays on the stack until
+/// something writes over it.
 fn combine(first: &[u8], second: &[u8], fresh: &[u8], recipient: &[u8]) -> Zeroizing<[u8; 32]> {
     let mut hash = digest::Context::new(&digest::SHA3_256);
     for part in [first, second, fresh, recipient, b"MLKEM1024-P384"] {
@@ -355,37 +427,176 @@ fn combine(first: &[u8], second: &[u8], fresh: &[u8], recipient: &[u8]) -> Zeroi
     out
 }
 
-/// The key schedule of HPKE (RFC 9180, section 5.1), base mode: the cipher and the nonce of the one message.
-fn schedule(shared: &[u8; 32], binding: &[u8]) -> Result<(LessSafeKey, Nonce), Error> {
-    // Hashes of public octets.
-    let public = |label: &[u8], parts: &[&[u8]]| {
-        let mut mac = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA384, &[]));
-        for part in [b"HPKE-v1", &SUITE[..], label].iter().chain(parts) {
-            mac.update(part);
-        }
-        mac.sign()
-    };
-    let (psk_id, info) = (
-        public(b"psk_id_hash", &[]),
-        public(b"info_hash", &[FORM.as_bytes(), &[0], binding]),
-    );
-    let context = [&[0u8], psk_id.as_ref(), info.as_ref()].concat();
+/// What both ways of sealing ask of their input.
+fn sealable(binding: &[u8], key: &[u8]) -> Result<(), Error> {
+    if binding.is_empty() || key.is_empty() || key.len() > MAX_KEY_SIZE {
+        return Err(Error::Size);
+    }
+    Ok(())
+}
 
-    let secret = hkdf::Salt::new(hkdf::HKDF_SHA384, shared)
-        .extract(&[b"HPKE-v1", &SUITE[..], b"secret"].concat());
-    let expand = |label: &[u8], out: &mut [u8]| {
-        let length = [0, out.len() as u8]; // 32 or 12
-        let info = [&length, &b"HPKE-v1"[..], &SUITE, label, &context];
-        secret
-            .expand(&info, Length(out.len()))
-            .and_then(|okm| okm.fill(out))
-            .map_err(|_| Error::Library)
-    };
+/// The length of the binding as [`FORM_PROVEN`] writes it. It is asked for before any card is.
+fn length_of(binding: &[u8]) -> Result<[u8; 4], Error> {
+    let length = u32::try_from(binding.len()).map_err(|_| Error::Size)?;
+    Ok(length.to_be_bytes())
+}
+
+/// The ciphertext and the point of an encapsulated key, when both parts have a possible length and the point is on the curve. No card is asked
+/// before this.
+fn parts<'a>(
+    encapsulated: &'a [u8],
+    sealed: &[u8],
+) -> Result<(&'a [u8], &'a [u8; P384_SIZE]), Error> {
+    if encapsulated.len() != ENCAPSULATED_SIZE
+        || sealed.len() <= OVERHEAD
+        || sealed.len() > MAX_KEY_SIZE + OVERHEAD
+    {
+        return Err(Error::Open);
+    }
+    let (ciphertext, point) = encapsulated.split_at(CIPHERTEXT_SIZE);
+    let point: &[u8; P384_SIZE] = point.try_into().map_err(|_| Error::Open)?;
+    if !on_the_curve(point) {
+        return Err(Error::Open);
+    }
+    Ok((ciphertext, point))
+}
+
+/// The key schedule of HPKE (RFC 9180, section 5.1), base mode.
+struct Schedule {
+    /// "HPKE" and the numbers of the KEM, the KDF and the AEAD.
+    suite: [u8; 10],
+    secret: hkdf::Prk,
+    context: Vec<u8>,
+}
+
+impl Schedule {
+    /// `info` is given in parts, which are joined as they are.
+    fn new(aead: u16, shared: &[u8; 32], info: &[&[u8]]) -> Self {
+        let [high, low] = aead.to_be_bytes();
+        let suite = [b'H', b'P', b'K', b'E', 0x00, 0x51, 0x00, 0x02, high, low];
+        // Hashes of public octets.
+        let public = |label: &[u8], parts: &[&[u8]]| {
+            let mut mac = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA384, &[]));
+            for part in [b"HPKE-v1", &suite[..], label].iter().chain(parts) {
+                mac.update(part);
+            }
+            mac.sign()
+        };
+        let (psk_id, info) = (public(b"psk_id_hash", &[]), public(b"info_hash", info));
+        let context = [&[0u8], psk_id.as_ref(), info.as_ref()].concat();
+        let secret = hkdf::Salt::new(hkdf::HKDF_SHA384, shared)
+            .extract(&[b"HPKE-v1", &suite[..], b"secret"].concat());
+        Schedule {
+            suite,
+            secret,
+            context,
+        }
+    }
+
+    /// One of the values that the schedule derives from its secret.
+    fn expand(&self, label: &[u8], out: &mut [u8]) -> Result<(), Error> {
+        labeled_expand(&self.secret, &self.suite, label, &self.context, out)
+    }
+}
+
+/// LabeledExpand of RFC 9180, section 4.
+fn labeled_expand(
+    secret: &hkdf::Prk,
+    suite: &[u8; 10],
+    label: &[u8],
+    context: &[u8],
+    out: &mut [u8],
+) -> Result<(), Error> {
+    let length = [0, out.len() as u8]; // 48 at most
+    let info = [&length, &b"HPKE-v1"[..], suite, label, context];
+    secret
+        .expand(&info, Length(out.len()))
+        .and_then(|okm| okm.fill(out))
+        .map_err(|_| Error::Library)
+}
+
+/// The cipher and the nonce of the one message of [`FORM`].
+fn message_key(shared: &[u8; 32], binding: &[u8]) -> Result<(LessSafeKey, Nonce), Error> {
+    let schedule = Schedule::new(AEAD_AES_256_GCM, shared, &[FORM.as_bytes(), &[0], binding]);
     let (mut key, mut nonce) = (Zeroizing::new([0u8; 32]), [0u8; 12]);
-    expand(b"key", &mut key[..])?;
-    expand(b"base_nonce", &mut nonce)?;
-    let key = UnboundKey::new(&AES_256_GCM, &key[..]).map_err(|_| Error::Library)?;
-    Ok((LessSafeKey::new(key), Nonce::assume_unique_for_key(nonce)))
+    schedule.expand(b"key", &mut key[..])?;
+    schedule.expand(b"base_nonce", &mut nonce)?;
+    Ok((aes(&key)?, Nonce::assume_unique_for_key(nonce)))
+}
+
+/// The cipher and the nonce of the one message of [`FORM_PROVEN`]. HPKE only exports a secret here (RFC 9180, section 5.3); the agreement of
+/// the maker's and the recipient's P-384 keys joins it.
+fn proven_key(
+    shared: &[u8; 32],
+    agreed: &[u8],
+    [maker, recipient]: [&Public; 2],
+    (length, binding): ([u8; 4], &[u8]),
+    encapsulated: &[u8],
+) -> Result<(LessSafeKey, Nonce), Error> {
+    // The three fields of `info`, each after its length.
+    let pair = (PUBLIC_SIZE as u32).to_be_bytes();
+    let schedule = Schedule::new(
+        AEAD_EXPORT_ONLY,
+        shared,
+        &[
+            FORM_PROVEN.as_bytes(),
+            &[0],
+            &pair,
+            &maker.raw[..],
+            &pair,
+            &recipient.raw[..],
+            &length,
+            binding,
+        ],
+    );
+    let mut exporter = Zeroizing::new([0u8; HASH_SIZE]);
+    schedule.expand(b"exp", &mut exporter[..])?;
+    let exporter = hkdf::Prk::new_less_safe(hkdf::HKDF_SHA384, &exporter[..]);
+    let mut first = Zeroizing::new([0u8; HASH_SIZE]);
+    labeled_expand(&exporter, &schedule.suite, b"sec", b"maker", &mut first[..])?;
+
+    // Joined in a buffer of the exact length, so no copy stays behind.
+    let both = Zeroizing::new([&first[..], agreed].concat());
+    let mut key = Zeroizing::new([0u8; 32]);
+    hkdf::Salt::new(hkdf::HKDF_SHA384, &[0; HASH_SIZE])
+        .extract(&both)
+        .expand(
+            &[FORM_PROVEN.as_bytes(), &[0], encapsulated],
+            Length(key.len()),
+        )
+        .and_then(|okm| okm.fill(&mut key[..]))
+        .map_err(|_| Error::Library)?;
+    // The encapsulated key is fresh each time, so each key seals one message.
+    Ok((aes(&key)?, Nonce::assume_unique_for_key([0; 12])))
+}
+
+fn aes(key: &[u8; 32]) -> Result<LessSafeKey, Error> {
+    let key = UnboundKey::new(&AES_256_GCM, key).map_err(|_| Error::Library)?;
+    Ok(LessSafeKey::new(key))
+}
+
+/// The key and its tag.
+fn encrypt((cipher, nonce): (LessSafeKey, Nonce), key: &[u8]) -> Result<Vec<u8>, Error> {
+    // The key is encrypted where it lies, in a buffer that is long enough from the start: no copy of the open key stays behind.
+    let mut sealed = Zeroizing::new(Vec::with_capacity(key.len() + OVERHEAD));
+    sealed.extend_from_slice(key);
+    cipher
+        .seal_in_place_append_tag(nonce, Aad::empty(), &mut *sealed)
+        .map_err(|_| Error::Library)?;
+    Ok(std::mem::take(&mut *sealed))
+}
+
+fn decrypt(
+    (cipher, nonce): (LessSafeKey, Nonce),
+    sealed: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let mut key = Zeroizing::new(sealed.to_vec());
+    let length = cipher
+        .open_in_place(nonce, Aad::empty(), &mut key)
+        .map_err(|_| Error::Open)?
+        .len();
+    key.truncate(length);
+    Ok(key)
 }
 
 struct Length(usize);
