@@ -1,6 +1,6 @@
 # 0093. Large files in several stores: a port of their own
 
-Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)); of step 3 the delete service ([what it holds](#built-in-step-3-deleting)). **Changed 2026-12-29, the owner's decision:** a reserved name has no time limit ([section 7](#7-the-state-is-in-the-hosts-database)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
+Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)); of step 3 the delete service ([what it holds](#built-in-step-3-deleting)) and, not released, the state in PostgreSQL with the replacing of a bad copy ([what it holds](#built-in-step-3-the-state)). **Changed 2026-12-29, the owner's decision:** a reserved name has no time limit ([section 7](#7-the-state-is-in-the-hosts-database)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
 
 ## Context
 
@@ -215,6 +215,21 @@ The order stays: deleting and repair come before going on after a break. Files o
 - For a store that keeps no versions the host says `unversioned`; `s3` then deletes by name, in one attempt, between two `HeadObject`, and refuses a bucket that answers with a version. It never chooses this by itself.
 - The kit skips the case of `locked` for a driver that cannot lock a file.
 - Tried against an in-memory fake only: how S3 answers a delete under a lock is still **not tried** by this driver.
+
+## Built in step 3, the state
+
+[`postgres`](../../largefile/postgres/README.md) and, in `keep`, the [`Keeper`](../../largefile/keep/README.md#the-keeper), `Upload` and the interface `Files`, after [the design](../../largefile/docs/postgres-design.md). Not released. The kit of section 8 is unchanged.
+
+**Where it differs from sections 6 and 7:**
+
+- **A copy is replaced only with bytes that the caller has** (`Replace`), not from another store. It is deleted after the same call read it wrong twice, under a note in the database that is written before the delete; while a delete may still land nothing is uploaded under that name.
+- **There is no one loop for each store.** Several processes may run one store: a mark has a revision, and a finding that is old is dropped. Nothing holds a turn.
+- **`keep` does not use `copies.State`:** its state is the table of marks, behind `keep.Files`, and each call has a copier of its own.
+- **A clock of a host that is ahead** writes no date later than the database's.
+
+**Left:** deleting for good with its orders, retiring a store, repair from another store without the bytes in hand.
+
+**Tried** against a real PostgreSQL in a container, with processes killed and stopped and with a random history of faults. The stores of those tests are in memory, behind the port's own services. **The delete of a bad copy was not tried against a real S3.**
 
 ## Measured
 

@@ -62,7 +62,7 @@ Open after 0.39.0:
 - **Search:** a conformance kit for the vectors, with a second driver, and a query of many word forms joined by OR on PostgreSQL, which reads every place.
 - **`key/openbao`:** a sealing host that routes key agreement to a second driver, and a new signing key without a restart.
 - **`key/sealed`:** to be tried on a test host: a wait of hours, a wrong clock at the certificate, and the move from readable key files.
-- **`largefile`:** the state of each file and deleting, upload in pieces, and a cache.
+- **`largefile`:** deleting for good, retiring a store and repair from another store; upload in pieces; a cache. The state of each file (`largefile/postgres`), the replacing of a bad copy and the delete service are built, not released.
 
 Decided, not built: a promise that the key and seal contracts do not break ([record 0079](decisions/0079-the-key-and-seal-contracts-do-not-break.md)), sealing that a host does not notice ([record 0082](decisions/0082-encryption-that-a-host-does-not-notice.md)) and the root of an installation without a cloud key service ([record 0083](decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md)).
 
