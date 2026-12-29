@@ -97,7 +97,7 @@ func (d *DB) Reserve(ctx context.Context, tx pgx.Tx, f keep.File) error {
 //
 // A reserved name becomes a recorded one; a name that was never reserved is recorded all the same. Piece hashes that Record brings
 // are kept with their piece size; when it brings none, those of the reserved name stay. A file that is recorded already
-// with the same size and hash is a success, so a batch may be given twice. A name with another size or hash is a [*keep.OtherError],
+// with the same size and hash is a success, so a batch may be given twice; piece hashes brought for it are not taken. A name with another size or hash is a [*keep.OtherError],
 // which is [keep.ErrOther] and names them, and then the host must roll its transaction back: the other files of the batch are
 // written in it, each with its marks.
 func (d *DB) Record(ctx context.Context, tx pgx.Tx, store string, files ...keep.File) error {

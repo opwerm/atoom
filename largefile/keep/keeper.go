@@ -426,7 +426,8 @@ func (s source) Open(ctx context.Context, _ string) (io.ReadCloser, error) {
 // many files takes several calls.
 //
 // A name whose question fails does not hold up the listing: the position moves, the error is returned, and the next listing asks for
-// that name again.
+// that name again. Also a call that stops because the store fails for name after name (100 failed questions, or 3 with no answer
+// within the idle time) moves the position to where it came.
 //
 // Of processes that read one page, the one that moves the position counts it and says the alert. A listing of one page leaves the
 // position where it was, so two processes can both raise the alert about unknown names.
