@@ -226,7 +226,7 @@ So no direct call beside the contract ([0009](0009-connectrpc-in-process.md)) is
 
 ## Not tried
 
-A real S3 bucket with multipart and `If-None-Match`; SHA-256 on parts and conditional completion on other S3-compatible stores (Cloudflare R2's compatibility page names the condition, not the part checksum); how a lock of each of them answers a delete; a small board. Step 1 of `s3` has run only against a stand-in in memory.
+A real S3 bucket with multipart and `If-None-Match`; SHA-256 on parts and conditional completion on other S3-compatible stores (Cloudflare R2's compatibility page names the condition, not the part checksum); how a lock of each of them answers a delete; a small board. Step 1 of `s3` ran against a real bucket on 2026-12-29: the conformance kit passed, a second write under a name was refused, and a lock in compliance mode refused a delete.
 
 ## Roads not taken
 
