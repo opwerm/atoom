@@ -182,8 +182,12 @@ impl Main<'_> {
                 "{} is not sent",
                 call.procedure
             );
+            // Other counters of a procedure start at 0; only a call makes a count of its duration.
             let label = format!(r#"rpc_method="{}""#, call.procedure);
-            assert!(ran.page.contains(&label), "{}", ran.page);
+            let counted = ran.page.lines().any(|l| {
+                l.starts_with("rpc_server_call_duration_seconds_count{") && l.contains(&label)
+            });
+            assert!(counted, "{} is not counted: {}", call.procedure, ran.page);
         }
         for canary in self.canaries {
             assert!(!holds(&sent, canary), "{canary} is sent");
