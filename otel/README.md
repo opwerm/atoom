@@ -152,6 +152,15 @@ Measured on 2026-12-29, Linux amd64, Go 1.27.5, the release flags: resident memo
 | `convert/office` | 9.8, 14.3 | 10.2 | 14.8 | 18.2 |
 | `notify/telegram` | 9.6, 14.0 | 11.4 | 16.9 | 19.5 |
 
+**In Rust**, measured on 2026-12-29, Linux amd64, Rust 1.100.1, the release profile for musl (`cargo auditable zigbuild --release`), the same way but with `RUST_LOG=info` and metrics sent every second. The row of `blob/fs` is [its own](../blob/fs/README.md#telemetry), measured 6 s after the start.
+
+| Program | Executable, MiB: before, with it | Memory, MiB: before | no address | an address |
+| --- | --- | --- | --- | --- |
+| `blob/fs` | 4.6, 10.1 | 3.0 | 5.3 | 6.3 |
+| `index/sqlite` | 6.4, 12.0 | 5.4 | 7.4 | 8.4 |
+| `store/rqlite` | 6.5, 11.9 | 5.3 | 7.0 | 7.8 |
+| `transport/spool` | 4.6, 10.2 | 3.6 | 5.8 | 6.7 |
+
 **A child that reads a file** (`convert/office`, `convert/pdf`) is the same executable. It starts no telemetry and its environment is empty, but what the libraries do when a program loads happens in it too. Peak resident memory of one child, median of five, with the same small file:
 
 | The child of | before | with it |
