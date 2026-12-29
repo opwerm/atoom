@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Added
+
+- **`largefile/keep`: a file is read from several stores** ([record 0093](docs/decisions/0093-large-files-are-a-port-of-their-own.md), step 2). `Reader` gives a range checked piece by piece, or as it is, goes on with the next store when one fails, and tells the host which store failed, where and how.
+
 ## v0.38.0 - 2026-12-29
 
 **This release fixes a fault of security in `blocks/seal` and `blocks/token`. Please update.** Who uses neither is not affected. The update alone does not switch the fix on: each installation then makes [the move of the seal block](blocks/seal/docs/seal-block.md#moving-to-proven-wraps), and with a ring [the move of the token block](blocks/token/docs/token-block.md#the-proof-of-an-entry). Details follow in a later release.
