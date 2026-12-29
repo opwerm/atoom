@@ -49,7 +49,7 @@ func TestAllowedDependencies(t *testing.T) {
 		goLib("programs/aws", []string{"key/awskms", "store/dynamodb", "socket", "strictjson", "common"}, []string{"github.com/some/sdk"}),
 		// A library of a main brings its SDK, and a program may link it.
 		goLib("otel", []string{"common"}, []string{"go.opentelemetry.io/otel"}),
-		goLib("programs/unseal", []string{"otel", "common"}, nil),
+		goLib("programs/search", []string{"otel", "common", "key/slotplan"}, nil),
 		// And so may a driver module with a main of its own, for that main.
 		{Dir: "store/rqlite", Lang: "go", Name: modulePrefix + "store/rqlite", Atoom: []string{"store", "otel"}, Main: true},
 	}
@@ -247,6 +247,12 @@ func TestWrongDependenciesFail(t *testing.T) {
 			libs: []lib{goLib("otel", nil, nil), goLib("key", nil, nil),
 				{Dir: "key/software", Lang: "go", Name: modulePrefix + "key/software", Atoom: []string{"key", "otel"}, Main: true}},
 			want: "key/software (go atoom.id/key/software): requires otel: it is for a main or a host",
+		},
+		{
+			name: "a program over a driver of the port key requires the library of a main",
+			libs: []lib{goLib("otel", nil, nil), goLib("key", nil, nil), goLib("key/yubikey", []string{"key"}, nil),
+				goLib("programs/unseal", []string{"key/yubikey", "otel"}, nil)},
+			want: "programs/unseal (go atoom.id/programs/unseal): requires otel: a program over a driver of the port key sends no telemetry",
 		},
 		{
 			name: "a port with a main requires the library of a main",
