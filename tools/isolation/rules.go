@@ -50,7 +50,7 @@ type lib struct {
 	Main     bool     // the module has a main of its own, in cmd/ (Go)
 }
 
-// keyPort is the port whose drivers hold opened keys: none of them sends telemetry.
+// keyPort is the port whose drivers use keys: none of them sends telemetry, and no program over one of them.
 const keyPort = "key"
 
 // shared names libraries that several drivers of one port may use (key/slotplan, key/pinrelease, key/usbccid, key/pivattest): they are libraries, not drivers.
@@ -95,12 +95,20 @@ func isRegistryLibrary(dir string) bool { return registryLibraries[dir] }
 // port nor a driver: it brings the SDK it connects. No port, driver, block or library around an engine requires it, so that a consumer
 // of a library never gets that SDK with it; a program may, and so may a driver module with a main of its own, for that main: a module
 // has one go.mod, so the module requires it, and `just check-telemetry` holds that no library package of it imports it. The drivers
-// of the port key may not: their mains hold opened keys.
+// of the port key may not, and no program over one of them: their mains use keys (record 0095).
 var hostLibraries = map[string]bool{"otel": true}
 
 // mayServeTelemetry reports whether l is a driver module whose main may take a library of a main.
 func mayServeTelemetry(l lib) bool {
 	return l.Main && isDriverDir(l.Dir) && !strings.HasPrefix(l.Dir, keyPort+"/")
+}
+
+// usesKeys reports whether l is a program over a driver of the port key. The shared libraries under key/ are none: with key/sealed any
+// program may open a secret of its own.
+func usesKeys(l lib, s shared) bool {
+	return isProgram(l.Dir) && slices.ContainsFunc(l.Atoom, func(dep string) bool {
+		return strings.HasPrefix(dep, keyPort+"/") && !s[dep]
+	})
 }
 
 // isHostLibrary reports whether dir is a library of a main or a host.
@@ -196,10 +204,13 @@ func check(l lib, s shared) []string {
 		add("the name must be %s", want)
 	}
 	for _, dep := range l.Atoom {
-		if allowedAtoom(l.Dir, dep, s) || isHostLibrary(dep) && mayServeTelemetry(l) {
+		silent := isHostLibrary(dep) && usesKeys(l, s)
+		if !silent && (allowedAtoom(l.Dir, dep, s) || isHostLibrary(dep) && mayServeTelemetry(l)) {
 			continue
 		}
 		switch {
+		case silent:
+			add("requires %s: a program over a driver of the port key sends no telemetry", dep)
 		case isEngineLibrary(dep):
 			add("requires %s: a library around an engine is linked by a consumer, and no library of the repository requires it", dep)
 		case isProgram(dep):
