@@ -30,6 +30,26 @@ type fake struct {
 	page                         int // the names of one page of the listing; 0 is all
 	// broken, when set, says for which names Open fails.
 	broken func(name string) bool
+	// silent, when set, says for which names Open gives no answer until its context ends.
+	silent func(name string) bool
+	stale  map[string]int64 // sizes that the listing says instead of those that are there
+}
+
+// finder is a fake that says whether it holds a name, and its size, without reading it. A question counts as an open.
+type finder struct{ *fake }
+
+func (f finder) Find(_ context.Context, name string) (copies.Entry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opens++
+	if err := f.enter(); err != nil {
+		return copies.Entry{}, err
+	}
+	data, ok := f.files[name]
+	if !ok {
+		return copies.Entry{}, copies.ErrAbsent
+	}
+	return copies.Entry{Name: name, Size: int64(len(data))}, nil
 }
 
 func newFake(files ...string) *fake {
@@ -48,10 +68,14 @@ func (f *fake) enter() error {
 	return nil
 }
 
-func (f *fake) Open(_ context.Context, name string) (io.ReadCloser, error) {
+func (f *fake) Open(ctx context.Context, name string) (io.ReadCloser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.opens++
+	if f.silent != nil && f.silent(name) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if err := f.enter(); err != nil {
 		return nil, err
 	}
@@ -104,14 +128,20 @@ func (f *fake) List(_ context.Context, token string) ([]copies.Entry, string, er
 		return nil, "", err
 	}
 	var page []copies.Entry
-	for _, n := range slices.Sorted(maps.Keys(f.files)) {
+	names := slices.AppendSeq(slices.Collect(maps.Keys(f.files)), maps.Keys(f.stale))
+	slices.Sort(names)
+	for _, n := range slices.Compact(names) {
 		if n <= token {
 			continue
 		}
 		if f.page > 0 && len(page) == f.page {
 			return page, page[len(page)-1].Name, nil
 		}
-		page = append(page, copies.Entry{Name: n, Size: int64(len(f.files[n]))})
+		size, ok := f.stale[n]
+		if !ok {
+			size = int64(len(f.files[n]))
+		}
+		page = append(page, copies.Entry{Name: n, Size: size})
 	}
 	return page, "", nil
 }
@@ -173,6 +203,8 @@ type bench struct {
 	clock          *clock
 	c              *copies.Copier
 	kept           bool // Options.StateKept
+	asks           bool // the store outside is a [finder]
+	idle           time.Duration
 
 	mu     sync.Mutex
 	alerts []copies.Alert
@@ -187,7 +219,12 @@ func newBench(t *testing.T, files ...string) *bench {
 
 func (b *bench) open(t *testing.T) {
 	t.Helper()
+	var out copies.Store = b.out
+	if b.asks {
+		out = finder{b.out}
+	}
 	c, err := copies.New(copies.Options{
+		Idle:      b.idle,
 		Source:    b.src,
 		State:     b.state,
 		StateKept: b.kept,
@@ -199,7 +236,7 @@ func (b *bench) open(t *testing.T) {
 		},
 		Targets: []copies.Target{
 			{Name: "home", Word: copies.Home, Store: b.home, ReadBack: time.Hour},
-			{Name: "out", Word: copies.Outside, Store: b.out, ReadBack: 24 * time.Hour},
+			{Name: "out", Word: copies.Outside, Store: out, ReadBack: 24 * time.Hour},
 		},
 	})
 	if err != nil {

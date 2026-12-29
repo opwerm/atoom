@@ -53,6 +53,8 @@ func (b *bench) pages(t *testing.T, store string, ls []copies.Line) (n int) {
 // What is gone is found by the listing, page by page, with nothing read; what has another size is damaged; what nobody knows stays.
 func TestWhatIsGoneIsFoundWithoutReading(t *testing.T) {
 	b := newBench(t, "a", "1", "b", "2", "c", "3", "d", "4", "e", "5")
+	b.asks = true
+	b.open(t)
 	ls := files("a", "1", "b", "2", "c", "3", "d", "4", "e", "5")
 	b.copy(t, ls...)
 	b.out.page = 2
@@ -66,8 +68,8 @@ func TestWhatIsGoneIsFoundWithoutReading(t *testing.T) {
 	if n := b.pages(t, "out", ls); n != 2 {
 		t.Errorf("%d pages", n)
 	}
-	// a, c and e were asked for by name, and that is all that was opened.
-	if b.out.opens != 3 {
+	// a, c and e, which the pages do not hold, and d, which has another size there, were asked for by name, and nothing was read.
+	if b.out.opens != 4 {
 		t.Errorf("%d opens", b.out.opens)
 	}
 	got := b.heard()
@@ -105,6 +107,8 @@ func TestAFilePutDuringTheListingIsNotGone(t *testing.T) {
 // A copy put since the listing began may have been replaced, so the size in the page says nothing of it.
 func TestACopyPutDuringTheListingIsNotJudgedByItsSize(t *testing.T) {
 	b := newBench(t, "a", "1")
+	b.asks = true
+	b.open(t)
 	ls := files("a", "1")
 	b.copy(t, ls...)
 	b.out.set("a", "the size of the copy before")
@@ -117,6 +121,30 @@ func TestACopyPutDuringTheListingIsNotJudgedByItsSize(t *testing.T) {
 	b.clock.add(time.Second)
 	b.pages(t, "out", ls)
 	wantAlerts(t, b.heard(), alert(copies.BadCopy, "out", "a", "a"))
+}
+
+// The page may be older than the copy, whatever the clock of the host says: a size that differs there is asked for again.
+func TestASizeOfTheListingAloneMarksNothing(t *testing.T) {
+	b := newBench(t, "a", "1", "b", "2")
+	b.asks = true
+	b.open(t)
+	ls := files("a", "1", "b", "2")
+	b.copy(t, ls...)
+	b.clock.add(time.Minute)
+	b.out.stale = map[string]int64{"a": 100, "b": 100}
+	// The listing still names b, as a page that was made before it went would.
+	b.out.remove("b")
+	next, err := b.c.FindGone(ctx, "out", "", inRange(ls))
+	if err != nil || next != "" {
+		t.Fatal(next, err)
+	}
+	// Only b is bad: it is gone, and the next round adds it.
+	wantAlerts(t, b.heard(), alert(copies.BadCopy, "out", "b", "b"))
+	if !b.entry(t, "out", ls[0], "a").Has {
+		t.Error("a right copy lost its word")
+	}
+	b.copy(t, ls...)
+	wantFiles(t, "outside", b.out, map[string]string{"a": "1", "b": "2"})
 }
 
 // A store that is away says nothing about a file, and a position that is lost starts over.

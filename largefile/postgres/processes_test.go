@@ -162,6 +162,41 @@ func TestADeleteWithoutAnAnswerLandsLater(t *testing.T) {
 	h.isRight(t, "a")
 }
 
+// A copy that the mark says is gone is not added while a delete may still land: the delete would take what was added.
+func TestACopyAddsNothingWhileADeleteMayLand(t *testing.T) {
+	ctx := context.Background()
+	h := newHall(t)
+	h.add(t, "a")
+	h.rot(t, "a")
+	vault := h.shops["vault"]
+	vault.faults(func() {
+		vault.del = func(string) deletion { return deletion{lost: true, after: late - 200*time.Millisecond} }
+	})
+	k := h.keeper(t, "vault")
+	var wait *keep.WaitError
+	if err := k.Replace(ctx, "a", opens("a")); !errors.As(err, &wait) {
+		t.Fatalf("no answer to the delete: %v", err)
+	}
+	// The store loses the copy by itself before the delete arrives, and the listing finds it gone.
+	vault.faults(func() { vault.del = nil })
+	vault.set("a", nil)
+	if err := k.FindGone(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if m := h.s.mark(t, "vault", "a"); !m.Mark.Missing || m.Wait <= 0 {
+		t.Fatalf("the mark: %+v, %v to wait", m.Mark, m.Wait)
+	}
+	if err := k.Copy(ctx); err != nil || vault.count("create") != 0 {
+		t.Fatalf("%d uploads while the delete may land: %v", vault.count("create"), err)
+	}
+	vault.landing.Wait()
+	time.Sleep(late)
+	if err := k.Copy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.isRight(t, "a")
+}
+
 // Two processes replace one copy. One is stopped at a point until the other has finished, and then goes on: the good copy stays.
 func TestReplaceTwiceAtOnce(t *testing.T) {
 	if point := os.Getenv(envPoint); point != "" {

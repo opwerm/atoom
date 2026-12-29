@@ -339,7 +339,57 @@ func TestOneNameThatFailsDoesNotStopTheListing(t *testing.T) {
 	wantAlerts(t, b.heard(), alert(copies.BadCopy, "out", "f000", "f000"))
 }
 
-// A store that fails for 100 names in one call is failing: the call stops and returns from as it was.
+// Names that always fail do not hold the listing for ever: the call that stops at 100 of them says where it came to.
+func TestAHundredNamesThatAlwaysFailAreGotPast(t *testing.T) {
+	ls, pairs := many(120)
+	b := newBench(t, pairs...)
+	b.copy(t, ls...)
+	b.clock.add(time.Minute)
+	for _, l := range ls {
+		b.out.remove(l.Name)
+	}
+	b.out.broken = func(name string) bool { return name < "f100" }
+	next, err := b.c.FindGone(ctx, "out", "", inRange(ls))
+	if !errors.Is(err, errDown) || next == "" {
+		t.Fatal(next, err)
+	}
+	if next, err = b.c.FindGone(ctx, "out", next, inRange(ls)); err != nil || next != "" {
+		t.Fatal(next, err)
+	}
+	if n := count(b.heard(), copies.BadCopy); n != 20 {
+		t.Errorf("%d of 20 found gone", n)
+	}
+}
+
+// A store that does not answer costs three waits in one call, and no more.
+func TestASilentStoreStopsTheCallAtTheThirdName(t *testing.T) {
+	ls, pairs := many(10)
+	b := newBench(t, pairs...)
+	b.idle = 50 * time.Millisecond
+	b.open(t)
+	b.copy(t, ls...)
+	b.clock.add(time.Minute)
+	for _, l := range ls {
+		b.out.remove(l.Name)
+	}
+	b.out.silent = func(name string) bool { return name < "f005" }
+	b.out.opens = 0
+	next, err := b.c.FindGone(ctx, "out", "", inRange(ls))
+	if !errors.Is(err, context.DeadlineExceeded) || b.out.opens != 3 {
+		t.Fatalf("to %q after %d questions: %v", next, b.out.opens, err)
+	}
+	// The next call goes on behind them.
+	b.out.opens = 0
+	next, err = b.c.FindGone(ctx, "out", next, inRange(ls))
+	if !errors.Is(err, context.DeadlineExceeded) || b.out.opens != 7 || next != "" {
+		t.Fatalf("to %q after %d questions: %v", next, b.out.opens, err)
+	}
+	if n := count(b.heard(), copies.BadCopy); n != 5 {
+		t.Errorf("%d of 5 found gone", n)
+	}
+}
+
+// A store that fails for 100 names in one call is failing: the call stops there.
 func TestAFailingStoreStopsTheCall(t *testing.T) {
 	ls, pairs := many(250)
 	b := newBench(t, pairs...)
@@ -353,7 +403,7 @@ func TestAFailingStoreStopsTheCall(t *testing.T) {
 	b.out.broken = func(string) bool { return true }
 	b.out.opens = 0
 	next, err := b.c.FindGone(ctx, "out", "", inRange(ls))
-	if !errors.Is(err, errDown) || next != "" || b.out.opens != 100 {
+	if !errors.Is(err, errDown) || next != `{"t":"","a":"","m":"f100"}` || b.out.opens != 100 {
 		t.Errorf("to %q after %d questions: %v", next, b.out.opens, err)
 	}
 	wantAlerts(t, b.heard())
