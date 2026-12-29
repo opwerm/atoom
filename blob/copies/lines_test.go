@@ -2,6 +2,7 @@ package copies_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -171,7 +172,7 @@ func TestAnEmptyStoreStopsTheCall(t *testing.T) {
 		b.out.opens = 0
 		calls := 0
 		next, err := b.c.FindGone(ctx, "out", "", batches(ls, 30, &calls))
-		if err != nil || next != "" {
+		if errors.Is(err, copies.ErrMuchGone) != (want.much > 0) || (want.much == 0 && err != nil) || next != "" {
 			t.Fatal(i, next, err)
 		}
 		got := b.heard()
@@ -210,18 +211,22 @@ func TestAHalfEmptyStoreStopsAndGoesOn(t *testing.T) {
 	var got []copies.Alert
 	for from := ""; len(at) < 10; {
 		next, err := b.c.FindGone(ctx, "out", from, batches(ls, 0, &calls))
-		if err != nil {
+		stopped := errors.Is(err, copies.ErrMuchGone)
+		if err != nil && !stopped {
 			t.Fatal(err)
 		}
 		at = append(at, next)
 		a := b.heard()
-		if count(a, copies.MuchGone) > 0 {
+		if stopped != (count(a, copies.MuchGone) > 0) {
+			t.Errorf("the error and the alert do not agree: %v, %v", err, a)
+		}
+		if stopped {
 			if next != from || count(a, copies.Unknown) != 0 || count(a, copies.BadCopy) != 100 {
 				t.Errorf("stopped: from %q to %q, %v", from, next, a)
 			}
 		}
 		got = append(got, a...)
-		if from = next; next == "" {
+		if from = next; next == "" && !stopped {
 			break
 		}
 	}
@@ -246,7 +251,7 @@ func TestALongLineStopsTheCall(t *testing.T) {
 		b.out.remove(f.Name)
 	}
 	b.out.opens = 0
-	if _, err := b.c.FindGone(ctx, "out", "", inRange([]copies.Line{l})); err != nil {
+	if _, err := b.c.FindGone(ctx, "out", "", inRange([]copies.Line{l})); !errors.Is(err, copies.ErrMuchGone) {
 		t.Fatal(err)
 	}
 	if got := b.heard(); b.out.opens != 100 || count(got, copies.BadCopy) != 100 || count(got, copies.MuchGone) != 1 {

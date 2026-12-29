@@ -92,6 +92,9 @@ var (
 	ErrReadOnly = errors.New("copies: the store takes no file")
 )
 
+// ErrMuchGone is the answer of [Copier.FindGone] when so many copies are gone that it stopped early ([MuchGone]).
+var ErrMuchGone = errors.New("copies: many copies are gone from the store")
+
 // ErrNotCopied is the answer of [Copier.LookAgain] about a file that was never put in the store.
 var ErrNotCopied = errors.New("copies: the file has not been put in this store")
 
