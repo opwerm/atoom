@@ -119,6 +119,27 @@ When the texts of the check are the ones refused `bound`, the check fails and th
 
 The socket flags (`--allow-uid`, `--socket-gid`, `--socket-mode`) are those of [the socket guard](../../docs/socket-guard.md).
 
+## Telemetry
+
+The thin main (`cmd/openai`) writes its log to stderr. **Nothing leaves the machine unless an address is set** in the standard variables of OpenTelemetry, such as `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. With one, the log is also sent, with the count and duration of the calls of the port; `OTEL_TRACES_EXPORTER=otlp` adds a span for each call. No text, vector or name of a file is sent ([what is sent](../../otel/README.md)). The library itself has no telemetry and requires none: it logs through its logger and reports its calls to the [hook of the ports](../../common/README.md).
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, on a listener of its own. It checks no caller: a TCP address other than loopback shows the metrics to the network, and an empty host means every interface. A UNIX socket has mode 0600 |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |
+
+Measured on 2026-12-29, Linux amd64, Go 1.27.5, the release flags, against a stand-in of the model server on loopback; resident memory, median of three runs, at rest and after 200 calls of one short text:
+
+| The program | At rest | After 200 calls |
+| --- | --- | --- |
+| before it had telemetry | 10.0 MiB | 16.1 MiB |
+| no address | 14.6 MiB | 20.5 MiB |
+| `--metrics` alone | 15.2 MiB | 20.8 MiB |
+| an address: logs and metrics | 18.7 MiB | 24.4 MiB |
+| an address, traces on | 18.5 MiB | 25.2 MiB |
+
+The executable grew from 10.0 to 14.4 MiB.
+
 ## Measured
 
 2026-12-26, **x86-64 CPU only**, llama.cpp b13721, 8 threads, on a machine that was busy with other work, so the times are rough.

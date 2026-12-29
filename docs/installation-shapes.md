@@ -24,9 +24,20 @@ The instances of one installation have the same software keys: a copy of the key
 
 **An image of your own** needs root certificates when the program calls AWS or any other address over TLS. An image made `FROM scratch` has none, and the program then stops with `certificate signed by unknown authority`. The images that atoom releases have them.
 
+## Telemetry
+
+A program sends nothing until an address is set ([`atoom.id/otel`](../otel/README.md)). So far the thin main of [`embed/openai`](../embed/openai/README.md#telemetry) has it, and its test runs the program on one machine against a collector on loopback. The shapes above are not tested with it.
+
+| Shape | Where the telemetry goes |
+| --- | --- |
+| One machine, boards | a collector on the same machine at `http://127.0.0.1:4318`, or one elsewhere over `https` (`http` only with `--otel-allow-plain-http`). A scraper reads `--metrics` |
+| Containers | a collector at its name in the cluster: `https`, or `--otel-allow-plain-http`. A scraper reads `--metrics` on an address of the container, which every process that reaches it may read |
+| AWS Lambda | the extension sends to a collector that the function can reach. A frozen environment sends nothing until it runs again, the last batch goes on SHUTDOWN if Lambda gives the time, and nothing reads `--metrics` |
+
 ## What is not tested
 
 - **The boards** are three sets of processes on one machine. No network between them is cut or slow.
 - **Kubernetes** itself is not there: the containers have the rules of a restricted pod, and no more.
 - **AWS** is not there: DynamoDB Local, a fake of KMS, and a stand-in of Lambda's APIs under a filter that refuses what real Lambda refused on 2026-12-27. Its kernel, its limits and its clock are not there. What was tried on real Lambda is in [record 0085](decisions/0085-one-program-for-every-installation-shape.md#seen-on-real-lambda).
 - **Cards** have their own runs, on real hardware.
+- **Telemetry** in these shapes, as said above.
