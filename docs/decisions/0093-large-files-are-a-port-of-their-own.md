@@ -214,7 +214,7 @@ The order stays: deleting and repair come before going on after a break. Files o
 - `s3` needs `s3:ListBucketVersions` and `s3:DeleteObjectVersion`, and `s3:GetObjectRetention` and `s3:GetObjectLegalHold` to say `locked`. It deletes one version a call, the versions before the delete markers, and stops at the first refusal. A version that another writer adds in the meantime stays, and the call is `engine`.
 - For a store that keeps no versions the host says `unversioned`; `s3` then deletes by name, in one attempt, between two `HeadObject`, and refuses a bucket that answers with a version. It never chooses this by itself.
 - The kit skips the case of `locked` for a driver that cannot lock a file.
-- Tried against an in-memory fake only: how S3 answers a delete under a lock is still **not tried** by this driver.
+- Tried against Amazon S3 on 2026-12-29, locks and missing rights too ([what](../../largefile/s3/README.md#tests)); no other server of its protocol was tried.
 
 ## Built in step 3, the state
 
@@ -229,7 +229,7 @@ The order stays: deleting and repair come before going on after a break. Files o
 
 **Left:** deleting for good with its orders, retiring a store, repair from another store without the bytes in hand.
 
-**Tried** against a real PostgreSQL in a container, with processes killed and stopped and with a random history of faults. The stores of those tests are in memory, behind the port's own services. **The delete of a bad copy was not tried against a real S3.**
+**Tried** against a real PostgreSQL in a container, with processes killed and stopped and with a random history of faults. The stores of those tests are in memory, behind the port's own services. `Replace` of a bad copy was also tried against Amazon S3 on 2026-12-29.
 
 ## Measured
 
@@ -266,7 +266,7 @@ So no direct call beside the contract ([0009](0009-connectrpc-in-process.md)) is
 
 ## Not tried
 
-A real S3 bucket with multipart and `If-None-Match`; SHA-256 on parts and conditional completion on other S3-compatible stores (Cloudflare R2's compatibility page names the condition, not the part checksum); how a lock of each of them answers a delete; a small board. Step 1 of `s3` ran against a real bucket on 2026-12-29: the conformance kit passed, a second write under a name was refused, and a lock in compliance mode refused a delete.
+A real S3 bucket with multipart and `If-None-Match`; SHA-256 on parts and conditional completion on other S3-compatible stores (Cloudflare R2's compatibility page names the condition, not the part checksum); how a lock of each of them answers a delete, Amazon S3 apart; a small board. Step 1 of `s3` ran against a real bucket on 2026-12-29: the conformance kit passed, a second write under a name was refused, and a lock in compliance mode refused a delete.
 
 ## Roads not taken
 
