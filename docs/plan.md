@@ -61,7 +61,7 @@ Open after 0.37.0:
 - **`key/openbao`:** a sealing host that routes key agreement to a second driver, and a new signing key without a restart.
 - **`key/sealed`:** to be tried on a test host: a wait of hours, a wrong clock at the certificate, and the move from readable key files.
 - **`largefile`:** the state of each file and deleting, upload in pieces, and a cache.
-- **Telemetry:** the hook in `common` and `socket`, the library [`otel`](../otel/README.md) in Go and Rust, the thin mains of the Go drivers and in Rust [`blob/fs`](../blob/fs/README.md#telemetry) are built and not released; the other Rust mains follow ([record 0095](decisions/0095-telemetry-with-the-official-libraries.md), a draft).
+- **Telemetry:** the hook in `common` and `socket`, the library [`otel`](../otel/README.md) in Go and Rust, and the thin mains of the drivers are built and not released ([record 0095](decisions/0095-telemetry-with-the-official-libraries.md), a draft).
 
 Decided, not built: a promise that the key and seal contracts do not break ([record 0079](decisions/0079-the-key-and-seal-contracts-do-not-break.md)), sealing that a host does not notice ([record 0082](decisions/0082-encryption-that-a-host-does-not-notice.md)) and the root of an installation without a cloud key service ([record 0083](decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md)).
 
