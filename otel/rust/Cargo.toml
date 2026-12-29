@@ -1,0 +1,50 @@
+[package]
+# The name the layout gives the directory otel/rust (tools/isolation); the library is atoom_otel.
+name = "atoom-otel-rust"
+description = "What a main calls once at its start to connect the official OpenTelemetry libraries: logs, metrics and traces over OTLP/HTTP, only where an address is set. The Rust twin of the Go module atoom.id/otel. No library of atoom depends on it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+name = "atoom_otel"
+
+[dependencies]
+atoom-socket = { path = "../../socket" }
+bytes = "1"
+# For `async_trait` alone, which the HTTP client trait of OpenTelemetry is written with. The same version as atoom-socket's.
+connectrpc = { version = "=0.9.1", default-features = false }
+http = "1"
+http-body-util = "0.1"
+# The HTTP client of our own: it follows no redirect and takes no proxy.
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+# The official libraries. No default feature: no other HTTP client, no gRPC, and no log of their own, which would put addresses and
+# the text of errors on stderr.
+opentelemetry = { version = "0.33", default-features = false, features = ["logs", "metrics", "trace"] }
+opentelemetry-http = { version = "0.33", default-features = false }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "gzip-http", "logs", "metrics", "trace"] }
+opentelemetry-prometheus = { version = "0.33", default-features = false }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs", "metrics", "trace"] }
+prometheus = { version = "0.14", default-features = false }
+# TLS as atoom-socket has it, with the system's roots.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+
+[dev-dependencies]
+atoom-common = { path = "../../common" }
+atoom-socket = { path = "../../socket", features = ["testing"] }
+connectrpc = { version = "=0.9.1", default-features = false, features = ["client", "server"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt"] }
