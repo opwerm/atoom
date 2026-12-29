@@ -61,6 +61,8 @@ More text than `--text-bytes` is no refusal: the answer is cut and has `text_cut
 | `--service` | `local` | the `service` of every answer |
 | `--allow-unconfined` | off | start on a host that has neither Landlock nor seccomp |
 | `--allow-memory-read-by-same-user` | off | on AWS Lambda only: start although Lambda does not let a process close its memory ([packages](../../docs/packages.md#a-program-whose-memory-lambda-leaves-open)) |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller ([telemetry](../../otel/README.md)) |
+| `--otel-allow-plain-http` | off | send telemetry over `http` without TLS to a collector that is not loopback |
 
 The socket flags (`--allow-uid`, `--socket-gid`, `--socket-mode`, `--allow-any-uid`) are those of [the socket guard](../../docs/socket-guard.md).
 

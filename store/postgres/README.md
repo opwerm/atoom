@@ -48,6 +48,15 @@ mux.Handle(svc.Handler())
 - **The driver migrates no data.** Tables of another schema version are refused at start with the instruction to recreate the store's data.
 - **What PostgreSQL said stays in the journal.** A refusal carries a code and the word `engine`, never the server's text.
 
+## Telemetry
+
+`postgres serve` sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md).
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |
+
 ## Tests
 
 `just conformance` runs the store kit (`store-conformance --durability strict`) against this driver's thin main on two schemas, through its socket, with PostgreSQL in a container (the multi-arch image, pinned by digest, removed at the end); then the Go tests of this module against the same server, and last the crash test, which kills the container with SIGKILL, starts it again and finds every acknowledged write at its version. On a machine with no container runtime (the macOS CI runners) these are skipped and say so, and `go test` runs the tests that need no server: the rules, the TLS handshake against a listener of its own, and the refusals behind `strict` (a server with `fsync` off and a standby at start, a linearizable read on a standby) against a listener that speaks enough of PostgreSQL's wire protocol to answer with the settings a test picks (`durability_test.go`). `ATOOM_REQUIRE_POSTGRES=1` makes a missing runtime a failure; CI sets it on Linux.

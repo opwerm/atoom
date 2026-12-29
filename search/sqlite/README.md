@@ -23,3 +23,12 @@ mux.Handle(d.WriteHandler())
 - **The disk of the temporary files:** lists of a query stay in memory. `Erase` writes a copy of the living data, every word, id and value in clear, to a temporary file in the first of `SQLITE_TMPDIR`, `TMPDIR`, `/var/tmp`, `/usr/tmp` and `/tmp` that can be written. Give `SQLITE_TMPDIR` a directory on a disk that is protected like the one of the file ([docs/erase.md](docs/erase.md)).
 
 What `Erase` does is in [docs/erase.md](docs/erase.md), and measurements are in [docs/measurements.md](docs/measurements.md).
+
+## Telemetry
+
+The thin main sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md).
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |

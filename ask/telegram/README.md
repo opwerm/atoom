@@ -93,6 +93,15 @@ The lines are those of the locale of the question. A locale with no entry has th
 
 If a program keeps a copy of your chats, leave the chat with this bot out of it ([record 0073](../../docs/decisions/0073-notices-and-questions-are-two-ports-and-telegram-is-a-module-with-drivers.md)).
 
+## Telemetry
+
+The program sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md).
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |
+
 ## Tests
 
 `go test ./...` runs the driver and the [conformance kit](../conformance/README.md) against a fake Bot API. **No test talks to Telegram.**

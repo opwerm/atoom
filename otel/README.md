@@ -139,6 +139,27 @@ The settings, the names, the attributes, the buckets, what `rpc.method` may be, 
 - **The end:** the library itself waits 5 seconds for metrics whatever it is told, so a limit above that sends them once more first, and a thread that still waits at the limit is left to the end of the process.
 - The exporters run on a runtime of one thread of their own; TLS is rustls with aws-lc, which `atoom-socket` links already.
 
+## What it costs a program
+
+Measured on 2026-12-29, Linux amd64, Go 1.27.5, the release flags: resident memory at rest, median of three runs, 5 s after the program serves. The address is a stand-in of a collector on loopback, with logs and metrics. "Before" is the same program built before it took this module. [`embed/openai`](../embed/openai/README.md#telemetry) has its own numbers.
+
+| Program | Executable, MiB: before, with it | Memory, MiB: before | no address | an address |
+| --- | --- | --- | --- | --- |
+| `store/postgres` | 13.3, 17.9 | 13.6 | 17.9 | 21.8 |
+| `search/postgres` | 14.0, 18.6 | 14.7 | 20.5 | 22.5 |
+| `convert/office` | 9.8, 14.3 | 10.2 | 14.8 | 18.2 |
+| `notify/telegram` | 9.6, 14.0 | 11.4 | 16.9 | 19.5 |
+
+**A child that reads a file** (`convert/office`, `convert/pdf`) is the same executable. It starts no telemetry and its environment is empty, but what the libraries do when a program loads happens in it too. Peak resident memory of one child, median of five, with the same small file:
+
+| The child of | before | with it |
+| --- | --- | --- |
+| `convert/office`, a document of five lines | 8.7 MiB | 14.0 MiB |
+| `convert/office`, a document of 20,000 lines | 13.1 MiB | 17.9 MiB |
+| `convert/pdf`, one page | 54.8 MiB | 57.3 MiB |
+
+A child of `convert/office` then lived 4.7 ms in place of 3.3 ms (mean of 100, three times). At the least `memory_bytes`, 128 MiB, the same files are read before and with it.
+
 ## Installation shapes
 
 | Shape | Here |

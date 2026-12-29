@@ -37,6 +37,15 @@ The receiver serves no reading. Read the directory on the same machine: with [`a
 
 A line names the machine and the number of bytes. It never holds a path or a file's content. A refused call is logged by the listener with the reason and the machine.
 
+## Telemetry
+
+The program sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md). No machine's name is sent.
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |
+
 ## What it is not
 
 It is no driver of the blob port: it answers no `Get`, so the conformance kit does not run against it. It does not check what the files say; the log's own check program does that, on every copy. The files are copied as they are: whoever writes a log seals it first.

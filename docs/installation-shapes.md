@@ -26,7 +26,7 @@ The instances of one installation have the same software keys: a copy of the key
 
 ## Telemetry
 
-A program sends nothing until an address is set ([`otel`](../otel/README.md)). So far the thin mains of [`embed/openai`](../embed/openai/README.md#telemetry) (Go) and [`blob/fs`](../blob/fs/README.md#telemetry) (Rust) have it, and their tests run each program on one machine against a collector on loopback. The shapes above are not tested with it.
+A program sends nothing until an address is set ([`otel`](../otel/README.md)). The thin mains of the Go drivers have it, and in Rust [`blob/fs`](../blob/fs/README.md#telemetry); nothing under `key/`, `blocks/` or `programs/` does. [`embed/openai`](../embed/openai/README.md#telemetry) says at length what is sent. The test of each runs the program on one machine against a stand-in of a collector on loopback. The shapes above are not tested with it.
 
 | Shape | Where the telemetry goes |
 | --- | --- |

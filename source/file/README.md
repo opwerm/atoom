@@ -38,3 +38,12 @@ Runs where Go does (Linux and macOS): it opens files below the directory with `o
 | Documentation | [docs/go.md](docs/go.md): how it works, what differs from Rust, how to link it in process |
 
 The thin main is not released as a package or an image: the executable released as `atoom-source-file` is the Rust one, and a release carries one binary for one driver ([packages](../../docs/packages.md#the-go-file-driver)). A Go host that wants the driver as a process of its own builds `cmd/file` itself, and the conformance run does ([tools/scripts/conformance-source.sh](../../tools/scripts/conformance-source.sh)). Dependencies (Go): `connectrpc.com/connect`, the port, the common types and `socket`. Where the code came from is in [provenance](../../docs/provenance.md#source-file-go).
+
+### Telemetry of the Go thin main
+
+It sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md). The log on stderr names a document that could not be opened; that text is not sent.
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |

@@ -31,6 +31,8 @@ A file and a directory cannot have one name: `Create` of `a/b` where `a` is a fi
 | `--upload-max` | 6 h | the longest a whole upload may take |
 | `--download-idle` | 2 min | the longest one write of a download may wait |
 | `--allow-memory-read-by-same-user` | off | start although the process cannot close its memory to other processes of its user ([record 0085](../../docs/decisions/0085-one-program-for-every-installation-shape.md)) |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller ([telemetry](../../otel/README.md)) |
+| `--otel-allow-plain-http` | off | send telemetry over `http` without TLS to a collector that is not loopback |
 
 The socket flags (`--allow-uid`, `--allow-any-uid`, `--socket-gid`, `--socket-mode`) are those of [the socket guard](../../docs/socket-guard.md).
 

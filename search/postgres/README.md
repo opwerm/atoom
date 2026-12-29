@@ -35,6 +35,15 @@ The [vector services](../docs/search-port.md#vectors) are served on the same two
 
 What `Erase` does is in [docs/erase.md](docs/erase.md), and measurements are in [docs/measurements.md](docs/measurements.md).
 
+## Telemetry
+
+The thin main sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md).
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |
+
 ## Tests
 
 `just conformance` runs the kit against the thin main on a PostgreSQL in a container, and then the tests of this module against the same server ([conformance.sh](conformance.sh)). `ATOOM_POSTGRES_DSN` names another throwaway server, and `ATOOM_PGVECTOR_DSN` one with pgvector for the tests of the vectors (`ATOOM_REQUIRE_PGVECTOR=1` makes its absence a failure); `TestEraseLeavesNothing` reads its files and needs a superuser. Without a server these tests are skipped and say so, and `ATOOM_REQUIRE_POSTGRES=1` makes that a failure. The TLS tests need no server.
