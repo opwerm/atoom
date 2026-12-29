@@ -5,24 +5,24 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/blob v0.37.0
-	atoom.id/blob/copies v0.37.0
-	atoom.id/blob/receiver v0.37.0
-	atoom.id/blocks/seal v0.37.0
-	atoom.id/blocks/token v0.37.0
-	atoom.id/common v0.37.0
-	atoom.id/driver v0.37.0
-	atoom.id/key v0.37.0
-	atoom.id/key/awskms v0.37.0
-	atoom.id/key/sealed v0.37.0
-	atoom.id/key/software v0.37.0
-	atoom.id/key/yubikey v0.37.0
-	atoom.id/key/yubikeypiv v0.37.0
-	atoom.id/socket v0.37.0
-	atoom.id/store v0.37.0
-	atoom.id/store/dynamodb v0.37.0
-	atoom.id/store/memory v0.37.0
-	atoom.id/store/postgres v0.37.0
+	atoom.id/blob v0.38.0
+	atoom.id/blob/copies v0.38.0
+	atoom.id/blob/receiver v0.38.0
+	atoom.id/blocks/seal v0.38.0
+	atoom.id/blocks/token v0.38.0
+	atoom.id/common v0.38.0
+	atoom.id/driver v0.38.0
+	atoom.id/key v0.38.0
+	atoom.id/key/awskms v0.38.0
+	atoom.id/key/sealed v0.38.0
+	atoom.id/key/software v0.38.0
+	atoom.id/key/yubikey v0.38.0
+	atoom.id/key/yubikeypiv v0.38.0
+	atoom.id/socket v0.38.0
+	atoom.id/store v0.38.0
+	atoom.id/store/dynamodb v0.38.0
+	atoom.id/store/memory v0.38.0
+	atoom.id/store/postgres v0.38.0
 	connectrpc.com/connect v1.21.1
 	google.golang.org/protobuf v1.36.12
 )

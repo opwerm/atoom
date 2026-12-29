@@ -5,9 +5,56 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.38.0 - 2026-12-29
 
 **This release fixes a fault of security in `blocks/seal` and `blocks/token`. Please update.** Who uses neither is not affected. The update alone does not switch the fix on: each installation then makes [the move of the seal block](blocks/seal/docs/seal-block.md#moving-to-proven-wraps), and with a ring [the move of the token block](blocks/token/docs/token-block.md#the-proof-of-an-entry). Details follow in a later release.
+
+One version for the whole repository: every library is tagged 0.38.0, changed or not.
+
+Libraries that changed since v0.37.0:
+- `ask/telegram`
+- `blob/fs`
+- `blob/fsdir`
+- `blob/fsreadonly`
+- `blob/receiver`
+- `blocks/seal`
+- `blocks/token`
+- `common`
+- `convert/confine`
+- `convert/office`
+- `convert/pdf`
+- `convert/scan-openai`
+- `describe/openai`
+- `destination/dir`
+- `embed`
+- `embed/openai`
+- `index/sqlite`
+- `key/awskms`
+- `key/conformance`
+- `key/pair`
+- `key/software`
+- `key/yubikey`
+- `key/yubikeypiv`
+- `largefile/fs`
+- `model`
+- `notify`
+- `notify/mail`
+- `notify/telegram`
+- `otel`
+- `rerank`
+- `rerank/openai`
+- `search/postgres`
+- `search/sqlite`
+- `socket`
+- `source/credential`
+- `source/file`
+- `store/conformance`
+- `store/memory`
+- `store/postgres`
+- `store/rqlite`
+- `transcribe/openai`
+- `transport/nats`
+- `transport/spool`
 
 ### Added
 
