@@ -47,6 +47,15 @@ One JSON object with two members: `notify` is [the port's configuration](../docs
 
 Use a bot of its own for notices ([why](../../ask/telegram/README.md#two-bots)). This program writes the numeric id of its bot (the number before `:` in the token, never the token) in its start line, `notify: starting bot_id=…`, and [ask/telegram](../../ask/telegram/README.md) writes `ask: starting bot_id=…`. **The same id in both means one shared bot.**
 
+## Telemetry
+
+The program sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md).
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |
+
 ## Tests
 
 `go test ./...` runs the driver and the [conformance kit](../conformance/README.md) against a fake Bot API. **No test talks to Telegram.**

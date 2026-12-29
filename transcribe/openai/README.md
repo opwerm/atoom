@@ -73,5 +73,7 @@ The sample is half a second of silence in the same container as the file (WAV, O
 | `--wall` | 15 min | the longest one recording may take |
 | `--concurrency` | 1 | recordings at once; a busy driver answers `busy` |
 | `--allow-memory-read-by-same-user` | off | on AWS Lambda only: start although Lambda does not let a process close its memory, so that every extension of the function can read it ([packages](../../docs/packages.md#a-program-whose-memory-lambda-leaves-open)) |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller ([telemetry](../../otel/README.md)) |
+| `--otel-allow-plain-http` | off | send telemetry over `http` without TLS to a collector that is not loopback |
 
 The socket flags are those of [the socket guard](../../docs/socket-guard.md).

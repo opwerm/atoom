@@ -74,6 +74,15 @@ For the limit of one recipient and the number of different recipients, the local
 
 The program runs as an extension, with the arguments in `ATOOM_NOTIFY_MAIL_ARGS`. There the heartbeat and the expected templates do not work, and keys are remembered per environment only. This is not tested on Lambda.
 
+## Telemetry
+
+The program sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md).
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |
+
 ## Tests
 
 `go test ./...` runs the driver and the [conformance kit](../conformance/README.md) against a small SMTP server written in the tests. **No test talks to a real mail server.**

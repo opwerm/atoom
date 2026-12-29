@@ -140,6 +140,8 @@ The driver reads a small PDF of its own at start and after a child was killed fo
 | `--service` | `local` | the `service` of every answer |
 | `--allow-unconfined` | off | start on a host that has neither Landlock nor seccomp |
 | `--allow-memory-read-by-same-user` | off | on AWS Lambda only: start although Lambda does not let a process close its memory ([packages](../../docs/packages.md#a-program-whose-memory-lambda-leaves-open)) |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller ([telemetry](../../otel/README.md)) |
+| `--otel-allow-plain-http` | off | send telemetry over `http` without TLS to a collector that is not loopback |
 
 **A host that raises `--input-bytes` for large files raises `--memory-bytes` too**: the whole file is in the memory of the child ([below](#what-bounds-the-memory-of-a-child)). Measured with made-up files of one large stream: under 400 MiB a file of 200 MiB was read and one of 300 MiB was `bound`; under 2 GiB files of up to 500 MiB were read. What a file needs beyond its own size depends on what is in it.
 

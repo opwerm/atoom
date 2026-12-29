@@ -50,6 +50,15 @@ Giving it `Emitter` or `Identify` is refused with `ErrOptions`. `Subject` is opt
 - **Nothing on disk of its own.** The stream's storage is the server's; the held deliveries are in memory, and a restart gets them again from JetStream after the ack wait.
 - **What NATS said stays in the journal.** A refusal carries a code and the reason `engine`, never NATS's text.
 
+## Telemetry
+
+The thin main sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md).
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |
+
 ## Tests
 
 `go test ./...` runs the driver against a real NATS server with JetStream embedded in the test process (`internal/natstest`), through the Connect handler on an in-memory transport and through the UNIX socket of the thin main (with a token read from a file, and the guard). `just conformance` runs the transport kit against the thin main over the same server run as a process (`internal/natstest/cmd/natsserver`), once with both sides on one socket and once split by role, an emitting main and a `--role receive` main on one stream. No container and no network beyond the loopback.
