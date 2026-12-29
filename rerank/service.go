@@ -442,7 +442,7 @@ func (s *Service) compare(got []Score, c Check) (why, reason string) {
 // The value is a word of this package, never one of the server.
 func (s *Service) say(ctx context.Context, level slog.Level, msg string, a slog.Attr) {
 	if s.state.news(msg + a.Value.String()) {
-		s.c.Logger.LogAttrs(ctx, level, msg, slog.String("build", s.c.Build), a)
+		s.c.Logger.LogAttrs(ctx, level, msg, slog.String("build", s.c.Build), a) //nolint:sloglint // every caller gives a constant sentence of this package
 	}
 }
 

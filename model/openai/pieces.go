@@ -351,7 +351,7 @@ func (k *pieces[T]) end(ctx context.Context, message, reason string, texts, refu
 		outcome = "ok"
 	}
 	u := k.spent.usage(k.c.o.Price)
-	k.c.o.Logger.LogAttrs(ctx, slog.LevelInfo, message,
+	k.c.o.Logger.LogAttrs(ctx, slog.LevelInfo, message, //nolint:sloglint // every caller gives a constant sentence of this package
 		slog.String("outcome", outcome), slog.Int("texts", texts), slog.Int("refused", refused),
 		slog.Int("requests", k.spent.requests), slog.Int("status", k.status), slog.String("failed_at", k.cause),
 		slog.Int("request_bytes", k.bytes), slog.Uint64("input_tokens", count(u.InputTokens)),

@@ -545,7 +545,7 @@ func (s *Service) wrongModel(ctx context.Context, of *checked, why string) {
 		s.texts.state.lost()
 	}
 	if len(of.want) == 0 {
-		s.c.Logger.LogAttrs(ctx, slog.LevelError, of.once, slog.String("space", s.space), slog.String("failed", why))
+		s.c.Logger.LogAttrs(ctx, slog.LevelError, of.once, slog.String("space", s.space), slog.String("failed", why)) //nolint:sloglint // a constant sentence of this package, by the kind of input
 		return
 	}
 	of.state.fail()
@@ -556,7 +556,7 @@ func (s *Service) wrongModel(ctx context.Context, of *checked, why string) {
 // The value is a word of this package, never one of the server.
 func (s *Service) say(ctx context.Context, of *checked, level slog.Level, msg string, a slog.Attr) {
 	if of.state.news(msg + a.Value.String()) {
-		s.c.Logger.LogAttrs(ctx, level, msg, slog.String("space", s.space), a)
+		s.c.Logger.LogAttrs(ctx, level, msg, slog.String("space", s.space), a) //nolint:sloglint // every caller gives a constant sentence of this package
 	}
 }
 

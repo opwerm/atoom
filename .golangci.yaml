@@ -10,9 +10,16 @@ linters:
     - misspell
     - nolintlint
     - revive
+    - sloglint
     - unconvert
     - usestdlibvars
   settings:
+    sloglint:
+      # The message of a log line is a constant: a host may send it on (atoom.id/otel sends it as it is), and a message that is put
+      # together can hold a text, a name or an address. Values go in fields. A message that is a variable of constants carries a nolint
+      # that says so. This rule alone; the style of the fields is not linted.
+      static-msg: true
+      no-mixed-args: false
     forbidigo:
       # A library writes through the logger of its options (Options.Logger, resolved by the helper log()), never through the package-level
       # functions of log/slog, which write to the default logger of the host. slog.Default() itself is not on the list.
@@ -29,6 +36,10 @@ linters:
       - path: ^socket/
         linters:
           - forbidigo
+      # sloglint is here for the constant message only; this check of it has no setting to turn it off.
+      - linters:
+          - sloglint
+        text: use slog.DiscardHandler instead
 formatters:
   enable:
     - gofmt
