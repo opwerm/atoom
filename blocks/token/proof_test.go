@@ -28,6 +28,7 @@ import (
 type eventLog struct {
 	mu        sync.Mutex
 	untrusted []string // "purpose/kid"
+	states    []string // "kid state"
 }
 
 func (l *eventLog) observe(_ context.Context, e token.Event) {
@@ -37,6 +38,7 @@ func (l *eventLog) observe(_ context.Context, e token.Event) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.untrusted = append(l.untrusted, e.Purpose+"/"+e.Kid)
+	l.states = append(l.states, e.Kid+" "+e.State)
 }
 
 func (l *eventLog) seen() []string {
@@ -100,6 +102,31 @@ func TestTheMoveToProvenEntries(t *testing.T) {
 	}
 	if got := log.seen(); len(got) != 0 {
 		t.Fatalf("reported %q", got)
+	}
+}
+
+// The fact of an entry that is not believed says the entry's state, and one state of a kid does not hide another within the hour.
+func TestTheFactOfAnUntrustedEntrySaysItsState(t *testing.T) {
+	c := newClock()
+	items := tokentest.NewItems()
+	log := &eventLog{}
+	s := newStack(t, stackOptions{purposes: []token.Purpose{ringPurpose("")}, items: items, clock: c.now, observe: log.observe})
+	mustSign(t, s.client)
+	for _, state := range []tokenv1alpha1.KeyState{tokenv1alpha1.KeyState_KEY_STATE_DROPPED, tokenv1alpha1.KeyState_KEY_STATE_ACTIVE} {
+		st := readItem(t, items, slotRingItem)
+		e := clone(t, st.GetKeys()[0])
+		e.Kid, e.State, e.Proof = "old", state, nil
+		st.Keys = append(st.Keys, e)
+		writeItem(t, items, slotRingItem, st)
+		for range 2 { // a second read tells nothing new
+			mustSign(t, s.client)
+			kids(t, s.client)
+		}
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if want := []string{"old dropped", "old active"}; !slices.Equal(log.states, want) {
+		t.Fatalf("reported %q, want %q", log.states, want)
 	}
 }
 

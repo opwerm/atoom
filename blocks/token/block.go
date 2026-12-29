@@ -86,12 +86,15 @@ type Block struct {
 	macsSince time.Time
 	checked   map[[32]byte]bool
 	waits     map[[32]byte]*checkWait
-	told      map[refusedPair]struct{}
+	told      map[toldEntry]struct{}
 	toldSince time.Time
 }
 
 // refusedPair names a wrapped pair of a ring purpose that the seal block was told to refuse.
 type refusedPair struct{ purpose, kid string }
+
+// toldEntry names an entry of a ring that was reported as not believed (reportUntrusted).
+type toldEntry struct{ purpose, kid, state string }
 
 // backoff is the wait before the next RevokeWrapped for a pair that the seal block did not take: it starts at sealBackoffStart, doubles
 // at each failure up to sealBackoffCap, and is dropped on success.
@@ -147,7 +150,7 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 		sealOverlap: map[string]time.Duration{}, refused: map[refusedPair]string{},
 		sealBackoff: map[refusedPair]*backoff{}, sealStart: start,
 		revokedKids: map[string]bool{}, macs: map[[32]byte][]byte{}, checked: map[[32]byte]bool{}, waits: map[[32]byte]*checkWait{},
-		told: map[refusedPair]struct{}{},
+		told: map[toldEntry]struct{}{},
 	}
 	b.sealAsk = b.now().Add(SealStartEvery) // Capabilities was read just now
 	for _, kid := range opts.Revoked {
