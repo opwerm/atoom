@@ -152,6 +152,25 @@ func (d *Driver) missing() error {
 	return largefile.ErrAbsent
 }
 
+// chmodDir gives a new directory its mode, whatever the umask of the process made of it, and keeps the setgid bit it took from its parent
+// (a Kubernetes volume with an fsGroup has it): a chmod without the bit clears it, and what is made below would lose the group that reads
+// it.
+func chmodDir(root *os.Root, name string) error {
+	fi, err := root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	setgid := fi.Mode() & os.ModeSetgid
+	if fi.Mode().Perm() == dirMode {
+		return nil
+	}
+	err = root.Chmod(name, dirMode|setgid)
+	if setgid != 0 && errors.Is(err, iofs.ErrPermission) {
+		return root.Chmod(name, dirMode) // systemd's RestrictSUIDSGID= refuses a chmod that names the bit
+	}
+	return err
+}
+
 // mkdirs makes the directories above name and returns them with the root, from the top.
 func (d *Driver) mkdirs(name string) ([]string, error) {
 	dirs := []string{"."}
@@ -163,7 +182,7 @@ func (d *Driver) mkdirs(name string) ([]string, error) {
 		err := d.root.Mkdir(dir, dirMode)
 		switch {
 		case err == nil:
-			if err := d.root.Chmod(dir, dirMode); err != nil { // the umask of the process does not decide who reads
+			if err := chmodDir(d.root, dir); err != nil {
 				return nil, err
 			}
 		case errors.Is(err, iofs.ErrExist):

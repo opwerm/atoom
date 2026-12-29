@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -383,6 +384,31 @@ func TestAFinishedLogSentAgain(t *testing.T) {
 			}
 		}
 		t.Logf("round %d: %d files one after the other in %s", round, files, time.Since(begin).Round(time.Millisecond))
+	}
+}
+
+// A directory made in a root with the setgid bit has the bit too, so that what is below keeps the group of the root.
+func TestTheSetgidBitIsKept(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a new directory takes the bit of its parent on Linux alone")
+	}
+	n := start(t)
+	if err := os.Chmod(n.root, 0o750|os.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := create(n.machine(t, "node-1"), "b/file", "x"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{
+		"node-1": os.ModeDir | os.ModeSetgid | 0o750, "node-1/b": os.ModeDir | os.ModeSetgid | 0o750, "node-1/b/file": 0o640,
+	} {
+		fi, err := os.Stat(filepath.Join(n.root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode() != want {
+			t.Errorf("%s has mode %v, want %v", name, fi.Mode(), want)
+		}
 	}
 }
 

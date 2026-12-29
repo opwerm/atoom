@@ -2,7 +2,7 @@
 
 What it does and does not do, for a consumer that links it.
 
-- **The root** is a directory (not a symlink) owned by this process's uid (`Fs::open`) or by the uid named to `Fs::open_read_only`, and closed to others: mode no wider than 0750. It is checked at every start.
+- **The root** is a directory (not a symlink) owned by this process's uid (`Fs::open`) or by the uid named to `Fs::open_read_only`, and closed to others: mode no wider than 0750. The setgid bit may be set: it opens the directory to nobody, and a Kubernetes volume with an `fsGroup` has it. A directory made below keeps it, and so the group. The root is checked at every start.
 - **`create` is the fence.** The bytes go to a temporary file in the target's directory (`.tmp-` and 128 random bits in hex, mode 0640, so that no two writers share a name, whatever their pids), are fsynced, then `link()`ed to the name, which fails if the name exists, and the directory is fsynced. Of many racing creators exactly one wins. Directories are made with mode 0750 and fsynced with their parent.
 - **`put` overwrites only a pointer**: an object whose last segment is a name the host declared (`Fs::with_pointers`; with none, every `put` is refused). Compare and replace are one step: a mutex orders the threads of the process and a `flock` on the root orders processes (two drivers on one directory). The replace is a `rename` of a fsynced temporary file.
 - **The entity tag** is the SHA-384 of the content, in hex (96 digits), so that two contents never share a tag, whatever the inode or the clock does.

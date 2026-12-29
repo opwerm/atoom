@@ -363,6 +363,32 @@ func TestNewRefusesARoot(t *testing.T) {
 }
 
 // TestAStoreThatFails: a root that is gone is not an empty store, and neither the answer nor the log says a path.
+// A directory made in a root with the setgid bit has the bit too, so that what is below keeps the group of the root.
+func TestTheSetgidBitIsKept(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a new directory takes the bit of its parent on Linux alone")
+	}
+	root := rootDir(t)
+	if err := os.Chmod(root, 0o750|os.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	_, c := open(t, fs.Options{Root: root})
+	if err := put(c, "a/b/file", "x"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{
+		"a": os.ModeDir | os.ModeSetgid | 0o750, "a/b": os.ModeDir | os.ModeSetgid | 0o750, "a/b/file": 0o640,
+	} {
+		fi, err := os.Stat(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode() != want {
+			t.Errorf("%s has mode %v, want %v", name, fi.Mode(), want)
+		}
+	}
+}
+
 func TestAStoreThatFails(t *testing.T) {
 	root := rootDir(t)
 	var logs syncBuffer
