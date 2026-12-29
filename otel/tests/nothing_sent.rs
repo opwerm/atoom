@@ -38,7 +38,7 @@ fn no_address_no_connection() {
         assert!(telemetry.tracer_provider().is_none(), "{pairs:?}");
         let subscriber = tracing_subscriber::registry().with(telemetry.log_layer());
         tracing::subscriber::with_default(subscriber, || tracing::error!("a line"));
-        telemetry.shutdown(Duration::from_secs(2));
+        telemetry.shutdown(Some(Duration::from_secs(2)));
     }
     // A wrong setting starts nothing either.
     assert!(

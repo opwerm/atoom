@@ -1,12 +1,14 @@
 # otel
 
-**Nothing leaves the machine unless an address is set.** This module connects the official [OpenTelemetry](https://opentelemetry.io/) libraries to a program: a main calls `otel.Run` around its serving, or `otel.Start` once, at its start. With an address in the standard variables, logs and metrics are sent to it over OTLP, and traces when they are switched on. Without one, no exporter is made and no connection is opened.
+**Nothing leaves the machine unless an address is set.** This library connects the official [OpenTelemetry](https://opentelemetry.io/) libraries to a program: a main calls it once, at its start. With an address in the standard variables, logs and metrics are sent to it over OTLP, and traces when they are switched on. Without one, no exporter is made and no connection is opened. It is one library in Go and in Rust, with the same names; this page says what Go does, and [In Rust](#in-rust) what differs.
 
 | | |
 | --- | --- |
 | Go module | `atoom.id/otel` (requires the OpenTelemetry SDK, its OTLP/HTTP exporters and Prometheus reader, and ConnectRPC) |
-| Who takes it | a main, or a host that wants the same. No library package of atoom imports it: a driver module with a main of its own requires it for that main alone, never one of the port `key` ([the isolation check](../tools/isolation), `just check-telemetry`) |
-| Library | `Run(ctx, Options, MetricsListener, stderr, serve)`, `Options.Register`, `Start(ctx, Options)`, `Telemetry.Logger`, `MeterProvider`, `TracerProvider`, `MetricsHandler`, `Shutdown`; `FastBuckets`, `ModelBuckets` |
+| Rust crate | `atoom-otel`, the library `atoom_otel` (the same libraries for Rust, on `atoom-socket`). Not published |
+| Who takes it | a main, or a host that wants the same. No library of atoom takes it: a driver with a main of its own requires it for that main alone, never one of the port `key` ([the isolation check](../tools/isolation), `just check-telemetry`) |
+| Library (Go) | `Run(ctx, Options, MetricsListener, stderr, serve)`, `Options.Register`, `Start(ctx, Options)`, `Telemetry.Logger`, `MeterProvider`, `TracerProvider`, `MetricsHandler`, `Shutdown`; `Ports`; `FastBuckets`, `ModelBuckets` |
+| Library (Rust) | `start(&Options)`, `start_with`, `Telemetry::log_layer`, `meter_provider`, `tracer_provider`, `metrics_text`, `shutdown`; `Ports`; `FAST_BUCKETS`, `MODEL_BUCKETS` |
 
 A thin main of atoom does it with `Run`, as [`embed/openai`](../embed/openai/cmd/openai/main.go) does:
 
@@ -82,7 +84,7 @@ The counters of the named procedures start at 0 (of the error types: `deadline_e
 
 Every line goes to `Options.Stderr`, unchanged. A **filtered copy** goes to the collector, at the same level:
 
-- A field is sent only when its name is in [the list](testdata/fields.txt) ([`fields.go`](fields.go); a test holds the two together).
+- A field is sent only when its name is in [the list](testdata/fields.txt) (tests hold [`fields.go`](fields.go) and [`src/logs.rs`](src/logs.rs) to it).
 - Its value is a number, a bool, a duration or a time. A string is sent only when it has the shape the list gives the field: a word of a closed list, a procedure of a port, a release version, a duration or an RFC 3339 time.
 - An error, under any name, is sent as `error.type`: the code word of Connect, or `other`. So is the text under `err`, `error` or `cause`. Never its text.
 - A group gives no name of its own; its fields are judged one by one.
@@ -102,6 +104,31 @@ A histogram has `FastBuckets` unless the instrument names its own; one that time
 A collector that is away, refuses or never answers makes nothing fail and no call of the program wait: batches and readers work beside it, and a full queue drops. The faults of the libraries are written to stderr, never sent: at most one line a minute, with their kind (`timeout`, `connection`, `certificate`, `canceled`, `dropped`, `other`) and no text, so no address and no header value.
 
 `Shutdown(ctx)` sends what is left, which is how a short job sends at all. It takes the time of `ctx` at most, 5 seconds when `ctx` names none, and it still sends when `ctx` is the context of a signal and is canceled already.
+
+## In Rust
+
+```rust,ignore
+let mut options = atoom_otel::Options::new("atoom-blob-fs");
+options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
+options.ports = Some(atoom_otel::Ports { serves: vec!["atoom.blob.v1alpha1.BlobService".to_owned()], ..Default::default() });
+let telemetry = atoom_otel::start(&options)?; // before the first server; a wrong setting names the variable, never its value
+tracing_subscriber::registry()
+    .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr)) // as before
+    .with(telemetry.log_layer())
+    .init();
+// ... serve ...
+telemetry.shutdown(None); // or Some(limit); a `Telemetry` that is only dropped sends nothing more
+```
+
+The settings, the names, the attributes, the buckets, what `rpc.method` may be, `traceparent` and the limit of the end are as above. Both languages read the list of atoom's procedures from [testdata/procedures.txt](testdata/procedures.txt) and the list of fields from [testdata/fields.txt](testdata/fields.txt). What differs:
+
+- **Logs** are `tracing` events, filtered by what the subscriber of the main lets through. Only events of crates named `atoom_*`, and of those in `Options::targets`, are sent: the lines of other libraries are put together from values. No field of a span is sent.
+- **Lines that the collector does not take are dropped.** A batch is tried once; a full queue (2,048, `OTEL_BLRP_MAX_QUEUE_SIZE`) drops at once. stderr has every line. The drop is told in the program's own log, at most one line a minute: `log_lines_lost`, the count since the start, and the kind.
+- **Only the durations of calls** get atoom's buckets and no smallest and no largest value. A histogram of the program's own keeps the library's default bounds, and its smallest and largest value.
+- **A trace follows the call, not the task.** A call made from a task that a handler spawned starts a new trace. A handler in the process of its host runs within its caller's call.
+- **The metrics are a text**, `metrics_text`, not an HTTP handler.
+- **The end:** the library itself waits 5 seconds for metrics whatever it is told, so a limit above that sends them once more first, and a thread that still waits at the limit is left to the end of the process.
+- The exporters run on a runtime of one thread of their own; TLS is rustls with aws-lc, which `atoom-socket` links already.
 
 ## Installation shapes
 
