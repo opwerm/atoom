@@ -536,6 +536,7 @@ version = "0.37.0"
 dependencies = [
  "anyhow",
  "atoom-common",
+ "atoom-otel",
  "atoom-socket",
  "atoom-source",
  "atoom-source-conformance",
@@ -554,6 +555,7 @@ version = "0.37.0"
 dependencies = [
  "anyhow",
  "atoom-common",
+ "atoom-otel",
  "atoom-socket",
  "atoom-source",
  "atoom-source-conformance",
