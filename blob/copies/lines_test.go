@@ -240,6 +240,125 @@ func TestAHalfEmptyStoreStopsAndGoesOn(t *testing.T) {
 	}
 }
 
+// A listing of few names over many lines: one call asks for 10 batches, the next goes on inside the page, and each name is judged
+// once.
+func TestAPageOverManyLinesTakesSeveralCalls(t *testing.T) {
+	for _, page := range []int{0, 2} {
+		t.Run(fmt.Sprintf("page %d", page), func(t *testing.T) {
+			ls, pairs := many(100)
+			b := newBench(t, pairs...)
+			// Three lines of a hundred are in the store: its first page reaches over all of them.
+			b.copy(t, ls[0], ls[50], ls[99])
+			b.clock.add(time.Minute)
+			b.out.remove("f050")
+			b.out.set("f005x", "nobody's")
+			b.out.set("f095x", "nobody's")
+			b.out.page = page
+			b.out.opens = 0
+			var got []copies.Alert
+			runs, calls, most := 0, 0, 0
+			for at := ""; ; {
+				before := calls
+				next, err := b.c.FindGone(ctx, "out", at, batches(ls, 2, &calls))
+				if err != nil {
+					t.Fatal(err)
+				}
+				most = max(most, calls-before)
+				got = append(got, b.heard()...)
+				if runs++; runs > 100 || next == at && at != "" {
+					t.Fatalf("it does not go on: %q", next)
+				}
+				if at = next; at == "" {
+					break
+				}
+			}
+			if most > 10 || runs < 5 {
+				t.Errorf("%d calls, the longest of %d batches", runs, most)
+			}
+			slices.SortFunc(got, func(x, y copies.Alert) int { return strings.Compare(x.File, y.File) })
+			wantAlerts(t, got,
+				alert(copies.Unknown, "out", "", "f005x"), alert(copies.BadCopy, "out", "f050", "f050"),
+				alert(copies.Unknown, "out", "", "f095x"))
+			if b.out.opens != 1 {
+				t.Errorf("%d questions", b.out.opens)
+			}
+		})
+	}
+}
+
+// A position that was written before a call could stop inside a page is read as before.
+func TestAnOlderPositionIsRead(t *testing.T) {
+	ls, pairs := many(6)
+	b := newBench(t, pairs...)
+	b.copy(t, ls...)
+	b.clock.add(time.Minute)
+	b.out.page = 3
+	first, err := b.c.FindGone(ctx, "out", "", inRange(ls))
+	if err != nil || first != `{"t":"f002","a":"f002"}` {
+		t.Fatal(first, err)
+	}
+	b.out.remove("f004")
+	if next, err := b.c.FindGone(ctx, "out", first, inRange(ls)); err != nil || next != "" {
+		t.Fatal(next, err)
+	}
+	wantAlerts(t, b.heard(), alert(copies.BadCopy, "out", "f004", "f004"))
+}
+
+// A name that cannot be asked for does not hold up the listing: the call goes on, and says both where it came to and what failed.
+// The next listing asks again.
+func TestOneNameThatFailsDoesNotStopTheListing(t *testing.T) {
+	ls, pairs := many(6)
+	b := newBench(t, pairs...)
+	b.copy(t, ls...)
+	b.clock.add(time.Minute)
+	b.out.page = 2
+	b.out.remove("f000") // it cannot be asked for
+	b.out.remove("f001")
+	b.out.remove("f004")
+	b.out.broken = func(name string) bool { return name == "f000" }
+	var failed int
+	for at, n := "", 0; ; n++ {
+		next, err := b.c.FindGone(ctx, "out", at, inRange(ls))
+		if err != nil {
+			if !errors.Is(err, errDown) {
+				t.Fatal(err)
+			}
+			failed++
+		}
+		if at = next; at == "" || n > 10 {
+			break
+		}
+	}
+	got := b.heard()
+	wantAlerts(t, got, alert(copies.BadCopy, "out", "f001", "f001"), alert(copies.BadCopy, "out", "f004", "f004"))
+	if failed != 1 || b.outside(t, ls) != 4 {
+		t.Errorf("%d calls failed, %d outside", failed, b.outside(t, ls))
+	}
+	b.out.broken = nil
+	b.pages(t, "out", ls)
+	wantAlerts(t, b.heard(), alert(copies.BadCopy, "out", "f000", "f000"))
+}
+
+// A store that fails for 100 names in one call is failing: the call stops and returns from as it was.
+func TestAFailingStoreStopsTheCall(t *testing.T) {
+	ls, pairs := many(250)
+	b := newBench(t, pairs...)
+	b.copy(t, ls...)
+	b.clock.add(time.Minute)
+	b.out.page = 200
+	for _, l := range ls {
+		b.out.remove(l.Name)
+	}
+	b.out.set("f000", "data f000")
+	b.out.broken = func(string) bool { return true }
+	b.out.opens = 0
+	next, err := b.c.FindGone(ctx, "out", "", inRange(ls))
+	if !errors.Is(err, errDown) || next != "" || b.out.opens != 100 {
+		t.Errorf("to %q after %d questions: %v", next, b.out.opens, err)
+	}
+	wantAlerts(t, b.heard())
+}
+
 // The files of one line count as those of many lines do.
 func TestALongLineStopsTheCall(t *testing.T) {
 	_, pairs := many(150)
