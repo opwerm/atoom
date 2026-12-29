@@ -49,6 +49,8 @@ mod procedures;
 mod report;
 mod run;
 mod settings;
+#[cfg(all(unix, feature = "testing"))]
+pub mod testing;
 
 pub use logs::LogLayer;
 pub use procedures::{FAST_BUCKETS, MODEL_BUCKETS, Ports};

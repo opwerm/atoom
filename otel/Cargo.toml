@@ -14,6 +14,10 @@ workspace = true
 [lib]
 name = "atoom_otel"
 
+[features]
+# `testing`: the one test of the telemetry of a thin main (`testing::Main`), through its binary. Test support only.
+testing = ["dep:rustix", "dep:tempfile"]
+
 [dependencies]
 atoom-socket = { path = "../socket", features = ["cli"] }
 bytes = "1"
@@ -37,7 +41,10 @@ prometheus = { version = "0.14", default-features = false }
 # TLS as atoom-socket has it, with the system's roots.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
+# `testing` alone: SIGTERM to the program under test, and its directory.
+rustix = { version = "1", features = ["process"], optional = true }
+tempfile = { version = "3", optional = true }
+tokio ={ version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt", "registry", "std"] }
