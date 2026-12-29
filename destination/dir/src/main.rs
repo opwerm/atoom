@@ -13,8 +13,13 @@
 //! `--root` is the directory a forwarder serves, one file per address; `--state-dir` is the driver's own, where it records what it
 //! wrote. Both must belong to this process's user and be closed to writes by anyone else. `serve` removes the temporary files an
 //! earlier crash left behind and then serves until SIGINT or SIGTERM.
+//!
+//! `serve` has telemetry (`atoom-otel`): **nothing leaves the machine unless an address is set** in the standard variables of
+//! OpenTelemetry. `--metrics HOST:PORT|unix:PATH` gives the metrics to be read, and `--otel-allow-plain-http` lets an `http`
+//! address name a host that is not loopback.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -45,7 +50,7 @@ fn command() -> Command {
         .subcommand_required(true)
         .subcommand(cli::version_command())
         .subcommand(
-            GuardArgs::augment_args(Command::new("serve"))
+            atoom_otel::Args::augment_args(GuardArgs::augment_args(Command::new("serve")))
                 .about("Serve the destination contract on a UNIX socket")
                 .arg(
                     Arg::new("socket")
@@ -91,37 +96,55 @@ async fn shutdown_signal() {
     }
 }
 
+/// Serves the destination contract until SIGINT or SIGTERM.
+async fn serve(m: &clap::ArgMatches) -> anyhow::Result<()> {
+    let socket = m
+        .get_one::<PathBuf>("socket")
+        .context("--socket is required")?;
+    // The directories are checked before a socket exists: no directory, no service.
+    let d = open(m)?;
+    let swept = d.sweep().context("sweep the temporary files")?;
+    if swept > 0 {
+        tracing::warn!(swept, "removed temporary files a crash left behind");
+    }
+    atoom_socket::serve(
+        GuardArgs::from_arg_matches(m)?.config(socket),
+        Service(Arc::new(d)).router(),
+        shutdown_signal(),
+    )
+    .await
+}
+
+/// What `serve` says of itself to the telemetry.
+fn telemetry() -> atoom_otel::Options {
+    let mut options = atoom_otel::Options::new("atoom-destination-dir");
+    options.version = atoom_socket::VERSION.to_owned();
+    options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
+    options.ports = Some(atoom_otel::Ports {
+        serves: vec!["atoom.destination.v1alpha1.DestinationService".to_owned()],
+        ..atoom_otel::Ports::default()
+    });
+    options
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
+    let matches = command().get_matches();
+    if let Some(("serve", m)) = matches.subcommand() {
+        let args = atoom_otel::Args::from_arg_matches(m)?;
+        return Ok(atoom_otel::run(telemetry(), &args, serve(m)).await);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
-    let matches = command().get_matches();
     match matches.subcommand() {
-        Some(("serve", m)) => {
-            let socket = m
-                .get_one::<PathBuf>("socket")
-                .context("--socket is required")?;
-            // The directories are checked before a socket exists: no directory, no service.
-            let d = open(m)?;
-            let swept = d.sweep().context("sweep the temporary files")?;
-            if swept > 0 {
-                tracing::warn!(swept, "removed temporary files a crash left behind");
-            }
-            atoom_socket::serve(
-                GuardArgs::from_arg_matches(m)?.config(socket),
-                Service(Arc::new(d)).router(),
-                shutdown_signal(),
-            )
-            .await
-        }
         Some(("check", m)) => {
             // A failed check is a refusal, not a crash: exit 3, so that a script tells it from a bad flag (1) and a usage error (2).
             match open(m) {
                 Ok(_) => {
                     println!("directories ok");
-                    Ok(())
+                    Ok(ExitCode::SUCCESS)
                 }
                 Err(e) => {
                     eprintln!("destination-dir: check failed: {e:#}");
@@ -131,7 +154,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(("version", _)) => {
             cli::print_version("destination-dir");
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         _ => unreachable!("a subcommand is required"),
     }

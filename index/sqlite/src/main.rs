@@ -17,8 +17,13 @@
 //! `index.sqlite` is made there if it is not), then serves the write side (`IndexService`) on the UNIX socket `--socket` and the read
 //! side (`IndexReadService`, which has no way to write) on `--read-socket`, both mode 0600, until SIGINT or SIGTERM. `check` opens the
 //! index by the rules of `serve` and asks the database a question; it exits 3 when the index cannot be served.
+//!
+//! `serve` has telemetry (`atoom-otel`): **nothing leaves the machine unless an address is set** in the standard variables of
+//! OpenTelemetry. `--metrics HOST:PORT|unix:PATH` gives the metrics to be read, and `--otel-allow-plain-http` lets an `http`
+//! address name a host that is not loopback.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use atoom_index_sqlite::service::{Read, Write};
@@ -50,7 +55,7 @@ fn command() -> Command {
         .subcommand(cli::version_command())
         .subcommand(
             cli::allow_flag(
-                GuardArgs::augment_args(Command::new("serve")),
+                atoom_otel::Args::augment_args(GuardArgs::augment_args(Command::new("serve"))),
                 "read",
                 "the read socket",
             )
@@ -108,60 +113,80 @@ fn schema(m: &clap::ArgMatches) -> anyhow::Result<Schema> {
     Ok(Schema::parse_json(&text)?)
 }
 
+/// Serves both sides of the index until SIGINT or SIGTERM.
+async fn serve(m: &clap::ArgMatches) -> anyhow::Result<()> {
+    let write = m
+        .get_one::<PathBuf>("socket")
+        .context("--socket is required")?;
+    let read = m
+        .get_one::<PathBuf>("read-socket")
+        .context("--read-socket is required")?;
+    if write == read {
+        bail!("--socket and --read-socket are the same path");
+    }
+    let state = m
+        .get_one::<PathBuf>("state-dir")
+        .context("--state-dir is required")?;
+    // The database is checked before a socket exists: no index, no service.
+    let index = Index::open(state, &schema(m)?)?;
+    // One signal stops both servers; a server that ended takes the other with it.
+    let (stop, _) = tokio::sync::broadcast::channel::<()>(1);
+    let sig = tokio::spawn({
+        let stop = stop.clone();
+        async move {
+            shutdown_signal().await;
+            let _ = stop.send(());
+        }
+    });
+    // `--allow-uid` is the callers of the write side; the read side has its own `--read-allow-uid`, which defaults to the same.
+    let guard = GuardArgs::from_arg_matches(m)?;
+    let side = |socket: &PathBuf, allow, router| {
+        let mut done = stop.subscribe();
+        let stop = stop.clone();
+        let serve = atoom_socket::serve(guard.config_allowing(socket, allow), router, async move {
+            let _ = done.recv().await;
+        });
+        async move {
+            let out = serve.await;
+            let _ = stop.send(());
+            out
+        }
+    };
+    let (w, r) = tokio::join!(
+        side(write, guard.allow(), Write(index.clone()).router()),
+        side(read, guard.allow_of(m, "read"), Read(index).router())
+    );
+    sig.abort();
+    w.and(r)
+}
+
+/// What `serve` says of itself to the telemetry.
+fn telemetry() -> atoom_otel::Options {
+    let mut options = atoom_otel::Options::new("atoom-index-sqlite");
+    options.version = atoom_socket::VERSION.to_owned();
+    options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
+    options.ports = Some(atoom_otel::Ports {
+        serves: vec![
+            "atoom.index.v1alpha2.IndexService".to_owned(),
+            "atoom.index.v1alpha2.IndexReadService".to_owned(),
+        ],
+        ..atoom_otel::Ports::default()
+    });
+    options
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
+    let matches = command().get_matches();
+    if let Some(("serve", m)) = matches.subcommand() {
+        let args = atoom_otel::Args::from_arg_matches(m)?;
+        return Ok(atoom_otel::run(telemetry(), &args, serve(m)).await);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
-    let matches = command().get_matches();
     match matches.subcommand() {
-        Some(("serve", m)) => {
-            let write = m
-                .get_one::<PathBuf>("socket")
-                .context("--socket is required")?;
-            let read = m
-                .get_one::<PathBuf>("read-socket")
-                .context("--read-socket is required")?;
-            if write == read {
-                bail!("--socket and --read-socket are the same path");
-            }
-            let state = m
-                .get_one::<PathBuf>("state-dir")
-                .context("--state-dir is required")?;
-            // The database is checked before a socket exists: no index, no service.
-            let index = Index::open(state, &schema(m)?)?;
-            // One signal stops both servers; a server that ended takes the other with it.
-            let (stop, _) = tokio::sync::broadcast::channel::<()>(1);
-            let sig = tokio::spawn({
-                let stop = stop.clone();
-                async move {
-                    shutdown_signal().await;
-                    let _ = stop.send(());
-                }
-            });
-            // `--allow-uid` is the callers of the write side; the read side has its own `--read-allow-uid`, which defaults to the same.
-            let guard = GuardArgs::from_arg_matches(m)?;
-            let side = |socket: &PathBuf, allow, router| {
-                let mut done = stop.subscribe();
-                let stop = stop.clone();
-                let serve =
-                    atoom_socket::serve(guard.config_allowing(socket, allow), router, async move {
-                        let _ = done.recv().await;
-                    });
-                async move {
-                    let out = serve.await;
-                    let _ = stop.send(());
-                    out
-                }
-            };
-            let (w, r) = tokio::join!(
-                side(write, guard.allow(), Write(index.clone()).router()),
-                side(read, guard.allow_of(m, "read"), Read(index).router())
-            );
-            sig.abort();
-            w.and(r)
-        }
         Some(("check", m)) => {
             // A failed check is a refusal, not a crash: exit 3, so that a script tells it from a bad flag (1) and a usage error (2).
             let state = m
@@ -173,7 +198,7 @@ async fn main() -> anyhow::Result<()> {
             {
                 Ok(()) => {
                     println!("index ok");
-                    Ok(())
+                    Ok(ExitCode::SUCCESS)
                 }
                 Err(e) => {
                     eprintln!("index-sqlite: check failed: {e:#}");
@@ -183,7 +208,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(("version", _)) => {
             cli::print_version("index-sqlite");
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         _ => unreachable!("a subcommand is required"),
     }

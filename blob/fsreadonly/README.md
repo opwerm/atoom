@@ -7,7 +7,7 @@ The read-only fs driver of the [blob port](../docs/blob-port.md): `Get` and `Lis
 | Library | crate `atoom-blob-fsreadonly`: `ReadOnly(Fs::open_read_only(root, owner)?).router()` is the ConnectRPC handler; `suite::run_temp()` is the backend suite (the root checks, that what the writing driver made is read back byte for byte with the same tag, that a later object is seen without a restart). `Fs` is the shared library [`atoom-blob-fsdir`](../fsdir/README.md) |
 | Thin main | `blob-fsreadonly serve --socket PATH --root DIR [--owner-uid UID]` (a socket of mode 0600 that admits this process's uid, until SIGINT or SIGTERM); `blob-fsreadonly check --root DIR [--owner-uid UID]` (exit 3 when the root cannot be served); `blob-fsreadonly version` (and `--version`). `--owner-uid` is the uid of the writing driver, which must own the root; this process's own uid when it is not given |
 | Guard flags | `--allow-uid UID` (repeatable; without it only this process's uid may call), `--allow-any-uid`, `--socket-gid GID`, `--socket-mode MODE` (`--owner-uid` is the owner of the directory, not a caller: it is not the guard): the [socket guard](../../docs/socket-guard.md) |
-| Feature | `cli` (default): the flags and the socket (`clap`, `atoom-socket`, `tracing-subscriber`). A consumer that mounts `router()` in a host of its own turns the default features off |
+| Feature | `cli` (default): the flags, the socket and the telemetry of the thin main (`clap`, `atoom-socket`, `tracing-subscriber`, `atoom-otel`). A consumer that mounts `router()` in a host of its own turns the default features off |
 
 How the directory works is in [../fsdir/docs/fsdir.md](../fsdir/docs/fsdir.md); what this driver adds is in [docs/fsreadonly.md](docs/fsreadonly.md). Where the code came from is in [provenance](../../docs/provenance.md#blob).
 
@@ -15,4 +15,13 @@ It does not require `blob/fs`: both build on the shared library `blob/fsdir`, so
 
 The macOS jobs of CI leave this crate out (`[package.metadata.atoom] os = ["linux"]`; `tools/scripts/rust-skip.sh`), and say so in their log.
 
-Dependencies: the port, [`atoom-blob-fsdir`](../fsdir/README.md), [`atoom-common`](../../common/README.md) (the refusal helper), `rustix`, `tempfile` (the backend suite), `tokio`, and with the feature `cli` [`atoom-socket`](../../socket/README.md) and `clap`. [`atoom-blob-conformance`](../conformance/README.md) is a test dependency.
+Dependencies: the port, [`atoom-blob-fsdir`](../fsdir/README.md), [`atoom-common`](../../common/README.md) (the refusal helper), `rustix`, `tempfile` (the backend suite), `tokio`, and with the feature `cli` [`atoom-socket`](../../socket/README.md), `clap` and, for `src/main.rs` alone, [`atoom-otel`](../../otel/README.md). [`atoom-blob-conformance`](../conformance/README.md) is a test dependency.
+
+## Telemetry
+
+`serve` of the thin main sends nothing unless an address is set in the standard variables of OpenTelemetry: [what is sent](../../otel/README.md). No path, no byte of an object and no etag is sent. The library has no telemetry.
+
+| Flag | Default | What it is |
+| --- | --- | --- |
+| `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
+| `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |

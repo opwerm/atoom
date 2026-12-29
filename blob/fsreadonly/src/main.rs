@@ -14,8 +14,13 @@
 //! uid when the flag is not given), and be closed to others (mode no wider than 0750); this process reads it through the group of that
 //! driver. `serve` serves `Get` and `List` on the UNIX socket PATH (mode 0600) and refuses `Create` and `Put`, until SIGINT or SIGTERM.
 //! `check` opens the directory by the rules of `serve` and exits 3 when it cannot be served.
+//!
+//! `serve` has telemetry (`atoom-otel`): **nothing leaves the machine unless an address is set** in the standard variables of
+//! OpenTelemetry. `--metrics HOST:PORT|unix:PATH` gives the metrics to be read, and `--otel-allow-plain-http` lets an `http`
+//! address name a host that is not loopback.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::Context;
 use atoom_blob_fsdir::Fs;
@@ -45,7 +50,7 @@ fn command() -> Command {
         .subcommand_required(true)
         .subcommand(cli::version_command())
         .subcommand(
-            GuardArgs::augment_args(Command::new("serve"))
+            atoom_otel::Args::augment_args(GuardArgs::augment_args(Command::new("serve")))
                 .about("Serve Get and List of the blob contract on a UNIX socket")
                 .arg(
                     Arg::new("socket")
@@ -92,33 +97,51 @@ async fn shutdown_signal() {
     }
 }
 
+/// Serves `Get` and `List` until SIGINT or SIGTERM.
+async fn serve(m: &clap::ArgMatches) -> anyhow::Result<()> {
+    let socket = m
+        .get_one::<PathBuf>("socket")
+        .context("--socket is required")?;
+    // The root is checked before the socket exists: no directory, no service.
+    let fs = open(m)?;
+    atoom_socket::serve(
+        GuardArgs::from_arg_matches(m)?.config(socket),
+        ReadOnly(fs).router(),
+        shutdown_signal(),
+    )
+    .await
+}
+
+/// What `serve` says of itself to the telemetry.
+fn telemetry() -> atoom_otel::Options {
+    let mut options = atoom_otel::Options::new("atoom-blob-fsreadonly");
+    options.version = atoom_socket::VERSION.to_owned();
+    options.targets = vec![env!("CARGO_CRATE_NAME").to_owned()];
+    options.ports = Some(atoom_otel::Ports {
+        serves: vec!["atoom.blob.v1alpha1.BlobService".to_owned()],
+        ..atoom_otel::Ports::default()
+    });
+    options
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
+    let matches = command().get_matches();
+    if let Some(("serve", m)) = matches.subcommand() {
+        let args = atoom_otel::Args::from_arg_matches(m)?;
+        return Ok(atoom_otel::run(telemetry(), &args, serve(m)).await);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
-    let matches = command().get_matches();
     match matches.subcommand() {
-        Some(("serve", m)) => {
-            let socket = m
-                .get_one::<PathBuf>("socket")
-                .context("--socket is required")?;
-            // The root is checked before the socket exists: no directory, no service.
-            let fs = open(m)?;
-            atoom_socket::serve(
-                GuardArgs::from_arg_matches(m)?.config(socket),
-                ReadOnly(fs).router(),
-                shutdown_signal(),
-            )
-            .await
-        }
         Some(("check", m)) => {
             // A failed check is a refusal, not a crash: exit 3, so that a script tells it from a bad flag (1) and a usage error (2).
             match open(m) {
                 Ok(_) => {
                     println!("blob directory ok");
-                    Ok(())
+                    Ok(ExitCode::SUCCESS)
                 }
                 Err(e) => {
                     eprintln!("blob-fsreadonly: check failed: {e:#}");
@@ -128,7 +151,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(("version", _)) => {
             cli::print_version("blob-fsreadonly");
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         _ => unreachable!("a subcommand is required"),
     }
