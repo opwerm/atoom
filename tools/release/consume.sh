@@ -42,6 +42,10 @@ mkdir "$work/gosmoke"
     go mod init example.invalid/atoom-smoke >/dev/null 2>&1
     echo "consume: waiting before the proxy is asked for the first time"
     sleep "${ATOOM_CONSUME_WAIT:-180}"
+    # Every library is asked for once at the start, some at a time: a version that the proxy fails to find is then remembered as missing
+    # from now on, and not from its turn in the loop below, and the deadline is longer than that.
+    for dir in $libs; do echo "$(module_path "$dir")@v$version"; done | xargs -P 8 -n 1 go list -m >/dev/null 2>"$work/early.log" ||
+        echo "consume: not every library is on the proxy yet" >&2
     deadline=$((SECONDS + 2400)) # for all the libraries together
     for dir in $libs; do
         mod=$(module_path "$dir")
