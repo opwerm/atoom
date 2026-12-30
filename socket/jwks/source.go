@@ -34,12 +34,14 @@ type source struct {
 	every        time.Duration // the refresh interval of the set that is held
 	round        chan struct{} // closed when the wait that requests share for a set past twice its interval is over
 	gaveUp       time.Time     // when such a wait last ended after staleRetry or more without a new set
+	backoff      time.Duration // the pause after the last try for a set past twice its interval; 0 after a good fetch
 }
 
 const (
 	// dueWait is the longest a request with a usable set waits for a refresh. It is shorter than FetchTimeout.
 	dueWait = 2 * time.Second
-	// staleRetry is the pause between two tries while a usable set is older than twice its refresh interval, in place of RetryEvery.
+	// staleRetry is the first pause between two tries while a usable set is older than twice its refresh interval. It doubles after
+	// each try that brought no set, up to RetryEvery.
 	staleRetry = time.Second
 )
 
@@ -104,11 +106,12 @@ func (s *source) roundLocked(fetch chan struct{}) chan struct{} {
 	}
 	round := make(chan struct{})
 	s.round = round
+	// Only the first try after a good fetch or after a freeze has a second one at once.
+	again := s.backoff <= staleRetry
 	go func() {
 		began := time.Now()
 		limit := time.NewTimer(dueWait)
 		defer limit.Stop()
-		again := true
 		for fetch != nil {
 			select {
 			case <-limit.C:
@@ -139,19 +142,28 @@ func (s *source) roundLocked(fetch chan struct{}) chan struct{} {
 }
 
 // fetchIfDueLocked returns the fetch in flight, or starts one when the last attempt is at least RetryEvery old (or there was none), or
-// returns nil. While a usable set is older than twice its refresh interval, staleRetry is enough. s.mu is held.
+// returns nil. While a usable set is older than twice its refresh interval, the pause is staleRetry, doubled after each try up to
+// RetryEvery. A good fetch, or no try for twice RetryEvery (a frozen process), starts the pauses anew. s.mu is held.
 func (s *source) fetchIfDueLocked() chan struct{} {
 	if s.inflight != nil {
 		return s.inflight
 	}
+	since := age.Of(s.v.o.Now(), s.lastAttempt) // a zero lastAttempt is past every pause
+	if since >= 2*RetryEvery {
+		s.backoff = 0
+	}
+	stale := s.freshLocked() && s.olderLocked(2*s.every)
 	pause := RetryEvery
-	if s.freshLocked() && s.olderLocked(2*s.every) {
-		pause = staleRetry
+	if stale {
+		pause = max(s.backoff, staleRetry)
 	}
-	if age.Of(s.v.o.Now(), s.lastAttempt) >= pause { // a zero lastAttempt is past it too
-		return s.startFetchLocked(s.v.ctx)
+	if since < pause {
+		return nil
 	}
-	return nil
+	if stale {
+		s.backoff = min(max(2*s.backoff, staleRetry), RetryEvery)
+	}
+	return s.startFetchLocked(s.v.ctx)
 }
 
 // key finds the key of kid and alg. With no key set recent enough it asks for a fetch (one, shared, at most every RetryEvery) and
@@ -280,6 +292,8 @@ func (s *source) startFetchLocked(ctx context.Context) chan struct{} {
 			s.keys, s.fetched, s.lastErr = keys, started, ""
 			s.next = NextRefresh(maxAge)
 			s.every = s.next
+			// A set that came after a wait was given up may be old already: the next request waits for a newer one.
+			s.gaveUp, s.backoff = time.Time{}, 0
 		}
 		s.inflight = nil
 		s.mu.Unlock()

@@ -970,3 +970,58 @@ async fn a_set_past_twice_its_interval_is_asked_for_again_soon() {
     e.clock.add(Duration::from_secs(1));
     assert_eq!(e.verify(&token()).await.err(), Some(Error::Kid));
 }
+
+#[tokio::test]
+async fn a_failed_try_after_a_freeze_has_a_second_one_at_once() {
+    let e = ready(|_| {}).await;
+    e.iss.unpublish("rsa-1");
+    e.iss.fail_next(1);
+    e.clock.add(REFRESH_EVERY * 2);
+    let token = e.iss.mint(&Token::of(e.claims()));
+    assert_eq!(e.verify(&token).await.err(), Some(Error::Kid));
+}
+
+#[tokio::test]
+async fn a_set_from_before_a_freeze_past_the_window_is_asked_for_again() {
+    let e = ready(|o| o.keep_last_good = Duration::from_secs(25 * 60)).await;
+    let token = || e.iss.mint(&Token::of(e.claims()));
+    e.iss.delay_next(Duration::from_millis(300));
+    e.clock.add(REFRESH_EVERY + Duration::from_secs(1));
+    assert!(e.verify(&token()).await.is_ok(), "starts the refresh");
+    e.clock.add(Duration::from_secs(31 * 60));
+    assert!(e.verify(&token()).await.is_ok(), "asked once more");
+}
+
+#[tokio::test]
+async fn a_set_from_before_a_freeze_after_a_given_up_wait_is_waited_for() {
+    let e = ready(|_| {}).await;
+    let token = || e.iss.mint(&Token::of(e.claims()));
+    e.iss.delay_next(Duration::from_millis(2500));
+    e.clock.add(REFRESH_EVERY + Duration::from_secs(1));
+    assert!(e.verify(&token()).await.is_ok(), "starts the refresh");
+    e.clock.add(Duration::from_secs(31 * 60));
+    assert!(e.verify(&token()).await.is_ok(), "waits, and gives up");
+    // The old refresh brings the set of before the freeze.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    e.iss.unpublish("rsa-1");
+    assert_eq!(e.verify(&token()).await.err(), Some(Error::Kid));
+}
+
+#[tokio::test]
+async fn an_issuer_that_is_down_is_asked_less_and_less() {
+    let e = ready(|o| o.jwks_url = Some(format!("{}/openid/v1/jwks", o.issuer))).await;
+    let token = || e.iss.mint(&Token::of(e.claims()));
+    e.iss.set_failing(true);
+    e.clock.add(REFRESH_EVERY * 2);
+    let before = e.iss.fetches();
+    // One request a second: the try and one more at once, then tries after 1, 2, 4, 8, 16, 30 and 30 seconds.
+    for _ in 0..120 {
+        assert!(e.verify(&token()).await.is_ok(), "the set that is held");
+        e.clock.add(Duration::from_secs(1));
+    }
+    assert_eq!(e.iss.fetches() - before, 9);
+    let before = e.iss.fetches();
+    e.clock.add(Duration::from_secs(10 * 60));
+    assert!(e.verify(&token()).await.is_ok());
+    assert_eq!(e.iss.fetches() - before, 2, "a freeze starts anew");
+}
