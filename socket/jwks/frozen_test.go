@@ -229,3 +229,40 @@ func TestAFetchFromBeforeAFreezeIsNotEnough(t *testing.T) {
 		})
 	}
 }
+
+// With a set past twice its interval and an issuer that is down, the pause between two tries doubles up to RetryEvery, and only the
+// first try has a second one at once: 1 + 1 at the start, then tries after 1, 2, 4, 8, 16, 30 and 30 seconds. A freeze starts anew.
+func TestAnIssuerThatIsDownIsAskedLessAndLess(t *testing.T) {
+	e, tok := frozenEnv(t, 24*time.Hour)
+	e.iss.set(func() { e.iss.failing = true })
+	e.clock.Add(2*jwks.RefreshEvery + time.Second)
+	hits := e.iss.Hits()
+	for range 120 {
+		verifyAll(t, e, tok, 1)
+		e.clock.Add(time.Second)
+	}
+	if got := e.iss.Hits() - hits; got != 9 {
+		t.Errorf("%d requests to the issuer in 120 s; want 9", got)
+	}
+	hits = e.iss.Hits()
+	e.clock.step(10 * time.Minute)
+	verifyAll(t, e, tok, 1)
+	if got := e.iss.Hits() - hits; got != 2 {
+		t.Errorf("%d requests to the issuer after a freeze; want the try and one more", got)
+	}
+}
+
+// A wait that was given up does not hold back the next one once a set came: that set may be older than the freeze.
+func TestASetFromBeforeAFreezeAfterAGivenUpWaitIsWaitedFor(t *testing.T) {
+	e, tok := frozenEnv(t, 24*time.Hour)
+	release := e.iss.hold(t)
+	e.clock.Add(jwks.RefreshEvery + time.Second)
+	verifyAll(t, e, tok, 1) // starts the refresh, which the issuer holds
+	e.clock.step(31 * time.Minute)
+	verifyAll(t, e, tok, 1) // waits, and gives up
+	release()
+	time.Sleep(300 * time.Millisecond) // the old refresh brings the set of before the freeze
+	e.iss.drop("rsa-1")
+	_, err := e.v.Verify(context.Background(), tok)
+	wantErr(t, "a key that the issuer took away", err, jwks.ErrKid)
+}

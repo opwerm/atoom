@@ -39,6 +39,8 @@ struct Key {
 struct State {
     keys: Vec<Key>,
     failing: bool,
+    fail_next: usize,
+    delay_next: Option<Duration>,
     bearer: Option<String>,
     max_age: Option<Duration>,
     fetches: usize,
@@ -150,8 +152,18 @@ impl Issuer {
                         return;
                     };
                     let svc = hyper::service::service_fn(move |req| {
-                        let res = serve(&st, &u, &req);
-                        async move { Ok::<_, std::convert::Infallible>(res) }
+                        let (st, u) = (st.clone(), u.clone());
+                        async move {
+                            let delay = st
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .delay_next
+                                .take();
+                            if let Some(d) = delay {
+                                tokio::time::sleep(d).await;
+                            }
+                            Ok::<_, std::convert::Infallible>(serve(&st, &u, &req))
+                        }
                     });
                     let _ = hyper::server::conn::http1::Builder::new()
                         .serve_connection(TokioIo::new(tls), svc)
@@ -229,6 +241,16 @@ impl Issuer {
     /// Makes every request answer 503 (`true`) or be served again (`false`).
     pub fn set_failing(&self, failing: bool) {
         self.lock().failing = failing;
+    }
+
+    /// Makes the next `n` requests answer 503.
+    pub fn fail_next(&self, n: usize) {
+        self.lock().fail_next = n;
+    }
+
+    /// Makes the next request wait for `d` before it is answered.
+    pub fn delay_next(&self, d: Duration) {
+        self.lock().delay_next = Some(d);
     }
 
     /// Makes the server answer 401 to a request without `Authorization: Bearer <token>`; `None` requires nothing.
@@ -366,7 +388,8 @@ fn serve(
             .body(Full::new(Bytes::from(body)))
             .expect("a response")
     };
-    if s.failing {
+    if s.failing || s.fail_next > 0 {
+        s.fail_next = s.fail_next.saturating_sub(1);
         return answer(503, "failing".to_owned());
     }
     if let Some(b) = &s.bearer {

@@ -125,7 +125,8 @@ pub const UNKNOWN_KID_EVERY: Duration = Duration::from_secs(30);
 pub const RETRY_EVERY: Duration = Duration::from_secs(30);
 /// The longest a request with a usable set waits for a refresh. It is shorter than [`FETCH_TIMEOUT`].
 const DUE_WAIT: Duration = Duration::from_secs(2);
-/// The pause between two tries while a usable set is older than twice its refresh interval, in place of [`RETRY_EVERY`].
+/// The first pause between two tries while a usable set is older than twice its refresh interval. It doubles after each try that
+/// brought no set, up to [`RETRY_EVERY`].
 const STALE_RETRY: Duration = Duration::from_secs(1);
 /// The time one fetch may take (the discovery document and the key set together).
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -290,8 +291,10 @@ struct State {
     next: Duration,
     /// The wait that requests share for a set past twice its refresh interval.
     round: Option<Inflight>,
-    /// When the last such wait ended without a new set.
+    /// When the last such wait that took [`STALE_RETRY`] or more ended without a new set.
     gave_up: Option<Moment>,
+    /// The pause after the last try for a set past twice its refresh interval; zero after a good fetch.
+    backoff: Duration,
 }
 
 struct Inner {
@@ -400,6 +403,7 @@ impl Verifier {
                 next: REFRESH_EVERY,
                 round: None,
                 gave_up: None,
+                backoff: Duration::ZERO,
             }),
             task: Mutex::new(None),
         });
@@ -585,18 +589,27 @@ impl Inner {
 }
 
 /// The fetch in flight, or a new one when the last began at least [`RETRY_EVERY`] ago; while a usable set is older than twice its
-/// refresh interval, [`STALE_RETRY`] is enough. The state's lock is held.
+/// refresh interval, the pause is [`STALE_RETRY`], doubled after each try up to [`RETRY_EVERY`]. A good fetch, or no try for twice
+/// [`RETRY_EVERY`] (a frozen process), starts the pauses anew. The state's lock is held.
 fn due_fetch(inner: &Arc<Inner>, s: &mut State, now: Moment) -> Option<Inflight> {
     if let Some(f) = &s.inflight {
         return Some(f.clone());
     }
-    let pause = if inner.fresh(s) && now.age_of(s.fetched) >= s.every * 2 {
-        STALE_RETRY
+    let since = s.last_attempt.map_or(Duration::MAX, |t| now.age_of(t));
+    if since >= RETRY_EVERY * 2 {
+        s.backoff = Duration::ZERO;
+    }
+    let stale = inner.fresh(s) && now.age_of(s.fetched) >= s.every * 2;
+    let pause = if stale {
+        s.backoff.max(STALE_RETRY)
     } else {
         RETRY_EVERY
     };
-    if s.last_attempt.is_some_and(|t| now.age_of(t) < pause) {
+    if since < pause {
         return None;
+    }
+    if stale {
+        s.backoff = (s.backoff * 2).clamp(STALE_RETRY, RETRY_EVERY);
     }
     Some(start_fetch(inner, s))
 }
@@ -616,6 +629,8 @@ fn round(
     if s.gave_up.is_some_and(|t| now.age_of(t) < RETRY_EVERY) {
         return None;
     }
+    // Only the first try after a good fetch or after a freeze has a second one at once.
+    let first = s.backoff <= STALE_RETRY;
     let inner = inner.clone();
     let handle = tokio::spawn(async move {
         let began = std::time::Instant::now();
@@ -625,7 +640,7 @@ fn round(
             // the freeze and brought a set that is old already. Each fetch makes a new connection.
             let again = {
                 let mut s = inner.lock();
-                if inner.moment().age_of(s.fetched) >= s.every * 2 {
+                if first && inner.moment().age_of(s.fetched) >= s.every * 2 {
                     Some(match &s.inflight {
                         Some(f) => f.clone(),
                         None => start_fetch(&inner, &mut s),
@@ -687,6 +702,9 @@ fn start_fetch(inner: &Arc<Inner>, s: &mut State) -> Inflight {
                 s.fetched = started;
                 s.next = next_refresh(max_age);
                 s.every = s.next;
+                // A set that came after a wait was given up may be old already: the next request waits for a newer one.
+                s.gave_up = None;
+                s.backoff = Duration::ZERO;
             }
             Err(e) => {
                 s.next = RETRY_EVERY;
