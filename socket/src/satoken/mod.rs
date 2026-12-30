@@ -21,6 +21,10 @@
 //! is https only and follows no redirect; the key endpoint may be on a loopback or private address (the API server of the cluster),
 //! and never on an unspecified, multicast or link-local one, nor on one that embeds another IPv4 address. A key set of more than 64
 //! entries, or with no usable key, is refused, and the last good one kept.
+//!
+//! A request looks at the age of the set too, by the wall clock as well, because the timer does not run in a frozen process. Past
+//! twice the refresh interval it waits for a new set, at most 2 seconds: a key that the issuer took away can still be accepted until
+//! the set is that old, and also after that while the issuer does not answer with a new set in that time, up to `keep_last_good`.
 
 mod claims;
 mod fetch;
@@ -121,6 +125,8 @@ pub const UNKNOWN_KID_EVERY: Duration = Duration::from_secs(30);
 pub const RETRY_EVERY: Duration = Duration::from_secs(30);
 /// The longest a request with a usable set waits for a refresh. It is shorter than [`FETCH_TIMEOUT`].
 const DUE_WAIT: Duration = Duration::from_secs(2);
+/// The pause between two tries while a usable set is older than twice its refresh interval, in place of [`RETRY_EVERY`].
+const STALE_RETRY: Duration = Duration::from_secs(1);
 /// The time one fetch may take (the discovery document and the key set together).
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// The largest discovery document or key set read.
@@ -484,21 +490,36 @@ impl Verifier {
             let mut s = self.inner.lock();
             let now = self.inner.moment();
             let age = now.age_of(s.fetched);
-            if s.keys.is_none() || age < s.every {
+            if s.keys.is_none() {
                 None
-            } else {
+            } else if age > self.inner.o.keep_last_good {
+                due_fetch(&self.inner, &mut s, now)
+            } else if age >= s.every {
                 let fetch = due_fetch(&self.inner, &mut s, now);
-                if age > self.inner.o.keep_last_good {
-                    fetch
-                } else if age >= s.every * 2 {
+                if age >= s.every * 2 {
                     round(&self.inner, &mut s, fetch, now)
                 } else {
                     None
                 }
+            } else {
+                None
             }
         };
         if let Some(due) = due {
             due.await;
+            // A fetch that began before a freeze longer than the window brings a set that is past it already: ask once more.
+            let again = {
+                let mut s = self.inner.lock();
+                if self.inner.fresh(&s) {
+                    None
+                } else {
+                    let now = self.inner.moment();
+                    due_fetch(&self.inner, &mut s, now)
+                }
+            };
+            if let Some(again) = again {
+                again.await;
+            }
         }
         let wait = {
             let mut s = self.inner.lock();
@@ -563,19 +584,25 @@ impl Inner {
     }
 }
 
-/// The fetch in flight, or a new one when the last began at least [`RETRY_EVERY`] ago. The state's lock is held.
+/// The fetch in flight, or a new one when the last began at least [`RETRY_EVERY`] ago; while a usable set is older than twice its
+/// refresh interval, [`STALE_RETRY`] is enough. The state's lock is held.
 fn due_fetch(inner: &Arc<Inner>, s: &mut State, now: Moment) -> Option<Inflight> {
     if let Some(f) = &s.inflight {
         return Some(f.clone());
     }
-    if s.last_attempt.is_some_and(|t| now.age_of(t) < RETRY_EVERY) {
+    let pause = if inner.fresh(s) && now.age_of(s.fetched) >= s.every * 2 {
+        STALE_RETRY
+    } else {
+        RETRY_EVERY
+    };
+    if s.last_attempt.is_some_and(|t| now.age_of(t) < pause) {
         return None;
     }
     Some(start_fetch(inner, s))
 }
 
 /// The wait that a request joins when the set is past twice its refresh interval: none when there is no fetch to wait for, or a wait
-/// ended without a new set less than [`RETRY_EVERY`] ago. The state's lock is held.
+/// that took [`STALE_RETRY`] or more ended without a new set less than [`RETRY_EVERY`] ago. The state's lock is held.
 fn round(
     inner: &Arc<Inner>,
     s: &mut State,
@@ -591,14 +618,18 @@ fn round(
     }
     let inner = inner.clone();
     let handle = tokio::spawn(async move {
+        let began = std::time::Instant::now();
         let _ = tokio::time::timeout(DUE_WAIT, async {
             fetch.await;
-            // A fetch that began before the process was frozen brings a set that is old already: ask once more.
+            // One more try at once: the fetch failed, as one may on the first use of the network after a freeze, or it began before
+            // the freeze and brought a set that is old already. Each fetch makes a new connection.
             let again = {
                 let mut s = inner.lock();
-                let now = inner.moment();
-                if now.age_of(s.fetched) >= s.every * 2 {
-                    due_fetch(&inner, &mut s, now)
+                if inner.moment().age_of(s.fetched) >= s.every * 2 {
+                    Some(match &s.inflight {
+                        Some(f) => f.clone(),
+                        None => start_fetch(&inner, &mut s),
+                    })
                 } else {
                     None
                 }
@@ -610,7 +641,7 @@ fn round(
         .await;
         let mut s = inner.lock();
         let now = inner.moment();
-        if now.age_of(s.fetched) >= s.every * 2 {
+        if now.age_of(s.fetched) >= s.every * 2 && began.elapsed() >= STALE_RETRY {
             s.gave_up = Some(now);
         }
         s.round = None;
@@ -656,7 +687,6 @@ fn start_fetch(inner: &Arc<Inner>, s: &mut State) -> Inflight {
                 s.fetched = started;
                 s.next = next_refresh(max_age);
                 s.every = s.next;
-                s.gave_up = None;
             }
             Err(e) => {
                 s.next = RETRY_EVERY;
