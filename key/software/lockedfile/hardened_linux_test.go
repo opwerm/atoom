@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -93,26 +92,35 @@ func child(t *testing.T, path, keyID, room string, noCheck bool) (string, error)
 	return string(out), err
 }
 
+// notTested skips a locked-memory case, or fails it where the run says that the machine must be able to lock: CI sets it.
+func notTested(t *testing.T, why string) {
+	t.Helper()
+	if os.Getenv("ATOOM_REQUIRE_LOCKED_MEMORY") == "1" {
+		t.Fatal("ATOOM_REQUIRE_LOCKED_MEMORY is set: ", why)
+	}
+	t.Skip(why)
+}
+
+// underRace is why a case with a finite lock limit is not run under the race detector: it maps far more memory than the program, and such
+// a process dies of that before it shows anything about this package. CI runs these cases a second time without it (just go-test-locked).
+const underRace = "a finite lock limit and the race detector do not go together: run without -race"
+
 // A hardened process opens a file. What it does with the lock limit of the machine that runs the test is logged; the cases that lock the
-// memory need a hard limit above the size of the process, or CAP_SYS_RESOURCE, and are skipped without.
+// memory need a hard limit above the size of the process, or CAP_SYS_RESOURCE, and are skipped without (see notTested).
 func TestHardened(t *testing.T) {
 	if testing.CoverMode() != "" {
 		t.Skip("a child of a covered binary")
 	}
-	path := filepath.Join(t.TempDir(), "key.age")
-	k, err := Create(path, purpose.ES384, pass(), Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	path, keyID := realFile(t)
 	var limit syscall.Rlimit
 	if err := syscall.Getrlimit(unix.RLIMIT_MEMLOCK, &limit); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("as this machine is", func(t *testing.T) {
-		out, err := child(t, path, k.KeyID, "", false)
+		out, err := child(t, path, keyID, "", false)
 		t.Logf("lock limit %d\n%s", limit.Cur, out)
 		if strings.Contains(out, "harden: memory-lock") {
-			t.Skip("this machine has none of the three memory paths of harden")
+			notTested(t, "this machine has none of the three memory paths of harden")
 		}
 		if err != nil || (!strings.Contains(out, "CHILD opened") && !strings.Contains(out, "CHILD ErrMemory")) {
 			t.Error(err)
@@ -126,9 +134,12 @@ func TestHardened(t *testing.T) {
 		{"locked without room", "small", "CHILD ErrMemory"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			out, err := child(t, path, k.KeyID, c.room, false)
+			if raceDetector && c.room != "unlimited" {
+				t.Skip(underRace)
+			}
+			out, err := child(t, path, keyID, c.room, false)
 			if strings.Contains(out, "CHILD-SKIP") {
-				t.Skip(skipLine(out))
+				notTested(t, skipLine(out))
 			}
 			// CAP_IPC_LOCK sets the limit aside.
 			if err != nil || !strings.Contains(out, c.want) {
@@ -137,9 +148,12 @@ func TestHardened(t *testing.T) {
 		})
 	}
 	t.Run("locked without room and without the check", func(t *testing.T) {
-		out, err := child(t, path, k.KeyID, "small", true)
+		if raceDetector {
+			t.Skip(underRace)
+		}
+		out, err := child(t, path, keyID, "small", true)
 		if strings.Contains(out, "CHILD-SKIP") {
-			t.Skip(skipLine(out))
+			notTested(t, skipLine(out))
 		}
 		first, _, _ := strings.Cut(out[max(strings.Index(out, "fatal error"), 0):], "\n")
 		t.Logf("without the check: %v: %s", err, first)

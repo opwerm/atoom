@@ -51,23 +51,24 @@ k, err := lockedfile.Create(path, purpose.ES384, slices.Clone(passphrase), locke
 // keep k.KeyID in the settings, apart from the file; clear(k.Octets)
 // (with errors.Is(err, lockedfile.ErrNotSynced) the file is there: keep k.KeyID too)
 
-// Open the file once before you rely on the key (Create does not read it back), and at each start:
+// Once, before you rely on the key: Create does not read the file back.
 k, err = lockedfile.Open(path, purpose.ES384, k.KeyID, slices.Clone(passphrase), lockedfile.Options{})
+
+// At each later start, with the key id from your settings:
+k, err = lockedfile.Open(path, purpose.ES384, settings.KeyID, slices.Clone(passphrase), lockedfile.Options{})
 // give k to Options.Keys, then clear(k.Octets)
 ```
 
 - **The directory must not be writable by others.** Whoever can write it can remove the file or put another in its place.
 - **One slice, one call.** `Create` and `Open` copy the slice and zero it at once. A second use is refused (`ErrForm`), and two calls must not share a slice at the same time.
-- **The passphrase** of a new file has no control character, no line end among them (`ErrForm`): cut the newline off what you read from a terminal or a file.
+- **The passphrase** of a new file has no control character, no line end among them (`ErrForm`): cut the newline off what you read from a terminal or a file. `Open` takes a passphrase with control characters, for a file that another age program made; only a slice of zeros is refused.
 - **`ErrNotSynced`** comes with the key: the file is written and opens, but its directory could not be synced, so it may not survive a power cut. A file system without hard links cannot hold the file: `Create` fails and leaves nothing.
-- **What is not wiped** also includes the private keys that Go parses from the octets, in the package and in the driver.
-
 - **A copy of the file can be guessed at for ever.** There is no lock-out and no delay. Only the passphrase and the scrypt cost stand in the way, and 15 characters of common words are still weak.
 - **The file is an age file.** Plain `age -d` opens it with the passphrase and writes the private key (PKCS#8, DER) in the open to where you send it. Keep the `key_id` beside your settings: `Open` needs it.
 - **One key, one file, never changed.** A new key is a new file. The file holds no algorithm: the host names it, and a P-384 key opens as `ES384` and as `ECDH-P384`. A root key set is refused.
 - **Memory:** one call at cost 18, 19 or 20 takes 256 MiB, 512 MiB or 1 GiB. [Times measured](docs/a-key-in-a-file.md#time-and-memory).
 - **A process that locks its memory** (`common/harden`, path `mlocked`) with a finite `RLIMIT_MEMLOCK` gets `ErrMemory` when scrypt and 128 MiB of room for the Go heap do not fit under the limit. It is a check before the step, not a promise: other work may take the memory meanwhile. Memory that an earlier call left to the Go heap counts as used, so a host that opens twice sizes the limit for two. A memory limit of a cgroup is not checked, and neither is a process that has `CAP_IPC_LOCK` only inside a user namespace.
-- **Copies of the passphrase stay** in memory: age takes a string, and nobody wipes what age and scrypt copy.
+- **What is not wiped:** copies of the passphrase (age takes a string, and nobody wipes what age and scrypt copy), and the private keys that Go parses from the octets, in the package and in the driver.
 - **No cancel.** scrypt cannot be stopped once it runs.
 
 ## The lab root: development and lab hosts only

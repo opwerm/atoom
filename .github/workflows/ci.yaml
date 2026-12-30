@@ -82,6 +82,17 @@ jobs:
             exit 1
           fi
       - run: devbox run -- just go-build ${{ matrix.part }}
+      # The locked-memory cases of key/software/lockedfile need a memory lock limit above the size of the process, and a runner has 8 MiB.
+      # The limit is raised for the shell of this step only, and the cases run without the race detector, which does not go together with
+      # a finite limit. Here a case that would be skipped fails.
+      - name: The locked-memory cases of lockedfile (Linux)
+        if: runner.os == 'Linux' && matrix.part == 'keys'
+        run: |
+          set -euo pipefail
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          devbox run -- just go-test-locked
+        env:
+          ATOOM_REQUIRE_LOCKED_MEMORY: "1"
       - run: devbox run -- just go-test ${{ matrix.part }}
       - name: The card driver with the tag atoom_card (Linux)
         if: runner.os == 'Linux' && matrix.part == 'keys'
