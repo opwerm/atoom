@@ -8,9 +8,14 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ## Unreleased
 
 - **`transcribe`: `Extent.unread`** says where the engine heard speech and has no text for it ([record 0101](docs/decisions/0101-the-transcribe-port-says-where-speech-has-no-text.md)); `transcribe/openai` reads it from a server that reports it, and its `build` changes; `model/openai` gives it as `Transcript.Unread`, and the `build` of its speech client changes too, so what a host cached by `build` is made again.
-- `key/service`: the log says each minute how many calls were sent to the service, by operation and result, with those sent again apart, and warns when the service says "too many".
+- `key/service`: the log says, for each minute with calls, how many tries were made at the service, by operation and result, with further tries apart, and warns when the service says "too many". A driver with no traffic writes its last minute at its next call or when it is closed.
 - `key/service`: no halving for answers about the service or one key, one retry with a renewed token, and callers that cannot wait a named `Retry-After` are told at once.
 - `source/appconfig`, `key/openbao`: a process that was frozen between two calls (AWS Lambda) no longer uses a cached document past its poll interval, or a login's token past its time.
+- `socket/jwks`: after such a freeze, the first requests wait up to 2 seconds for a new key set, so a key that the issuer took away is not accepted from the old one. A request waits only when the set is older than twice its refresh time; a server that keeps running refreshes in the background as before.
+- `socket`: a client reads its CA file and certificate again after a freeze.
+- `embed`, `rerank`: the check of the server is run again after a freeze.
+- `policy`: new `Loader.ReloadIfDue`. A function on AWS Lambda calls it at the start of each invocation, so that it does not decide from an old set.
+- `common`: new package `age`, the age of something by the clock that says more.
 - `key/service`: a call of the start check that fails names itself (`seal`, `open` or `capabilities`) and how the driver signed in, and for `seal` and `open` also the seal purpose and scope; the program no longer says `service: service:`.
 - `key/service`: a call that runs out of time has the reason `slow`, not `store`. The log lines leave out `caller` and `serviceReason` when they are not known, and the program names the caller as `uid N`.
 

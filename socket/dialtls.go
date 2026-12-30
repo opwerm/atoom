@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"atoom.id/common/age"
 	"atoom.id/common/secretfile"
 )
 
@@ -84,13 +85,13 @@ func DialTLS(cfg DialConfig) (*http.Client, error) {
 	if name == "" {
 		name = host
 	}
-	roots := &caReloader{file: cfg.CAFile, every: reloadEvery}
+	roots := &caReloader{file: cfg.CAFile, every: reloadEvery, now: time.Now}
 	if err := roots.load(); err != nil {
 		return nil, fmt.Errorf("socket: DialTLS: the CA file: %w", err)
 	}
 	var pair *pairReloader
 	if cfg.CertFile != "" {
-		pair = &pairReloader{certFile: cfg.CertFile, keyFile: cfg.KeyFile, every: reloadEvery}
+		pair = &pairReloader{certFile: cfg.CertFile, keyFile: cfg.KeyFile, every: reloadEvery, now: time.Now}
 		if err := pair.load(); err != nil {
 			return nil, fmt.Errorf("socket: DialTLS: the client certificate: %w", err)
 		}
@@ -207,7 +208,8 @@ func (t tokenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // caReloader holds the client's CA certificates and reads their file again every reloadEvery, at the next dial.
 type caReloader struct {
 	file  string
-	every time.Duration
+	every time.Duration // its age is that of package age: a frozen process is counted
+	now   func() time.Time
 
 	mu   sync.Mutex
 	cur  *x509.CertPool
@@ -224,16 +226,16 @@ func (c *caReloader) load() error {
 		return errors.New("no certificate in the file")
 	}
 	c.mu.Lock()
-	c.cur, c.read = p, time.Now()
+	c.cur, c.read = p, c.now()
 	c.mu.Unlock()
 	return nil
 }
 
 func (c *caReloader) pool() *x509.CertPool {
 	c.mu.Lock()
-	stale := time.Since(c.read) >= c.every
+	stale := age.Of(c.now(), c.read) >= c.every
 	if stale {
-		c.read = time.Now() // one reader per interval
+		c.read = c.now() // one reader per interval
 	}
 	c.mu.Unlock()
 	if stale {
@@ -250,6 +252,7 @@ func (c *caReloader) pool() *x509.CertPool {
 type pairReloader struct {
 	certFile, keyFile string
 	every             time.Duration
+	now               func() time.Time
 
 	mu   sync.Mutex
 	cur  *tls.Certificate
@@ -262,16 +265,16 @@ func (p *pairReloader) load() error {
 		return err
 	}
 	p.mu.Lock()
-	p.cur, p.read = &pair, time.Now()
+	p.cur, p.read = &pair, p.now()
 	p.mu.Unlock()
 	return nil
 }
 
 func (p *pairReloader) get() *tls.Certificate {
 	p.mu.Lock()
-	stale := time.Since(p.read) >= p.every
+	stale := age.Of(p.now(), p.read) >= p.every
 	if stale {
-		p.read = time.Now()
+		p.read = p.now()
 	}
 	p.mu.Unlock()
 	if stale {
