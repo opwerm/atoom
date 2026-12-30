@@ -18,13 +18,27 @@ It is not for a key that others rely on and that must be tied to one place. For 
 
 ## How a key file could be protected
 
-The driver today does not protect the file beyond its mode and the volume. These are the ways that are known. They are candidates, not built, and the facts come from the research pages.
+The driver's own files in a state directory are protected by their mode and the volume only. A passphrase is built beside it; the other ways are candidates, not built, and the facts come from the research pages.
 
-- **A passphrase, through age.** age is a small file-encryption format. A file can be locked to several recipients, each of which can open it alone, and a passphrase is one kind of recipient (scrypt). The age specification says that an scrypt stanza, if present, must be the only stanza in the header, so a passphrase file has only that recipient (age v1, read 2026-11-11; [research](research/age-or-jwe-for-the-key-file-2026-11-13.md)).
+- **A passphrase, through age: built**, as the package [`lockedfile`](../README.md#a-key-in-a-file-that-only-a-passphrase-opens) ([record 0102](../../../docs/decisions/0102-a-key-in-a-file-that-a-passphrase-locks.md)). age is a small file-encryption format. A file can be locked to several recipients, each of which can open it alone, and a passphrase is one kind of recipient (scrypt). The age specification says that an scrypt stanza, if present, must be the only stanza in the header, so a passphrase file has only that recipient (age v1, read 2026-11-11; [research](research/age-or-jwe-for-the-key-file-2026-11-13.md)). **A copied file can be guessed at for ever**; only the passphrase and the cost slow the guesser down.
 - **A secret held by a hardware token.** A FIDO2 token with the `hmac-secret` extension returns a secret that only that token can compute. Other programs use it to unlock a file or a volume: `systemd-cryptenroll` accepts FIDO2 tokens "that implement the 'hmac-secret' extension" to unlock a disk volume, and an age plug-in reuses a passkey on a hardware token outside the browser (age project note, published 2025-07-14). The secret does not open the file directly. It can unwrap a second key, so that locking a new file needs no token. Nothing was measured on a card for this page.
 - **Another store as the home of the key.** A password manager or the operating system's key store can hold the bytes between runs. What each protects against is in [software key backends](research/software-key-backends-2026-11-01.md).
 
 Each way trades a risk for another. A passphrase can be guessed, and a copy of the file is still a copy that an attacker can try against. A token protects against a copied file and fails when the token is lost.
+
+## Time and memory
+
+Measured on 2026-12-30 with `lockedfile`, ES384, `GOMAXPROCS=3`, on a desktop with an AMD Ryzen 9 9955HX (x86-64, 16 cores, 91 GB), **while other work ran** (load average 50 to 80). Seven runs each: median, with the fastest and the slowest.
+
+| Cost | Memory | `Create` | `Open` |
+| --- | --- | --- | --- |
+| 18 | 256 MiB | 0.97 s (0.86 to 3.76) | 0.90 s (0.84 to 1.04) |
+| 19 | 512 MiB | 1.93 s (1.60 to 4.78) | 2.09 s (1.47 to 2.27) |
+| 20 | 1 GiB | 3.54 s (3.42 to 4.36) | 3.67 s (3.33 to 4.61) |
+
+A small computer takes longer; none was measured.
+
+A process that had locked its memory, with 96 MiB left under its lock limit, got `ErrMemory` for a file of cost 18. With the check switched off in a test, it ended with `fatal error: out of memory` (in a local Linux container, the same day).
 
 ## What a reset or a loss means
 

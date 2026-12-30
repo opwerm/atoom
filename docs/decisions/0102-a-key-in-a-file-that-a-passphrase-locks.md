@@ -19,6 +19,7 @@ package lockedfile // atoom.id/key/software/lockedfile
 
 var ErrPassphrase, ErrDamaged, ErrExists error // wrong passphrase (see below), damaged file, the name is taken
 var ErrCost, ErrOtherKey, ErrShort error       // scrypt cost out of bounds, another key, passphrase too short
+var ErrMemory error                            // added 2026-12-30: the memory lock limit leaves no room for scrypt
 
 type Options struct{ LogN, MaxLogN int } // 0 means 18 and 19; both from 18 to 22, LogN <= MaxLogN
 
@@ -52,6 +53,8 @@ So `ErrPassphrase` means "wrong passphrase, **or** a changed salt, cost or stanz
 ## In a hardened process
 
 The package does not harden: the host calls [`harden.Process`](../../common/harden/doc.go) first, as [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md) asks. One opening allocates the memory above on the Go heap. **With `mlockall` and a finite `RLIMIT_MEMLOCK`, heap growth past the limit ends the process;** no error comes back. Such a host needs the limit unlimited, `CAP_IPC_LOCK`, or room for the process and the opening (two, if the last is not yet collected). On the paths without swap the lock limit does not matter; a memory limit of a cgroup still does.
+
+Added 2026-12-30: before scrypt runs, after the cost is known, `Create` and `Open` answer `ErrMemory` in a process that locks its future memory when the finite lock limit has no room for the step and 128 MiB of heap growth; it is a check, not a promise, and a cgroup limit is not checked.
 
 ## What is wiped, and what is not
 

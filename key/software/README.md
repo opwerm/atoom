@@ -11,7 +11,7 @@ The software key driver of atoom: the [key port](../README.md) over keys held in
 | Documentation | [docs/](docs/): [the software store](docs/software-store.md), [a key in a file](docs/a-key-in-a-file.md), [research](docs/research) |
 | Where it came from | [provenance](../../docs/provenance.md#key-software) |
 
-A software key can be read by anyone who can read its volume. That is the accepted risk of a local installation, a CI run or a smoke installation: the volume is the boundary, so the driver adds no passphrase, no import and no export. It supports `ES384`, `ES256`, `RS256` and `ECDH-P384` for any purpose the host declares, and does not attest. With its lab root on it also serves `ROOT` (below).
+A software key can be read by anyone who can read its volume. That is the accepted risk of a local installation, a CI run or a smoke installation: the volume is the boundary, so the driver adds no passphrase, no import and no export of its own; a host that wants a key locked with a passphrase uses the package [`lockedfile`](#a-key-in-a-file-that-only-a-passphrase-opens) and gives the opened key to the driver. It supports `ES384`, `ES256`, `RS256` and `ECDH-P384` for any purpose the host declares, and does not attest. With its lab root on it also serves `ROOT` (below).
 
 ## Keys that the host keeps sealed
 
@@ -37,6 +37,29 @@ clear(opened)
 - **A key that ever lay in a readable file is better replaced than sealed:** a copy of the file may exist.
 
 The octets are those of the files in a state directory. The registry entry has no such option: it takes its settings from a file, which is no place for an open key. The thin main takes a file of [settings for sealed keys](#sealed-keys-and-the-thin-main), which holds no key.
+
+## A key in a file that only a passphrase opens
+
+Package [`lockedfile`](lockedfile/lockedfile.go) keeps one key in a file that a passphrase locks ([record 0102](../../docs/decisions/0102-a-key-in-a-file-that-a-passphrase-locks.md)). It is for the host's own process; no socket and no thin main has it. Only a program that imports it links age.
+
+```go
+// Once. The passphrase slice is zero when the call returns, on every path.
+k, err := lockedfile.Create(path, purpose.ES384, passphrase, lockedfile.Options{})
+// keep k.KeyID in the settings, apart from the file; clear(k.Octets)
+// Open the file once before you rely on the key: Create does not read it back.
+
+// Each time, with the passphrase again:
+k, err = lockedfile.Open(path, purpose.ES384, settings.KeyID, passphrase, lockedfile.Options{})
+// give k to Options.Keys, then clear(k.Octets)
+```
+
+- **A copy of the file can be guessed at for ever.** There is no lock-out and no delay. Only the passphrase and the scrypt cost stand in the way, and 15 characters of common words are still weak.
+- **The file is an age file.** Plain `age -d` opens it with the passphrase and writes the private key (PKCS#8, DER) in the open to where you send it. Keep the `key_id` beside your settings: `Open` needs it.
+- **One key, one file, never changed.** A new key is a new file. The file holds no algorithm: the host names it, and a P-384 key opens as `ES384` and as `ECDH-P384`. A root key set is refused.
+- **Memory:** one call at cost 18, 19 or 20 takes 256 MiB, 512 MiB or 1 GiB. [Times measured](docs/a-key-in-a-file.md#time-and-memory).
+- **A process that locks its memory** (`common/harden`, path `mlocked`) with a finite `RLIMIT_MEMLOCK` gets `ErrMemory` when scrypt and 128 MiB of room for the Go heap do not fit under the limit. It is a check before the step, not a promise: other work may take the memory meanwhile. Memory that an earlier call left to the Go heap counts as used, so a host that opens twice sizes the limit for two. A memory limit of a cgroup is not checked, and neither is a process that has `CAP_IPC_LOCK` only inside a user namespace.
+- **Copies of the passphrase stay** in memory: age takes a string, and nobody wipes what age and scrypt copy.
+- **No cancel.** scrypt cannot be stopped once it runs.
 
 ## The lab root: development and lab hosts only
 
