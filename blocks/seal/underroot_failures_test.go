@@ -3,7 +3,6 @@ package seal_test
 import (
 	"context"
 	"crypto/ecdh"
-	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -114,23 +113,34 @@ func TestUnderRootASilentRootIsUnavailable(t *testing.T) {
 	}
 }
 
-func TestUnderRootAnItemThatDoesNotOpenIsPassedOver(t *testing.T) {
+func TestUnderRootAFarItemIsPassedOver(t *testing.T) {
 	c := &told{}
-	e := startU(t, setup{observe: c.observe})
+	var mu sync.Mutex
+	passed := 0
+	e := startU(t, setup{observe: func(ctx context.Context, ev seal.Event) {
+		if ev.Action == seal.EventWarning && ev.Reason == seal.WarningPassedOver {
+			mu.Lock()
+			passed++
+			mu.Unlock()
+		}
+		c.observe(ctx, ev)
+	}})
 	e.sealGeneration(t, "s", 1)
 	macBefore, _ := e.macOf(t, "s")
-	e.items.put(rootItem("s", rootPurpose, math.MaxUint32), junk(t))
-	e.items.put(rootItem("s", conformance.PurposeMac, math.MaxUint32), junk(t))
+	e.items.put(rootItem("s", rootPurpose, 9000), junk(t))
+	e.items.put(rootItem("s", conformance.PurposeMac, 9000), junk(t))
 	e.block.Forget()
 	e.sealGeneration(t, "s", 1)
 	e.sealGeneration(t, "s", 1)
 	if macAfter, _ := e.macOf(t, "s"); string(macAfter) != string(macBefore) {
 		t.Fatal("the keyed hash moved to another key")
 	}
-	if untrusted, _ := c.counts(); untrusted != 2 {
-		t.Fatalf("the host was told %d times, want once for each item", untrusted)
+	mu.Lock()
+	defer mu.Unlock()
+	if untrusted, _ := c.counts(); untrusted != 0 || passed != 2 {
+		t.Fatalf("the host was told %d and %d times, want each item once as passed over", untrusted, passed)
 	}
-	// A rotation takes the first free number above the highest that opens.
+	// A rotation takes the first free number above the current one.
 	if g, err := e.rotate("s"); err != nil || g != 2 {
 		t.Fatalf("rotate: %d, %v", g, err)
 	}
@@ -151,14 +161,24 @@ func TestUnderRootARotationPassesOverTakenAndMarkedNumbers(t *testing.T) {
 	}
 	e.sealGeneration(t, "s", 4)
 
-	// A line of which nothing opens: Seal refuses, and a rotation makes a new key.
+	// A line of which nothing opens: Seal refuses, and so does a rotation of a process that has not had the line. A least generation
+	// is the way out.
 	e.items.put(rootItem("only", rootPurpose, 1), junk(t))
 	_, _, err = e.sealAt(rootPurpose, "only")
 	wantRefusal(t, "nothing opens", err, connect.CodeFailedPrecondition, seal.ReasonBlob, "")
-	if g, err := e.rotate("only"); err != nil || g != 2 {
+	_, err = e.rotate("only")
+	wantRefusal(t, "rotate", err, connect.CodeFailedPrecondition, seal.ReasonBlob, "")
+	planned := conformance.Purposes()
+	for i := range planned {
+		if planned[i].Name == rootPurpose {
+			planned[i].MinGeneration = 1
+		}
+	}
+	other := startU(t, setup{items: e.items, keys: e.keys, purposes: planned})
+	if g, err := other.rotate("only"); err != nil || g != 2 {
 		t.Fatalf("rotate: %d, %v", g, err)
 	}
-	e.sealGeneration(t, "only", 2)
+	other.sealGeneration(t, "only", 2)
 }
 
 func TestUnderRootOnlySoManyItemsArePassedOver(t *testing.T) {
@@ -168,10 +188,20 @@ func TestUnderRootOnlySoManyItemsArePassedOver(t *testing.T) {
 		e.items.put(rootItem("s", rootPurpose, g), junk(t))
 	}
 	e.block.Forget()
+	// A seal asks the root about 32 of them and is refused; the next goes on to the generation that opens. A rotation of a process that
+	// has had it makes one above them.
 	_, _, err := e.sealAt(rootPurpose, "s")
-	wantRefusal(t, "seal", err, connect.CodeFailedPrecondition, seal.ReasonBlob, "")
-	// A rotation does not answer with the old generation as if it had rotated.
-	_, err = e.rotate("s")
+	wantRefusal(t, "the first call", err, connect.CodeFailedPrecondition, seal.ReasonBlob, "")
+	e.sealGeneration(t, "s", 1)
+	if g, err := e.rotate("s"); err != nil || g != 41 {
+		t.Fatalf("rotate: %d, %v; want 41", g, err)
+	}
+	// A process that has not had the line does not rotate past so many.
+	other := startU(t, setup{items: e.items, keys: e.keys})
+	for g := 41; g <= 60; g++ {
+		other.items.put(rootItem("s", rootPurpose, g), junk(t))
+	}
+	_, err = other.rotate("s")
 	wantRefusal(t, "rotate", err, connect.CodeFailedPrecondition, seal.ReasonBlob, "")
 }
 
@@ -252,48 +282,45 @@ func TestUnderRootBytesThatDidNotOpenAreNotAskedAgain(t *testing.T) {
 	}
 	later(59 * time.Second)
 	asked("within a minute", 1)
-	later(2 * time.Second)
-	asked("after a minute, the cache's time to live being an hour", 2)
-	asked("again", 2)
+	later(48 * time.Hour)
+	asked("two days later", 1)
 	e.block.Forget()
-	asked("after Forget", 3)
+	asked("after Forget", 2)
 }
 
-// An instance that fell back follows within min(CacheTTL, one minute), and until then asks the root about the item that does not open
-// once, however often it seals.
-func TestUnderRootAnInstanceThatFellBackFollowsSoon(t *testing.T) {
-	for name, c := range map[string]struct{ ttl, within time.Duration }{
-		"a time to live above a minute": {15 * time.Minute, time.Minute},
-		"a time to live below a minute": {5 * time.Second, 5 * time.Second},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var mu sync.Mutex
-			now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-			clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-			later := func(d time.Duration) { mu.Lock(); defer mu.Unlock(); now = now.Add(d) }
-			e := startU(t, setup{now: clock, ttl: c.ttl})
-			e.sealGeneration(t, "s", 1)
-			if _, err := e.rotate("s"); err != nil {
-				t.Fatal(err)
-			}
-			e.keys.root.shut.Store(2)
-			e.block.Forget()
-			asked := e.keys.root.decryptN.Load()
-			for range 20 {
-				e.sealGeneration(t, "s", 1)
-			}
-			// Once for the item that does not open and once for the one below it.
-			if n := e.keys.root.decryptN.Load() - asked; n != 2 {
-				t.Fatalf("20 seals asked the root %d times, want 2", n)
-			}
-			// The root opens the newest item again.
-			e.keys.root.shut.Store(0)
-			later(c.within - time.Second)
-			e.sealGeneration(t, "s", 1)
-			later(2 * time.Second)
-			e.sealGeneration(t, "s", 2)
-		})
+// A generation that the root did not open stays closed for the process: the root is asked about it once, however often the block is
+// called and however long it runs. When the root was set up wrongly for a while, Forget is the way back without a restart.
+func TestUnderRootAnInstanceThatDidNotOpenWaitsUntilForget(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	e := startU(t, setup{now: clock})
+	e.sealGeneration(t, "s", 1)
+	if _, err := e.rotate("s"); err != nil {
+		t.Fatal(err)
 	}
+	e.keys.root.shut.Store(2)
+	e.block.Forget()
+	asked := e.keys.root.decryptN.Load()
+	refused := func(when string) {
+		t.Helper()
+		_, _, err := e.sealAt(rootPurpose, "s")
+		wantRefusal(t, when, err, connect.CodeUnavailable, seal.ReasonRotate, "")
+	}
+	for range 20 {
+		refused("shut")
+	}
+	// Once for the item that does not open and once for the one below it.
+	if n := e.keys.root.decryptN.Load() - asked; n != 2 {
+		t.Fatalf("20 seals asked the root %d times, want 2", n)
+	}
+	e.keys.root.shut.Store(0)
+	mu.Lock()
+	now = now.Add(48 * time.Hour)
+	mu.Unlock()
+	refused("open again, two days later")
+	e.block.Forget()
+	e.sealGeneration(t, "s", 2)
 }
 
 func TestUnderRootAKeyFallenBackToIsReadWithItsMark(t *testing.T) {
@@ -306,11 +333,10 @@ func TestUnderRootAKeyFallenBackToIsReadWithItsMark(t *testing.T) {
 	if _, err := b.client.Rotate(context.Background(), connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: rootPurpose, Scope: "s"})); err != nil {
 		t.Fatal(err)
 	}
-	// a holds generation 1, read before it was marked, and seals under generation 2.
+	// a holds generation 1, read before it was marked, and has not had generation 2.
 	if err := a.openAt(rootPurpose, "s", old); err != nil {
 		t.Fatal(err)
 	}
-	a.sealGeneration(t, "s", 2)
 	if _, err := b.client.MarkCompromised(context.Background(), connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{Purpose: rootPurpose, Scope: "s", Generation: 1})); err != nil {
 		t.Fatal(err)
 	}
@@ -374,6 +400,8 @@ func TestUnderRootARotationElsewhereIsFoundAtTheNextCall(t *testing.T) {
 	b := startU(t, setup{items: a.items, keys: a.keys})
 	a.sealGeneration(t, "s", 1)
 	a.macOf(t, "s")
+	b.sealGeneration(t, "s", 1)
+	b.macOf(t, "s")
 	for _, p := range []string{rootPurpose, conformance.PurposeMac} {
 		a.items.put(rootItem("s", p, 1), junk(t))
 		a.block.DropCachedKey("s", p, 1)

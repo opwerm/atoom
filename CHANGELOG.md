@@ -5,6 +5,26 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Security
+
+- **`blocks/seal`: security fix, please update.** Update every instance that shares a store, all in one go. Read what changed below before you do. Details follow in a later release.
+
+### Added
+
+- **`blocks/seal`:** `Purpose.ScopeMinGeneration`; `RotateRequest.generation`, the generation the caller wants; `finished`, `above` and `far_above` in the answers of `Rotate` and `MarkCompromised` (**look at `finished`**); refusal reasons `rotate` and `held`; warnings `passed_over`, `rotate` and `unfinished`. A number that comes from the rotation of one scope goes into that scope's `ScopeMinGeneration`, not into `MinGeneration`, which counts for every scope.
+
+### Changed
+
+- **`blocks/seal`: which generation of a data key is the current one** ([record 0100](docs/decisions/0100-which-generation-of-a-data-key-is-current.md), [the rule](blocks/seal/docs/seal-block.md#which-generation-is-the-current-one)). A generation is taken when it is at most 1024 above the ones below it; one that stands further is passed over and still opens what it sealed. Changed behaviour, read it before you update:
+  - `MinGeneration` makes no key by itself: `Seal` and `Mac` are `unavailable`, reason `rotate`, until a `Rotate`, for a new line too. It is at most `MaxMinGeneration`.
+  - The same refusal when the newest generation that a process has taken is gone. A host that offers no `Rotate` should offer it to its operator.
+  - An item that did not open stays closed until `Forget`. One call of `Seal` or `Mac` asks the key port at most 32 times about such items.
+  - A node without a wrap of the newest generation now seals under an older one that it can open, when its process has not taken the newest.
+  - A rotation that the block makes at the seal limit or after a mark is refused where the line waits for a rotation.
+- **`blocks/seal`: update all instances in one go.** Until then, change no list and no least generation, and rotate only on an updated instance. Then rotate once.
+
 ## v0.41.0 - 2026-12-30
 
 One version for the whole repository: every library is tagged 0.41.0, changed or not.

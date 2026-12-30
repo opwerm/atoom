@@ -1,7 +1,6 @@
 package seal
 
 import (
-	"math"
 	"sync"
 	"time"
 )
@@ -66,11 +65,8 @@ type cache struct {
 	mu      sync.Mutex
 	m       map[keyRef]*entry
 	current map[line]generationEntry
-	// high holds, for each line whose key was put since the block started, the highest generation of them. It outlasts the keys, Forget
-	// included; an Erase of this instance takes a line out. It holds at most maxRemembered lines, and a full map is emptied.
-	high map[line]highest
-	ttl  time.Duration
-	now  func() time.Time
+	ttl     time.Duration
+	now     func() time.Time
 	// closed is set when the block closes: a key put after it is used by its call and not kept.
 	closed bool
 }
@@ -80,55 +76,8 @@ type generationEntry struct {
 	expires    time.Time
 }
 
-// highest is what the cache remembers of the generations of a line.
-type highest struct {
-	used uint32 // the highest whose key was put: a rotation and a floor start above it
-	seen uint32 // what a current generation is compared with for WarningLower: used, until a lower one was told
-}
-
 func newCache(ttl time.Duration, now func() time.Time) *cache {
-	return &cache{m: map[keyRef]*entry{}, current: map[line]generationEntry{}, high: map[line]highest{}, ttl: ttl, now: now}
-}
-
-// used returns the highest generation of a line whose key was put since the block started, or 0.
-func (c *cache) used(l line) uint32 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.high[l].used
-}
-
-// seen returns what the current generation of a line is compared with. It is read before the store is listed, so that a key put while
-// the listing is read is not taken for one that the listing lacks.
-func (c *cache) seen(l line) uint32 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.high[l].seen
-}
-
-// fell says whether g, from a listing made after before was read, is a lower generation that has not been told yet, and remembers g in
-// place of before so that it is told once.
-func (c *cache) fell(l line, before, g uint32) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	h := c.high[l]
-	if g >= before || h.seen < before {
-		return false
-	}
-	if h.seen == before {
-		h.seen = g
-		c.high[l] = h
-	}
-	return true
-}
-
-// expectErase makes a lower generation of a line nothing to tell: an Erase of this instance is about to remove its wraps.
-func (c *cache) expectErase(l line) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if h, ok := c.high[l]; ok {
-		h.seen = 0
-		c.high[l] = h
-	}
+	return &cache{m: map[keyRef]*entry{}, current: map[line]generationEntry{}, ttl: ttl, now: now}
 }
 
 // get returns the live entry of ref, or nil. An expired entry is wiped and dropped.
@@ -165,18 +114,6 @@ func (c *cache) put(ref keyRef, key, from []byte, compromised bool, stale func()
 	}
 	old := c.m[ref]
 	c.m[ref] = e
-	l := ref.line()
-	h, known := c.high[l]
-	if !known && len(c.high) >= maxRemembered {
-		clear(c.high)
-	}
-	// The highest number is not counted: nothing starts above it. In the first form a move also leaves out a held number that is far above
-	// the number asked for (line.held).
-	used := h.used
-	if ref.generation != math.MaxUint32 {
-		used = max(used, ref.generation)
-	}
-	c.high[l] = highest{used: used, seen: max(h.seen, ref.generation)}
 	c.mu.Unlock()
 	if old != nil {
 		go old.wipe()
@@ -197,16 +134,13 @@ func (c *cache) generation(l line) (uint32, bool) {
 }
 
 // setGeneration remembers the current generation of a line. A lower one than the cache holds is ignored: a generation never goes back.
-func (c *cache) setGeneration(l line, g uint32) { c.setGenerationFor(l, g, c.ttl) }
-
-// setGenerationFor is setGeneration for a time of its own.
-func (c *cache) setGenerationFor(l line, g uint32, ttl time.Duration) {
+func (c *cache) setGeneration(l line, g uint32) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if old, ok := c.current[l]; ok && old.generation > g && c.now().Before(old.expires) {
 		return
 	}
-	c.current[l] = generationEntry{generation: g, expires: c.now().Add(ttl)}
+	c.current[l] = generationEntry{generation: g, expires: c.now().Add(c.ttl)}
 }
 
 // forgetGeneration forgets the current generation of a line, so the next call reads it from the store.
@@ -227,7 +161,6 @@ func (c *cache) dropLine(l line) {
 		}
 	}
 	delete(c.current, l)
-	delete(c.high, l)
 	c.mu.Unlock()
 	for _, e := range dead {
 		e.wipe()

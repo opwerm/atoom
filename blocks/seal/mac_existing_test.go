@@ -95,7 +95,7 @@ func TestMacWithExistingRaisesNoLine(t *testing.T) {
 	e := start(t, setup{wraps: seal.WrapsProven, keys: old.keys, items: old.items, purposes: purposes})
 	snap := values(e.items)
 	_, err := e.existing(conformance.PurposeMac, "t1", 0)
-	refusedAs(t, "below the floor", err, connect.CodeFailedPrecondition, seal.ReasonCreate)
+	refusedAs(t, "below the floor", err, connect.CodeUnavailable, seal.ReasonRotate)
 	if values(e.items) != snap {
 		t.Fatal("a Mac with existing moved the line")
 	}
@@ -143,8 +143,9 @@ func TestAFailingRecipientsIsNotUntrusted(t *testing.T) {
 	}
 }
 
-// When the current generation turns untrusted after it was read, Mac goes on to the newest that proves its maker.
-func TestMacGoesOnWhenTheCurrentGenerationTurnsUntrusted(t *testing.T) {
+// When the current generation turns untrusted after the process took it, Mac waits for a rotation, and a new process goes on under the
+// newest that proves its maker.
+func TestMacWhenTheCurrentGenerationTurnsUntrusted(t *testing.T) {
 	e := start(t, setup{wraps: seal.WrapsProven})
 	first, err := e.mac(conformance.PurposeMac, "t1", 0)
 	if err != nil {
@@ -155,7 +156,10 @@ func TestMacGoesOnWhenTheCurrentGenerationTurnsUntrusted(t *testing.T) {
 	}
 	overwrite(t, e.items, ownWrap(e, "t1", conformance.PurposeMac, "2"), []byte("garbled"))
 	e.block.DropCachedKey("t1", conformance.PurposeMac, 2)
-	got, err := e.mac(conformance.PurposeMac, "t1", 0)
+	_, err = e.mac(conformance.PurposeMac, "t1", 0)
+	refusedAs(t, "the process that had taken 2", err, connect.CodeUnavailable, seal.ReasonRotate)
+	fresh := start(t, setup{wraps: seal.WrapsProven, keys: e.keys, items: e.items})
+	got, err := fresh.mac(conformance.PurposeMac, "t1", 0)
 	if err != nil || !bytes.Equal(got, first) {
 		t.Fatalf("the hash under generation 1: %v", err)
 	}

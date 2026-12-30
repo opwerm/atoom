@@ -1449,6 +1449,7 @@ type RotateRequest struct {
 	Purpose       string                 `protobuf:"bytes,1,opt,name=purpose,proto3" json:"purpose,omitempty"`             // a USE_SEAL purpose, or a USE_MAC one without caller_generation
 	Scope         string                 `protobuf:"bytes,2,opt,name=scope,proto3" json:"scope,omitempty"`                 // the scope
 	Authorization []byte                 `protobuf:"bytes,3,opt,name=authorization,proto3" json:"authorization,omitempty"` // opaque to the block: handed to the host's rules
+	Generation    uint32                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`      // the number asked for, or 0 for the next one: nothing is made when it is the current one already; below the current one or the base it is refused (held), above the current one and not the next free number too (generation)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1504,10 +1505,21 @@ func (x *RotateRequest) GetAuthorization() []byte {
 	return nil
 }
 
-// RotateResponse names the generation that seals now.
+func (x *RotateRequest) GetGeneration() uint32 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+// RotateResponse names the generation that seals now, and says whether the rotation is finished. Look at finished: a call that succeeds
+// may have to be followed by another (docs/seal-block.md, "Which generation is the current one").
 type RotateResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Generation    uint32                 `protobuf:"varint,1,opt,name=generation,proto3" json:"generation,omitempty"` // the new current generation
+	Generation    uint32                 `protobuf:"varint,1,opt,name=generation,proto3" json:"generation,omitempty"`             // the current generation after the call
+	Finished      bool                   `protobuf:"varint,2,opt,name=finished,proto3" json:"finished,omitempty"`                 // true only when nothing stands within 1024 above it and it has no mark (with a mark: rotate with no number): an answer without it never says finished
+	Above         uint32                 `protobuf:"varint,3,opt,name=above,proto3" json:"above,omitempty"`                       // the highest number taken within 1024 above the generation, 0 when none: put it into the least generation of that scope, the host's configuration, on every instance, and rotate again
+	FarAbove      uint32                 `protobuf:"varint,4,opt,name=far_above,json=farAbove,proto3" json:"far_above,omitempty"` // the lowest number taken further above, 0 when none: nothing to do on this instance; ask the others for the number made; it does not go into the least generation
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1545,6 +1557,27 @@ func (*RotateResponse) Descriptor() ([]byte, []int) {
 func (x *RotateResponse) GetGeneration() uint32 {
 	if x != nil {
 		return x.Generation
+	}
+	return 0
+}
+
+func (x *RotateResponse) GetFinished() bool {
+	if x != nil {
+		return x.Finished
+	}
+	return false
+}
+
+func (x *RotateResponse) GetAbove() uint32 {
+	if x != nil {
+		return x.Above
+	}
+	return 0
+}
+
+func (x *RotateResponse) GetFarAbove() uint32 {
+	if x != nil {
+		return x.FarAbove
 	}
 	return 0
 }
@@ -1828,7 +1861,10 @@ func (x *MarkCompromisedRequest) GetAuthorization() []byte {
 // MarkCompromisedResponse names the generation that seals now.
 type MarkCompromisedResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Generation    uint32                 `protobuf:"varint,1,opt,name=generation,proto3" json:"generation,omitempty"` // the current generation after the mark: a new one when the marked generation was the current one
+	Generation    uint32                 `protobuf:"varint,1,opt,name=generation,proto3" json:"generation,omitempty"`             // the current generation after the mark: a new one when the marked generation was the current one
+	Finished      bool                   `protobuf:"varint,2,opt,name=finished,proto3" json:"finished,omitempty"`                 // as in RotateResponse
+	Above         uint32                 `protobuf:"varint,3,opt,name=above,proto3" json:"above,omitempty"`                       // as in RotateResponse
+	FarAbove      uint32                 `protobuf:"varint,4,opt,name=far_above,json=farAbove,proto3" json:"far_above,omitempty"` // as in RotateResponse
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1866,6 +1902,27 @@ func (*MarkCompromisedResponse) Descriptor() ([]byte, []int) {
 func (x *MarkCompromisedResponse) GetGeneration() uint32 {
 	if x != nil {
 		return x.Generation
+	}
+	return 0
+}
+
+func (x *MarkCompromisedResponse) GetFinished() bool {
+	if x != nil {
+		return x.Finished
+	}
+	return false
+}
+
+func (x *MarkCompromisedResponse) GetAbove() uint32 {
+	if x != nil {
+		return x.Above
+	}
+	return 0
+}
+
+func (x *MarkCompromisedResponse) GetFarAbove() uint32 {
+	if x != nil {
+		return x.FarAbove
 	}
 	return 0
 }
@@ -2216,15 +2273,21 @@ const file_atoom_seal_v1alpha1_seal_proto_rawDesc = "" +
 	"\x03kid\x18\x04 \x01(\tR\x03kid\x12$\n" +
 	"\rauthorization\x18\x05 \x01(\fR\rauthorization\"2\n" +
 	"\x15RevokeWrappedResponse\x12\x19\n" +
-	"\bstart_id\x18\x01 \x01(\tR\astartId\"e\n" +
+	"\bstart_id\x18\x01 \x01(\tR\astartId\"\x85\x01\n" +
 	"\rRotateRequest\x12\x18\n" +
 	"\apurpose\x18\x01 \x01(\tR\apurpose\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12$\n" +
-	"\rauthorization\x18\x03 \x01(\fR\rauthorization\"0\n" +
+	"\rauthorization\x18\x03 \x01(\fR\rauthorization\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x04 \x01(\rR\n" +
+	"generation\"\x7f\n" +
 	"\x0eRotateResponse\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x01 \x01(\rR\n" +
-	"generation\"f\n" +
+	"generation\x12\x1a\n" +
+	"\bfinished\x18\x02 \x01(\bR\bfinished\x12\x14\n" +
+	"\x05above\x18\x03 \x01(\rR\x05above\x12\x1b\n" +
+	"\tfar_above\x18\x04 \x01(\rR\bfarAbove\"f\n" +
 	"\fEraseRequest\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x1a\n" +
 	"\bpurposes\x18\x02 \x03(\tR\bpurposes\x12$\n" +
@@ -2242,11 +2305,14 @@ const file_atoom_seal_v1alpha1_seal_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\x03 \x01(\rR\n" +
 	"generation\x12$\n" +
-	"\rauthorization\x18\x04 \x01(\fR\rauthorization\"9\n" +
+	"\rauthorization\x18\x04 \x01(\fR\rauthorization\"\x88\x01\n" +
 	"\x17MarkCompromisedResponse\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x01 \x01(\rR\n" +
-	"generation\")\n" +
+	"generation\x12\x1a\n" +
+	"\bfinished\x18\x02 \x01(\bR\bfinished\x12\x14\n" +
+	"\x05above\x18\x03 \x01(\rR\x05above\x12\x1b\n" +
+	"\tfar_above\x18\x04 \x01(\rR\bfarAbove\")\n" +
 	"\vSealCounter\x12\x1a\n" +
 	"\breserved\x18\x01 \x01(\x04R\breserved\"2\n" +
 	"\x0eGenerationMark\x12 \n" +

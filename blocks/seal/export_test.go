@@ -1,6 +1,9 @@
 package seal
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // SetAfterGet sets the seam of SignWrapped between the cache lookup and the use of the entry: a test makes a Forget or an Erase happen
 // exactly there.
@@ -73,4 +76,20 @@ func (b *Block) RevokedCount() int {
 	b.revokeMu.Lock()
 	defer b.revokeMu.Unlock()
 	return len(b.revoked)
+}
+
+// KeepClosed sets the most entries of the memory of what did not open, before the block's first call.
+func (b *Block) KeepClosed(n int) { b.untrusted.keep = n }
+
+// ClosedCount is the number of items that are remembered as not opening.
+func (b *Block) ClosedCount() int {
+	b.untrusted.mu.Lock()
+	defer b.untrusted.mu.Unlock()
+	return len(b.untrusted.closed)
+}
+
+// Plant makes generation g of a line as an instance would, whatever is below it: the state that another instance left.
+func (b *Block) Plant(scope, purpose string, g uint32) error {
+	_, err := b.makeLocked(context.Background(), keyRef{scope: scope, purpose: purpose, generation: g, proven: b.proven()})
+	return err
 }

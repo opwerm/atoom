@@ -6,10 +6,8 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -42,8 +40,6 @@ const (
 var errRootBlob = errors.New("seal: the data key does not open under the root")
 
 var (
-	// errRootSkipped says that more generations of a line than are passed over do not open or are marked.
-	errRootSkipped = fmt.Errorf("%w: more items than are passed over", errRootBlob)
 	// errRootLength says that the root opened a blob to something that is not a data key.
 	errRootLength = fmt.Errorf("%w: not a data key", errRootBlob)
 	// errRootUnproven says that the root does not open the blob of the data key that it has just made.
@@ -52,14 +48,6 @@ var (
 	// is put right.
 	errRootDenied = errors.New("seal: the key store refuses the call to the root")
 )
-
-// maxRootClosedTTL is the most that rootClosedTTL is.
-const maxRootClosedTTL = time.Minute
-
-// rootClosedTTL is how long the block holds on to what it saw of an item that the root did not open: CacheTTL, and at most one minute.
-// For that time the same bytes are not sent to the root again, and a current generation that was reached by passing over is
-// remembered no longer. So an instance soon follows the others when the root opens the item after all.
-func (b *Block) rootClosedTTL() time.Duration { return min(b.opts.CacheTTL, maxRootClosedTTL) }
 
 // underRoot says whether the block keeps its data keys under the root.
 func (b *Block) underRoot() bool { return b.opts.DataKeys == DataKeysUnderRoot }
@@ -97,80 +85,13 @@ func (b *Block) listRoot(ctx context.Context, l line) (keys []string, gens []uin
 	return keys, gens, nil
 }
 
-// currentRoot returns the current generation of a line under the root: from the highest down, the first whose item opens. An item that
-// the root says does not open is passed over, at most maxSkipped of them, and the host is told of it; a root that does not answer or
-// that refuses the call is never passed over. It is 0 when the line has no item, and errRootBlob when it has items and none opens. It
-// reads the store and caches what it finds; current looks in the cache first. A generation lower than one held here is told
-// (WarningLower).
-func (b *Block) currentRoot(ctx context.Context, l line) (uint32, error) {
-walk:
-	for range 3 {
-		before := b.cache.seen(l)
-		_, gens, err := b.listRoot(ctx, l)
-		if err != nil {
-			return 0, err
-		}
-		slices.Sort(gens)
-		slices.Reverse(gens)
-		skipped := 0
-		for _, g := range gens {
-			ref := l.at(g)
-			// A cached key counts only while its item is the one it was opened from: it may outlive the current generation, and in that
-			// time the line may have been erased and made again, or the item written over.
-			read, cancel := context.WithTimeoutCause(ctx, b.bound, errOwnTimeout)
-			cached, err := b.cachedHeld(read, ref)
-			cancel()
-			if err != nil {
-				return 0, err
-			}
-			if cached == nil {
-				_, err = b.openShared(ctx, ref)
-			}
-			switch {
-			case err == nil:
-				// The block falls back to a key it held before: its mark may have been written since it was read.
-				if skipped > 0 && cached != nil && !cached.compromised {
-					if err := b.readMarkAgain(ctx, ref); err != nil {
-						return 0, err
-					}
-				}
-				b.checkCurrent(ctx, l, before, g, true)
-				if skipped > 0 {
-					b.cache.setGenerationFor(l, g, b.rootClosedTTL())
-				} else {
-					b.cache.setGeneration(l, g)
-				}
-				return g, nil
-			case errors.Is(err, errRootBlob):
-				if skipped++; skipped > maxSkipped {
-					return 0, errRootSkipped
-				}
-			case errors.Is(err, errNoKey):
-			case errors.Is(err, errKeyStale):
-				continue walk
-			default:
-				return 0, err
-			}
-		}
-		if skipped > 0 {
-			return 0, errRootBlob
-		}
-		b.checkCurrent(ctx, l, before, 0, false)
-		return 0, nil
+// rootRef reads the generation of a line from a key under prefix, or ok false for a key that is not one the block writes.
+func (b *Block) rootRef(l line, prefix, key string) (keyRef, bool) {
+	rest, ok := strings.CutPrefix(key, prefix)
+	if !ok {
+		return keyRef{}, false
 	}
-	return 0, errKeyStale
-}
-
-// readMarkAgain reads the mark of a key that the cache holds without one, and drops the key when it is marked now, so that the next use
-// opens it with its mark. It does not wait for the calls that are using the key.
-func (b *Block) readMarkAgain(ctx context.Context, ref keyRef) error {
-	marked, err := b.readMarkBounded(ctx, ref)
-	if err != nil || !marked {
-		return err
-	}
-	b.staleKeys(func(r keyRef) bool { return r == ref })
-	b.cache.discard(ref)
-	return nil
+	return parseRef([]string{scopePart(l.scope), l.purpose, rest}, l.proven)
 }
 
 // rootItemID is the identity (entry.from) of the stored data key of ref as the store holds it now, or nil when there is none.
@@ -203,7 +124,7 @@ func (b *Block) openRoot(ctx context.Context, ref keyRef) (key, from []byte, err
 		return nil, nil, errRootBlob
 	}
 	digest := sha256.Sum256(value)
-	// Bytes that the root did not open are not asked of it again for a while.
+	// Bytes that the root did not open are not asked of it again, until Forget or a restart.
 	f := found{ref: ref, digest: digest}
 	if b.didNotOpen(f) {
 		b.tellUntrusted(ctx, ref)
@@ -212,7 +133,7 @@ func (b *Block) openRoot(ctx context.Context, ref keyRef) (key, from []byte, err
 	key, err = b.decryptRoot(ctx, ref, item.GetBlob())
 	if err != nil {
 		if err == errRootBlob { //nolint:errorlint // only the root's own answer is remembered, not the errors that wrap it
-			b.rememberClosed(f, b.rootClosedTTL())
+			b.rememberClosed(f, forever)
 		}
 		if errors.Is(err, errRootBlob) {
 			b.tellUntrusted(ctx, ref)

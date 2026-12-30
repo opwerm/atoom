@@ -192,15 +192,16 @@ func TestUnderRootGenerations(t *testing.T) {
 		t.Fatalf("the first key is generation %d, %v", g, err)
 	}
 	e := startU(t, setup{items: items, keys: first.keys, purposes: floored})
-	if _, g, err = e.sealAt(conformance.PurposeSeal, "s"); err != nil || g != 5 {
-		t.Fatalf("with MinGeneration 5 the block seals under %d, %v", g, err)
-	}
-	if _, g, err = e.sealAt(conformance.PurposeSeal, "fresh"); err != nil || g != 5 {
-		t.Fatalf("a new line starts at %d, %v, want MinGeneration", g, err)
-	}
-	res, err := e.client.Rotate(context.Background(), connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: conformance.PurposeSeal, Scope: "s"}))
-	if err != nil || res.Msg.GetGeneration() != 6 {
-		t.Fatalf("rotate: %v, %v", res, err)
+	for _, scope := range []string{"s", "fresh"} {
+		_, _, err = e.sealAt(conformance.PurposeSeal, scope)
+		wantRefusal(t, "below MinGeneration "+scope, err, connect.CodeUnavailable, seal.ReasonRotate, "")
+		res, err := e.client.Rotate(context.Background(), connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: conformance.PurposeSeal, Scope: scope}))
+		if err != nil || res.Msg.GetGeneration() != 6 || !res.Msg.GetFinished() {
+			t.Fatalf("rotate %s: %v, %v", scope, res, err)
+		}
+		if _, g, err = e.sealAt(conformance.PurposeSeal, scope); err != nil || g != 6 {
+			t.Fatalf("%s: sealed under %d, %v", scope, g, err)
+		}
 	}
 	if err := e.openAt(conformance.PurposeSeal, "s", old); err != nil {
 		t.Fatalf("an older generation does not open: %v", err)
@@ -363,8 +364,21 @@ func TestUnderRootABlobOpensOnlyWhereItWasMade(t *testing.T) {
 			// The envelope of scope a, opened as one of scope b over the copy of a's blob.
 			wantRefusal(t, c.name+" opens", e.openAt(c.p, c.scope, envl), connect.CodeFailedPrecondition, seal.ReasonBlob, "")
 		}
+		rotate := connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: c.p, Scope: c.scope})
+		if c.name != "another generation" {
+			// A process that has not had the line makes nothing beside items of which none opens: a least generation is the way out.
+			_, err := e.client.Rotate(context.Background(), rotate)
+			wantRefusal(t, c.name+": rotate", err, connect.CodeFailedPrecondition, seal.ReasonBlob, "")
+			planned := conformance.Purposes()
+			for i := range planned {
+				if planned[i].Name == c.p {
+					planned[i].MinGeneration = 1
+				}
+			}
+			e = again(setup{purposes: planned})
+		}
 		// A rotation goes past it.
-		if _, err := e.client.Rotate(context.Background(), connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: c.p, Scope: c.scope})); err != nil {
+		if _, err := e.client.Rotate(context.Background(), rotate); err != nil {
 			t.Fatalf("%s: rotate: %v", c.name, err)
 		}
 		if _, _, err := e.sealAt(c.p, c.scope); err != nil {

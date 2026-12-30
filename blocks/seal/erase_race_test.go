@@ -86,7 +86,9 @@ func TestARewrapDropsAKeyErasedAndMadeAgainElsewhere(t *testing.T) {
 	if err := a.eraseScope(t, "s"); err != nil {
 		t.Fatal(err)
 	}
-	fresh := a.seal(t, "s", "new")
+	// A process of A that has not had the scope makes it again at 1: the one that erased would go on above its own.
+	again := start(t, setup{items: items, recipients: r.recipients, keys: a.keys})
+	fresh := again.seal(t, "s", "new")
 	if g := binary.BigEndian.Uint32(fresh[2:6]); g != 1 {
 		t.Fatalf("the key made again is generation %d, want 1", g)
 	}

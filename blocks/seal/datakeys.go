@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"sort"
 	"sync"
@@ -319,11 +318,11 @@ func (b *Block) openOwn(ctx context.Context, ref keyRef) (key, from []byte, err 
 	if b.underRoot() {
 		return b.openRoot(ctx, ref)
 	}
-	item, found, err := b.getWrap(ctx, ref, b.recipient)
+	item, have, err := b.getWrap(ctx, ref, b.recipient)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !found {
+	if !have {
 		// The listing is read after the Get, so a key that another caller made in between shows up here, its wrap for this instance
 		// included: open that one rather than answer that there is none.
 		others, err := b.listWraps(ctx, ref.proven, b.linePrefix(ref.line()))
@@ -350,13 +349,18 @@ func (b *Block) openOwn(ctx context.Context, ref keyRef) (key, from []byte, err 
 		}
 	}
 	w := item.wrap
-	if ref.proven {
+	switch f := (found{ref: ref, digest: item.digest}); {
+	case ref.proven:
 		key, err = b.unwrapProven(ctx, ref, item)
 		if errors.Is(err, errUntrusted) {
 			b.tellUntrusted(ctx, ref)
 		}
-	} else {
-		key, err = b.unwrap(ctx, ref, w)
+	case b.didNotOpen(f):
+		err = errUnopened
+	default:
+		if key, err = b.unwrap(ctx, ref, w); errors.Is(err, errUnopened) {
+			b.rememberClosed(f, forever)
+		}
 	}
 	if err != nil {
 		return nil, nil, err
@@ -368,10 +372,10 @@ func (b *Block) openOwn(ctx context.Context, ref keyRef) (key, from []byte, err 
 // key and unwraps. The shared secret is zeroed after use.
 func (b *Block) unwrap(ctx context.Context, ref keyRef, w *sealv1alpha1.DataKeyWrap) ([]byte, error) {
 	if w.GetPurpose() != ref.purpose || w.GetGeneration() != ref.generation || w.GetRecipient() != b.recipient {
-		return nil, errors.New("seal: the wrap does not match its key")
+		return nil, errUnopened
 	}
 	if _, err := wrap.ParsePublic(w.GetEphemeralPublic()); err != nil {
-		return nil, errors.New("seal: the wrap has a bad ephemeral key")
+		return nil, errUnopened
 	}
 	res, err := b.opts.Keys.Ecdh(ctx, connect.NewRequest(&keyv1alpha1.EcdhRequest{Purpose: b.opts.WrappingPurpose, PeerPublic: w.GetEphemeralPublic()}))
 	if err != nil {
@@ -381,7 +385,7 @@ func (b *Block) unwrap(ctx context.Context, ref keyRef, w *sealv1alpha1.DataKeyW
 	defer clear(secret)
 	key, err := wrap.Unwrap(b.wrapContext(ref, b.recipient), secret, w.GetWrappedKey())
 	if err != nil {
-		return nil, errors.New("seal: the wrap does not open")
+		return nil, errUnopened
 	}
 	return key, nil
 }
@@ -547,46 +551,6 @@ func (b *Block) makeLocked(ctx context.Context, ref keyRef) (*entry, error) {
 	return e, nil
 }
 
-// current returns the current generation of a line, or 0 when it has none. In the first form it is the highest that has a wrap. Of
-// proven wraps it is the one that currentProven finds, which may be one whose use is then refused. It is cached for the time to live.
-func (b *Block) current(ctx context.Context, l line) (uint32, error) {
-	if g, ok := b.cache.generation(l); ok {
-		return g, nil
-	}
-	return b.readLine(ctx, l)
-}
-
-// listed reads the line from the store, not from the cache.
-func (b *Block) listed(ctx context.Context, l line) (uint32, error) {
-	b.cache.forgetGeneration(l)
-	return b.readLine(ctx, l)
-}
-
-// readLine reads the current generation of a line from the store and caches it.
-func (b *Block) readLine(ctx context.Context, l line) (uint32, error) {
-	if l.proven {
-		return b.currentProven(ctx, l)
-	}
-	if b.underRoot() {
-		return b.currentRoot(ctx, l)
-	}
-	before := b.cache.seen(l)
-	wraps, err := b.listWraps(ctx, l.proven, b.linePrefix(l))
-	if err != nil {
-		return 0, err
-	}
-	var g uint32
-	for _, w := range wraps {
-		g = max(g, w.ref.generation)
-	}
-	own := slices.ContainsFunc(wraps, func(w wrapItem) bool { return w.ref.generation == g && w.recipient == b.recipient })
-	b.checkCurrent(ctx, l, before, g, own)
-	if g > 0 {
-		b.cache.setGeneration(l, g)
-	}
-	return g, nil
-}
-
 // highest is the highest generation of a line that has an item, whoever made it, read from the store: 0 for none.
 func (b *Block) highest(ctx context.Context, l line) (uint32, error) {
 	if b.underRoot() {
@@ -607,115 +571,6 @@ func (b *Block) highest(ctx context.Context, l line) (uint32, error) {
 	return g, nil
 }
 
-// raise moves a line whose current generation is below floor to floor: a new line to its first key, and a line with a lower generation
-// past what the host's configuration names (Purpose.MinGeneration). It reads the line again, after it has read the highest generation
-// held here, so that what another call did in between is either listed or not counted. A line with no generation, of which keys were
-// held here, starts above them; without mayCreate (Decision.MayCreate) it gets no key: errNoKey.
-func (b *Block) raise(ctx context.Context, l line, floor uint32, mayCreate bool) (uint32, error) {
-	used := b.cache.used(l)
-	g, err := b.listed(ctx, l)
-	if err != nil || g >= floor {
-		return g, err
-	}
-	if g > 0 {
-		return b.moveTo(ctx, l, floor, used, "min_generation")
-	}
-	if !mayCreate {
-		return 0, errNoKey
-	}
-	if used = b.held(l, used, floor); used > 0 {
-		if floor, err = above(used, floor); err != nil {
-			return 0, err
-		}
-	}
-	n, err := b.makeAt(ctx, l, floor)
-	if err != nil {
-		return 0, err
-	}
-	b.cache.setGeneration(l, n)
-	return n, nil
-}
-
-// firstFormReach is how far above the number asked for a held generation still counts in the first form.
-const firstFormReach = 1024
-
-// held is used, the highest generation held here, as it counts for a move of l to the number asked: in the first form it is 0 when it is
-// more than firstFormReach above that number. Under the root, as of proven wraps, every held number counts: a data key opens only under
-// its own number.
-func (b *Block) held(l line, used, asked uint32) uint32 {
-	if !l.proven && !b.underRoot() && used > asked && used-asked > firstFormReach {
-		return 0
-	}
-	return used
-}
-
-// above is the number after generation g, at least floor. The highest number of a uint32 has none after it: errExhausted, never 0.
-func above(g, floor uint32) (uint32, error) {
-	if g == math.MaxUint32 {
-		return 0, errExhausted
-	}
-	return max(g+1, floor), nil
-}
-
-// rotate makes the generation after the current one of a line, at least floor, or finds that another instance made it, and makes it the
-// current one here.
-func (b *Block) rotate(ctx context.Context, l line, floor uint32) (uint32, error) {
-	used := b.cache.used(l) // before the line is read, as raise does
-	// Another instance may have rotated since this one cached the generation: read the line again.
-	g, err := b.listed(ctx, l)
-	if b.underRoot() && errors.Is(err, errRootBlob) && !errors.Is(err, errRootSkipped) {
-		// Nothing of the line opens: the rotation takes the first number that is free.
-		g, err = 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	// Under the root the current generation is the highest that opens, and a number above it that an item holds is passed over (makeAt).
-	next, err := above(g, floor)
-	if err != nil {
-		return 0, err
-	}
-	return b.moveTo(ctx, l, next, used, "")
-}
-
-// rotateFrom moves a line past generation g: to the newest generation when another instance has already made one, or to the next number,
-// which it makes. The seal limit and a compromised mark use it, so that two instances that meet the same limit make one generation, not
-// two.
-func (b *Block) rotateFrom(ctx context.Context, l line, g, floor uint32, reason string) (uint32, error) {
-	used := b.cache.used(l) // before the line is read, as raise does
-	cur, err := b.listed(ctx, l)
-	if err != nil {
-		return 0, err
-	}
-	if cur > g && cur >= floor {
-		return cur, nil
-	}
-	next, err := above(g, floor)
-	if err != nil {
-		return 0, err
-	}
-	return b.moveTo(ctx, l, next, used, reason)
-}
-
-// moveTo makes the generation from of a line (makeAt), makes it the current one here and tells the rotation. It starts above used, the
-// highest generation whose key this instance had held before the line was read.
-func (b *Block) moveTo(ctx context.Context, l line, from, used uint32, reason string) (uint32, error) {
-	if used = b.held(l, used, from); used >= from {
-		next, err := above(used, from)
-		if err != nil {
-			return 0, err
-		}
-		from = next
-	}
-	g, err := b.makeAt(ctx, l, from)
-	if err != nil {
-		return 0, err
-	}
-	b.cache.setGeneration(l, g)
-	b.observe(ctx, Event{Action: EventRotate, Purpose: l.purpose, Scope: l.scope, Generation: g, Reason: reason})
-	return g, nil
-}
-
 // erase deletes every wrap of a scope and purpose, of both forms, every generation and every recipient, and every data key of it under
 // the root, whichever the block keeps, with the counters and marks of its generations, and drops them from the cache. The opens that are
 // under way are marked first, so that one that read a wrap before it went does not put its key after the drop.
@@ -724,7 +579,8 @@ func (b *Block) erase(ctx context.Context, scope, purpose string) (int, error) {
 	n := 0
 	var err error
 	for _, l := range forms {
-		b.cache.expectErase(l)
+		// What the process has taken of the line stays: the next generation it makes is above it. That the line is lower now is expected.
+		b.memory.erase(l)
 		var c int
 		c, err = b.eraseWraps(ctx, l)
 		n += c

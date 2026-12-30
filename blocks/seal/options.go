@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"time"
@@ -75,9 +76,15 @@ type Purpose struct {
 	// whose generation is an epoch). Without it Mac uses the current generation, as Seal does.
 	CallerGeneration bool
 	// MinGeneration, when not 0, is the least generation of a UseSeal purpose, or a UseMac purpose without CallerGeneration, that the
-	// block seals or hashes under: a line whose current generation is lower moves to this number. What the lower ones sealed still opens.
-	// It comes from the host's configuration and not from the store, so a host sets it above a generation whose key was compromised.
+	// block seals or hashes under, in every scope: at most MaxMinGeneration. It is a base of the rule of the current generation
+	// (docs/seal-block.md, "Which generation is the current one"): while the current generation of a line is below it, Seal and Mac are
+	// refused (unavailable, reason rotate) until a Rotate makes a generation above it. No call makes a key at this number by itself,
+	// except the first key of a line with none, when the least generation is 1. What the lower ones sealed still opens. It comes from
+	// the host's configuration and not from the store, and it is never lowered. A number that comes from the rotation of one scope goes
+	// into ScopeMinGeneration and not here: here it counts for every scope, and can bring a far generation of another one within 1024.
 	MinGeneration uint32
+	// ScopeMinGeneration is MinGeneration for one scope of the purpose ("" for the installation's own). The higher of the two counts.
+	ScopeMinGeneration map[string]uint32
 }
 
 // WrapForm says which wraps the block writes and uses (Options.Wraps).
@@ -103,9 +110,6 @@ const (
 	// Data sealed under wrapped keys does not open, and keyed hashes have other values (docs/seal-block.md, "Data keys under the root").
 	DataKeysUnderRoot
 )
-
-// floor is the least generation that a purpose seals or hashes under.
-func (p Purpose) floor() uint32 { return max(1, p.MinGeneration) }
 
 // The classes of a signing purpose (record 0049).
 const (
@@ -215,7 +219,7 @@ type Event struct {
 	Scope      string
 	Generation uint32
 	Recipient  string // EventWrap, EventUnwrap, EventUntrusted: the recipient the wrap is for
-	Reason     string // EventRefuse: the refusal's reason; EventRotate: "limit", "compromised" or "min_generation" when the block rotated on its own; EventWarning: WarningLower or WarningNotWrapped
+	Reason     string // EventRefuse: the refusal's reason; EventRotate: "limit" or "compromised" when the block rotated on its own; EventWarning: one of the Warning reasons
 	Count      int    // EventMake: the items written (wraps, or the one blob under the root); EventErase: the items deleted
 
 	// PairGeneration is the generation of a wrapped pair (EventOpenPair, EventRevokePair), the key port's uint64.
@@ -241,20 +245,29 @@ const (
 	// trusted key made. A host alarms on it. It names the purpose, the scope, the generation and the recipient, and is told at most once
 	// for a key in each CacheTTL. With DataKeysUnderRoot it is a stored data key that the root does not open; it names no recipient.
 	EventUntrusted = "wrap.untrusted"
-	// EventWarning is something unusual in the current generation of a line, as read from the store. Nothing is refused because of it. It
-	// names the purpose, the scope, the current generation (0 for none) and a Reason. WarningLower is told once for each time the
-	// generation is lower, WarningNotWrapped at most once for a line in each CacheTTL.
+	// EventWarning is something unusual in the generations of a line. It names the purpose, the scope, a generation and a Reason.
 	EventWarning = "generation.warning"
 )
 
-// The reasons of an EventWarning.
+// The reasons of an EventWarning, and the generation that the event names with each (docs/seal-block.md, "Which generation is the current
+// one").
 const (
-	// WarningLower is a current generation lower than one whose key this instance has held since it started. An Erase made by another
-	// instance does this too.
+	// WarningLower is a current generation lower than one that this process has taken: the event names the lower one (0 for none). An
+	// Erase made by another instance does this too. It is told once for each time the generation is lower.
 	WarningLower = "lower"
-	// WarningNotWrapped is a current generation that has wraps and none for this instance. A call that needs its key is refused, unless
-	// this instance still holds the key in its cache. With DataKeysUnderRoot there are no wraps and it is never told.
+	// WarningNotWrapped is a generation near the current one that has wraps and none for this instance: the instance uses an older one
+	// that it can open, or, when it can open none, waits and its calls are refused. The event names that generation, at most once for a
+	// line in each CacheTTL. With DataKeysUnderRoot there are no wraps and it is never told.
 	WarningNotWrapped = "not_wrapped"
+	// WarningPassedOver is a generation too far above the others to be used (it still opens what was sealed under it), or, for a line
+	// that this process has not seen, the generation that it started from because none was near. It is told once in a process.
+	WarningPassedOver = "passed_over"
+	// WarningRotate is a generation that is missing: a Seal is refused until a Rotate, or until the generation is there again. The event
+	// names the number that is missing, once in a process for a line and number.
+	WarningRotate = "rotate"
+	// WarningUnfinished is a rotation that made a generation while another stands within 1024 above it: the event names that number. It
+	// is the number to put into the scope's least generation (ScopeMinGeneration) before the next Rotate.
+	WarningUnfinished = "unfinished"
 )
 
 // Options is what a host gives the block.
@@ -517,6 +530,19 @@ func (o Options) withDefaults() (Options, map[string]Purpose, error) {
 		if p.MinGeneration != 0 && (!p.dataKey() || p.CallerGeneration) {
 			add("%s.MinGeneration: only a seal purpose, or a mac purpose whose caller does not name the generation, has one", where)
 		}
+		if p.MinGeneration > MaxMinGeneration {
+			add("%s.MinGeneration: at most %d", where, MaxMinGeneration)
+		}
+		if len(p.ScopeMinGeneration) != 0 && (!p.dataKey() || p.CallerGeneration) {
+			add("%s.ScopeMinGeneration: only a seal purpose, or a mac purpose whose caller does not name the generation, has one", where)
+		}
+		for _, scope := range slices.Sorted(maps.Keys(p.ScopeMinGeneration)) {
+			if g := p.ScopeMinGeneration[scope]; !validScope(scope) || g == 0 || g > MaxMinGeneration {
+				add("%s.ScopeMinGeneration[%q]: a scope, with a number from 1 to %d", where, scope, MaxMinGeneration)
+			}
+		}
+		p.ScopeMinGeneration = maps.Clone(p.ScopeMinGeneration) // the block's own, as the slice is
+		o.Purposes[i] = p
 		switch p.Use {
 		case UseSeal:
 			if p.Code == 0 {

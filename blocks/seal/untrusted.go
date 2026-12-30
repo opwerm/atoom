@@ -1,6 +1,7 @@
 package seal
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdh"
 	"crypto/sha256"
@@ -14,26 +15,19 @@ import (
 // until somebody removes it, and every pass and walk meets it again. The block keeps, in memory and bounded, what it has told the host
 // and which bytes it found not to open, so that such items cost little.
 
-// maxRemembered bounds each of the two maps of untrusted. A full one is emptied: a fact may then be told again, and an item asked of the
-// key port again.
-const maxRemembered = 4096
+const (
+	// maxRemembered bounds each of the maps of what was told. A full one is emptied: a fact may then be told again.
+	maxRemembered = 4096
+	// maxClosed bounds the memory of what did not open. A full one makes room by dropping dropClosed entries, no more: a dropped item is
+	// asked of the key port again.
+	maxClosed  = 16384
+	dropClosed = 64
+)
 
 // warning names a warning about a line, for the limit on how often it is told.
 type warning struct {
 	line   line
 	reason string
-}
-
-// checkCurrent tells the host of what is unusual in the current generation g of a line as just read from the store (0 for none), with
-// before as cache.seen answered ahead of that read, and own saying whether g has a wrap for this instance. It refuses nothing. A lower
-// generation is told once for each time it is lower.
-func (b *Block) checkCurrent(ctx context.Context, l line, before, g uint32, own bool) {
-	if b.cache.fell(l, before, g) {
-		b.observe(ctx, Event{Action: EventWarning, Purpose: l.purpose, Scope: l.scope, Generation: g, Reason: WarningLower})
-	}
-	if g > 0 && !own {
-		b.warnLine(ctx, l, g, WarningNotWrapped)
-	}
 }
 
 // warnLine tells a warning about a line, at most once for the line and the reason in each time to live of the cache.
@@ -67,11 +61,12 @@ type untrusted struct {
 	warnedPruned time.Time
 	closed       map[found]time.Time // until when these bytes are not asked of the key port again
 	pruned       time.Time
+	keep         int               // the most entries of closed: maxClosed when 0 (a test sets less)
 	makers       [sha256.Size]byte // the digest of the list of recipients as last seen
 }
 
-// prune drops the entries that have ended, at most once in each ttl, and empties a map that is still full. The caller holds the lock.
-func prune[K comparable](m map[K]time.Time, last *time.Time, now time.Time, ttl time.Duration) {
+// expire drops the entries that have ended, at most once in each ttl. The caller holds the lock.
+func expire[K comparable](m map[K]time.Time, last *time.Time, now time.Time, ttl time.Duration) {
 	if now.Sub(*last) >= ttl {
 		*last = now
 		for k, until := range m {
@@ -80,6 +75,11 @@ func prune[K comparable](m map[K]time.Time, last *time.Time, now time.Time, ttl 
 			}
 		}
 	}
+}
+
+// prune is expire, and empties a map that is still full. The caller holds the lock.
+func prune[K comparable](m map[K]time.Time, last *time.Time, now time.Time, ttl time.Duration) {
+	expire(m, last, now, ttl)
 	if len(m) >= maxRemembered {
 		clear(m)
 	}
@@ -115,7 +115,16 @@ func (b *Block) rememberClosed(f found, ttl time.Duration) {
 	u, now := &b.untrusted, b.opts.Now()
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	prune(u.closed, &u.pruned, now, b.opts.CacheTTL)
+	expire(u.closed, &u.pruned, now, b.opts.CacheTTL)
+	if _, ok := u.closed[f]; !ok && len(u.closed) >= cmp.Or(u.keep, maxClosed) {
+		dropped := 0
+		for k := range u.closed {
+			delete(u.closed, k)
+			if dropped++; dropped == dropClosed {
+				break
+			}
+		}
+	}
 	u.closed[f] = now.Add(ttl)
 }
 
