@@ -216,7 +216,7 @@ func TestTheNextAddress(t *testing.T) {
 		"keys":    {connect.CodeFailedPrecondition, "locked"},
 		"store":   {connect.CodeUnavailable, "store"},
 		"a proxy": {connect.CodeUnavailable, "store"},
-		"slow":    {connect.CodeUnavailable, "store"},
+		"slow":    {connect.CodeUnavailable, "slow"},
 	} {
 		addr := bad.addr
 		if name == "down" {

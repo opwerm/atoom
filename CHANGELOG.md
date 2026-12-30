@@ -11,6 +11,8 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - `key/service`: the log says each minute how many calls were sent to the service, by operation and result, with those sent again apart, and warns when the service says "too many".
 - `key/service`: no halving for answers about the service or one key, one retry with a renewed token, and callers that cannot wait a named `Retry-After` are told at once.
 - `source/appconfig`, `key/openbao`: a process that was frozen between two calls (AWS Lambda) no longer uses a cached document past its poll interval, or a login's token past its time.
+- `key/service`: a check that fails at the start names the call (`seal`, `open` or `capabilities`), the seal purpose, the scope and how the driver signed in; the program no longer says `service: service:`.
+- `key/service`: a call that runs out of time has the reason `slow`, not `store`. The log lines leave out `caller` and `serviceReason` when they are not known, and the program names the caller as `uid N`.
 
 ## v0.42.0 - 2026-12-30
 

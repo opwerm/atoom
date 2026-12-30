@@ -334,7 +334,7 @@ func TestASlowCallDoesNotDropAConnectionThatAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	wg.Wait()
-	wantRefusal(t, "the slow call", slow, connect.CodeUnavailable, "store")
+	wantRefusal(t, "the slow call", slow, connect.CodeUnavailable, "slow")
 	if _, err := encrypt(t.Context(), c, 1, "key"); err != nil {
 		t.Fatal(err)
 	}

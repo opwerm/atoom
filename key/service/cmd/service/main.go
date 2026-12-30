@@ -189,9 +189,23 @@ func hardened(decls []purpose.Declaration, accepts harden.Options, stop func(), 
 	return true
 }
 
+// say writes an error of the driver under the program's name, once: the library's errors begin with the same word.
+func say(stderr io.Writer, err error) {
+	_, _ = fmt.Fprintln(stderr, "service:", strings.TrimPrefix(err.Error(), "service: "))
+}
+
+// peerName names the caller of a call for the journal: the uid that the kernel gave for the other end of the socket, or "".
+func peerName(ctx context.Context) string {
+	p, ok := atoomsocket.PeerFromContext(ctx)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("uid %d", p.UID)
+}
+
 // failed says why a start or a check ended, and with which status.
 func failed(stderr io.Writer, err error) int {
-	_, _ = fmt.Fprintln(stderr, "service:", err)
+	say(stderr, err)
 	if errors.Is(err, service.ErrUnavailable) {
 		return exitAway
 	}
@@ -229,6 +243,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	if !hardened(opts.Purposes, accepts, stop, stderr) {
 		return 1
 	}
+	opts.Caller = peerName
 	host := service.Host{Serve: func(ctx context.Context, path string, h http.Handler) error {
 		return atoomsocket.Serve(ctx, cfg, path, h)
 	}}
@@ -261,7 +276,7 @@ func once(fs *flag.FlagSet, args []string, ready func() error, stderr io.Writer)
 	}
 	svc, err := service.New(opts)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "service:", err)
+		say(stderr, err)
 		return nil, 2
 	}
 	return svc, 0
