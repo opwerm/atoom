@@ -42,10 +42,14 @@ type counted struct {
 	afterEmpty                   atomic.Pointer[func()] // runs once, after the next listing of proven wraps that finds none
 	failMarks                    atomic.Bool            // reads of marks fail
 	failWrite                    atomic.Bool            // the next transaction fails
+	beforeGet                    atomic.Pointer[func(key string)]
 }
 
 func (c *counted) Get(ctx context.Context, req *connect.Request[storev1alpha1.ItemGetRequest]) (*connect.Response[storev1alpha1.ItemGetResponse], error) {
 	c.gets.Add(1)
+	if f := c.beforeGet.Load(); f != nil {
+		(*f)(string(req.Msg.GetKey()))
+	}
 	if c.failNext.CompareAndSwap(true, false) || (c.failMarks.Load() && bytes.Contains(req.Msg.GetKey(), []byte("/mark2/"))) {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("down"))
 	}
@@ -93,6 +97,11 @@ type world struct {
 	limit uint64        // of seals for a generation, when a test sets it: reserved one at a time
 	// macFloor is the MinGeneration of the mac purpose of the nodes started from here on.
 	macFloor uint32
+	// scopeFloor is the ScopeMinGeneration of the seal purpose of the nodes started from here on.
+	scopeFloor map[string]uint32
+	// former are the FormerMakers of the nodes started from here on, and asked counts the reads of the list of recipients.
+	former []*ecdh.PublicKey
+	asked  atomic.Int64
 }
 
 type node struct {
@@ -143,7 +152,7 @@ func (w *world) node(keys *fakeKeys, minGeneration uint32) *node {
 	purposes := conformance.Purposes()
 	for i := range purposes {
 		if purposes[i].Name == conformance.PurposeSeal {
-			purposes[i].MinGeneration = minGeneration
+			purposes[i].MinGeneration, purposes[i].ScopeMinGeneration = minGeneration, w.scopeFloor
 		}
 		if purposes[i].Name == conformance.PurposeMac {
 			purposes[i].MinGeneration = w.macFloor
@@ -157,7 +166,7 @@ func (w *world) node(keys *fakeKeys, minGeneration uint32) *node {
 	n := &node{w: w, keys: keys, store: &counted{ItemServiceClient: w.items}}
 	var recipients seal.Recipients
 	if w.multi {
-		recipients = func(context.Context) ([]*ecdh.PublicKey, error) { return w.list, nil }
+		recipients = func(context.Context) ([]*ecdh.PublicKey, error) { w.asked.Add(1); return w.list, nil }
 	}
 	var reserve uint32
 	if w.limit > 0 {
@@ -170,7 +179,7 @@ func (w *world) node(keys *fakeKeys, minGeneration uint32) *node {
 		Rules: seal.RulesFunc(func(context.Context, seal.Request) (seal.Decision, error) {
 			return seal.Decision{MayCreate: !n.noCreate.Load()}, nil
 		}),
-		Recipients: recipients, Now: w.clock,
+		Recipients: recipients, FormerMakers: w.former, Now: w.clock,
 		Observe: func(_ context.Context, e seal.Event) {
 			switch e.Action {
 			case seal.EventUntrusted:
@@ -211,6 +220,14 @@ func (n *node) seals(want uint32) []byte {
 		n.w.t.Fatalf("sealed under generation %d, want %d", g, want)
 	}
 	return envl
+}
+
+// needsRotate fails the test unless a seal is unavailable with reason rotate.
+func (n *node) needsRotate() {
+	n.w.t.Helper()
+	if _, err := n.trySeal(); connect.CodeOf(err) != connect.CodeUnavailable || reasonOf(err) != seal.ReasonRotate {
+		n.w.t.Fatalf("a seal that is to wait for a rotation: %v", err)
+	}
 }
 
 // refuses fails the test unless a seal is unavailable with reason wrap.
@@ -318,8 +335,8 @@ func line12(t *testing.T) (w *world, a *node, one, two []byte) {
 	return w, a, one, two
 }
 
-// With the wraps of 2 gone, a running instance (once its cache ended, or after Forget) and a new one seal under 1. The running one warns,
-// once; the new one has nothing to compare with.
+// With the wraps of 2 gone, a running instance (once its cache ended, or after Forget) waits for a rotation and a new one seals under 1.
+// The running one warns that the line is lower, once; the new one has nothing to compare with. A rotation on the running one ends it.
 func TestOwnWrapsRemovedGenerationIsLower(t *testing.T) {
 	for name, end := range map[string]func(*world, *node){
 		"ttl":    func(w *world, _ *node) { w.expire() },
@@ -332,9 +349,9 @@ func TestOwnWrapsRemovedGenerationIsLower(t *testing.T) {
 			}
 			w.del(wrapName(2, a.b.Recipient()))
 			end(w, a)
-			a.seals(1)
+			a.needsRotate()
 			a.b.Forget()
-			a.seals(1)
+			a.needsRotate()
 			if n := a.warned(seal.WarningLower); n != 1 {
 				t.Fatalf("%d warnings", n)
 			}
@@ -343,12 +360,14 @@ func TestOwnWrapsRemovedGenerationIsLower(t *testing.T) {
 			if b.warned(seal.WarningLower) != 0 || a.untrusted.Load() != 0 {
 				t.Fatal("told")
 			}
+			a.rotates(3)
+			a.seals(3)
 		})
 	}
 }
 
-// An Erase of this instance starts the line again with no warning, a call that reads the line while it runs included. An Erase of another
-// instance is a lower generation here, told once, and once more when the line is lower again.
+// An Erase of this instance starts the line again with no warning, a call that reads the line while it runs included, and above what the
+// process has taken. An Erase of another instance is a lower generation here, told once, and once more when the line is lower again.
 func TestOwnWrapsLowerAfterAnErase(t *testing.T) {
 	w, a, _, _ := line12(t)
 	during := func() {
@@ -366,7 +385,7 @@ func TestOwnWrapsLowerAfterAnErase(t *testing.T) {
 		t.Fatalf("%d warnings of its own Erase", n)
 	}
 	a.erase()
-	a.seals(1) // after an Erase of this instance, the lowest number
+	a.seals(4) // above what the process has taken
 
 	w, a, _, _ = line12(t)
 	w.node(a.keys, 0).erase()
@@ -381,9 +400,9 @@ func TestOwnWrapsLowerAfterAnErase(t *testing.T) {
 	a.rotates(5)
 	w.del(wrapName(5, a.b.Recipient()))
 	w.expire()
-	a.seals(4)
+	a.needsRotate()
 	a.b.Forget()
-	a.seals(4)
+	a.needsRotate()
 	if n := a.warned(seal.WarningLower); n != 2 {
 		t.Fatalf("%d warnings", n)
 	}
@@ -417,15 +436,15 @@ func TestOwnWrapsLowerToldOnARefusedGeneration(t *testing.T) {
 	w.del(wrapName(3, a.b.Recipient()), wrapName(3, b.b.Recipient()))
 	replaceWrap(t, w, a, b, "not an item")
 	w.expire()
-	a.refuses()
+	a.needsRotate()
 	if n := a.warned(seal.WarningLower); n != 1 {
 		t.Fatalf("%d warnings", n)
 	}
 }
 
-// With several recipients and only this instance's wrap of 2 gone, the line stays at 2: calls are refused with reason wrap, and one
-// warning is told. In both forms of wrap.
-func TestOwnWrapRemovedWithPeersRefuses(t *testing.T) {
+// With several recipients and only this instance's wrap of 2 gone: a process that has taken 2, or whose least generation is 2, waits for a
+// rotation; a new one seals under 1. Each tells once that 2 has no wrap for it. In both forms of wrap.
+func TestOwnWrapRemovedWithPeers(t *testing.T) {
 	for _, form := range []seal.WrapForm{seal.WrapsProven, seal.WrapsFirstForm} {
 		w := newWorld(t, true)
 		w.form = form
@@ -439,9 +458,14 @@ func TestOwnWrapRemovedWithPeersRefuses(t *testing.T) {
 		}
 		w.del(key)
 		w.expire()
-		for _, n := range []*node{a, w.node(a.keys, 0), w.node(a.keys, 2)} {
-			n.refuses()
-			n.refuses()
+		fresh := w.node(a.keys, 0)
+		fresh.seals(1)
+		fresh.seals(1)
+		for _, n := range []*node{a, w.node(a.keys, 2)} {
+			n.needsRotate()
+			n.needsRotate()
+		}
+		for _, n := range []*node{a, fresh} {
 			if c := n.warned(seal.WarningNotWrapped); c != 1 {
 				t.Fatalf("form %d: %d warnings", form, c)
 			}
@@ -455,7 +479,7 @@ func TestOwnWrapsRemovedPassForgetsTheLine(t *testing.T) {
 	w, a, one, _ := line12(t)
 	w.del(wrapName(2, a.b.Recipient()))
 	a.rewrap(false)
-	a.seals(1)
+	a.needsRotate()
 	if n := a.warned(seal.WarningLower); n != 1 {
 		t.Fatalf("%d warnings", n)
 	}
@@ -484,18 +508,20 @@ func TestOwnWrapsRotationStartsAboveTheHeld(t *testing.T) {
 	}
 }
 
-// The same for a floor that moves a line up.
+// The same for a process with a least generation.
 func TestOwnWrapsFloorStartsAboveTheHeld(t *testing.T) {
 	w, a, _, _ := line12(t)
 	n := w.node(a.keys, 2)
 	n.seals(2)
 	w.del(wrapName(2, a.b.Recipient()))
 	w.expire()
+	n.needsRotate()
+	n.rotates(3)
 	n.seals(3)
 }
 
-// The current generation and the marks are read from the items of the store. This checks which generation a floor and a running instance
-// use when the mark of 1 and the wrap of 2 are not among them.
+// The current generation and the marks are read from the items of the store: with the mark of 1 and the wrap of 2 gone, an instance with a
+// least generation of 2 and one that has taken 2 both wait for a rotation.
 func TestOwnWrapsFloorAndCurrentFromTheStore(t *testing.T) {
 	w := newWorld(t, false)
 	a := w.node(nil, 0)
@@ -504,12 +530,11 @@ func TestOwnWrapsFloorAndCurrentFromTheStore(t *testing.T) {
 	a.seals(2)
 	w.del(wrapName(2, a.b.Recipient()), "seal/mark2/t1/"+conformance.PurposeSeal+"/1")
 	w.expire()
-	w.node(a.keys, 2).seals(2)
-	w.del(wrapName(2, a.b.Recipient()))
-	a.seals(1)
+	w.node(a.keys, 2).needsRotate()
+	a.needsRotate()
 }
 
-// No key is made under a number that is marked compromised: a rotation and a floor pass over it.
+// No key is made under a number that is marked compromised: a rotation passes over it, with a least generation or without.
 func TestOwnWrapsMarkedNumberIsPassedOver(t *testing.T) {
 	marked := func(t *testing.T) (*world, *node) {
 		t.Helper()
@@ -529,7 +554,10 @@ func TestOwnWrapsMarkedNumberIsPassedOver(t *testing.T) {
 	})
 	t.Run("floor", func(t *testing.T) {
 		w, a := marked(t)
-		w.node(a.keys, 2).seals(3)
+		n := w.node(a.keys, 2)
+		n.needsRotate()
+		n.rotates(3)
+		n.seals(3)
 	})
 }
 
@@ -539,7 +567,8 @@ func TestOwnWrapsMarkedNumberIsNotMadeAgain(t *testing.T) {
 	a.b.DropCachedKey("t1", conformance.PurposeSeal, 2)
 	w.node(a.keys, 0).mark(2)
 	w.del(wrapName(2, a.b.Recipient()), wrapName(3, a.b.Recipient()))
-	a.seals(1)
+	a.needsRotate()
+	a.rotates(3)
 	if w.get(wrapName(2, a.b.Recipient())) != nil {
 		t.Fatal("a wrap of the marked number")
 	}
@@ -562,95 +591,110 @@ func TestOwnWrapsMarkedNumberOfTheCaller(t *testing.T) {
 	}
 }
 
-// With MinGeneration 2 and no wrap of 2 in the store, the floor makes the key of 2 with a new make.
-func TestOwnWrapsMinGenerationMakesItsNumber(t *testing.T) {
+// With MinGeneration 2 and no wrap of 2 in the store, no seal makes a key at 2: a rotation makes the number above it.
+func TestOwnWrapsMinGenerationMakesNoKeyByItself(t *testing.T) {
 	w, a, _, two := line12(t)
 	w.del(wrapName(2, a.b.Recipient()))
 	n := w.node(a.keys, 2)
-	n.seals(2)
+	n.needsRotate()
+	if w.get(wrapName(2, a.b.Recipient())) != nil || w.get(wrapName(3, a.b.Recipient())) != nil {
+		t.Fatal("a seal made a key")
+	}
+	n.rotates(3)
+	n.seals(3)
 	if err := n.open(two); reasonOf(err) != seal.ReasonOpen {
 		t.Fatalf("%v", err)
 	}
 }
 
-// With one recipient, an item under its own label at the floor that is no wrap of it makes the line go to the next number.
+// With one recipient, an item under its own label at the least generation that is no wrap of it is passed over by a rotation.
 func TestOwnWrapsOwnItemAtTheFloor(t *testing.T) {
 	w, a, _, _ := line12(t)
 	w.put(wrapName(2, a.b.Recipient()), []byte("not an item"))
 	n := w.node(a.keys, 2)
+	n.needsRotate()
+	n.rotates(3)
 	n.seals(3)
 	if n.untrusted.Load() != 1 {
 		t.Fatalf("%d facts", n.untrusted.Load())
 	}
 }
 
-// An item under another label counts as a generation.
-func TestOwnWrapsItemOfAnotherLabelRefuses(t *testing.T) {
-	for name, g := range map[string]uint32{"at the floor": 2, "at the highest number": math.MaxUint32} {
+// An item under another label counts as a generation: at the least generation it is told as one with no wrap for this instance, and far
+// above it is named by the rotation and left alone.
+func TestOwnWrapsItemOfAnotherLabel(t *testing.T) {
+	for name, c := range map[string]struct {
+		g      uint32
+		warned int
+	}{"at the floor": {2, 1}, "far above it": {9000, 0}} {
 		t.Run(name, func(t *testing.T) {
 			w, a, _, _ := line12(t)
 			w.del(wrapName(2, a.b.Recipient()))
-			w.put(wrapName(g, "another"), []byte("not an item"))
+			w.put(wrapName(c.g, "another"), []byte("not an item"))
 			n := w.node(a.keys, 2)
-			n.refuses()
-			n.refuses()
-			if n.untrusted.Load() != 0 || n.warned(seal.WarningNotWrapped) != 1 {
-				t.Fatalf("%d facts, %d warnings", n.untrusted.Load(), n.warned(seal.WarningNotWrapped))
+			n.needsRotate()
+			n.needsRotate()
+			if n.untrusted.Load() != 0 || n.warned(seal.WarningNotWrapped) != c.warned || n.warned(seal.WarningRotate) != 1 {
+				t.Fatalf("%d facts, %d and %d warnings", n.untrusted.Load(), n.warned(seal.WarningNotWrapped), n.warned(seal.WarningRotate))
 			}
-			n.mu.Lock()
-			e := n.warnings[0]
-			n.mu.Unlock()
-			if e.Generation != g || e.Scope != "t1" || e.Purpose != conformance.PurposeSeal || e.Recipient != "" {
-				t.Fatalf("%+v", e)
+			res, err := n.b.Rotate(context.Background(), connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: conformance.PurposeSeal, Scope: "t1"}))
+			if err != nil {
+				t.Fatal(err)
 			}
-			if g == math.MaxUint32 {
-				if _, err := n.rotate(); reasonOf(err) != seal.ReasonGeneration {
-					t.Fatalf("rotate: %v", err)
-				}
+			far := uint32(0)
+			if c.g == 9000 {
+				far = c.g
+			}
+			if m := res.Msg; m.GetGeneration() != 3 || !m.GetFinished() || m.GetAbove() != 0 || m.GetFarAbove() != far {
+				t.Fatalf("%v", m)
 			}
 		})
 	}
 }
 
-// atTheHighest is an instance whose floor is the highest number, with the key of it cached for longer than the current generation, and
-// then with no wrap of the line left. A floor meets a key that the instance holds at its own number only there: below it, a new
-// generation starts above the held ones.
-func atTheHighest(t *testing.T) (w *world, n *node) {
+// openedAhead is an instance that has opened a value of generation 2, and so holds its key, and has not taken a generation above 1; then
+// the wrap of 2 goes.
+func openedAhead(t *testing.T) (w *world, n *node, two []byte) {
 	t.Helper()
 	w, a, _, _ := line12(t)
-	n = w.node(a.keys, math.MaxUint32)
-	envl := n.seals(math.MaxUint32)
-	w.advance(seal.DefaultCacheTTL * 2 / 3)
-	n.b.DropCachedKey("t1", conformance.PurposeSeal, math.MaxUint32)
-	if err := n.open(envl); err != nil {
+	w.del(wrapName(2, a.b.Recipient()))
+	n = w.node(a.keys, 0)
+	n.seals(1)
+	w2 := w.node(a.keys, 0)
+	w2.rotates(2)
+	two = w2.seals(2)
+	if err := n.open(two); err != nil {
 		t.Fatal(err)
 	}
-	w.del(wrapName(1, a.b.Recipient()), wrapName(2, a.b.Recipient()), wrapName(math.MaxUint32, a.b.Recipient()))
-	w.advance(seal.DefaultCacheTTL * 2 / 5)
-	return w, n
+	w.del(wrapName(2, a.b.Recipient()))
+	return w, n, two
 }
 
-// A floor that meets a cached key with no wrap makes the key and its wraps.
+// A rotation to a number whose key the instance holds, and whose wrap is gone, makes a new key and its wraps.
 func TestOwnWrapsCachedKeyWithoutWrapIsNotMade(t *testing.T) {
-	w, n := atTheHighest(t)
-	kept := n.seals(math.MaxUint32)
-	if w.get(wrapName(math.MaxUint32, n.b.Recipient())) == nil {
+	w, n, old := openedAhead(t)
+	n.rotates(2)
+	kept := n.seals(2)
+	if w.get(wrapName(2, n.b.Recipient())) == nil {
 		t.Fatal("no wrap was written")
 	}
 	w.expire()
 	if err := n.open(kept); err != nil {
 		t.Fatalf("what was sealed: %v", err)
 	}
+	if err := n.open(old); reasonOf(err) != seal.ReasonOpen {
+		t.Fatalf("what was sealed under the key that went: %v", err)
+	}
 }
 
 // A store that does not answer the read of the wrap of a cached key is an error, not a yes and not a no.
 func TestOwnWrapsCachedKeyWithAFailingRead(t *testing.T) {
-	_, n := atTheHighest(t)
+	_, n, _ := openedAhead(t)
 	n.store.failNext.Store(true)
-	if _, err := n.trySeal(); reasonOf(err) != seal.ReasonStore {
+	if _, err := n.rotate(); reasonOf(err) != seal.ReasonStore {
 		t.Fatalf("%v", err)
 	}
-	n.seals(math.MaxUint32)
+	n.rotates(2)
 }
 
 // A cached key counts as made only while the store has the wrap it came from. When it has not, a make of that number that is under way is
@@ -677,55 +721,8 @@ func TestOwnWrapsCachedKeyAndItsWrap(t *testing.T) {
 	}
 }
 
-// A make that drops a cached key does not wait for the calls that use it: a seal that the store holds back stops no other line.
-func TestOwnWrapsDroppedKeyInUseStopsNoOtherLine(t *testing.T) {
-	const patience = time.Minute // for a slow machine: the test waits this long only when it fails
-	w, a, _, _ := line12(t)
-	envl := w.node(a.keys, math.MaxUint32).seals(math.MaxUint32) // the highest number: a floor meets a held key at its own number only there
-	n := w.node(a.keys, math.MaxUint32)
-	n.mark(1) // reads and caches the current generation, the highest
-	w.advance(seal.DefaultCacheTTL * 2 / 3)
-	n.b.DropCachedKey("t1", conformance.PurposeSeal, math.MaxUint32)
-	if err := n.open(envl); err != nil { // the key now lives longer than the current generation
-		t.Fatal(err)
-	}
-	h := &held{at: make(chan struct{}), release: make(chan struct{})}
-	n.store.holdNext.Store(h)
-	var calls sync.WaitGroup
-	release := sync.OnceFunc(func() { close(h.release) })
-	t.Cleanup(func() { release(); calls.Wait() })
-	calls.Go(func() { _, _ = n.trySeal() }) // holds the cached key, and waits for the counter
-	<-h.at
-	w.del(wrapName(1, a.b.Recipient()), wrapName(2, a.b.Recipient()), wrapName(math.MaxUint32, a.b.Recipient()))
-	w.advance(seal.DefaultCacheTTL * 2 / 5)
-	calls.Go(func() { _, _ = n.trySeal() }) // finds no generation, and makes the floor's
-	deadline := time.Now().Add(patience)
-	for w.get(wrapName(math.MaxUint32, a.b.Recipient())) == nil {
-		if time.Now().After(deadline) {
-			t.Fatal("the make did not finish")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	other := make(chan error, 1)
-	calls.Go(func() {
-		_, err := n.b.Rotate(context.Background(), connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: conformance.PurposeSeal, Scope: "t2"}))
-		if err == nil {
-			_, err = n.sealIn("t3")
-		}
-		other <- err
-	})
-	select {
-	case err := <-other:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(patience):
-		t.Fatal("another line waits")
-	}
-}
-
-// The same when it is a read of the current generation that drops the key: a call for that line is answered while another use of the key
-// is held back.
+// A read of the line that drops a cached key does not wait for the calls that use it: a call for that line is answered while another use
+// of the key is held back.
 func TestOwnWrapsDroppedKeyInUseStopsNoReadOfTheLine(t *testing.T) {
 	w, a, b, two := twoNodes(t)
 	n := w.node(a.keys, 0)
@@ -751,7 +748,7 @@ func TestOwnWrapsDroppedKeyInUseStopsNoReadOfTheLine(t *testing.T) {
 	})
 	select {
 	case err := <-got:
-		if reasonOf(err) != seal.ReasonWrap {
+		if reasonOf(err) != seal.ReasonRotate {
 			t.Fatalf("%v", err)
 		}
 	case <-time.After(time.Minute):
@@ -763,32 +760,32 @@ func TestOwnWrapsDroppedKeyInUseStopsNoReadOfTheLine(t *testing.T) {
 // not to keep its key.
 func TestOwnWrapsReadOfTheLineAndItsWrap(t *testing.T) {
 	w, a, b, _ := twoNodes(t)
-	read := func() bool {
+	read := func() (bool, error) {
 		t.Helper()
 		g, stale, err := a.b.ReadCurrent(context.Background(), "t1", conformance.PurposeSeal, 2)
-		if err != nil || g != 2 {
-			t.Fatalf("%d, %v", g, err)
+		if err == nil && g != 2 {
+			t.Fatalf("%d", g)
 		}
-		return stale
+		return stale, err
 	}
-	if read() {
-		t.Fatal("told with its wrap")
+	if stale, err := read(); stale || err != nil {
+		t.Fatalf("with its wrap: stale %t, %v", stale, err)
 	}
 	replaceWrap(t, w, a, b, "not an item")
-	if !read() {
-		t.Fatal("not told with another wrap")
+	if stale, err := read(); !stale || err == nil {
+		t.Fatalf("with another wrap: stale %t, %v", stale, err)
 	}
 }
 
-// No key is made at a number that a floor or a rotation reads: a seal and a Mac that find no wrap at the current generation read the line
-// again.
+// No key is made at a number that is only read: an item far above the line is passed over, and nothing is written at its number.
 func TestOwnWrapsNoKeyAtAReadNumber(t *testing.T) {
 	w, a, _, _ := line12(t)
 	other := wrapName(math.MaxUint32, "another")
 	w.put(other, []byte("not an item"))
 	w.expire()
-	a.refuses()
+	a.seals(2)
 	w.del(other)
+	w.expire()
 	a.seals(2)
 	if w.get(wrapName(math.MaxUint32, a.b.Recipient())) != nil {
 		t.Fatal("a key was made at the read number")
@@ -796,12 +793,11 @@ func TestOwnWrapsNoKeyAtAReadNumber(t *testing.T) {
 	a.rotates(3)
 }
 
-// A cached current generation whose key has ended and whose wraps are gone is read again: a seal and a Mac go to the line as the store
-// has it.
+// A cached current generation whose key has ended and whose wraps are gone is read again: a seal and a Mac find that the line, as the
+// store has it, waits for a rotation.
 func TestOwnWrapsCachedNumberIsReadAgain(t *testing.T) {
 	w, a, _, two := line12(t)
-	one, err := a.mac(conformance.PurposeMac, 0, false)
-	if err != nil {
+	if _, err := a.mac(conformance.PurposeMac, 0, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.b.Rotate(context.Background(), connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: conformance.PurposeMac, Scope: "t1"})); err != nil {
@@ -811,8 +807,8 @@ func TestOwnWrapsCachedNumberIsReadAgain(t *testing.T) {
 	a.b.DropCachedKey("t1", conformance.PurposeSeal, 2)
 	a.b.DropCachedKey("t1", conformance.PurposeMac, 2)
 	w.del(wrapName(2, a.b.Recipient()), macWrap)
-	a.seals(1)
-	if got, err := a.mac(conformance.PurposeMac, 0, false); err != nil || !bytes.Equal(got, one) {
+	a.needsRotate()
+	if _, err := a.mac(conformance.PurposeMac, 0, false); reasonOf(err) != seal.ReasonRotate {
 		t.Fatalf("%v", err)
 	}
 	if w.get(wrapName(2, a.b.Recipient())) != nil || w.get(macWrap) != nil {
@@ -853,34 +849,45 @@ func TestOwnWrapsNoKeyAfterTheLastLook(t *testing.T) {
 			n.noCreate.Store(c.noCreate)
 			key := "seal/wrap/t1/" + c.purpose + "/1/" + a.b.Recipient()
 			value := w.get(key)
-			listings := 0
-			var flip func()
-			flip = func() { // the wrap goes after a look, and is back after the listing of the open
-				if listings++; listings%2 == 1 {
-					w.del(key)
-				} else {
+			defer func() { // the next case finds the wrap again
+				if w.get(key) == nil {
 					w.put(key, value)
 				}
-				n.store.afterQuery.Store(&flip)
+			}()
+			gone := func(read string) { // the wrap goes before each open reads it,
+				if read == key && w.get(key) != nil {
+					w.del(key)
+				}
 			}
-			n.store.afterQuery.Store(&flip)
+			var back func()
+			back = func() { // and is back for the next listing
+				if w.get(key) == nil {
+					w.put(key, value)
+				}
+				n.store.afterQuery.Store(&back)
+			}
+			n.store.beforeGet.Store(&gone)
+			n.store.afterQuery.Store(&back)
 			err := c.call(n)
 			if connect.CodeOf(err) != c.code || reasonOf(err) != c.reason {
 				t.Fatalf("%v", err)
 			}
-			if q := n.store.queries.Load(); q != 2*c.looks || n.store.puts.Load() != 0 {
+			// Three listings for a look: that of the line, and that of each of the two opens.
+			if q := n.store.queries.Load(); q != 3*c.looks || n.store.puts.Load() != 0 {
 				t.Fatalf("%d listings, %d puts", q, n.store.puts.Load())
 			}
 		})
 	}
 }
 
-// A floor makes no first key of a line where the rules let the call make none: a seal and a Mac.
+// A least generation above 1 lets no call make the first key of a line, and where the rules let the call make none the answer is that: a
+// seal and a Mac.
 func TestOwnWrapsFloorAsksTheRules(t *testing.T) {
 	for _, purpose := range []string{conformance.PurposeSeal, conformance.PurposeMac} {
 		w := newWorld(t, false)
-		a := w.node(nil, 0)
-		call := func(n *node) error {
+		w.macFloor = 3
+		n := w.node(nil, 3)
+		call := func() error {
 			if purpose == conformance.PurposeMac {
 				_, err := n.mac(purpose, 0, false)
 				return err
@@ -888,104 +895,37 @@ func TestOwnWrapsFloorAsksTheRules(t *testing.T) {
 			_, err := n.trySeal()
 			return err
 		}
-		if err := call(a); err != nil {
-			t.Fatal(err)
-		}
-		w.macFloor = 3
-		n := w.node(a.keys, 3)
 		n.noCreate.Store(true)
-		n.store.failWrite.Store(true) // the move to the floor fails, and the generation 1 that was read stays cached
-		if err := call(n); reasonOf(err) != seal.ReasonStore {
-			t.Fatalf("%s: %v", purpose, err)
+		if err := call(); connect.CodeOf(err) != connect.CodePermissionDenied || reasonOf(err) != seal.ReasonCreate || n.store.puts.Load() != 0 {
+			t.Fatalf("%s: %v, %d puts", purpose, err, n.store.puts.Load())
 		}
-		n.store.failWrite.Store(false)
-		if _, err := a.b.Erase(context.Background(), connect.NewRequest(&sealv1alpha1.EraseRequest{Scope: "t1"})); err != nil {
-			t.Fatal(err)
-		}
-		n.store.puts.Store(0)
-		err := call(n)
-		if connect.CodeOf(err) != connect.CodePermissionDenied || reasonOf(err) != seal.ReasonCreate || n.store.puts.Load() != 0 {
+		n.noCreate.Store(false)
+		if err := call(); connect.CodeOf(err) != connect.CodeUnavailable || reasonOf(err) != seal.ReasonRotate || n.store.puts.Load() != 0 {
 			t.Fatalf("%s: %v, %d puts", purpose, err, n.store.puts.Load())
 		}
 	}
 }
 
-// In the first form a held generation counts for a move when it is at most 1024 above the number asked for. In the proven form every
-// held generation counts.
-func TestOwnWrapsFirstFormHeldFarAbove(t *testing.T) {
-	// holds is an instance on which a line has the generations 1 and held, whose key it has held, and then has held no more.
-	holds := func(form seal.WrapForm, held uint32, removeFirst bool) (*world, *node) {
-		w := newWorld(t, false)
-		w.form = form
-		a := w.node(nil, 0)
-		a.seals(1)
-		value := w.node(a.keys, held).seals(held)
-		if err := a.open(value); err != nil {
-			t.Fatal(err)
+// A generation that the process has only opened is not taken: it moves no rotation, however far above the line it stands. In both forms of
+// wrap.
+func TestOwnWrapsAHeldKeyDoesNotRaiseTheLine(t *testing.T) {
+	for _, form := range []seal.WrapForm{seal.WrapsProven, seal.WrapsFirstForm} {
+		for _, held := range []uint32{2 + 1024, seal.MaxMinGeneration} {
+			w := newWorld(t, false)
+			w.form = form
+			a := w.node(nil, 0)
+			a.seals(1)
+			other := w.node(a.keys, held)
+			other.rotates(held + 1)
+			value := other.seals(held + 1)
+			if err := a.open(value); err != nil {
+				t.Fatal(err)
+			}
+			w.expire()
+			a.seals(1)
+			a.rotates(2)
 		}
-		kind := "wrap2"
-		if form == seal.WrapsFirstForm {
-			kind = "wrap"
-		}
-		name := func(g uint32) string {
-			return fmt.Sprintf("seal/%s/t1/%s/%d/%s", kind, conformance.PurposeSeal, g, a.b.Recipient())
-		}
-		w.del(name(held))
-		if removeFirst {
-			w.del(name(1))
-		}
-		w.expire()
-		return w, a
 	}
-	// A rotation from 1 asks for 2.
-	for _, c := range []struct {
-		form       seal.WrapForm
-		held, want uint32
-	}{
-		{seal.WrapsFirstForm, 2 + 1024, 2 + 1024 + 1},
-		{seal.WrapsFirstForm, 2 + 1025, 2},
-		{seal.WrapsProven, 2 + 1025, 2 + 1025 + 1},
-	} {
-		_, a := holds(c.form, c.held, false)
-		a.rotates(c.want)
-	}
-	// A line with no generation is asked for 1.
-	for held, want := range map[uint32]uint32{1 + 1024: 1 + 1024 + 1, 1 + 1025: 1} {
-		_, a := holds(seal.WrapsFirstForm, held, true)
-		a.seals(want)
-	}
-}
-
-// Calls at the same moment that raise a line to its floor make one generation: another call runs between the listing and the move.
-func TestOwnWrapsOneGenerationForAFloor(t *testing.T) {
-	w := newWorld(t, false)
-	a := w.node(nil, 0)
-	a.seals(1)
-	n := w.node(a.keys, 3)
-	second := func() { n.seals(3) }
-	first := func() { n.store.afterQuery.Store(&second) } // the listing that the raise itself reads
-	n.store.afterQuery.Store(&first)
-	n.seals(3)
-	if w.get(wrapName(4, a.b.Recipient())) != nil {
-		t.Fatal("two generations")
-	}
-}
-
-// A cached generation below the floor is read again before the line is moved: a generation at the floor that another instance made is used.
-func TestOwnWrapsFloorReadsTheLineAgain(t *testing.T) {
-	w := newWorld(t, false)
-	a := w.node(nil, 0)
-	a.seals(1)
-	n := w.node(a.keys, 3)
-	n.store.failWrite.Store(true) // the move fails, and the generation 1 that was read stays cached
-	if _, err := n.trySeal(); reasonOf(err) != seal.ReasonStore {
-		t.Fatalf("%v", err)
-	}
-	envl := w.node(a.keys, 3).seals(3)
-	if err := n.open(envl); err != nil { // n holds the key of 3
-		t.Fatal(err)
-	}
-	n.seals(3)
 }
 
 // One seal limit makes one generation, also with calls at the same moment: another call meets the limit between the listing of the first
@@ -1033,19 +973,15 @@ func TestOwnWrapsAMoveSeesTheNewerLine(t *testing.T) {
 			w.limit = 2
 			behind(w).seals(3)
 		},
-		"floor": func(w *world) {
+		"least generation": func(w *world) {
 			a := w.node(nil, 0)
 			a.seals(1)
 			n := w.node(a.keys, 3)
-			n.store.failWrite.Store(true) // the move fails, and the generation 1 that was read stays cached
-			if _, err := n.trySeal(); reasonOf(err) != seal.ReasonStore {
-				w.t.Fatalf("%v", err)
-			}
-			n.store.failWrite.Store(false)
+			n.needsRotate()
 			b := w.node(a.keys, 3)
-			b.seals(3)
 			b.rotates(4)
-			n.seals(4)
+			b.rotates(5)
+			n.seals(5)
 		},
 		"mark": func(w *world) {
 			a := behind(w)
@@ -1155,21 +1091,19 @@ func TestOwnWrapsMarkedNumberOfTheCallerWithAnItem(t *testing.T) {
 // When a generation is passed over and the key of the one below is already cached, the mark of that one is read before it is used: a mark
 // written since it was cached holds, and a read that fails refuses.
 func TestOwnWrapsMarkOfACachedKeyBelow(t *testing.T) {
-	w, a, one, _ := line12(t) // the key of 2 is cached from now
-	w.advance(seal.DefaultCacheTTL * 2 / 3)
-	a.b.DropCachedKey("t1", conformance.PurposeSeal, 1)
-	if err := a.open(one); err != nil { // the key of 1 is cached for longer, with no mark
+	w, a, one, _ := line12(t)
+	n := w.node(a.keys, 0)              // has taken no generation
+	if err := n.open(one); err != nil { // the key of 1 is cached, with no mark
 		t.Fatal(err)
 	}
 	w.node(a.keys, 0).mark(1)
-	w.advance(seal.DefaultCacheTTL * 2 / 5) // the key of 2 and the current generation have ended
 	w.put(wrapName(2, a.b.Recipient()), []byte("not an item"))
-	a.store.failMarks.Store(true)
-	if _, err := a.trySeal(); reasonOf(err) != seal.ReasonStore {
+	n.store.failMarks.Store(true)
+	if _, err := n.trySeal(); reasonOf(err) != seal.ReasonStore {
 		t.Fatalf("with a mark that cannot be read: %v", err)
 	}
-	a.store.failMarks.Store(false)
-	if _, err := a.trySeal(); connect.CodeOf(err) != connect.CodeFailedPrecondition || reasonOf(err) != seal.ReasonCompromised {
+	n.store.failMarks.Store(false)
+	if _, err := n.trySeal(); connect.CodeOf(err) != connect.CodeFailedPrecondition || reasonOf(err) != seal.ReasonCompromised {
 		t.Fatalf("%v", err)
 	}
 }
@@ -1282,7 +1216,7 @@ func TestOwnWrapsUnprovenTenRounds(t *testing.T) {
 	}
 }
 
-// One pass is enough to tell, and the next seal of A is refused at the same generation.
+// One pass is enough to tell, and the next seal of A waits for a rotation: it has taken 2, which no longer opens.
 func TestOwnWrapsUnprovenAPassTellsAndSealRefuses(t *testing.T) {
 	for _, how := range replacements {
 		t.Run(how, func(t *testing.T) {
@@ -1292,24 +1226,24 @@ func TestOwnWrapsUnprovenAPassTellsAndSealRefuses(t *testing.T) {
 			if a.untrusted.Load() != 1 {
 				t.Fatalf("%d facts", a.untrusted.Load())
 			}
-			a.refuses()
+			a.needsRotate()
 			b.seals(2)
 		})
 	}
 }
 
-// After A's cache ends a seal and an open of generation 2 are unavailable with reason wrap. Removing the item and a pass of B repair it,
-// and the next call sees the repair. A new instance with the same item refuses too.
+// After A's cache ends a seal of A waits for a rotation and an open of generation 2 is unavailable with reason wrap. Removing the item and
+// a pass of B repair it, and the next call sees the repair. A new instance with the same item seals under 1.
 func TestOwnWrapsUnprovenAfterTheCacheEnds(t *testing.T) {
 	w, a, b, two := twoNodes(t)
 	replaceWrap(t, w, a, b, "other ephemeral, maker A")
 	w.expire()
-	a.refuses()
-	a.refuses()
+	a.needsRotate()
+	a.needsRotate()
 	if err := a.open(two); connect.CodeOf(err) != connect.CodeUnavailable || reasonOf(err) != seal.ReasonWrap {
 		t.Fatalf("%v", err)
 	}
-	w.node(a.keys, 0).refuses()
+	w.node(a.keys, 0).seals(1)
 	if a.untrusted.Load() != 1 {
 		t.Fatalf("%d facts", a.untrusted.Load())
 	}
@@ -1331,14 +1265,14 @@ func TestOwnWrapsUnprovenBesideACachedKey(t *testing.T) {
 	}
 	replaceWrap(t, w, a, b, "not an item")
 	w.advance(seal.DefaultCacheTTL * 2 / 5)
-	a.refuses()
+	a.needsRotate()
 	if a.untrusted.Load() != 1 {
 		t.Fatalf("%d facts", a.untrusted.Load())
 	}
 }
 
-// A refused seal and a refused Mac look at the line twice and no more, and the refused generation is not cached: the next call does the
-// same.
+// A refused seal and a refused Mac look at the line once, with one listing and no other read, and the refused generation is not cached:
+// the next call does the same.
 func TestOwnWrapsCostOfARefusal(t *testing.T) {
 	w := newWorld(t, true)
 	a, b := w.node(nil, 0), w.node(nil, 0)
@@ -1363,15 +1297,15 @@ func TestOwnWrapsCostOfARefusal(t *testing.T) {
 	}
 	for name, call := range map[string]func(){"seal": a.refuses, "mac": mac} {
 		for range 2 {
-			if q, g := cost(call); q != 2 || g != 4 {
+			if q, g := cost(call); q != 1 || g != 0 {
 				t.Fatalf("%s: %d listings, %d reads", name, q, g)
 			}
 		}
 	}
 }
 
-// A Mac follows the line back when nothing but this instance's own item of 2 is or was there: it answers the hash of generation 1. With
-// a peer's wrap of 2 beside the own one, which does not open or is not there, it is refused.
+// A Mac of a process that has taken 2 waits for a rotation when its own item of 2 is gone or does not open, with a peer's wrap beside it
+// or without. A new process answers the hash of generation 1.
 func TestOwnWrapsExistingMac(t *testing.T) {
 	for name, c := range map[string]struct{ peers, replaced bool }{
 		"removed, alone":           {false, false},
@@ -1403,20 +1337,19 @@ func TestOwnWrapsExistingMac(t *testing.T) {
 				w.del(key)
 			}
 			w.expire()
-			got, err := mac(true)
-			if c.peers {
-				if reasonOf(err) != seal.ReasonWrap {
-					t.Fatalf("%v", err)
-				}
-			} else if err != nil || !bytes.Equal(got, one) {
+			if _, err := mac(true); reasonOf(err) != seal.ReasonRotate {
 				t.Fatalf("%v", err)
+			}
+			got, err := w.node(a.keys, 0).mac(conformance.PurposeMac, 0, true)
+			if err != nil || !bytes.Equal(got, one) {
+				t.Fatalf("a new process: %v", err)
 			}
 		})
 	}
 }
 
-// Rotate passes over the refused number and gives both instances a good generation 3. So does a MinGeneration above it, and not one equal
-// to it.
+// Rotate passes over the number that does not open and gives both instances a good generation. With a MinGeneration of 2 or 3 a seal
+// waits for that rotation.
 func TestOwnWrapsUnprovenPassedOver(t *testing.T) {
 	t.Run("rotate", func(t *testing.T) {
 		w, a, b, _ := twoNodes(t)
@@ -1429,8 +1362,11 @@ func TestOwnWrapsUnprovenPassedOver(t *testing.T) {
 	t.Run("floor", func(t *testing.T) {
 		w, a, b, _ := twoNodes(t)
 		replaceWrap(t, w, a, b, "not an item")
-		w.node(a.keys, 2).refuses()
-		w.node(a.keys, 3).seals(3)
+		w.node(a.keys, 2).needsRotate()
+		n := w.node(a.keys, 3)
+		n.needsRotate()
+		n.rotates(4)
+		n.seals(4)
 	})
 }
 

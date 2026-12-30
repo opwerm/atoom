@@ -198,11 +198,16 @@ message RotateRequest {
   string purpose = 1;            // a USE_SEAL purpose, or a USE_MAC one without caller_generation
   string scope = 2;              // the scope
   bytes authorization = 3;       // opaque to the block: handed to the host's rules
+  uint32 generation = 4;         // the number asked for, or 0 for the next one: nothing is made when it is the current one already; below the current one or the base it is refused (held), above the current one and not the next free number too (generation)
 }
 
-// RotateResponse names the generation that seals now.
+// RotateResponse names the generation that seals now, and says whether the rotation is finished. Look at finished: a call that succeeds
+// may have to be followed by another (docs/seal-block.md, "Which generation is the current one").
 message RotateResponse {
-  uint32 generation = 1;  // the new current generation
+  uint32 generation = 1;  // the current generation after the call
+  bool finished = 2;      // true only when nothing stands within 1024 above it and it has no mark (with a mark: rotate with no number): an answer without it never says finished
+  uint32 above = 3;       // the highest number taken within 1024 above the generation, 0 when none: put it into the least generation of that scope, the host's configuration, on every instance, and rotate again
+  uint32 far_above = 4;   // the lowest number taken further above, 0 when none: nothing to do on this instance; ask the others for the number made; it does not go into the least generation
 }
 
 // EraseRequest deletes the wraps of a scope.
@@ -242,6 +247,9 @@ message MarkCompromisedRequest {
 // MarkCompromisedResponse names the generation that seals now.
 message MarkCompromisedResponse {
   uint32 generation = 1;  // the current generation after the mark: a new one when the marked generation was the current one
+  bool finished = 2;      // as in RotateResponse
+  uint32 above = 3;       // as in RotateResponse
+  uint32 far_above = 4;   // as in RotateResponse
 }
 
 // SealCounter is the durable counter of one generation of a seal key, the value of a store item (docs/seal-block.md, "The seal limit").

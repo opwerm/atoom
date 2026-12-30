@@ -6,7 +6,6 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"fmt"
-	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -94,7 +93,8 @@ func TestAFormerMakersWrapsAreWrittenAgain(t *testing.T) {
 	}
 }
 
-// No seal and no hash is made under a generation below the purpose's floor; what an older one sealed still opens.
+// No seal and no hash is made under a generation below the purpose's least one, until a rotation made one above it; what an older one
+// sealed still opens.
 func TestMinGeneration(t *testing.T) {
 	old := start(t, setup{})
 	envl := old.seal(t, "t1", "old")
@@ -109,43 +109,26 @@ func TestMinGeneration(t *testing.T) {
 		}
 	}
 	e := start(t, setup{keys: old.keys, items: old.items, purposes: purposes})
-	if g := generation(t, e.seal(t, "t1", "new")); g != 3 {
-		t.Fatalf("sealed under generation %d, want 3", g)
+	for _, scope := range []string{"t1", "new-scope"} {
+		_, _, err := e.sealAt(conformance.PurposeSeal, scope)
+		refusedAs(t, "below the least generation", err, connect.CodeUnavailable, seal.ReasonRotate)
+		if g, err := e.rotate(scope); err != nil || g != 4 {
+			t.Fatalf("rotate %s: %d, %v", scope, g, err)
+		}
+		if g := generation(t, e.seal(t, scope, "new")); g != 4 {
+			t.Fatalf("sealed under generation %d, want 4", g)
+		}
 	}
-	if g := generation(t, e.seal(t, "new-scope", "new")); g != 3 {
-		t.Fatalf("the first key of a scope is generation %d, want 3", g)
+	_, err = e.mac(conformance.PurposeMac, "t1", 0)
+	refusedAs(t, "a hash below the least generation", err, connect.CodeUnavailable, seal.ReasonRotate)
+	if _, err := e.client.Rotate(context.Background(), connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: conformance.PurposeMac, Scope: "t1"})); err != nil {
+		t.Fatal(err)
 	}
 	if m, err := e.mac(conformance.PurposeMac, "t1", 0); err != nil || bytes.Equal(m, oldMac) {
 		t.Fatalf("a hash under the old generation: %v", err)
 	}
 	if got, err := e.open("t1", envl); err != nil || got != "old" {
 		t.Fatalf("an older value: %q, %v", got, err)
-	}
-	if g, err := e.rotate("t1"); err != nil || g != 4 {
-		t.Fatalf("rotate: %d, %v", g, err)
-	}
-}
-
-// The highest generation is the last one: a rotation from it is refused and does not run over to 0.
-func TestTheHighestGenerationIsNotRunOver(t *testing.T) {
-	purposes := conformance.Purposes()
-	for i := range purposes {
-		if purposes[i].Name == conformance.PurposeSeal {
-			purposes[i].MinGeneration = math.MaxUint32
-		}
-	}
-	e := start(t, setup{purposes: purposes})
-	envl := e.seal(t, "t1", "last")
-	if g := generation(t, envl); g != math.MaxUint32 {
-		t.Fatalf("sealed under generation %d", g)
-	}
-	snap := snapshot(e.items)
-	g, err := e.rotate("t1")
-	if connect.CodeOf(err) != connect.CodeFailedPrecondition || reasonOf(err) != seal.ReasonGeneration {
-		t.Fatalf("a rotation from the highest generation answered %d, %v", g, err)
-	}
-	if snapshot(e.items) != snap {
-		t.Fatal("the refused rotation wrote")
 	}
 }
 

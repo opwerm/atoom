@@ -49,6 +49,8 @@ const (
 	ReasonCompromised = "compromised" // the current generation is marked compromised and no newer one exists
 	ReasonUnderRoot   = "under_root"  // a Rewrap of a block whose data keys lie under the root: it has no wraps (DataKeysUnderRoot)
 	ReasonDenied      = "denied"      // the key store refuses the block a call to the root of the data keys: its sign-in or its policy
+	ReasonRotate      = "rotate"      // a generation that the line needs is missing: a Rotate ends it, or the generation coming back
+	ReasonHeld        = "held"        // the line is already above the generation that a Rotate asked for
 )
 
 // The limits of a call.
@@ -109,6 +111,8 @@ type Block struct {
 	budgets  map[keyRef]*budget
 
 	untrusted untrusted
+	// memory is what the process has taken of its lines and told of them (rule.go). Forget and Close leave it.
+	memory *memory
 }
 
 // proven says whether the block seals under proven wraps.
@@ -170,7 +174,7 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 	}
 	b := &Block{
 		opts: opts, purposes: byName, wrapping: wrapping, recipient: label, startID: rand.Text(), dataRootKeyID: opts.DataRootKeyID,
-		bound: openTimeout,
+		bound: openTimeout, memory: newMemory(),
 		cache: newCache(opts.CacheTTL, opts.Now), flights: map[keyRef]*flight{}, budgets: map[keyRef]*budget{},
 		pairs: newPairCache(opts.WrappedKeyTTL, opts.Now), pairFlights: map[flightRef]*pairFlight{},
 		rootKeyID: opts.RootKeyID, revoked: map[revokedRef]time.Time{},
@@ -311,8 +315,16 @@ func (b *Block) failure(ctx context.Context, op Op, p string, err error, forOpen
 		return b.refuse(ctx, op, p, connect.CodePermissionDenied, ReasonOpen, "")
 	case errors.Is(err, errNoKey):
 		return b.refuse(ctx, op, p, connect.CodePermissionDenied, ReasonCreate, "")
-	case errors.Is(err, errRootBlob), errors.Is(err, errRootUnproven):
+	case errors.Is(err, errRootBlob), errors.Is(err, errRootUnproven), errors.Is(err, errWaits) && b.underRoot():
 		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonBlob, "")
+	case errors.Is(err, errWaits):
+		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonWrap, "")
+	case errors.Is(err, errRotate):
+		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonRotate, "")
+	case errors.Is(err, errHeld):
+		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonHeld, "")
+	case errors.Is(err, errNotNext), errors.Is(err, errNothing), errors.Is(err, errFull):
+		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonGeneration, "")
 	case errors.Is(err, errRootDenied):
 		// Unavailable, not permission_denied: a sign-in that was withdrawn is renewed at a later call, and a caller that waits asks again.
 		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonDenied, "")
@@ -324,7 +336,7 @@ func (b *Block) failure(ctx context.Context, op Op, p string, err error, forOpen
 		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonRoot, "")
 	case errors.Is(err, errNoList):
 		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonRecipients, "")
-	case errors.Is(err, errNotWrapped), errors.Is(err, errNoSelf), errors.Is(err, errUntrusted):
+	case errors.Is(err, errNotWrapped), errors.Is(err, errNoSelf), errors.Is(err, errUntrusted), errors.Is(err, errUnopened):
 		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonWrap, "")
 	case errors.Is(err, errCompromised):
 		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonCompromised, "")
@@ -407,6 +419,7 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 		return nil, err
 	}
 	l := line{scope: m.GetScope(), purpose: p.Name, proven: b.proven()}
+	ctx = withAsks(ctx)
 	var refused uint32 // the generation whose wrap did not prove its maker at the look before
 	var last error     // of the key at the round before
 	reread := false    // under the root: the line was read once more for a data key that did not open
@@ -415,17 +428,17 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 		if err != nil {
 			return nil, b.failure(ctx, OpSeal, p.Name, err, false)
 		}
-		if g < p.floor() {
-			if g == 0 && !d.MayCreate {
+		if g == 0 {
+			if !d.MayCreate {
 				return nil, b.refuse(ctx, OpSeal, p.Name, connect.CodePermissionDenied, ReasonCreate, "")
 			}
-			if g, err = b.raise(ctx, l, p.floor(), d.MayCreate); err != nil {
+			if g, err = b.firstKey(ctx, l, true); err != nil {
 				return nil, b.failure(ctx, OpSeal, p.Name, err, false)
 			}
 		}
 		ref := l.at(g)
 		var env []byte
-		// The number was read from the store, so no key is made at it here: a floor and a rotation make keys.
+		// The number was read from the store, so no key is made at it here: a first key and a rotation make keys.
 		last = b.withKeyMarked(ctx, ref, false, func(key []byte, compromised bool) error {
 			if compromised {
 				return errCompromised
@@ -438,6 +451,9 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 			env, e = envelope.Seal(key, b.opts.SealDomain, p.Code, g, m.GetAddress(), m.GetPlaintext())
 			return e
 		})
+		if errors.Is(last, errUntrusted) || errors.Is(last, errRootBlob) || errors.Is(last, errUnopened) {
+			asksOf(ctx).spend(b.asksFor(l))
+		}
 		switch err := last; {
 		case errors.Is(err, errNoKey):
 			// The generation that was read has no wrap now: read the line again.
@@ -445,12 +461,12 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 			continue
 		case errors.Is(err, errLimit):
 			// The generation has made its seals: move to the next, which another instance may have made already.
-			if _, err := b.rotateFrom(ctx, l, g, p.floor(), "limit"); err != nil {
+			if _, err := b.rotateFrom(ctx, l, g, "limit"); err != nil {
 				return nil, b.failure(ctx, OpSeal, p.Name, err, false)
 			}
 			continue
-		case errors.Is(err, errUntrusted) && g != refused:
-			// The wrap does not prove its maker, and the current generation may have been read before it changed: look once more. The same
+		case (errors.Is(err, errUntrusted) || errors.Is(err, errUnopened)) && g != refused:
+			// The wrap does not open, and the current generation may have been read before it changed: look once more. The same
 			// generation again is the answer.
 			refused = g
 			b.cache.forgetGeneration(l)
@@ -609,6 +625,7 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 	// With existing, the call makes no key and writes over none, whatever the rules allow.
 	create := d.MayCreate && !m.GetExisting()
 	var tag []byte
+	ctx = withAsks(ctx)
 	var refused uint32 // as in Seal
 	reread := false    // as in Seal
 	for looks := 0; looks < 3; looks++ {
@@ -617,14 +634,14 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 			if g, err = b.current(ctx, l); err != nil {
 				return nil, b.failure(ctx, OpMac, p.Name, err, false)
 			}
-			if g < p.floor() {
+			if g == 0 {
 				if m.GetExisting() {
-					return nil, b.missing(ctx, l, p.floor())
+					return nil, b.refuse(ctx, OpMac, p.Name, connect.CodeFailedPrecondition, ReasonCreate, "")
 				}
-				if g == 0 && !d.MayCreate {
+				if !d.MayCreate {
 					return nil, b.refuse(ctx, OpMac, p.Name, connect.CodePermissionDenied, ReasonCreate, "")
 				}
-				if g, err = b.raise(ctx, l, p.floor(), d.MayCreate); err != nil {
+				if g, err = b.firstKey(ctx, l, true); err != nil {
 					return nil, b.failure(ctx, OpMac, p.Name, err, false)
 				}
 			}
@@ -635,6 +652,9 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 			tag = macTag(key, label, m.GetInput())
 			return nil
 		})
+		if errors.Is(err, errUntrusted) || errors.Is(err, errRootBlob) || errors.Is(err, errUnopened) {
+			asksOf(ctx).spend(b.asksFor(l))
+		}
 		if errors.Is(err, errRootBlob) && !reread && !p.CallerGeneration {
 			reread = true
 			looks--
@@ -642,6 +662,11 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 			continue
 		}
 		if errors.Is(err, errNoKey) && !p.CallerGeneration {
+			b.cache.forgetGeneration(l)
+			continue
+		}
+		if errors.Is(err, errUnopened) && !p.CallerGeneration && g != refused {
+			refused = g // as for errUntrusted below
 			b.cache.forgetGeneration(l)
 			continue
 		}
@@ -675,19 +700,6 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 		return nil, b.failure(ctx, OpMac, p.Name, err, false)
 	}
 	return connect.NewResponse(&sealv1alpha1.MacResponse{Mac: tag, ProvenWraps: b.proven() || b.underRoot()}), nil
-}
-
-// missing is the refusal of a Mac that asks for an existing key and found no current generation at floor or above. A line that has items
-// there, none of which this instance trusts, is not missing its key.
-func (b *Block) missing(ctx context.Context, l line, floor uint32) error {
-	highest, err := b.highest(ctx, l)
-	if err != nil {
-		return b.failure(ctx, OpMac, l.purpose, err, false)
-	}
-	if highest >= floor {
-		return b.refuse(ctx, OpMac, l.purpose, connect.CodeUnavailable, ReasonWrap, "")
-	}
-	return b.refuse(ctx, OpMac, l.purpose, connect.CodeFailedPrecondition, ReasonCreate, "")
 }
 
 // digest hashes content for the algorithm of a signing purpose: SHA-384 for ES384, SHA-256 for ES256 and RS256.
@@ -745,8 +757,11 @@ func (b *Block) PublicKey(ctx context.Context, req *connect.Request[sealv1alpha1
 	return connect.NewResponse(&sealv1alpha1.PublicKeyResponse{SpkiDer: res.Msg.GetSpkiDer(), KeyId: res.Msg.GetKeyId(), Algorithm: p.Algorithm}), nil
 }
 
-// Rotate makes a new generation of the data key of a purpose and scope. New seals use it; envelopes of the older generations keep
-// opening, because their generation is in their header. A Mac purpose whose caller names the generation has no rotation here.
+// Rotate makes a new generation of the data key of a purpose and scope: look at finished in the answer, because a call that succeeds
+// may have to be followed by another (docs/seal-block.md, "Which generation is the current one"). New seals use the new generation;
+// envelopes of the older ones keep opening, because their generation is in their header. With a generation in the request, that is the
+// number asked for: nothing is made when it is the current one already, and the call is refused when the line is above it or the next
+// number is another. A Mac purpose whose caller names the generation has no rotation here.
 func (b *Block) Rotate(ctx context.Context, req *connect.Request[sealv1alpha1.RotateRequest]) (*connect.Response[sealv1alpha1.RotateResponse], error) {
 	m := req.Msg
 	p, ok := b.purposeOf(m.GetPurpose(), UseSeal, UseMac)
@@ -759,11 +774,11 @@ func (b *Block) Rotate(ctx context.Context, req *connect.Request[sealv1alpha1.Ro
 	if _, err := b.decide(ctx, Request{Op: OpRotate, Purpose: p.Name, Scope: m.GetScope(), Authorization: m.GetAuthorization()}, "purpose"); err != nil {
 		return nil, err
 	}
-	g, err := b.rotate(ctx, line{scope: m.GetScope(), purpose: p.Name, proven: b.proven()}, p.floor())
+	r, err := b.rotate(ctx, line{scope: m.GetScope(), purpose: p.Name, proven: b.proven()}, m.GetGeneration())
 	if err != nil {
 		return nil, b.failure(ctx, OpRotate, p.Name, err, false)
 	}
-	return connect.NewResponse(&sealv1alpha1.RotateResponse{Generation: g}), nil
+	return connect.NewResponse(&sealv1alpha1.RotateResponse{Generation: r.generation, Finished: r.finished(), Above: r.above, FarAbove: r.far}), nil
 }
 
 // Erase deletes every wrap of a scope, for the purposes named or for every data-key purpose: every generation and every recipient, and
@@ -874,12 +889,15 @@ func (b *Block) MarkCompromised(ctx context.Context, req *connect.Request[sealv1
 	if err != nil {
 		return nil, b.failure(ctx, OpMark, p.Name, err, false)
 	}
+	var r rotation
 	if cur == ref.generation {
-		if cur, err = b.rotateFrom(ctx, l, ref.generation, p.floor(), "compromised"); err != nil {
+		if r, err = b.rotateFrom(ctx, l, ref.generation, "compromised"); err != nil {
 			return nil, b.failure(ctx, OpMark, p.Name, err, false)
 		}
+	} else if r, err = b.standing(ctx, l, cur); err != nil {
+		r.unread = true // the mark is written and there is a newer generation: the answer does not say finished
 	}
-	return connect.NewResponse(&sealv1alpha1.MarkCompromisedResponse{Generation: cur}), nil
+	return connect.NewResponse(&sealv1alpha1.MarkCompromisedResponse{Generation: r.generation, Finished: r.finished(), Above: r.above, FarAbove: r.far}), nil
 }
 
 // Rewrap runs one rewrap pass: every data key that this instance opens is wrapped for each recipient that lacks a wrap, and keys whose

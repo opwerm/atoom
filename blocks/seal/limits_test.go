@@ -158,7 +158,8 @@ func TestEraseDeletesTheCountersAndMarks(t *testing.T) {
 			t.Fatalf("left after the erase: %v", left)
 		}
 	}
-	if g := generationOf(e.seal(t, "z", "new")); g != 1 {
+	// Above the generations that this process has taken, 1 and 2.
+	if g := generationOf(e.seal(t, "z", "new")); g != 3 {
 		t.Fatalf("a new key after the erase is at generation %d", g)
 	}
 }

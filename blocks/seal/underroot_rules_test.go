@@ -19,7 +19,8 @@ import (
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
 )
 
-func TestUnderRootEveryHeldNumberCountsAndALowerOneIsTold(t *testing.T) {
+// A number that the process has taken counts when the line has no item any more: a rotation goes on above it, and the lower line is told.
+func TestUnderRootATakenNumberCountsAndALowerOneIsTold(t *testing.T) {
 	var mu sync.Mutex
 	var warned []string
 	a := startU(t, setup{observe: func(_ context.Context, e seal.Event) {
@@ -35,25 +36,28 @@ func TestUnderRootEveryHeldNumberCountsAndALowerOneIsTold(t *testing.T) {
 			purposes[i].MinGeneration = 3000
 		}
 	}
-	// Another instance with a floor far above what the first is asked for.
+	// Another instance with a least generation far above what the first is asked for.
 	floored := startU(t, setup{items: a.items, keys: a.keys, purposes: purposes})
-	if _, g, err := floored.sealAt(rootPurpose, "s"); err != nil || g != 3000 {
+	_, _, err := floored.sealAt(rootPurpose, "s")
+	wantRefusal(t, "a seal before the rotation", err, connect.CodeUnavailable, seal.ReasonRotate, "")
+	if rotated, err := floored.client.Rotate(context.Background(), connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: rootPurpose, Scope: "s"})); err != nil || rotated.Msg.GetGeneration() != 3001 {
+		t.Fatalf("%v, %v", rotated, err)
+	}
+	if _, g, err := a.sealAt(rootPurpose, "s"); err != nil || g != 3001 {
 		t.Fatalf("generation %d, %v", g, err)
 	}
-	if _, g, err := a.sealAt(rootPurpose, "s"); err != nil || g != 3000 {
-		t.Fatalf("generation %d, %v", g, err)
-	}
-	a.items.remove(rootItem("s", rootPurpose, 3000))
+	a.items.remove(rootItem("s", rootPurpose, 3001))
 	res, err := a.client.Rotate(context.Background(), connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: rootPurpose, Scope: "s"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g := res.Msg.GetGeneration(); g != 3001 {
-		t.Fatalf("rotated to %d, want 3001", g)
+	if g := res.Msg.GetGeneration(); g != 3002 {
+		t.Fatalf("rotated to %d, want 3002", g)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(warned, []string{seal.WarningLower}) {
+	// The generation that a started from, none being near it, is told as passed over; then the lower line.
+	if !slices.Equal(warned, []string{seal.WarningPassedOver, seal.WarningLower}) {
 		t.Fatalf("warnings %q", warned)
 	}
 }
@@ -100,12 +104,9 @@ func TestUnderRootACachedKeyThatOutlivesTheCurrentGeneration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rotate := &sealv1alpha1.RotateRequest{Purpose: rootPurpose, Scope: "s"}
-		if _, err := b.client.Rotate(context.Background(), connect.NewRequest(rotate)); err != nil {
-			t.Fatal(err)
-		}
-		a.sealGeneration(t, "s", 2)
+		a.sealGeneration(t, "s", 1)
 		clock.advance(seal.DefaultCacheTTL * 9 / 10)
+		a.block.DropCachedKey("s", rootPurpose, 1)
 		if err := a.openAt(rootPurpose, "s", old); err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +114,8 @@ func TestUnderRootACachedKeyThatOutlivesTheCurrentGeneration(t *testing.T) {
 		if _, err := b.client.Erase(context.Background(), connect.NewRequest(erase)); err != nil {
 			t.Fatal(err)
 		}
-		b.sealGeneration(t, "s", 1)
+		// A process that has not had the line makes it again at 1.
+		startU(t, setup{items: a.items, keys: a.keys, now: clock.read}).sealGeneration(t, "s", 1)
 		// a's current generation has ended, its key 1 has not.
 		clock.advance(seal.DefaultCacheTTL / 5)
 		for range 3 {

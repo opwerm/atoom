@@ -38,6 +38,7 @@ func Cases() []Case {
 		{"mac_by_the_callers_generation", macGeneration},
 		{"mac_with_existing_makes_no_key", macExisting},
 		{"rotate_seals_under_a_new_generation_and_the_old_opens", rotate},
+		{"a_line_with_no_generation_has_nothing_to_rotate", firstGeneration},
 		{"erase_makes_a_scope_unreadable", erase},
 		{"the_hosts_rules_decide", rules},
 		{"sign_verifies_under_the_public_key", sign},
@@ -407,6 +408,23 @@ func macExisting(ctx context.Context, k *Kit) error {
 	return nil
 }
 
+// firstGeneration holds a block to its answers for a line that has no generation: there is nothing to rotate, and the first seal makes 1.
+func firstGeneration(ctx context.Context, k *Kit) error {
+	scope := k.Scope("first")
+	_, err := k.Client.Rotate(ctx, connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: PurposeSeal, Scope: scope}))
+	if err := refused(err, connect.CodeFailedPrecondition, seal.ReasonGeneration); err != nil {
+		return fmt.Errorf("a rotation with no generation: %w", err)
+	}
+	e, err := k.seal(ctx, PurposeSeal, scope, []string{"f"}, []byte("v"))
+	if err != nil {
+		return err
+	}
+	if g := generationOf(e); g != 1 {
+		return fmt.Errorf("the first seal is at generation %d, want 1", g)
+	}
+	return nil
+}
+
 func rotate(ctx context.Context, k *Kit) error {
 	scope := k.Scope("rotate")
 	addr := []string{"r"}
@@ -424,6 +442,9 @@ func rotate(ctx context.Context, k *Kit) error {
 	}
 	if res.Msg.GetGeneration() != generationOf(e1)+1 {
 		return fmt.Errorf("rotate gave generation %d after %d", res.Msg.GetGeneration(), generationOf(e1))
+	}
+	if !res.Msg.GetFinished() || res.Msg.GetAbove() != 0 || res.Msg.GetFarAbove() != 0 {
+		return fmt.Errorf("a rotation of a line with nothing above it answers finished %v, above %d, far above %d", res.Msg.GetFinished(), res.Msg.GetAbove(), res.Msg.GetFarAbove())
 	}
 	e2, err := k.seal(ctx, PurposeSeal, scope, addr, []byte("after"))
 	if err != nil {

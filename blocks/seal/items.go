@@ -114,7 +114,7 @@ func (b *Block) getWrap(ctx context.Context, ref keyRef, recipient string) (item
 	w := &sealv1alpha1.DataKeyWrap{}
 	if err := proto.Unmarshal(res.Msg.GetItem().GetValue(), w); err != nil {
 		if !ref.proven {
-			return wrapItem{}, false, errors.New("seal: a wrap does not decode")
+			return wrapItem{}, false, errUnopened
 		}
 		w = &sealv1alpha1.DataKeyWrap{}
 	}
