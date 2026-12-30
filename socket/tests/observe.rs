@@ -427,14 +427,18 @@ async fn a_call_that_does_not_run_to_its_end_is_told_too() {
     call(&s.client, SLOW, Refusal::default(), short)
         .await
         .expect_err("too slow");
-    assert_eq!(
-        c.recorder.take(2).await,
-        both(
-            "atoom.test.v1.Observed/Slow",
-            false,
-            coded(ErrorCode::DeadlineExceeded, "")
-        )
+    let told = c.recorder.take(2).await;
+    let mut expected = both(
+        "atoom.test.v1.Observed/Slow",
+        false,
+        coded(ErrorCode::DeadlineExceeded, ""),
     );
+    // The client's clock starts first. When its hang-up reaches the server before the server's own deadline has passed, the server says
+    // `canceled`, which is as right.
+    if told[0].3 == Some(coded(ErrorCode::Canceled, "")) {
+        expected[0].3 = Some(coded(ErrorCode::Canceled, ""));
+    }
+    assert_eq!(told, expected);
 
     // A caller that gives up.
     let gave_up = tokio::time::timeout(
