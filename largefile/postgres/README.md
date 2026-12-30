@@ -55,6 +55,10 @@ for run.Err() == nil { // the loop of one store; pausing it ends run
 
 A file's name is a path of the port (segments joined by `/`, none empty or starting with a dot, at most 1,024 octets), so that every store can hold it. A store's name is 1 to 63 octets of UTF-8 without NUL.
 
+## Uploads in pieces
+
+`DB` is a [`keep.Tokens`](../keep/README.md#uploads-in-pieces): `keep.Upload(ctx, vault, f, open, keep.Resume(db, "vault"))` keeps the token of the upload in the reserved row, so that the next process goes on with it. Only a reserved name has a place for one, one at a time: for another name `SetToken` does nothing, and `Record` and `Adopt` clear it. A reserved name has no time limit, so neither has its token; what the store holds of an upload that nobody finishes is removed by the store's own rule.
+
 ## `Options.Late`
 
 The longest time after which a delete that got no answer can still take effect; one hour when the host sets none, and never below `keep.MinLate` (10 minutes: the delete itself has one). While it runs, nothing is uploaded under that name. **Every process that works on one schema gives the same value.** A longer one is the safe side: it only makes a damaged copy wait longer for its new bytes.
@@ -70,6 +74,16 @@ The alerts, and `OldestMissingIn` for the stores that must have everything: it s
 - Each write raises `synchronous_commit` to `on` for its transaction when it is `off` or `local`. That is the only setting of the host's transaction that the library changes. Whether a failover keeps a commit is the cluster's.
 - The role needs USAGE on the schema, SELECT on `versions`, and SELECT, INSERT, UPDATE and DELETE on `gate`, `stores`, `files` and `marks` (locking the row of `gate` needs UPDATE). A role that migrates needs more; see `Script`.
 - **Migrations** go forward and keep the data. A released file of `migrations/` never changes, and each version leaves a `testdata/v<n>.sql`.
+- **Migration 2** (the token of an upload in pieces) changes the table `files`, so it waits for a transaction that is open on that table, at most 10 s, and all other work on the table waits meanwhile. When the 10 s pass it fails and changes nothing.
+- **A program of the older version** that already runs goes on working after migration 2. One that starts again after it stays down: it does not know the schema (`ErrNewer`), and where `Check` is its health check, that fails too.
+- **The way back** to version 1 is by hand, with the schema on the `search_path`, and it forgets the tokens:
+
+  ```sql
+  BEGIN;
+  ALTER TABLE files DROP CONSTRAINT files_upload, DROP COLUMN upload_store, DROP COLUMN upload_token;
+  DELETE FROM versions WHERE version = 2;
+  COMMIT;
+  ```
 
 ## What it costs
 

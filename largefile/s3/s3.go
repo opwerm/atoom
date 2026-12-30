@@ -14,7 +14,7 @@
 //
 // Nothing is deleted, unless a host mounts [Driver.DeleteHandler] too (delete.go).
 //
-// One PutObject takes at most 5 GiB. A larger file needs the upload in pieces, which the port does not have yet (record 0093).
+// One PutObject takes at most 5 GiB. A larger file goes in pieces, which is a multipart upload (parts.go).
 //
 // The bucket, the prefix, the KMS key, the client and its credentials are the host's.
 package s3
@@ -71,6 +71,11 @@ type Options struct {
 	Prefix string
 	// MaxFileBytes is the largest file of one Create; 0 is [ObjectMax], and no more than it.
 	MaxFileBytes int64
+	// MaxUploadBytes is the largest file in pieces; 0 is MaxFileBytes when that is set, else [UploadMax], and no more than it.
+	MaxUploadBytes int64
+	// Pieces turns uploads in pieces on or off. Nil is on, and off with Unversioned: the completion of an upload rests on
+	// If-None-Match: *, and a server of S3's protocol that ignores it would replace a file.
+	Pieces *bool
 	// SSEKMSKeyID, when not empty, is the KMS key every PutObject asks S3 to encrypt the object with (SSE-KMS). Empty: no encryption
 	// header, and the bucket's default encryption applies.
 	SSEKMSKeyID string
@@ -103,6 +108,15 @@ func New(o Options) (*Driver, error) {
 		return nil, errors.Join(ErrOptions, errors.New("s3: Options.Prefix is empty or path segments ending in /"))
 	case o.MaxFileBytes < 0 || o.MaxFileBytes > ObjectMax:
 		return nil, errors.Join(ErrOptions, errors.New("s3: Options.MaxFileBytes is between 0 and 5 GiB"))
+	case o.MaxUploadBytes < 0 || o.MaxUploadBytes > UploadMax:
+		return nil, errors.Join(ErrOptions, errors.New("s3: Options.MaxUploadBytes is between 0 and 5 TiB"))
+	}
+	// A host that bounded its files and says nothing of uploads in pieces bounds both.
+	if o.MaxUploadBytes == 0 {
+		o.MaxUploadBytes = o.MaxFileBytes
+	}
+	if o.MaxUploadBytes == 0 {
+		o.MaxUploadBytes = UploadMax
 	}
 	if o.MaxFileBytes == 0 {
 		o.MaxFileBytes = ObjectMax

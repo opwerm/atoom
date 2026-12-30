@@ -97,6 +97,14 @@ func (l *fileList) row(store, name string) row {
 	return *l.marks[markKey{store, name}]
 }
 
+// aDeleteTravels notes a delete that got no answer and may still land.
+func (l *fileList) aDeleteTravels(store, name string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.marks[markKey{store, name}]
+	r.deleteID, r.deleteAt = [16]byte{1}, l.now
+}
+
 func (l *fileList) enter(call string) error {
 	l.mu.Lock()
 	on := l.on

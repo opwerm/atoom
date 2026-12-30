@@ -45,6 +45,7 @@ func child(root, sock string) int {
 	if err != nil {
 		return 1
 	}
+	killAt(d, os.Getenv(childKill))
 	path, h := d.Handler()
 	if err := socket.Serve(context.Background(), socket.Config{Socket: sock}, path, h); err != nil {
 		return 1
@@ -168,6 +169,10 @@ func TestOneChunkInMemory(t *testing.T) {
 	got := sha256.New()
 	n, err := io.Copy(got, r)
 	_ = r.Close()
+	// The same file in pieces, and the check of the whole at Commit.
+	if _, err := largefile.PutPieces(ctx, c, "pieces", sums, &pattern{size: size}, largefile.PiecesOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	close(done)
 	wg.Wait()
 	if err != nil || n != size || said != size || [32]byte(got.Sum(nil)) != sums.SHA256 {

@@ -21,6 +21,10 @@ type Settings struct {
 	SSEKMSKeyID string `json:"sseKmsKeyId"`
 	// MaxFileBytes is Options.MaxFileBytes.
 	MaxFileBytes int64 `json:"maxFileBytes"`
+	// MaxUploadBytes is Options.MaxUploadBytes.
+	MaxUploadBytes int64 `json:"maxUploadBytes"`
+	// Pieces is Options.Pieces: absent is on, and off with unversioned.
+	Pieces *bool `json:"pieces"`
 	// AllowDelete says that the program serves the delete service too ([Driver.DeleteHandler]). Off by default.
 	AllowDelete bool `json:"allowDelete"`
 	// Unversioned is Options.Unversioned.
@@ -56,7 +60,7 @@ func (s Settings) Check() error {
 }
 
 func (s Settings) options(api API, log *slog.Logger) (Options, error) {
-	o := Options{S3: api, Bucket: s.Bucket, Prefix: s.Prefix, SSEKMSKeyID: s.SSEKMSKeyID, MaxFileBytes: s.MaxFileBytes, Unversioned: s.Unversioned, Logger: log}
+	o := Options{S3: api, Bucket: s.Bucket, Prefix: s.Prefix, SSEKMSKeyID: s.SSEKMSKeyID, MaxFileBytes: s.MaxFileBytes, MaxUploadBytes: s.MaxUploadBytes, Unversioned: s.Unversioned, Pieces: s.Pieces, Logger: log}
 	for _, d := range []struct {
 		name, value string
 		into        *time.Duration

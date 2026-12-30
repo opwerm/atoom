@@ -178,6 +178,7 @@ type statements struct {
 	file, mark, putMark, look                string
 	listing, setListing, known               string
 	permit, answered                         string
+	token, setToken                          string
 }
 
 func statementsOf(schema string) statements {
@@ -217,7 +218,7 @@ func statementsOf(schema string) statements {
 			SELECT n, 'recorded', s, h, b, p, clock_timestamp()
 			FROM unnest($1::text[], $2::bigint[], $3::bytea[], $4::bigint[], $5::bytea[]) AS t(n, s, h, b, p)
 			ORDER BY n COLLATE "C"
-			ON CONFLICT (name) DO UPDATE SET state = 'recorded', recorded_at = EXCLUDED.recorded_at,
+			ON CONFLICT (name) DO UPDATE SET state = 'recorded', recorded_at = EXCLUDED.recorded_at, upload_store = NULL, upload_token = NULL,
 				piece_bytes = CASE WHEN octet_length(EXCLUDED.pieces) > 0 THEN EXCLUDED.piece_bytes ELSE files.piece_bytes END,
 				pieces = CASE WHEN octet_length(EXCLUDED.pieces) > 0 THEN EXCLUDED.pieces ELSE files.pieces END
 			WHERE files.state = 'reserved' AND files.size = EXCLUDED.size AND files.sha256 = EXCLUDED.sha256`),
@@ -292,6 +293,10 @@ func statementsOf(schema string) statements {
 		known:      q(`SELECT name FROM $s.files WHERE name = ANY($1::text[]) ORDER BY name`),
 		permit: q(`UPDATE $s.marks SET delete_id = $4, delete_at = now(), rev = rev + 1
 			WHERE name = $1 AND store = $2 AND rev = $3 AND bad AND NOT missing AND (delete_at IS NULL OR delete_at <= now() - $5::interval)`),
+		token: q(`SELECT upload_token FROM $s.files WHERE name = $1 AND state = 'reserved' AND upload_store = $2`),
+		// Taking a token away takes only that of the store.
+		setToken: q(`UPDATE $s.files SET upload_store = $2, upload_token = $3
+			WHERE name = $1 AND state = 'reserved' AND ($2::text IS NOT NULL OR upload_store = $4)`),
 		// bad too: a reading after the permit may have found the copy good before the delete took effect.
 		answered: q(`UPDATE $s.marks SET bad = bad OR $4, missing = missing OR $4, delete_id = NULL, delete_at = NULL, rev = rev + 1
 			WHERE name = $1 AND store = $2 AND delete_id = $3`),

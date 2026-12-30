@@ -73,6 +73,9 @@ type shop struct {
 	broken  []string
 	ops     map[string]int
 	landing sync.WaitGroup
+	// inPieces makes it a store with uploads in pieces (parts_test.go).
+	inPieces bool
+	uploads  map[string]*upload
 
 	// The faults; each is called under mu unless it says else.
 	corrupt func(name string) bool // this reading gives other bytes

@@ -2,7 +2,8 @@
 # Runs the conformance kit of the large file port against this driver as atoom-aws serves it, through its UNIX socket, over the
 # in-memory S3 fake of the blob driver's tests run as a process (just conformance). Nothing reaches AWS: the endpoint is the fake's,
 # and the credentials are placeholders the fake does not check. It runs the kit three times: against an instance as it is, which
-# refuses every delete, against one with "allowDelete", and against one with "unversioned" too, over a fake without versions.
+# refuses every delete, against one with "allowDelete", and against one with "unversioned" too, over a fake without versions
+# (with "pieces" on: that fake honours the condition of a completion).
 #
 #   largefile/s3/conformance.sh PATH-TO-largefile-conformance
 set -euo pipefail
@@ -40,7 +41,7 @@ instance='{"name":"%s","driver":"largefile-s3","socket":"%s","endpoint":"%s","se
 printf "{\"drivers\":[$instance,$instance,$instance]}\n" \
     kit "$tmp/s" "$(cat "$tmp/s3.url")" kit "" \
     delete "$tmp/d" "$(cat "$tmp/s3.url")" delete ',"allowDelete":true' \
-    unversioned "$tmp/u" "$(cat "$tmp/plain.url")" unversioned ',"allowDelete":true,"unversioned":true' >"$tmp/s3.json"
+    unversioned "$tmp/u" "$(cat "$tmp/plain.url")" unversioned ',"allowDelete":true,"unversioned":true,"pieces":true' >"$tmp/s3.json"
 AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=conformance AWS_SECRET_ACCESS_KEY=conformance \
     "$tmp/atoom-aws" serve --config "$tmp/s3.json" &
 pids+=($!)

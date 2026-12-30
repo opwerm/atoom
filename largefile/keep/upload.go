@@ -25,12 +25,26 @@ var errStall = fmt.Errorf("keep: no byte moved for the idle time: %w", context.D
 // [ErrDiffers], and nothing is changed. After any other error nothing is known, and the next try puts the file or hears that the
 // name is taken. open may be called again after it, so it reads the file from its start each time. A store that moves no byte for
 // five minutes has failed; the whole upload has no largest time here.
-func Upload(ctx context.Context, client largefile.Client, f File, open func() (io.ReadCloser, error)) error {
-	return upload(ctx, client, f, open, defaultStall, nil)
+//
+// A file that is too large for one Create of the store, and with [Resume] every file of two pieces or more, goes in pieces over an
+// upload that can go on after a break, where the store has one. At its Commit a store may read the whole file, so it has the time
+// for that too, at 10 MiB a second.
+func Upload(ctx context.Context, client largefile.Client, f File, open func() (io.ReadCloser, error), opts ...UploadOption) error {
+	var how sending
+	for _, o := range opts {
+		o(&how)
+	}
+	return upload(ctx, client, f, open, defaultStall, nil, how)
 }
 
 // upload is [Upload] with an idle time, and a pace for the bytes that go to the store and come from it; nil has none.
-func upload(ctx context.Context, client largefile.Client, f File, open func() (io.ReadCloser, error), idle time.Duration, p *pace) error {
+func upload(ctx context.Context, client largefile.Client, f File, open func() (io.ReadCloser, error), idle time.Duration, p *pace, how sending) error {
+	cctx, cancel := context.WithTimeout(ctx, idle)
+	pieces, err := how.inPieces(cctx, client, f)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("keep: upload: %w", err)
+	}
 	r, err := open()
 	if err != nil {
 		return fmt.Errorf("keep: the file to upload: %w", err)
@@ -38,7 +52,11 @@ func upload(ctx context.Context, client largefile.Client, f File, open func() (i
 	defer func() { _ = r.Close() }()
 	s := newStall(ctx, idle)
 	defer s.stop()
-	err = largefile.Put(s.ctx, client, f.File(f.Path), s.reader(p.reader(s.ctx, r)))
+	if pieces {
+		err = how.send(s.ctx, client, f, s.reader(p.reader(s.ctx, r)), func() { s.timer.Reset(commitTime(idle, f.Size)) })
+	} else {
+		err = largefile.Put(s.ctx, client, f.File(f.Path), s.reader(p.reader(s.ctx, r)))
+	}
 	switch {
 	case err == nil:
 		return nil

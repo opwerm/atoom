@@ -1,6 +1,6 @@
 # 0093. Large files in several stores: a port of their own
 
-Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)); of step 3, in 0.40.0, the delete service ([what it holds](#built-in-step-3-deleting)) and the state in PostgreSQL with the replacing of a bad copy ([what it holds](#built-in-step-3-the-state)). **Changed 2026-12-29, the owner's decision:** a reserved name has no time limit ([section 7](#7-the-state-is-in-the-hosts-database)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
+Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)); of step 3, in 0.40.0, the delete service ([what it holds](#built-in-step-3-deleting)) and the state in PostgreSQL with the replacing of a bad copy ([what it holds](#built-in-step-3-the-state)); of steps 4 and 5, in 0.41.0, the upload in pieces ([what it holds](#built-in-step-4)) and the cache ([what it holds](#built-in-step-5)). **Changed 2026-12-29, the owner's decision:** a reserved name has no time limit ([section 7](#7-the-state-is-in-the-hosts-database)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
 
 ## Context
 
@@ -209,7 +209,7 @@ The order stays: deleting and repair come before going on after a break. Files o
 
 - A library serves it by `DeleteHandler()`, `atoom-largefile-fs` with `--allow-delete`, an instance of `atoom-aws` with `"allowDelete": true`.
 - `atoom-aws` refuses `allowDelete` on a network listener: its allow list admits a caller to all that a listener serves, so the rule of section 1 would not hold. A network rule of its own for deleting is not built.
-- **`fs` does not delete a file that has a second name on the disk,** and answers `engine`. Section 5 says "removes the name", section 1 says success only when the bytes are gone: after a process died between `link()` and the removal of its temporary name, both cannot be had without removing a name that the caller did not give.
+- **`fs` does not delete a file that has a second name on the disk,** and answers `engine`. Section 5 says "removes the name", section 1 says success only when the bytes are gone: after a process died between `link()` and the removal of the temporary name of a `Create`, both cannot be had without removing a name that the caller did not give. The one second name that `Delete` does remove is the data of an upload in pieces of that same file, left beside it in its directory.
 - `fs` leaves empty directories.
 - `s3` needs `s3:ListBucketVersions` and `s3:DeleteObjectVersion`, and `s3:GetObjectRetention` and `s3:GetObjectLegalHold` to say `locked`. It deletes one version a call, the versions before the delete markers, and stops at the first refusal. A version that another writer adds in the meantime stays, and the call is `engine`.
 - For a store that keeps no versions the host says `unversioned`; `s3` then deletes by name, in one attempt, between two `HeadObject`, and refuses a bucket that answers with a version. It never chooses this by itself.
@@ -230,6 +230,22 @@ The order stays: deleting and repair come before going on after a break. Files o
 **Left:** deleting for good with its orders, retiring a store, repair from another store without the bytes in hand.
 
 **Tried** against a real PostgreSQL in a container, with processes killed and stopped and with a random history of faults. The stores of those tests are in memory, behind the port's own services. `Replace` of a bad copy was also tried against Amazon S3 on 2026-12-29.
+
+## Built in step 4
+
+`Begin`, `Part`, `Commit` and `Abort` in [the port](../../largefile/docs/largefile-port.md#uploads-in-pieces), `fs`, `s3`, the kit, `keep` and `postgres` (migration 2), after [the design](../../largefile/docs/parts-design.md). Not released. Where the text above says it shorter, or says nothing:
+
+- `Part` and `Commit` carry the path as well as the token.
+- `largefile.PutPieces` reads the whole source, also the pieces it skips. It ends an upload only when the bytes do not fit the sums, not when reading fails.
+- `keep.Upload` with `Resume` sends a file of two pieces or more in pieces; `postgres` keeps the token in the reserved row. The `Keeper` keeps the tokens of its own uploads in memory, and asks the mark again just before `Commit`.
+- `fs` pieces are 5 MiB to 5 GiB, as those of S3. An unfinished upload stays until `Abort`, or until it is swept: by the program after 7 days without a write or a resume (`--unfinished-after`, 0 for never), in a Go process when the host calls `Sweep`. `s3` needs a lifecycle rule of the bucket for that.
+- `keep.Store`, the store for `copies`, still sends by one `Create`: `copies` gives no piece hashes.
+
+**Tried** against the fake of S3, with a process of `fs` and a host of `keep` and `postgres` killed at each step. Tried against Amazon S3 on 2026-12-30 ([what](../../largefile/s3/README.md#tests)), a file of 5,369,757,696 bytes among it: a delete of the name while an upload is open gives `409` to its completion, and an `Abort` while a part is on its way can leave that part and the upload. Still open: a role without `kms:Decrypt`, what the lifecycle rule does, Cloudflare R2 and other stores.
+
+## Built in step 5
+
+[`keep.Cache`](../../largefile/keep/README.md#reading), given to a `keep.Reader`, after [its design](../../largefile/docs/cache-design.md). Not released. It is used by the checked read of a file with piece hashes only. It takes no lock: two processes on one directory would hold more than its size.
 
 ## Measured
 
@@ -266,7 +282,7 @@ So no direct call beside the contract ([0009](0009-connectrpc-in-process.md)) is
 
 ## Not tried
 
-A real S3 bucket with multipart and `If-None-Match`; SHA-256 on parts and conditional completion on other S3-compatible stores (Cloudflare R2's compatibility page names the condition, not the part checksum); how a lock of each of them answers a delete, Amazon S3 apart; a small board. Step 1 of `s3` ran against a real bucket on 2026-12-29: the conformance kit passed, a second write under a name was refused, and a lock in compliance mode refused a delete.
+On Amazon S3, a role without `kms:Decrypt` and what the lifecycle rule for incomplete uploads does; SHA-256 on parts and conditional completion on other S3-compatible stores (Cloudflare R2's compatibility page names the condition, not the part checksum); how a lock of each of them answers a delete, Amazon S3 apart; a small board. Step 1 of `s3` ran against a real bucket on 2026-12-29: the conformance kit passed, a second write under a name was refused, and a lock in compliance mode refused a delete.
 
 ## Roads not taken
 

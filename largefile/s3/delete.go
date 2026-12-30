@@ -216,12 +216,20 @@ func noLock(err error) bool {
 
 // lacks logs, once for each right in the life of the driver, the right that a refused delete shows to be missing.
 func (d *Driver) lacks(right string) {
-	if _, said := d.named.LoadOrStore(right, true); said {
-		return
+	if d.unnamed(right) {
+		d.logger().Warn("a delete was refused and no lock explains it: the driver may lack a right", "right", right)
 	}
-	log := d.o.Logger
-	if log == nil {
-		log = slog.Default()
+}
+
+// unnamed says whether no line of the log has named right yet, and takes it that the caller now does.
+func (d *Driver) unnamed(right string) bool {
+	_, said := d.named.LoadOrStore(right, true)
+	return !said
+}
+
+func (d *Driver) logger() *slog.Logger {
+	if d.o.Logger != nil {
+		return d.o.Logger
 	}
-	log.Warn("a delete was refused and no lock explains it: the driver may lack a right", "right", right)
+	return slog.Default()
 }

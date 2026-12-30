@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"atoom.id/blob/copies"
@@ -37,7 +38,8 @@ type KeeperOptions struct {
 	// Files is the host's list of files and marks. Required.
 	Files Files
 	// Idle is the longest that a call about one file may go on with no byte moving; 0 is five minutes, and 30 seconds for a store
-	// of From that is read.
+	// of From that is read. From the Commit of an upload in pieces on, the call has 1 s more for each 10 MiB of the file, since
+	// the store may read all of it then.
 	Idle time.Duration
 	// BytesPerSecond is the largest speed of the store; 0 is none. It is one limit, as of [Limit], for everything that goes to the
 	// store and comes from it: what Copy sends, what Copy, ReadBack and Replace read, and the upload of Replace. A listing and the
@@ -69,6 +71,10 @@ type Keeper struct {
 	// at guards the places of the rounds. It is never held while a store or the list is asked.
 	at            sync.Mutex
 	copyAt, dueAt Cursor
+	// tokens are those of its own uploads in pieces.
+	tokens memoryTokens
+	// noPieces says that the store refused an upload in pieces by a rule ([PiecesRefused]).
+	noPieces atomic.Bool
 }
 
 // writeTime is the longest that writing what is known may take. Such a write goes on after the caller has given up, so it needs an
@@ -138,9 +144,16 @@ func NewKeeper(o KeeperOptions) (*Keeper, error) {
 // copier is the copier of one call, over w. Each call has its own, with its own state, source and alerts: a copier lets one call at a
 // time work on a store, and a Replace must not wait for the reading of another file. They share the store, and so its speed.
 func (k *Keeper) copier(w *work) (*copies.Copier, error) {
+	target, idle := k.store, k.o.Idle
+	if len(w.file.Pieces) > 1 {
+		// A file with pieces can go in pieces, and at its Commit no byte moves while the store reads it. The store of parted
+		// ends what stands still before that after the idle time.
+		target = limitTo(parted{store{k.o.Client}, k, w.file}, k.pace)
+		idle = commitTime(k.stall(), w.file.Size)
+	}
 	c, err := copies.New(copies.Options{
-		Source: source{k, w}, State: marks{k, w}, StateKept: true, Alert: w.hear, Idle: k.o.Idle, Now: k.o.Now,
-		Targets: []copies.Target{{Name: k.o.Name, Word: k.o.Word, Store: k.store, ReadBack: k.o.ReadBack}},
+		Source: source{k, w}, State: marks{k, w}, StateKept: true, Alert: w.hear, Idle: idle, Now: k.o.Now,
+		Targets: []copies.Target{{Name: k.o.Name, Word: k.o.Word, Store: target, ReadBack: k.o.ReadBack}},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("keep: %w", err)

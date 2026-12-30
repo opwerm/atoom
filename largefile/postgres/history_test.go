@@ -18,8 +18,18 @@ import (
 	"atoom.id/largefile/keep"
 )
 
-// historyTime is how long the faults of one seed go on.
-const historyTime = 8 * time.Second
+// The history of one seed ends by what happened in it and not by the time, so that a busy machine makes it slower and not
+// emptier: at least these events while copies are damaged, and then these calls of Replace with no more damage.
+const (
+	historyCalls   = 7000
+	historyDamaged = 60
+	historyDeletes = 35
+	historyUploads = 75
+	historyWaits   = 900
+	historyQuiet   = 400
+	// historyLimit is far above what one seed takes: it is what ends a history that does not get there.
+	historyLimit = 3 * time.Minute
+)
 
 var historyNames = []string{"a", "b", "c", "d", "e", "f", "g", "h"}
 
@@ -117,27 +127,49 @@ func history(t *testing.T, seed uint64) {
 		})
 	}
 
-	ctx, end := context.WithTimeout(context.Background(), historyTime)
+	ctx, end := context.WithTimeout(context.Background(), historyLimit)
 	defer end()
 	var wg sync.WaitGroup
-	var waits, calls, said sync.Map
-	// From quietAt on nothing is damaged and nothing is read wrong; the other faults go on. A copy that Replace then says is right
+	var said sync.Map
+	var calls, waits, damaged, quietReplaces atomic.Int64
+	// Once quiet, nothing is damaged and nothing is read wrong; the other faults go on. A copy that Replace then says is right
 	// stays so, whatever a delete from before does.
-	quietAt := time.Now().Add(historyTime - 2*time.Second)
+	var quiet atomic.Bool
+	done := func() (deletes, creates int) {
+		for _, s := range h.shops {
+			deletes, creates = deletes+s.count("delete"), creates+s.count("create")
+		}
+		return deletes, creates
+	}
 	replace := func(ctx context.Context, k *keep.Keeper, store, n string) error {
-		after := time.Now().After(quietAt)
+		after := quiet.Load()
 		err := k.Replace(ctx, n, opens(n))
-		if err == nil && after {
-			said.Store([2]string{store, n}, true)
+		if after {
+			quietReplaces.Add(1)
+			if err == nil {
+				said.Store([2]string{store, n}, true)
+			}
 		}
 		return err
 	}
-	// run does one thing again and again until the time is over. Some calls are ended early.
+	// The end: enough calls of Replace in the quiet part, and at least one of them said that a copy is right.
+	wg.Go(func() {
+		for ctx.Err() == nil {
+			if quietReplaces.Load() >= historyQuiet {
+				found := false
+				said.Range(func(any, any) bool { found = true; return false })
+				if found {
+					end()
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	// run does one thing again and again until the history ends. Some calls are ended early.
 	run := func(worker uint64, one func(context.Context, *rand.Rand) error) {
 		r := rand.New(rand.NewPCG(seed, worker)) //nolint:gosec // a test
 		wg.Go(func() {
-			n := 0
-			for ; ctx.Err() == nil; n++ {
+			for ctx.Err() == nil {
 				d := time.Minute
 				if chance(r, 10) {
 					d = time.Duration(r.IntN(10_000)) * time.Microsecond
@@ -147,11 +179,11 @@ func history(t *testing.T, seed uint64) {
 				cancel()
 				var wait *keep.WaitError
 				if errors.As(err, &wait) {
-					waits.Store(fmt.Sprint(worker, "/", n), true)
+					waits.Add(1)
 				}
+				calls.Add(1)
 				time.Sleep(time.Duration(r.IntN(3000)) * time.Microsecond)
 			}
-			calls.Store(worker, n)
 		})
 	}
 	name := func(r *rand.Rand) string { return historyNames[r.IntN(len(historyNames))] }
@@ -214,13 +246,22 @@ func history(t *testing.T, seed uint64) {
 	// The store damages and loses copies by itself, but not one that is marked bad or that a delete is noted for: a bad copy that
 	// goes by itself between its last reading and the arrival of its delete lets a host's upload in under that delete. The design
 	// says that this stays possible. The mark is locked while the store loses the copy, so that nothing changes it in between.
-	damaged := 0
+	enough := func() bool {
+		deletes, creates := done()
+		return calls.Load() >= historyCalls && damaged.Load() >= historyDamaged && waits.Load() >= historyWaits &&
+			deletes >= historyDeletes && creates >= historyUploads
+	}
+	// One worker damages, so after it says quiet no damage follows.
 	run(worker, func(_ context.Context, r *rand.Rand) error {
 		store := storeNames[r.IntN(2)]
 		s, n := h.shops[store], name(r)
-		if time.Now().After(quietAt.Add(-100 * time.Millisecond)) {
-			for _, s := range h.shops {
-				s.faults(func() { s.corrupt = nil })
+		if quiet.Load() || enough() {
+			if !quiet.Load() {
+				for _, s := range h.shops {
+					s.faults(func() { s.corrupt = nil })
+				}
+				time.Sleep(100 * time.Millisecond) // the readings that began before end
+				quiet.Store(true)
 			}
 			time.Sleep(20 * time.Millisecond)
 			return nil
@@ -238,7 +279,7 @@ func history(t *testing.T, seed uint64) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if _, ok := s.files[n]; ok && s.pending[n] == 0 && chance(r, 40) {
-				damaged++
+				damaged.Add(1)
 				s.wrong[n] = 0
 				if chance(r, 50) {
 					delete(s.files, n)
@@ -255,6 +296,13 @@ func history(t *testing.T, seed uint64) {
 		return nil
 	})
 	wg.Wait()
+	deletes, creates := done()
+	t.Logf("%d calls, %d copies damaged or lost, %d deletes, %d uploads, %d waits, %d calls of Replace when quiet",
+		calls.Load(), damaged.Load(), deletes, creates, waits.Load(), quietReplaces.Load())
+	// A history in which little happened proves little. It ends here only by the limit of its time.
+	if !quiet.Load() || quietReplaces.Load() < historyQuiet {
+		t.Errorf("the history did not come to what it is for in %s", historyLimit)
+	}
 
 	for _, s := range h.shops {
 		s.faults(func() { s.corrupt, s.noRead, s.lost, s.del = nil, nil, nil, nil })
@@ -272,18 +320,6 @@ func history(t *testing.T, seed uint64) {
 		t.Error("Replace never said nil after the last damage")
 	}
 	settle(t, h)
-	total, waited := 0, 0
-	calls.Range(func(_, n any) bool { total += n.(int); return true })
-	waits.Range(func(_, _ any) bool { waited++; return true })
-	deletes, creates := 0, 0
-	for _, s := range h.shops {
-		deletes, creates = deletes+s.count("delete"), creates+s.count("create")
-	}
-	t.Logf("%d calls, %d copies damaged or lost, %d deletes, %d uploads, %d waits", total, damaged, deletes, creates, waited)
-	// A history in which nothing happened proves nothing.
-	if damaged == 0 || deletes == 0 || creates == 0 || waited == 0 {
-		t.Error("the history did not come to what it is for")
-	}
 }
 
 // settle runs the rounds and Replace until every recorded file is right in each store and every mark says so.

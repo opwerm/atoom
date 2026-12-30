@@ -54,7 +54,8 @@ func limit(l Limits, next http.Handler) http.Handler {
 	l = l.filled()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case strings.HasSuffix(r.URL.Path, largefilev1alpha1connect.LargeFileServiceCreateProcedure):
+		case strings.HasSuffix(r.URL.Path, largefilev1alpha1connect.LargeFileServiceCreateProcedure),
+			strings.HasSuffix(r.URL.Path, largefilev1alpha1connect.LargeFileServicePartProcedure):
 			most := l.UploadMax
 			if t, ok := callTimeout(r.Header); ok && t < most {
 				most = t

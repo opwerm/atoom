@@ -19,6 +19,23 @@ The rules the cases hold a driver to are on the [port's page](../../docs/largefi
 | `a_listing_is_in_byte_order_over_pages_with_sizes` | `a-b` before `a/b`; page sizes of 1, 3, 8 and the default; prefixes that end in the middle of a segment |
 | `a_refusal_holds_no_value` | no refusal holds a path or the content |
 
+The cases of uploads in pieces. A driver without them (0 pieces in `Capabilities`) is held by the first to `unimplemented`, and the others have nothing to hold it to:
+
+| Case | What it holds |
+| --- | --- |
+| `the_bounds_of_a_piece_agree` | the bounds of `Capabilities` agree; without pieces they are all 0 and `Begin` is `unimplemented` |
+| `a_file_goes_in_in_pieces_and_comes_out` | three pieces; the same file again is `taken` and the file stays |
+| `an_unfinished_upload_is_not_seen` | with every piece and no `Commit` nothing is read, stated or listed |
+| `a_resumed_upload_holds_what_it_said` | `Begin` with the token answers the held pieces; a token of another file starts a new upload |
+| `a_piece_sent_again_is_taken` | |
+| `a_piece_that_is_wrong_is_not_held` | other bytes, short, long, the wrong size for its place: `digest` |
+| `a_commit_with_another_list_is_refused` | a piece missing, too few, too many, another order: `digest`, and the right list commits after it |
+| `a_token_that_names_no_upload_is_absent` | `Part` and `Commit` are `absent`, `Abort` succeeds, `Begin` starts anew |
+| `a_token_of_one_path_names_no_upload_of_another` | under another path `Part` and `Commit` are `absent`, `Abort` removes nothing of the upload, `Begin` starts anew |
+| `an_abort_ends_an_upload_and_removes_no_file` | also an `Abort` after a `Commit` |
+| `of_many_commits_of_one_name_exactly_one_wins` | 4 uploads and one `Create` of one name: one wins; a loser is `taken`, or `absent` and then `taken` when asked again |
+| `an_upload_request_that_is_wrong_is_refused` | `path`, `schema`, `bound` |
+
 The cases of deleting:
 
 | Case | Runs | What it holds |

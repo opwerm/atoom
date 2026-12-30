@@ -36,8 +36,8 @@ func TestMigrateAtOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := stateOf(t, pool, schema)
-		if n := scalar[int](t, s, `SELECT count(*) FROM $s.versions`); n != 1 {
-			t.Fatalf("%d rows of versions, want 1", n)
+		if n := scalar[int](t, s, `SELECT count(*) FROM $s.versions`); n != 2 {
+			t.Fatalf("%d rows of versions, want 2", n)
 		}
 	}
 }
@@ -83,7 +83,7 @@ func TestOtherTablesAreRefused(t *testing.T) {
 	})
 	t.Run("a later version", func(t *testing.T) {
 		s := newState(t)
-		s.sql(t, `INSERT INTO $s.versions (version) VALUES (2)`)
+		s.sql(t, `INSERT INTO $s.versions (version) VALUES (3)`)
 		refused(t, s.schema, postgres.ErrNewer)
 	})
 }
@@ -138,10 +138,10 @@ func TestScript(t *testing.T) {
 	if err := postgres.Migrate(ctx, s.pool, s.schema); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := postgres.Script(s.schema, 1); err != nil || got != "" {
+	if got, err := postgres.Script(s.schema, 2); err != nil || got != "" {
 		t.Fatalf("from the newest version: %q, %v", got, err)
 	}
-	if _, err := postgres.Script(s.schema, 2); err == nil {
+	if _, err := postgres.Script(s.schema, 3); err == nil {
 		t.Fatal("a version that this build does not know was taken")
 	}
 	if _, err := postgres.Script(`x"; DROP`, 0); err == nil {
@@ -175,16 +175,13 @@ func shape(t *testing.T, s *state) []string {
 	return out
 }
 
-// content is every row of every table, but when versions were applied.
+// content is every row of every table of the data: its values but the empty ones, so a later version may add a column.
 func content(t *testing.T, s *state) []string {
 	t.Helper()
 	var out []string
-	for _, table := range []string{"gate", "stores", "files", "marks", "versions"} {
-		sel := "x::text"
-		if table == "versions" {
-			sel = "x.version::text"
-		}
-		rows, err := s.pool.Query(context.Background(), s.q(`SELECT '`+table+` ' || `+sel+` FROM $s.`+table+` x ORDER BY 1`))
+	for _, table := range []string{"gate", "stores", "files", "marks"} {
+		rows, err := s.pool.Query(context.Background(), s.q(`SELECT '`+table+` ' || jsonb_strip_nulls(to_jsonb(x))::text
+			FROM $s.`+table+` x ORDER BY 1`))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -226,7 +226,7 @@ Version 1 blocks none of these: each adds columns, tables or values of `state` i
 
 - **Deletion for good** needs an order for each store. A copy on its way can land after the delete, so one delete is not enough for "done". A database restored from an older backup forgets orders, and a copy that was still locked then brings the file back. "A name is never used again" cannot hold for names made from the content. A running upload must be safe from an order, so its reserved row needs a claim with a time again.
 - **A loop that deletes** needs one process for each store, and nothing holds a host to that today: the turn. **Repair from another store:** two stores with a wrong "bad" could each prove the other good, and both delete. It needs one claim for the whole file; the permit of version 1 is for one store.
-- **Retiring a store** must refuse, or be told, when the only good copy of a file is there. **Upload in pieces** needs a column for its token in the reserved row.
+- **Retiring a store** must refuse, or be told, when the only good copy of a file is there. **Upload in pieces** has its token in the reserved row ([version 2](parts-design.md#where-the-token-lies)).
 
 ## 9. Open questions
 
