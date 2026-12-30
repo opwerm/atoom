@@ -128,12 +128,24 @@ type entry struct {
 	data    []byte
 	version string
 	have    bool
-	next    time.Time // the time of the next poll
+	polled  time.Time     // when the last poll was answered
+	every   time.Duration // how long after it the next one is due
 }
 
 // reset drops the session and what it brought; the lock is the caller's.
 func (e *entry) reset() {
-	e.token, e.data, e.version, e.have, e.next = "", nil, "", false, time.Time{}
+	e.token, e.data, e.version, e.have, e.polled, e.every = "", nil, "", false, time.Time{}, 0
+}
+
+// left is how long until the next poll is due, 0 or less when it is. The age of the last poll is the longer one of two clocks: the
+// monotonic one stands still while a process is frozen (AWS Lambda, between two calls), and the wall clock can be set back, which makes
+// the poll due at once when it then reads before the last one. Round(0) takes the monotonic reading off a time.
+func (e *entry) left(now time.Time) time.Duration {
+	wall := now.Round(0).Sub(e.polled.Round(0))
+	if wall < 0 {
+		return 0
+	}
+	return e.every - max(wall, now.Sub(e.polled))
 }
 
 var _ sourcev1alpha1connect.SourceServiceHandler = (*Service)(nil)
@@ -212,13 +224,13 @@ func (s *Service) Document(ctx context.Context, name string) (Document, error) {
 	e := s.entry(name)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.have || !s.now().Before(e.next) {
+	if !e.have || e.left(s.now()) <= 0 {
 		if err := s.poll(ctx, name, e); err != nil {
 			e.reset()
 			return Document{}, err
 		}
 	}
-	after := e.next.Sub(s.now())
+	after := e.left(s.now())
 	if after < pollAfterFloor {
 		after = pollAfterFloor
 	}
@@ -260,7 +272,7 @@ func (s *Service) poll(ctx context.Context, name string, e *entry) error {
 		if interval < pollAfterFloor {
 			interval = pollAfterFloor
 		}
-		e.next = s.now().Add(interval)
+		e.polled, e.every = s.now(), interval
 		switch {
 		case len(out.Configuration) > DocumentMax:
 			return ErrBound
