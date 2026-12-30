@@ -15,6 +15,7 @@ workspace = true
 name = "atoom_policy"
 
 [dependencies]
+atoom-common = { path = "../common" }
 atoom-socket = { path = "../socket" }
 atoom-source = { path = "../source" }
 atoom-strictjson = { path = "../strictjson" }

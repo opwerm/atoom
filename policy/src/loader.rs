@@ -3,8 +3,9 @@
 
 use std::fmt;
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
+use atoom_common::age::Moment;
 use atoom_socket::{Client, Transport};
 use atoom_source::atoom::source::v1alpha1::{
     CapabilitiesRequest, ReadRequest, SourceServiceClient, SourceWatchRequest, Watch,
@@ -132,7 +133,8 @@ struct Held {
     version: String,
     digest: [u8; 48],
     poll_after: Option<Duration>,
-    last: Option<Instant>,
+    /// When `run` read last.
+    last: Option<Moment>,
 }
 
 impl Held {
@@ -146,12 +148,44 @@ impl Held {
     }
 }
 
+/// When the source was asked last, for [`Loader::reload_if_due`].
+#[derive(Clone, Copy)]
+struct Checked {
+    /// When the last pass began.
+    tried: Moment,
+    /// When the last pass that was applied or unchanged began.
+    checked: Moment,
+    /// The source's `poll_after`, as of the last pass.
+    after: Option<Duration>,
+}
+
+impl Checked {
+    fn is_due(&self, now: Moment, poll_every: Duration, min_interval: Duration) -> bool {
+        let every = self
+            .after
+            .filter(|d| !d.is_zero())
+            .unwrap_or(poll_every)
+            .max(min_interval);
+        now.age_of(self.checked) > every && now.age_of(self.tried) >= min_interval
+    }
+}
+
+/// What is left of the pause between two reads of `run`.
+fn pause_left(last: Option<Moment>, now: Moment, min_interval: Duration) -> Duration {
+    last.map_or(Duration::ZERO, |l| {
+        min_interval.saturating_sub(now.age_of(l))
+    })
+}
+
 /// Keeps the set of one bundle in force, by the loading rules of record 0019.
 pub struct Loader {
     opts: Options,
     current: RwLock<Arc<Set>>,
     held: tokio::sync::Mutex<Held>,
     behind: RwLock<Option<Behind>>,
+    checked: RwLock<Checked>,
+    /// One [`Loader::reload_if_due`] at a time.
+    due: tokio::sync::Mutex<()>,
 }
 
 impl fmt::Debug for Loader {
@@ -262,6 +296,7 @@ impl Loader {
             resolve(schema).map_err(LoadError::Schema)?;
         }
         let mut held = Held::new();
+        let began = Moment::now();
         let set = match pass(&opts, &mut held, None).await {
             Step::Apply(s) => s,
             Step::Fail(_, e) => return Err(e),
@@ -278,8 +313,15 @@ impl Loader {
                 error: None,
             });
         }
+        let checked = Checked {
+            tried: began,
+            checked: began,
+            after: held.poll_after,
+        };
         Ok(Self {
             opts,
+            checked: RwLock::new(checked),
+            due: tokio::sync::Mutex::new(()),
             current: RwLock::new(set),
             held: tokio::sync::Mutex::new(held),
             behind: RwLock::new(None),
@@ -311,6 +353,7 @@ impl Loader {
     pub async fn reload(&self) -> Outcome {
         let mut held = self.held.lock().await;
         let current = self.current();
+        let began = Moment::now();
         let (p, error) = match pass(&self.opts, &mut held, Some(&current)).await {
             Step::Apply(s) => {
                 *self
@@ -322,6 +365,17 @@ impl Loader {
             Step::Unchanged => (Pass::Unchanged, None),
             Step::Fail(p, e) => (p, Some(e)),
         };
+        {
+            let mut c = self
+                .checked
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            c.tried = began;
+            c.after = held.poll_after;
+            if error.is_none() {
+                c.checked = began;
+            }
+        }
         {
             let mut behind = self
                 .behind
@@ -346,20 +400,36 @@ impl Loader {
         out
     }
 
+    /// Makes one pass ([`Loader::reload`]) when the last check that succeeded is older than the time between two polls (the source's
+    /// `poll_after`, else `poll_every`), and gives its outcome; `None` when none was due. A host whose process can stand still, such as
+    /// an AWS Lambda function, calls it at the start of each invocation, before it decides: the timer of [`Loader::run`] does not
+    /// advance while the process is frozen, and a decision does no I/O, so it cannot do this itself. The age is by the longer of the
+    /// monotonic and the wall clock.
+    ///
+    /// Callers of one moment wait for one pass. A pass that fails keeps the set in force, and the next one is made at the earliest
+    /// `min_interval` later.
+    pub async fn reload_if_due(&self) -> Option<Outcome> {
+        let _one = self.due.lock().await;
+        let checked = *self
+            .checked
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !checked.is_due(Moment::now(), self.opts.poll_every, self.opts.min_interval) {
+            return None;
+        }
+        Some(self.reload().await)
+    }
+
     /// Waits until the minimum interval has passed since the last read by `run`, then reloads.
     async fn throttled(&self) {
         let wait = {
-            let mut held = self.held.lock().await;
-            let now = Instant::now();
-            let wait = held.last.map_or(Duration::ZERO, |l| {
-                (l + self.opts.min_interval).saturating_duration_since(now)
-            });
-            held.last = Some(now + wait);
-            wait
+            let held = self.held.lock().await;
+            pause_left(held.last, Moment::now(), self.opts.min_interval)
         };
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
+        self.held.lock().await.last = Some(Moment::now());
         self.reload().await;
     }
 
@@ -421,5 +491,52 @@ impl Loader {
             }
             tokio::time::sleep(self.opts.min_interval).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod age_tests {
+    use super::*;
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    fn wall_moved(by: Duration, back: bool) -> Moment {
+        let now = Moment::now();
+        Moment {
+            wall: if back { now.wall - by } else { now.wall + by },
+            ..now
+        }
+    }
+
+    #[test]
+    fn a_check_is_due_by_either_clock() {
+        let then = Moment::now();
+        let c = Checked {
+            tried: then,
+            checked: then,
+            after: None,
+        };
+        let (poll, min) = (Duration::from_secs(60), Duration::from_secs(1));
+        assert!(!c.is_due(Moment::now(), poll, min), "normal life");
+        assert!(c.is_due(wall_moved(HOUR, false), poll, min), "frozen");
+        assert!(c.is_due(wall_moved(HOUR, true), poll, min), "set back");
+    }
+
+    #[test]
+    fn the_pause_between_two_reads_ends_by_either_clock() {
+        let last = Some(Moment::now());
+        let min = Duration::from_secs(60);
+        assert!(
+            pause_left(last, Moment::now(), min) > min / 2,
+            "normal life"
+        );
+        assert!(
+            pause_left(last, wall_moved(HOUR, false), min).is_zero(),
+            "frozen"
+        );
+        assert!(
+            pause_left(last, wall_moved(HOUR, true), min).is_zero(),
+            "set back"
+        );
     }
 }

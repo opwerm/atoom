@@ -900,3 +900,60 @@ fn the_refused_addresses_are_the_go_verifiers() {
         assert_eq!(fetch::blocked_address(ip.parse().unwrap()), refused, "{ip}");
     }
 }
+
+/// What the clock does to a set: the host's clock stands for both, and the timer of the background loop does not fire, as in a
+/// frozen process.
+#[tokio::test]
+async fn a_set_past_twice_its_interval_is_fetched_before_it_is_used() {
+    let hour = Duration::from_secs(3600);
+    for (name, move_clock, gone) in [
+        (
+            "normal life",
+            Box::new(|c: &TestClock| c.add(REFRESH_EVERY - Duration::from_secs(1)))
+                as Box<dyn Fn(&TestClock)>,
+            false,
+        ),
+        (
+            "frozen",
+            Box::new(|c: &TestClock| c.add(REFRESH_EVERY * 2)),
+            true,
+        ),
+        (
+            "the clock set back",
+            Box::new(move |c: &TestClock| *c.0.lock().unwrap() -= hour),
+            true,
+        ),
+    ] {
+        let e = ready(|_| {}).await;
+        // Signed for longer than the clock moves.
+        let mut c = e.claims();
+        c["exp"] = json!(c["iat"].as_u64().unwrap() + 3600);
+        let token = e.iss.mint(&Token::of(c));
+        assert!(e.verify(&token).await.is_ok(), "{name}");
+        let before = e.iss.fetches();
+        e.iss.unpublish("rsa-1");
+        move_clock(&e.clock);
+        let got = e.verify(&token).await.err();
+        if gone {
+            assert_eq!(got, Some(Error::Kid), "{name}");
+        } else {
+            assert_eq!(got, None, "{name}");
+            assert_eq!(e.iss.fetches(), before, "{name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_issuer_that_is_away_is_asked_once_in_each_pause() {
+    let e = ready(|_| {}).await;
+    // The claims are checked against the clock too: a new token each time.
+    let token = || e.iss.mint(&Token::of(e.claims()));
+    e.iss.set_failing(true);
+    e.clock.add(REFRESH_EVERY * 2);
+    assert!(e.verify(&token()).await.is_ok(), "the set that is held");
+    e.iss.unpublish("rsa-1");
+    e.iss.set_failing(false);
+    assert!(e.verify(&token()).await.is_ok(), "no new try in the pause");
+    e.clock.add(RETRY_EVERY);
+    assert_eq!(e.verify(&token()).await.err(), Some(Error::Kid));
+}

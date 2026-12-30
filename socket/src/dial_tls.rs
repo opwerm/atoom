@@ -3,9 +3,10 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context as _, bail};
+use atoom_common::age::Moment;
 use connectrpc::ConnectError;
 use connectrpc::client::{Http2Connection, SharedHttp2Connection};
 use connectrpc::error::ErrorCode;
@@ -187,7 +188,7 @@ impl TlsDial {
 struct CaReloader {
     file: PathBuf,
     every: Duration,
-    cur: Mutex<(Arc<rustls::RootCertStore>, Instant)>,
+    cur: Mutex<(Arc<rustls::RootCertStore>, Moment)>,
 }
 
 impl CaReloader {
@@ -196,7 +197,7 @@ impl CaReloader {
         Ok(Self {
             file,
             every,
-            cur: Mutex::new((Arc::new(roots), Instant::now())),
+            cur: Mutex::new((Arc::new(roots), Moment::now())),
         })
     }
 
@@ -219,9 +220,11 @@ impl CaReloader {
                 .cur
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let stale = cur.1.elapsed() >= self.every;
+            let now = Moment::now();
+            // By both clocks: the monotonic one stands still in a frozen process.
+            let stale = now.age_of(cur.1) >= self.every;
             if stale {
-                cur.1 = Instant::now(); // one reader per interval
+                cur.1 = now; // one reader per interval
             }
             stale
         };
@@ -243,5 +246,51 @@ impl CaReloader {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .0
             .clone()
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::*;
+
+    fn pem() -> String {
+        rcgen::generate_simple_self_signed(vec!["ca.test".to_owned()])
+            .unwrap()
+            .cert
+            .pem()
+    }
+
+    #[test]
+    fn the_ca_file_is_read_again_by_either_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ca.pem");
+        let every = Duration::from_secs(30);
+        let hour = Duration::from_secs(3600);
+        // What the stored moment of the last read is, as seen from now, and whether the file is read again.
+        for (name, read, again) in [
+            ("inside the interval", Moment::now(), false),
+            (
+                "frozen",
+                Moment {
+                    wall: Moment::now().wall - hour,
+                    ..Moment::now()
+                },
+                true,
+            ),
+            (
+                "the clock set back",
+                Moment {
+                    wall: Moment::now().wall + hour,
+                    ..Moment::now()
+                },
+                true,
+            ),
+        ] {
+            std::fs::write(&file, pem()).unwrap();
+            let r = CaReloader::new(file.clone(), every).unwrap();
+            std::fs::write(&file, pem() + &pem()).unwrap();
+            r.cur.lock().unwrap().1 = read;
+            assert_eq!(r.roots().len(), if again { 2 } else { 1 }, "{name}");
+        }
     }
 }

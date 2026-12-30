@@ -34,6 +34,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime};
 
+use atoom_common::age::Moment;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures::FutureExt as _;
@@ -118,6 +119,8 @@ pub const MAX_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 pub const UNKNOWN_KID_EVERY: Duration = Duration::from_secs(30);
 /// When a failed fetch is tried again by the background loop.
 pub const RETRY_EVERY: Duration = Duration::from_secs(30);
+/// The longest a request with a usable set waits for a refresh. It is shorter than [`FETCH_TIMEOUT`].
+const DUE_WAIT: Duration = Duration::from_secs(2);
 /// The time one fetch may take (the discovery document and the key set together).
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// The largest discovery document or key set read.
@@ -269,12 +272,20 @@ type Inflight = Shared<BoxFuture<'static, ()>>;
 /// The state of the key set.
 struct State {
     keys: Option<Keys>,
-    /// When the keys were fetched (the verifier's clock).
-    fetched: SystemTime,
+    /// When the fetch of the keys that are held began.
+    fetched: Moment,
+    /// The refresh interval of the keys that are held.
+    every: Duration,
     inflight: Option<Inflight>,
-    last_kid_fetch: Option<SystemTime>,
+    /// When the last fetch began.
+    last_attempt: Option<Moment>,
+    last_kid_fetch: Option<Moment>,
     /// When the background loop fetches again.
     next: Duration,
+    /// The wait that requests share for a set past twice its refresh interval.
+    round: Option<Inflight>,
+    /// When the last such wait ended without a new set.
+    gave_up: Option<Moment>,
 }
 
 struct Inner {
@@ -375,10 +386,14 @@ impl Verifier {
             src_authority: authority,
             state: Mutex::new(State {
                 keys: None,
-                fetched: SystemTime::UNIX_EPOCH,
+                fetched: Moment::of_wall(SystemTime::UNIX_EPOCH),
+                every: REFRESH_EVERY,
                 inflight: None,
+                last_attempt: None,
                 last_kid_fetch: None,
                 next: REFRESH_EVERY,
+                round: None,
+                gave_up: None,
             }),
             task: Mutex::new(None),
         });
@@ -460,7 +475,31 @@ impl Verifier {
     }
 
     /// The key of kid and alg, fetching the key set once more when the kid is not known.
+    ///
+    /// A process that stood still did not run the timer of the background loop, so a request looks at the age of the set itself. A set
+    /// that is due for its refresh starts one and is used meanwhile; past twice the refresh interval the request waits for it first, at
+    /// most 2 seconds, and past `keep_last_good` it waits as long as the fetch may take.
     async fn key(&self, kid: &str, alg: &str) -> Result<PublicKey, Error> {
+        let due = {
+            let mut s = self.inner.lock();
+            let now = self.inner.moment();
+            let age = now.age_of(s.fetched);
+            if s.keys.is_none() || age < s.every {
+                None
+            } else {
+                let fetch = due_fetch(&self.inner, &mut s, now);
+                if age > self.inner.o.keep_last_good {
+                    fetch
+                } else if age >= s.every * 2 {
+                    round(&self.inner, &mut s, fetch, now)
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(due) = due {
+            due.await;
+        }
         let wait = {
             let mut s = self.inner.lock();
             if !self.inner.fresh(&s) {
@@ -473,12 +512,13 @@ impl Verifier {
                 // The kid is known with another algorithm: a fetch would not change that.
                 return Err(Error::Kid);
             }
-            let now = (self.inner.now)();
+            let now = self.inner.moment();
             if let Some(f) = &s.inflight {
                 f.clone()
-            } else if s.last_kid_fetch.is_none_or(|t| {
-                now.duration_since(t).unwrap_or(Duration::ZERO) >= UNKNOWN_KID_EVERY
-            }) {
+            } else if s
+                .last_kid_fetch
+                .is_none_or(|t| now.age_of(t) >= UNKNOWN_KID_EVERY)
+            {
                 s.last_kid_fetch = Some(now);
                 start_fetch(&self.inner, &mut s)
             } else {
@@ -510,13 +550,78 @@ impl Inner {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn fresh(&self, s: &State) -> bool {
-        s.keys.is_some()
-            && (self.now)()
-                .duration_since(s.fetched)
-                .unwrap_or(Duration::ZERO)
-                <= self.o.keep_last_good
+    /// This moment: by both clocks, or by the host's clock alone when it gave one.
+    fn moment(&self) -> Moment {
+        match &self.o.now {
+            Some(clock) => Moment::of_wall(clock()),
+            None => Moment::now(),
+        }
     }
+
+    fn fresh(&self, s: &State) -> bool {
+        s.keys.is_some() && self.moment().age_of(s.fetched) <= self.o.keep_last_good
+    }
+}
+
+/// The fetch in flight, or a new one when the last began at least [`RETRY_EVERY`] ago. The state's lock is held.
+fn due_fetch(inner: &Arc<Inner>, s: &mut State, now: Moment) -> Option<Inflight> {
+    if let Some(f) = &s.inflight {
+        return Some(f.clone());
+    }
+    if s.last_attempt.is_some_and(|t| now.age_of(t) < RETRY_EVERY) {
+        return None;
+    }
+    Some(start_fetch(inner, s))
+}
+
+/// The wait that a request joins when the set is past twice its refresh interval: none when there is no fetch to wait for, or a wait
+/// ended without a new set less than [`RETRY_EVERY`] ago. The state's lock is held.
+fn round(
+    inner: &Arc<Inner>,
+    s: &mut State,
+    fetch: Option<Inflight>,
+    now: Moment,
+) -> Option<Inflight> {
+    if let Some(r) = &s.round {
+        return Some(r.clone());
+    }
+    let fetch = fetch?;
+    if s.gave_up.is_some_and(|t| now.age_of(t) < RETRY_EVERY) {
+        return None;
+    }
+    let inner = inner.clone();
+    let handle = tokio::spawn(async move {
+        let _ = tokio::time::timeout(DUE_WAIT, async {
+            fetch.await;
+            // A fetch that began before the process was frozen brings a set that is old already: ask once more.
+            let again = {
+                let mut s = inner.lock();
+                let now = inner.moment();
+                if now.age_of(s.fetched) >= s.every * 2 {
+                    due_fetch(&inner, &mut s, now)
+                } else {
+                    None
+                }
+            };
+            if let Some(f) = again {
+                f.await;
+            }
+        })
+        .await;
+        let mut s = inner.lock();
+        let now = inner.moment();
+        if now.age_of(s.fetched) >= s.every * 2 {
+            s.gave_up = Some(now);
+        }
+        s.round = None;
+    });
+    let f = async move {
+        let _ = handle.await;
+    }
+    .boxed()
+    .shared();
+    s.round = Some(f.clone());
+    Some(f)
 }
 
 /// Clears the fetch in flight when the task of the fetch ends, however it ends. One that ended without a result (a panic) is tried
@@ -536,6 +641,8 @@ impl Drop for ClearInflight {
 /// Starts one fetch, which every caller shares, and returns the future that is done when it is. The state's lock is held.
 fn start_fetch(inner: &Arc<Inner>, s: &mut State) -> Inflight {
     let weak = Arc::downgrade(inner);
+    let started = inner.moment();
+    s.last_attempt = Some(started);
     let handle = tokio::spawn(async move {
         let Some(inner) = weak.upgrade() else { return };
         // The fetch is over however this task ends, a panic or an abort included: the next caller starts another.
@@ -545,8 +652,11 @@ fn start_fetch(inner: &Arc<Inner>, s: &mut State) -> Inflight {
         match got {
             Ok((keys, max_age)) => {
                 s.keys = Some(keys);
-                s.fetched = (inner.now)();
+                // The age of a set counts from when it was asked for: a fetch that was frozen half way does not bring a new one.
+                s.fetched = started;
                 s.next = next_refresh(max_age);
+                s.every = s.next;
+                s.gave_up = None;
             }
             Err(e) => {
                 s.next = RETRY_EVERY;
