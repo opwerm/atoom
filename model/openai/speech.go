@@ -24,7 +24,7 @@ import (
 )
 
 // speechRules is the version of what the client itself does to a request for a transcript and to its answer.
-const speechRules = "1"
+const speechRules = "2"
 
 // maxTranscriptBytes is the most that is read of a transcript: the verbose answer of a server names every token.
 const maxTranscriptBytes = 64 << 20
@@ -235,9 +235,9 @@ type unreadSpan struct {
 
 type unreadSpans []unreadSpan
 
-// UnmarshalJSON decodes at most maxUnread.
+// UnmarshalJSON decodes at most maxSegments: a server lists a time for each break in the speech, so there can be about as many.
 func (u *unreadSpans) UnmarshalJSON(raw []byte) error {
-	return decodeAtMost(raw, (*[]unreadSpan)(u), maxUnread)
+	return decodeAtMost(raw, (*[]unreadSpan)(u), maxSegments)
 }
 
 // spans is the list, when every entry has both times, starts at 0 or after the one before it, ends after it starts and ends

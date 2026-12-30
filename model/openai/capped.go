@@ -11,7 +11,6 @@ import (
 const (
 	maxChoices  = 16      // one is asked for
 	maxSegments = 1 << 16 // a recording of a day in segments of more than a second
-	maxUnread   = 1 << 10 // the times without text; the port of transcribe says the same
 )
 
 var errTooMany = errors.New("openai: an array of the answer is too long")
