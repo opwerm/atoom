@@ -13,6 +13,7 @@ use atoom_source::atoom::source::v1alpha1::{
 use atoom_strictjson::{Json, get, parse};
 use aws_lc_rs::digest;
 use connectrpc::ConnectError;
+use tokio::sync::watch;
 
 use crate::bundle::Fault;
 use crate::set::{Set, resolve};
@@ -181,19 +182,104 @@ fn pause_left(last: Option<Moment>, now: Moment, min_interval: Duration) -> Dura
 
 /// Keeps the set of one bundle in force, by the loading rules of record 0019.
 pub struct Loader {
+    inner: Arc<Inner>,
+}
+
+/// What the loader shares with the pass that [`Loader::reload_if_due`] makes in a task of its own.
+struct Inner {
     opts: Options,
     current: RwLock<Arc<Set>>,
     held: tokio::sync::Mutex<Held>,
     behind: RwLock<Option<Behind>>,
     checked: RwLock<Checked>,
-    /// One [`Loader::reload_if_due`] at a time.
-    due: tokio::sync::Mutex<()>,
+    /// The pass of [`Loader::reload_if_due`] that runs now: its outcome, once it is there.
+    running: std::sync::Mutex<Option<watch::Receiver<Option<Outcome>>>>,
+}
+
+/// Clears the running pass when its task ends, however it ends.
+struct Ended(Arc<Inner>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        *self
+            .0
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+impl Inner {
+    fn current(&self) -> Arc<Set> {
+        self.current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// [`Loader::reload`]. With `quiet`, a document that was refused less than a poll time ago is not compiled and reported again.
+    async fn pass_and_report(&self, quiet: bool) -> Outcome {
+        let mut held = self.held.lock().await;
+        let current = self.current();
+        let began = Moment::now();
+        let mut repeat = false;
+        let (p, error) = match pass(&self.opts, &mut held, Some(&current), quiet).await {
+            Step::Repeat(e) => {
+                repeat = true;
+                (Pass::Rejected, Some(e))
+            }
+            Step::Apply(s) => {
+                *self
+                    .current
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = s;
+                (Pass::Applied, None)
+            }
+            Step::Unchanged => (Pass::Unchanged, None),
+            Step::Fail(p, e) => (p, Some(e)),
+        };
+        {
+            let mut c = self
+                .checked
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            c.tried = began;
+            c.after = held.poll_after;
+            if error.is_none() {
+                c.checked = began;
+                held.refused = None;
+            }
+        }
+        {
+            let mut behind = self
+                .behind
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *behind = error.clone().map(|why| Behind {
+                since: behind.as_ref().map_or_else(SystemTime::now, |b| b.since),
+                why,
+            });
+        }
+        let now = self.current();
+        let out = Outcome {
+            pass: p,
+            digest: now.digest().to_owned(),
+            error,
+        };
+        if p != Pass::Unchanged
+            && !repeat
+            && let Some(hook) = &self.opts.on_reload
+        {
+            hook(&out);
+        }
+        out
+    }
 }
 
 impl fmt::Debug for Loader {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Loader")
-            .field("name", &self.opts.name)
+            .field("name", &self.inner.opts.name)
             .field("current", &*self.current())
             .finish_non_exhaustive()
     }
@@ -352,22 +438,21 @@ impl Loader {
             after: held.poll_after,
         };
         Ok(Self {
-            opts,
-            checked: RwLock::new(checked),
-            due: tokio::sync::Mutex::new(()),
-            current: RwLock::new(set),
-            held: tokio::sync::Mutex::new(held),
-            behind: RwLock::new(None),
+            inner: Arc::new(Inner {
+                opts,
+                checked: RwLock::new(checked),
+                running: std::sync::Mutex::new(None),
+                current: RwLock::new(set),
+                held: tokio::sync::Mutex::new(held),
+                behind: RwLock::new(None),
+            }),
         })
     }
 
     /// The set in force.
     #[must_use]
     pub fn current(&self) -> Arc<Set> {
-        self.current
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.inner.current()
     }
 
     /// Since when the set in force is an older one, because the source could not be read or its document was refused; `None` while it is
@@ -375,7 +460,8 @@ impl Loader {
     /// document was put back to the one in force.
     #[must_use]
     pub fn behind(&self) -> Option<Behind> {
-        self.behind
+        self.inner
+            .behind
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -384,65 +470,7 @@ impl Loader {
     /// One pass: read the source with the version label in force, read the document, compile, and swap the set in, or keep the set in
     /// force. [`Loader::run`] calls it.
     pub async fn reload(&self) -> Outcome {
-        self.pass_and_report(false).await
-    }
-
-    /// [`Loader::reload`]. With `quiet`, a document that was refused less than a poll time ago is not compiled and reported again.
-    async fn pass_and_report(&self, quiet: bool) -> Outcome {
-        let mut held = self.held.lock().await;
-        let current = self.current();
-        let began = Moment::now();
-        let mut repeat = false;
-        let (p, error) = match pass(&self.opts, &mut held, Some(&current), quiet).await {
-            Step::Repeat(e) => {
-                repeat = true;
-                (Pass::Rejected, Some(e))
-            }
-            Step::Apply(s) => {
-                *self
-                    .current
-                    .write()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = s;
-                (Pass::Applied, None)
-            }
-            Step::Unchanged => (Pass::Unchanged, None),
-            Step::Fail(p, e) => (p, Some(e)),
-        };
-        {
-            let mut c = self
-                .checked
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            c.tried = began;
-            c.after = held.poll_after;
-            if error.is_none() {
-                c.checked = began;
-                held.refused = None;
-            }
-        }
-        {
-            let mut behind = self
-                .behind
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *behind = error.clone().map(|why| Behind {
-                since: behind.as_ref().map_or_else(SystemTime::now, |b| b.since),
-                why,
-            });
-        }
-        let now = self.current();
-        let out = Outcome {
-            pass: p,
-            digest: now.digest().to_owned(),
-            error,
-        };
-        if p != Pass::Unchanged
-            && !repeat
-            && let Some(hook) = &self.opts.on_reload
-        {
-            hook(&out);
-        }
-        out
+        self.inner.pass_and_report(false).await
     }
 
     /// Makes one pass ([`Loader::reload`]) when the last check that succeeded is older than the time between two polls (the source's
@@ -454,30 +482,61 @@ impl Loader {
     /// A document that was refused is read again at each call that is due, so that a changed one is taken at once; the same one is
     /// compiled and reported (`on_reload`) once in the time between two polls.
     ///
-    /// Callers of one moment wait for one pass. A pass that fails keeps the set in force, and the next one is made at the earliest
-    /// `min_interval` later.
+    /// Callers that come while such a pass runs get its outcome, a failure too, and make none of their own. The pass runs in a task of
+    /// its own, so a caller that goes away does not end it. A pass that fails keeps the set in force, and the next one is made at the
+    /// earliest `min_interval` later.
     pub async fn reload_if_due(&self) -> Option<Outcome> {
-        let _one = self.due.lock().await;
-        let checked = *self
-            .checked
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !checked.is_due(Moment::now(), self.opts.poll_every, self.opts.min_interval) {
-            return None;
+        let mut rx = {
+            let mut running = self
+                .inner
+                .running
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(rx) = &*running {
+                rx.clone()
+            } else {
+                let checked = *self
+                    .inner
+                    .checked
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let opts = &self.inner.opts;
+                if !checked.is_due(Moment::now(), opts.poll_every, opts.min_interval) {
+                    return None;
+                }
+                let (tx, rx) = watch::channel(None);
+                *running = Some(rx.clone());
+                let inner = self.inner.clone();
+                tokio::spawn(async move {
+                    let ended = Ended(inner.clone());
+                    let out = inner.pass_and_report(true).await;
+                    drop(ended);
+                    let _ = tx.send(Some(out));
+                });
+                rx
+            }
+        };
+        if let Ok(out) = rx.wait_for(Option::is_some).await {
+            return out.clone();
         }
-        Some(self.pass_and_report(true).await)
+        // The task ended without an outcome: a hook that panicked.
+        Some(Outcome {
+            pass: Pass::Unavailable,
+            digest: self.current().digest().to_owned(),
+            error: Some(LoadError::Unavailable("the pass did not finish".into())),
+        })
     }
 
     /// Waits until the minimum interval has passed since the last read by `run`, then reloads.
     async fn throttled(&self) {
         let wait = {
-            let held = self.held.lock().await;
-            pause_left(held.last, Moment::now(), self.opts.min_interval)
+            let held = self.inner.held.lock().await;
+            pause_left(held.last, Moment::now(), self.inner.opts.min_interval)
         };
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
-        self.held.lock().await.last = Some(Moment::now());
+        self.inner.held.lock().await.last = Some(Moment::now());
         self.reload().await;
     }
 
@@ -489,7 +548,7 @@ impl Loader {
     ///
     /// The error of the `Capabilities` call.
     pub async fn run(&self) -> Result<(), ConnectError> {
-        let caps = rpc(&self.opts.source)
+        let caps = rpc(&self.inner.opts.source)
             .capabilities(CapabilitiesRequest::default())
             .await?
             .into_owned();
@@ -508,11 +567,11 @@ impl Loader {
 
     async fn run_poll(&self) {
         loop {
-            let after = self.held.lock().await.poll_after;
+            let after = self.inner.held.lock().await.poll_after;
             let wait = after
                 .filter(|d| !d.is_zero())
-                .unwrap_or(self.opts.poll_every)
-                .max(self.opts.min_interval);
+                .unwrap_or(self.inner.opts.poll_every)
+                .max(self.inner.opts.min_interval);
             tokio::time::sleep(wait).await;
             self.throttled().await;
         }
@@ -520,15 +579,15 @@ impl Loader {
 
     async fn run_watch(&self) {
         loop {
-            let opened = rpc(&self.opts.source)
+            let opened = rpc(&self.inner.opts.source)
                 .watch(SourceWatchRequest {
-                    name: self.opts.name.clone(),
+                    name: self.inner.opts.name.clone(),
                     ..SourceWatchRequest::default()
                 })
                 .await;
             let Ok(mut stream) = opened else {
                 // The watch cannot be opened: read on a timer until it can.
-                tokio::time::sleep(self.opts.poll_every).await;
+                tokio::time::sleep(self.inner.opts.poll_every).await;
                 self.throttled().await;
                 continue;
             };
@@ -537,7 +596,7 @@ impl Loader {
             while let Ok(Some(_)) = stream.message().await {
                 self.throttled().await;
             }
-            tokio::time::sleep(self.opts.min_interval).await;
+            tokio::time::sleep(self.inner.opts.min_interval).await;
         }
     }
 }
@@ -567,7 +626,12 @@ mod age_tests {
 
     /// A source with one document, which the test replaces.
     #[derive(Clone)]
-    struct Fake(Arc<std::sync::Mutex<(Vec<u8>, u64)>>);
+    struct Fake(
+        Arc<std::sync::Mutex<(Vec<u8>, u64)>>,
+        Arc<AtomicUsize>,
+        /// `Some`: a read takes 200 ms, and fails when it is `true`.
+        Arc<std::sync::Mutex<Option<bool>>>,
+    );
 
     #[allow(refining_impl_trait)]
     impl SourceService for Fake {
@@ -584,6 +648,14 @@ mod age_tests {
             _ctx: RequestContext,
             _r: ServiceRequest<'_, ReadRequest>,
         ) -> ServiceResult<ReadResponse> {
+            self.1.fetch_add(1, SeqCst);
+            let slow = *self.2.lock().unwrap();
+            if let Some(fail) = slow {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if fail {
+                    return Err(ConnectError::unavailable("down"));
+                }
+            }
             let held = self.0.lock().unwrap();
             Response::ok(ReadResponse {
                 data: held.0.clone(),
@@ -601,10 +673,65 @@ mod age_tests {
         }
     }
 
+    const GOOD: &[u8] = br#"{"schema":"entity User; entity Route; action \"GET\" appliesTo { principal: [User], resource: [Route] };","policies":{}}"#;
+
+    fn fake() -> Fake {
+        Fake(
+            Arc::new(std::sync::Mutex::new((GOOD.to_vec(), 1))),
+            Arc::default(),
+            Arc::default(),
+        )
+    }
+
+    /// A loader whose next `reload_if_due` makes a pass.
+    async fn due(fake: &Fake) -> Loader {
+        let router: Router = Arc::new(fake.clone()).register(Router::new());
+        let l = Loader::start(Options::new(atoom_socket::in_process(router)))
+            .await
+            .unwrap();
+        {
+            let mut c = l.inner.checked.write().unwrap();
+            c.checked.wall -= HOUR;
+            c.tried.wall -= HOUR;
+        }
+        fake.1.store(0, SeqCst);
+        l
+    }
+
+    #[tokio::test]
+    async fn callers_of_one_moment_share_a_pass_that_fails() {
+        let fake = fake();
+        let l = due(&fake).await;
+        *fake.2.lock().unwrap() = Some(true);
+        let got = tokio::join!(
+            l.reload_if_due(),
+            l.reload_if_due(),
+            l.reload_if_due(),
+            l.reload_if_due(),
+            l.reload_if_due()
+        );
+        assert_eq!(fake.1.load(SeqCst), 1, "one read");
+        for out in [got.0, got.1, got.2, got.3, got.4] {
+            assert_eq!(out.expect("that pass").pass, Pass::Unavailable);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pass_goes_on_when_its_first_caller_goes_away() {
+        let fake = fake();
+        let l = due(&fake).await;
+        *fake.2.lock().unwrap() = Some(false);
+        let first = tokio::time::timeout(Duration::from_millis(50), l.reload_if_due());
+        let (first, second) = tokio::join!(first, l.reload_if_due());
+        assert!(first.is_err(), "the first caller went away");
+        assert_eq!(second.expect("that pass").pass, Pass::Unchanged);
+        assert_eq!(fake.1.load(SeqCst), 1, "one read");
+        assert!(l.reload_if_due().await.is_none(), "the pass is done");
+    }
+
     #[tokio::test]
     async fn a_refused_document_is_reported_once_in_a_poll_time() {
-        let good = br#"{"schema":"entity User; entity Route; action \"GET\" appliesTo { principal: [User], resource: [Route] };","policies":{}}"#;
-        let fake = Fake(Arc::new(std::sync::Mutex::new((good.to_vec(), 1))));
+        let fake = fake();
         let told = Arc::new(AtomicUsize::new(0));
         let router: Router = Arc::new(fake.clone()).register(Router::new());
         let mut opts = Options::new(atoom_socket::in_process(router));
@@ -615,12 +742,12 @@ mod age_tests {
         let l = Loader::start(opts).await.unwrap();
         // The last good check was long ago by the wall clock, so that a pass is due.
         {
-            let mut c = l.checked.write().unwrap();
+            let mut c = l.inner.checked.write().unwrap();
             c.checked.wall -= HOUR;
             c.tried.wall -= HOUR;
         }
         let call = async || {
-            l.checked.write().unwrap().tried.wall -= HOUR;
+            l.inner.checked.write().unwrap().tried.wall -= HOUR;
             l.reload_if_due().await.expect("a pass is due").pass
         };
         told.store(0, SeqCst);
@@ -632,7 +759,7 @@ mod age_tests {
         fake.0.lock().unwrap().0 = b"another that is not one".to_vec();
         assert_eq!(call().await, Pass::Rejected);
         assert_eq!(told.load(SeqCst), 2, "a changed document");
-        l.held.lock().await.refused.as_mut().unwrap().at.wall -= HOUR;
+        l.inner.held.lock().await.refused.as_mut().unwrap().at.wall -= HOUR;
         assert_eq!(call().await, Pass::Rejected);
         assert_eq!(told.load(SeqCst), 3, "a poll time later");
         assert_eq!(l.reload().await.pass, Pass::Rejected);
