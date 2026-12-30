@@ -5,7 +5,33 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.41.0 - 2026-12-30
+
+One version for the whole repository: every library is tagged 0.41.0, changed or not.
+
+Libraries that changed since v0.40.1:
+- `blob/s3`
+- `blocks/seal`
+- `blocks/token`
+- `common`
+- `key`
+- `key/awskms`
+- `key/conformance`
+- `key/openbao`
+- `key/sealed`
+- `key/service`
+- `key/software`
+- `key/yubikey`
+- `key/yubikeypiv`
+- `largefile`
+- `largefile/conformance`
+- `largefile/fs`
+- `largefile/keep`
+- `largefile/postgres`
+- `largefile/s3`
+- `otel`
+- `programs/aws`
+- `socket`
 
 ### Added
 

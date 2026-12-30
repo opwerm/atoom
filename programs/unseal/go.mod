@@ -5,22 +5,22 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.40.1
-	atoom.id/key v0.40.1
-	atoom.id/key/pair v0.40.1
-	atoom.id/key/yubikey v0.40.1
-	atoom.id/sealedfile v0.40.1
+	atoom.id/common v0.41.0
+	atoom.id/key v0.41.0
+	atoom.id/key/pair v0.41.0
+	atoom.id/key/yubikey v0.41.0
+	atoom.id/sealedfile v0.41.0
 	connectrpc.com/connect v1.21.1
 	filippo.io/age v1.4.0
 	golang.org/x/term v0.45.0
 )
 
 require (
-	atoom.id/key/pinrelease v0.40.1 // indirect
-	atoom.id/key/pivattest v0.40.1 // indirect
-	atoom.id/key/slotplan v0.40.1 // indirect
-	atoom.id/key/usbccid v0.40.1 // indirect
-	atoom.id/strictjson v0.40.1 // indirect
+	atoom.id/key/pinrelease v0.41.0 // indirect
+	atoom.id/key/pivattest v0.41.0 // indirect
+	atoom.id/key/slotplan v0.41.0 // indirect
+	atoom.id/key/usbccid v0.41.0 // indirect
+	atoom.id/strictjson v0.41.0 // indirect
 	filippo.io/hpke v0.4.0 // indirect
 	golang.org/x/crypto v0.55.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
