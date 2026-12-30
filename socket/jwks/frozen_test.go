@@ -28,7 +28,7 @@ func frozenEnv(t *testing.T, window time.Duration) (env, string) {
 	e := ready(t, func(o *jwks.Options) { o.KeepLastGood = window })
 	// A token that outlives the steps of the clock.
 	c := e.claims()
-	c["exp"] = e.clock.Now().Add(45 * time.Minute).Unix()
+	c["exp"] = e.clock.Now().Add(55 * time.Minute).Unix()
 	return e, e.iss.mint(t, "rsa-1", nil, c)
 }
 
@@ -172,4 +172,60 @@ func TestTheRetryPauseCountsWhileTheProcessIsFrozen(t *testing.T) {
 	e.clock.step(20 * time.Minute)
 	_, err := e.v.Verify(context.Background(), tok)
 	wantErr(t, "a key that the issuer took away", err, jwks.ErrKid)
+}
+
+// After a freeze the first fetch may fail at once: it is tried again in the same wait, and the next try is soon.
+func TestAFailedFetchAfterAFreezeIsTriedAgainSoon(t *testing.T) {
+	e, tok := frozenEnv(t, 24*time.Hour)
+	before := e.iss.Fetches()
+	e.iss.drop("rsa-1")
+	e.iss.set(func() { e.iss.failing = true })
+	hits := e.iss.Hits()
+	e.clock.step(40 * time.Minute)
+	verifyAll(t, e, tok, 8)
+	if got := e.iss.Hits() - hits; got != 2 {
+		t.Errorf("%d requests to the issuer; want the try and one more", got)
+	}
+	e.iss.set(func() { e.iss.failing = false })
+	e.clock.Add(time.Second)
+	_, err := e.v.Verify(context.Background(), tok)
+	wantErr(t, "a second later", err, jwks.ErrKid)
+	if got := e.iss.Fetches() - before; got < 1 {
+		t.Error("no fetch")
+	}
+}
+
+// A caller whose own time ends during the wait is answered from the set that is held.
+func TestACallerWithAShortDeadlineIsAnsweredFromTheHeldSet(t *testing.T) {
+	e, tok := frozenEnv(t, 24*time.Hour)
+	e.iss.hold(t)
+	e.clock.step(2*jwks.RefreshEvery + time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := e.v.Verify(ctx, tok); err != nil {
+		t.Errorf("the set that is held: %v", err)
+	}
+}
+
+// A refresh that began before the process was frozen brings a set of that time: the issuer is asked once more, whether the set is past
+// twice its interval or past its window.
+func TestAFetchFromBeforeAFreezeIsNotEnough(t *testing.T) {
+	for name, window := range map[string]time.Duration{"past twice its interval": 24 * time.Hour, "past its window": 25 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			e, tok := frozenEnv(t, window)
+			before := e.iss.Fetches()
+			release := e.iss.hold(t)
+			e.clock.Add(jwks.RefreshEvery + time.Second)
+			verifyAll(t, e, tok, 1) // starts the refresh, which the issuer holds
+			e.clock.step(31 * time.Minute)
+			go func() {
+				time.Sleep(200 * time.Millisecond)
+				release()
+			}()
+			verifyAll(t, e, tok, 1)
+			if got := e.iss.Fetches() - before; got != 2 {
+				t.Errorf("%d fetches; want the one from before the freeze and one more", got)
+			}
+		})
+	}
 }

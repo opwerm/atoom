@@ -2,6 +2,7 @@ package policy
 
 import (
 	"context"
+	"crypto/sha512"
 	"errors"
 	"fmt"
 	"sync"
@@ -94,8 +95,12 @@ type Loader struct {
 	last    time.Time // the time of the last read by Run
 	// pollAfter is the poll_after of the last answer of a POLL source.
 	pollAfter time.Duration
-	behind    atomic.Pointer[behind] // nil while the set in force is the one that the source serves
-	now       func() time.Time       // the clock of ReloadIfDue; a test sets it
+	// The last document that was refused, when it was reported, and why; zero after a good pass. mu guards them.
+	refused    [48]byte
+	refusedAt  time.Time
+	refusedWhy error
+	behind     atomic.Pointer[behind] // nil while the set in force is the one that the source serves
+	now        func() time.Time       // the clock of ReloadIfDue; a test sets it
 
 	// due guards the four below, for ReloadIfDue. It is never held across a read.
 	due     sync.Mutex
@@ -163,11 +168,17 @@ func (l *Loader) Decide(r Request) (Decision, error) { return l.Current().Decide
 // Reload is one pass: read the source with the version label in force, read the document, compile, and swap the set in, or keep the set
 // in force. There is no seq floor (record 0052): a document with the digest in force is the same, and any other valid document replaces
 // the set, an earlier one included. It is safe to call at any time; Run calls it.
-func (l *Loader) Reload(ctx context.Context) Outcome {
+func (l *Loader) Reload(ctx context.Context) Outcome { return l.reload(ctx, false) }
+
+// reload is Reload. With quiet, a document that was refused less than a poll time ago is not compiled and not reported again.
+func (l *Loader) reload(ctx context.Context, quiet bool) Outcome {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	began := l.now()
-	out := l.pass(ctx)
+	out, repeat := l.pass(ctx, quiet)
+	if out.Result == Applied || out.Result == Unchanged {
+		l.refusedWhy = nil
+	}
 	l.due.Lock()
 	l.tried, l.after = began, l.pollAfter
 	if out.Result == Applied || out.Result == Unchanged {
@@ -187,7 +198,7 @@ func (l *Loader) Reload(ctx context.Context) Outcome {
 	default:
 		l.behind.Store(nil)
 	}
-	if out.Result != Unchanged && l.opts.OnReload != nil {
+	if out.Result != Unchanged && !repeat && l.opts.OnReload != nil {
 		l.opts.OnReload(out)
 	}
 	return out
@@ -197,6 +208,9 @@ func (l *Loader) Reload(ctx context.Context) Outcome {
 // poll_after, else PollEvery), and says whether there was one. A host whose process can stand still, such as an AWS Lambda function,
 // calls it at the start of each invocation, before it decides: the timer of Run does not advance while the process is frozen, and Decide
 // does no I/O, so it cannot do this itself. The age is that of package age, by the longer of the monotonic and the wall clock.
+//
+// A document that was refused is read again at each call that is due, so that a changed one is taken at once; the same one is compiled
+// and reported (OnReload) once in the time between two polls.
 //
 // Callers of one moment share one pass, bounded in time as every pass is; a caller whose ctx ends leaves it with Unavailable. A pass
 // that fails keeps the set in force, as Reload does, and the next one is made at the earliest MinInterval later.
@@ -217,7 +231,7 @@ func (l *Loader) ReloadIfDue(ctx context.Context) (Outcome, bool) {
 		l.running = f
 		// The pass is every waiting caller's, so the end of one caller's context does not end it; pass bounds it.
 		go func(ctx context.Context) {
-			f.out = l.Reload(ctx)
+			f.out = l.reload(ctx, true)
 			l.due.Lock()
 			l.running = nil
 			l.due.Unlock()
@@ -233,12 +247,14 @@ func (l *Loader) ReloadIfDue(ctx context.Context) (Outcome, bool) {
 	}
 }
 
-func (l *Loader) pass(ctx context.Context) Outcome {
+// pass is one read and what it brought. repeat says that it was the document of the last refusal, told less than a poll time ago, and
+// that it was not compiled again; only a quiet pass answers so.
+func (l *Loader) pass(ctx context.Context, quiet bool) (out Outcome, repeat bool) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	resp, err := l.opts.Source.Read(ctx, connect.NewRequest(&sourcev1alpha1.ReadRequest{Name: l.opts.Name, IfNoneMatch: l.version}))
 	if err != nil {
-		return Outcome{Result: Unavailable, Err: fmt.Errorf("policy: read %q: %w", l.opts.Name, err)}
+		return Outcome{Result: Unavailable, Err: fmt.Errorf("policy: read %q: %w", l.opts.Name, err)}, false
 	}
 	m := resp.Msg
 	if pa := m.GetPollAfter(); pa != nil {
@@ -246,27 +262,40 @@ func (l *Loader) pass(ctx context.Context) Outcome {
 	}
 	cur := l.current.Load()
 	if m.GetUnchanged() && cur != nil {
-		return Outcome{Result: Unchanged}
+		return Outcome{Result: Unchanged}, false
 	}
 	if m.GetUnchanged() {
-		return Outcome{Result: Unavailable, Err: errors.New("policy: the source answered unchanged with nothing in force")}
+		return Outcome{Result: Unavailable, Err: errors.New("policy: the source answered unchanged with nothing in force")}, false
 	}
 	doc := m.GetData()
+	sum := sha512.Sum384(doc)
+	every := l.opts.PollEvery
+	if l.pollAfter > 0 {
+		every = l.pollAfter
+	}
+	now := l.now()
+	if quiet && l.refusedWhy != nil && sum == l.refused && age.Of(now, l.refusedAt) < every {
+		return Outcome{Result: Rejected, Err: l.refusedWhy}, true
+	}
+	refuse := func(err error) (Outcome, bool) {
+		l.refused, l.refusedAt, l.refusedWhy = sum, now, err
+		return Outcome{Result: Rejected, Err: err}, false
+	}
 	digest, err := readDocument(doc)
 	if err != nil {
-		return Outcome{Result: Rejected, Err: err}
+		return refuse(err)
 	}
 	if cur != nil && digest == l.digest {
 		l.version = m.GetVersion()
-		return Outcome{Result: Unchanged}
+		return Outcome{Result: Unchanged}, false
 	}
 	set, err := compileDocument(doc, digest, l.opts.Schema)
 	if err != nil {
-		return Outcome{Result: Rejected, Err: err}
+		return refuse(err)
 	}
 	l.current.Store(set)
 	l.version, l.digest = m.GetVersion(), digest
-	return Outcome{Result: Applied}
+	return Outcome{Result: Applied}, false
 }
 
 // Run keeps the set current until ctx ends, as the source says it can: NOTIFY, a watch of the name, and a read after each message;

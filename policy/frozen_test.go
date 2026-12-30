@@ -66,3 +66,38 @@ func TestReloadIfDueAfterAFreeze(t *testing.T) {
 		})
 	}
 }
+
+// A refused document is read at each call that is due, and reported once in the time between two polls while it is the same.
+func TestReloadIfDueReportsARefusedDocumentOnce(t *testing.T) {
+	f := newFakeSource(sourcev1alpha1.Watch_POLL)
+	f.set(bundleOf(t, permitAll))
+	var reports int
+	l, err := New(context.Background(), Options{Source: f.client(t), OnReload: func(Outcome) { reports++ }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := l.tried
+	l.now = func() time.Time { return now }
+	reports = 0
+	call := func(after time.Duration, want Result, told int) {
+		t.Helper()
+		now = now.Add(after)
+		out, ran := l.ReloadIfDue(t.Context())
+		if !ran || out.Result != want || reports != told {
+			t.Errorf("ran %v, %v, %d reports; want %v and %d", ran, out.Result, reports, want, told)
+		}
+	}
+	f.set([]byte("not a bundle"))
+	call(2*DefaultPollEvery, Rejected, 1)
+	call(DefaultMinInterval, Rejected, 1)
+	call(DefaultMinInterval, Rejected, 1)
+	f.set([]byte("another that is not one"))
+	call(DefaultMinInterval, Rejected, 2)
+	call(DefaultPollEvery, Rejected, 3)
+	// A pass of Reload reports as it always did.
+	if out := l.Reload(t.Context()); out.Result != Rejected || reports != 4 {
+		t.Errorf("Reload: %v, %d reports", out.Result, reports)
+	}
+	f.set(bundleOf(t, map[string]string{"none": `forbid (principal, action, resource);`}))
+	call(DefaultMinInterval, Applied, 5)
+}
