@@ -7,19 +7,27 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Added
+
 - **`transcribe`: `Extent.unread`** says where the engine heard speech and has no text for it ([record 0101](docs/decisions/0101-the-transcribe-port-says-where-speech-has-no-text.md)); `transcribe/openai` reads it from a server that reports it, and its `build` changes; `model/openai` gives it as `Transcript.Unread`, and the `build` of its speech client changes too, so what a host cached by `build` is made again.
 - **`key/software/lockedfile`: a software key in a file that only a passphrase opens** ([record 0102](docs/decisions/0102-a-key-in-a-file-that-a-passphrase-locks.md), [how](key/software/README.md#a-key-in-a-file-that-only-a-passphrase-opens)): `Create` and `Open`, an age file with one scrypt stanza, one key per file, never replaced. A copied file can be guessed at for ever. `key/software` now requires `filippo.io/age`; only a program that imports the package links it.
+- `policy`: new `Loader.ReloadIfDue`. A function on AWS Lambda calls it at the start of each invocation, so that it does not decide from an old set. In Rust it is `Loader::reload_if_due`. A bundle that was refused is not compiled and reported again at each call while it is the same.
 - `key/service`: the log says, for each minute with calls, how many tries were made at the service, by operation and result, with further tries apart, and warns when the service says "too many". A driver with no traffic writes its last minute at its next call or when it is closed.
-- `key/service`: no halving for answers about the service or one key, one retry with a renewed token, and callers that cannot wait a named `Retry-After` are told at once.
+- New package `common/age` (Rust: `atoom_common::age`): the age of something by the clock that says more.
+
+### Changed
+
+- `key/service`: a call that runs out of time has the reason `slow`, not `store`. The log lines leave out `caller` and `serviceReason` when they are not known, and the program names the caller as `uid N`.
+- `key/service`: a call of the start check that fails names itself (`seal`, `open` or `capabilities`) and how the driver signed in, and for `seal` and `open` also the seal purpose and scope; the program no longer says `service: service:`.
+
+### Fixed
+
 - `source/appconfig`, `key/openbao`: a process that was frozen between two calls (AWS Lambda) no longer uses a cached document past its poll interval, or a login's token past its time.
 - `blocks/seal`, `blocks/token`: the keys and the answers that a block keeps in memory for a time end after a freeze too, and when the clock is set back. A host that gives its own clock is measured by that clock.
 - `socket/jwks` and the Rust `satoken` verifier: after such a freeze, the first requests wait up to 2 seconds for a new key set. A request waits only when the set is older than twice its refresh time; a server that keeps running refreshes in the background as before. A key that the issuer took away can still be accepted until the set is twice its refresh time old, and also after that while the issuer does not answer within 2 seconds, up to the keep-last-good time. In Rust the set is fetched again before a request is answered when the clock was set back or the set is past that time.
 - `socket`: a client reads its CA file and certificate again after a freeze; the Rust client reads its CA file again too.
 - `embed`, `rerank`: the check of the server is run again after a freeze.
-- `policy`: new `Loader.ReloadIfDue`. A function on AWS Lambda calls it at the start of each invocation, so that it does not decide from an old set. In Rust it is `Loader::reload_if_due`. A bundle that was refused is not compiled and reported again at each call while it is the same.
-- `common`: new package `age` (Rust: module `age`), the age of something by the clock that says more.
-- `key/service`: a call of the start check that fails names itself (`seal`, `open` or `capabilities`) and how the driver signed in, and for `seal` and `open` also the seal purpose and scope; the program no longer says `service: service:`.
-- `key/service`: a call that runs out of time has the reason `slow`, not `store`. The log lines leave out `caller` and `serviceReason` when they are not known, and the program names the caller as `uid N`.
+- `key/service`: no halving for answers about the service or one key, one retry with a renewed token, and callers that cannot wait a named `Retry-After` are told at once.
 
 ## v0.42.0 - 2026-12-30
 
