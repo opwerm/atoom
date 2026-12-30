@@ -5,6 +5,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+- **`transcribe`: `Extent.unread`** says where the engine heard speech and has no text for it ([record 0101](docs/decisions/0101-the-transcribe-port-says-where-speech-has-no-text.md)); `transcribe/openai` reads it from a server that reports it, and its `build` changes; `model/openai` gives it as `Transcript.Unread`.
+
 ## v0.42.0 - 2026-12-30
 
 One version for the whole repository: every library is tagged 0.42.0, changed or not.

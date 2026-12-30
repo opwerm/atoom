@@ -1067,11 +1067,14 @@ func (x *TimeSpan) GetEndMs() uint64 {
 
 // Extent says how much there was and how much was heard. A value of 0 means not known.
 type Extent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TotalMs       uint64                 `protobuf:"varint,1,opt,name=total_ms,json=totalMs,proto3" json:"total_ms,omitempty"`    // the length of the recording
-	ReadMs        uint64                 `protobuf:"varint,2,opt,name=read_ms,json=readMs,proto3" json:"read_ms,omitempty"`       // the part that was heard
-	InputCut      bool                   `protobuf:"varint,3,opt,name=input_cut,json=inputCut,proto3" json:"input_cut,omitempty"` // the recording is longer than what was kept: "only the first minutes"
-	TextCut       bool                   `protobuf:"varint,4,opt,name=text_cut,json=textCut,proto3" json:"text_cut,omitempty"`    // text of what was heard was cut at the text limit
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TotalMs  uint64                 `protobuf:"varint,1,opt,name=total_ms,json=totalMs,proto3" json:"total_ms,omitempty"`    // the length of the recording
+	ReadMs   uint64                 `protobuf:"varint,2,opt,name=read_ms,json=readMs,proto3" json:"read_ms,omitempty"`       // the part that was heard
+	InputCut bool                   `protobuf:"varint,3,opt,name=input_cut,json=inputCut,proto3" json:"input_cut,omitempty"` // the recording is longer than what was kept: "only the first minutes"
+	TextCut  bool                   `protobuf:"varint,4,opt,name=text_cut,json=textCut,proto3" json:"text_cut,omitempty"`    // text of what was heard was cut at the text limit
+	// The speech that the engine heard and has no text for. Set: the engine reports it, and with no times nothing was lost that the
+	// engine knows of. Unset: the engine does not report it, which says nothing about what was lost.
+	Unread        *UnreadSpeech `protobuf:"bytes,5,opt,name=unread,proto3" json:"unread,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1132,6 +1135,61 @@ func (x *Extent) GetTextCut() bool {
 		return x.TextCut
 	}
 	return false
+}
+
+func (x *Extent) GetUnread() *UnreadSpeech {
+	if x != nil {
+		return x.Unread
+	}
+	return nil
+}
+
+// UnreadSpeech is where speech was heard and no text came out. It is the engine's own report: music or noise can look like
+// speech, and a time of which only a part of the text is missing need not be in it.
+type UnreadSpeech struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// In the order of the recording, without overlap, each within the recording; at most 1024. A time that starts after the part
+	// that was kept (Limits.duration_ms) is left out: input_cut says it.
+	Times         []*TimeSpan `protobuf:"bytes,1,rep,name=times,proto3" json:"times,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnreadSpeech) Reset() {
+	*x = UnreadSpeech{}
+	mi := &file_atoom_transcribe_v1alpha1_transcribe_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnreadSpeech) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnreadSpeech) ProtoMessage() {}
+
+func (x *UnreadSpeech) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_transcribe_v1alpha1_transcribe_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnreadSpeech.ProtoReflect.Descriptor instead.
+func (*UnreadSpeech) Descriptor() ([]byte, []int) {
+	return file_atoom_transcribe_v1alpha1_transcribe_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *UnreadSpeech) GetTimes() []*TimeSpan {
+	if x != nil {
+		return x.Times
+	}
+	return nil
 }
 
 var File_atoom_transcribe_v1alpha1_transcribe_proto protoreflect.FileDescriptor
@@ -1224,12 +1282,15 @@ const file_atoom_transcribe_v1alpha1_transcribe_proto_rawDesc = "" +
 	"_no_speech\"<\n" +
 	"\bTimeSpan\x12\x19\n" +
 	"\bstart_ms\x18\x01 \x01(\x04R\astartMs\x12\x15\n" +
-	"\x06end_ms\x18\x02 \x01(\x04R\x05endMs\"t\n" +
+	"\x06end_ms\x18\x02 \x01(\x04R\x05endMs\"\xb5\x01\n" +
 	"\x06Extent\x12\x19\n" +
 	"\btotal_ms\x18\x01 \x01(\x04R\atotalMs\x12\x17\n" +
 	"\aread_ms\x18\x02 \x01(\x04R\x06readMs\x12\x1b\n" +
 	"\tinput_cut\x18\x03 \x01(\bR\binputCut\x12\x19\n" +
-	"\btext_cut\x18\x04 \x01(\bR\atextCut*V\n" +
+	"\btext_cut\x18\x04 \x01(\bR\atextCut\x12?\n" +
+	"\x06unread\x18\x05 \x01(\v2'.atoom.transcribe.v1alpha1.UnreadSpeechR\x06unread\"I\n" +
+	"\fUnreadSpeech\x129\n" +
+	"\x05times\x18\x01 \x03(\v2#.atoom.transcribe.v1alpha1.TimeSpanR\x05times*V\n" +
 	"\x05Reach\x12\x15\n" +
 	"\x11REACH_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rREACH_MACHINE\x10\x01\x12\x11\n" +
@@ -1254,7 +1315,7 @@ func file_atoom_transcribe_v1alpha1_transcribe_proto_rawDescGZIP() []byte {
 }
 
 var file_atoom_transcribe_v1alpha1_transcribe_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_atoom_transcribe_v1alpha1_transcribe_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_atoom_transcribe_v1alpha1_transcribe_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_atoom_transcribe_v1alpha1_transcribe_proto_goTypes = []any{
 	(Reach)(0),                   // 0: atoom.transcribe.v1alpha1.Reach
 	(*CapabilitiesRequest)(nil),  // 1: atoom.transcribe.v1alpha1.CapabilitiesRequest
@@ -1271,6 +1332,7 @@ var file_atoom_transcribe_v1alpha1_transcribe_proto_goTypes = []any{
 	(*Segment)(nil),              // 12: atoom.transcribe.v1alpha1.Segment
 	(*TimeSpan)(nil),             // 13: atoom.transcribe.v1alpha1.TimeSpan
 	(*Extent)(nil),               // 14: atoom.transcribe.v1alpha1.Extent
+	(*UnreadSpeech)(nil),         // 15: atoom.transcribe.v1alpha1.UnreadSpeech
 }
 var file_atoom_transcribe_v1alpha1_transcribe_proto_depIdxs = []int32{
 	7,  // 0: atoom.transcribe.v1alpha1.CapabilitiesResponse.engine:type_name -> atoom.transcribe.v1alpha1.Engine
@@ -1287,15 +1349,17 @@ var file_atoom_transcribe_v1alpha1_transcribe_proto_depIdxs = []int32{
 	7,  // 11: atoom.transcribe.v1alpha1.TranscribeResponse.engine:type_name -> atoom.transcribe.v1alpha1.Engine
 	5,  // 12: atoom.transcribe.v1alpha1.TranscribeResponse.usage:type_name -> atoom.transcribe.v1alpha1.Usage
 	13, // 13: atoom.transcribe.v1alpha1.Segment.time:type_name -> atoom.transcribe.v1alpha1.TimeSpan
-	1,  // 14: atoom.transcribe.v1alpha1.TranscribeService.Capabilities:input_type -> atoom.transcribe.v1alpha1.CapabilitiesRequest
-	9,  // 15: atoom.transcribe.v1alpha1.TranscribeService.Transcribe:input_type -> atoom.transcribe.v1alpha1.TranscribeRequest
-	2,  // 16: atoom.transcribe.v1alpha1.TranscribeService.Capabilities:output_type -> atoom.transcribe.v1alpha1.CapabilitiesResponse
-	11, // 17: atoom.transcribe.v1alpha1.TranscribeService.Transcribe:output_type -> atoom.transcribe.v1alpha1.TranscribeResponse
-	16, // [16:18] is the sub-list for method output_type
-	14, // [14:16] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	15, // 14: atoom.transcribe.v1alpha1.Extent.unread:type_name -> atoom.transcribe.v1alpha1.UnreadSpeech
+	13, // 15: atoom.transcribe.v1alpha1.UnreadSpeech.times:type_name -> atoom.transcribe.v1alpha1.TimeSpan
+	1,  // 16: atoom.transcribe.v1alpha1.TranscribeService.Capabilities:input_type -> atoom.transcribe.v1alpha1.CapabilitiesRequest
+	9,  // 17: atoom.transcribe.v1alpha1.TranscribeService.Transcribe:input_type -> atoom.transcribe.v1alpha1.TranscribeRequest
+	2,  // 18: atoom.transcribe.v1alpha1.TranscribeService.Capabilities:output_type -> atoom.transcribe.v1alpha1.CapabilitiesResponse
+	11, // 19: atoom.transcribe.v1alpha1.TranscribeService.Transcribe:output_type -> atoom.transcribe.v1alpha1.TranscribeResponse
+	18, // [18:20] is the sub-list for method output_type
+	16, // [16:18] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_atoom_transcribe_v1alpha1_transcribe_proto_init() }
@@ -1317,7 +1381,7 @@ func file_atoom_transcribe_v1alpha1_transcribe_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_transcribe_v1alpha1_transcribe_proto_rawDesc), len(file_atoom_transcribe_v1alpha1_transcribe_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   14,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

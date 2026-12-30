@@ -10,6 +10,10 @@ import (
 // in an answer. It keeps an answer of many small segments within twice text_bytes, also in JSON.
 const SegmentBytes = 128
 
+// MaxUnread is the most times of Extent.unread in one answer. They do not count towards text_bytes: so many fit into the 64 KiB
+// that an answer has besides its segments.
+const MaxUnread = 1 << 10
+
 // Cut keeps the segments that fit into textBytes, in their order, and cuts the text of the last one on a character boundary. A
 // segment counts the bytes of its text and [SegmentBytes]. A segment with no text is left out. cut says that text was dropped. The
 // segment that is cut is changed in place.

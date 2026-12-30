@@ -5,9 +5,9 @@ The rules the cases hold a driver to are on the [port's page](../../docs/transcr
 | Case | What it holds |
 | --- | --- |
 | `capabilities_are_set_and_the_same_twice` | media types, engine name and version, `input_bytes`, `concurrency`, `text_bytes` (at most 16 MiB) and a build; the same answer twice; the kit can make recordings of every media type |
-| `known_words_are_at_their_times` | known words at the right times, segments in order, estimates between 0 and 1, no mark |
+| `known_words_are_at_their_times` | known words at the right times, segments in order, estimates between 0 and 1, no mark; times of unread speech, when reported, in order, within the recording and at most 1024 |
 | `answers_name_the_engine_and_the_build` | the engine and build of an answer are those of `Capabilities`, also when nothing is said |
-| `a_recording_without_speech_has_no_segment_and_no_language` | after a recording with words: no segment, no language, no confidence and no error, twice |
+| `a_recording_without_speech_has_no_segment_and_no_language` | after a recording with words: no segment, no language, no confidence, no time of unread speech and no error, twice |
 | `never_empty_input` | 0 bytes: `kind` |
 | `never_another_kind` | bytes of another kind, and a media type that is not declared: `kind` |
 | `never_a_truncated_file` | `broken`, `kind` or `killed` |
