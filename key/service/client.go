@@ -65,10 +65,19 @@ type tokenLook struct {
 
 	mu  sync.Mutex
 	at  time.Time         // when the last read began
-	sum [sha256.Size]byte // of the header that the token of that read makes; zero when there was none
+	sum [sha256.Size]byte // the tokenDigest of what that read found
 }
 
-// renewed says whether the file holds another token than the one whose header has the digest sent, which the service refused at
+// tokenDigest is what two tokens are compared by, the one that was sent and the one of the file: the token without the white space
+// around it, which the transports differ in and HTTP drops at the end of a header. Zero when nothing is left.
+func tokenDigest(token string) [sha256.Size]byte {
+	if token = strings.TrimSpace(token); token == "" {
+		return [sha256.Size]byte{}
+	}
+	return sha256.Sum256([]byte(token))
+}
+
+// renewed says whether the file holds another token than the one with the digest sent, which the service refused at
 // refused. Refusals that arrived before the last read began take what it found: calls of one moment read the file once.
 func (l *tokenLook) renewed(sent [sha256.Size]byte, refused time.Time) bool {
 	var none [sha256.Size]byte
@@ -80,9 +89,7 @@ func (l *tokenLook) renewed(sent [sha256.Size]byte, refused time.Time) bool {
 	if !l.at.After(refused) {
 		l.at, l.sum = time.Now(), none
 		if raw, err := secretfile.Read(l.file, maxToken); err == nil {
-			if token := strings.TrimSpace(string(raw)); token != "" {
-				l.sum = sha256.Sum256([]byte("Bearer " + token))
-			}
+			l.sum = tokenDigest(string(raw))
 			clear(raw)
 		}
 	}
@@ -114,7 +121,7 @@ type status struct {
 	connected  bool          // the request got a connection
 	answered   bool          // something answered that does not speak the protocol, such as a proxy with a page of its own
 	named      bool          // the answer has a Retry-After
-	// sent is the digest of the Authorization header of the request that was answered; zero when it had none.
+	// sent is the tokenDigest of the token of the request that was answered; zero when it had none.
 	sent [sha256.Size]byte
 }
 
@@ -143,8 +150,8 @@ func (r recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 		s.named = s.named || res.Header.Get("Retry-After") != ""
 		// The transport under this one adds the token to a copy of the request: the answer has the request as it went.
 		if res.Request != nil {
-			if header := res.Request.Header.Get("Authorization"); header != "" {
-				s.sent = sha256.Sum256([]byte(header))
+			if token, ok := strings.CutPrefix(res.Request.Header.Get("Authorization"), "Bearer "); ok {
+				s.sent = tokenDigest(token)
 			}
 		}
 		if res.StatusCode == http.StatusTooManyRequests {

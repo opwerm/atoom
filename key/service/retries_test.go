@@ -21,13 +21,9 @@ import (
 // What speaks of the service is not asked in parts: the gathered call is the one call.
 func TestAnAnswerAboutTheServiceIsNotAskedInHalves(t *testing.T) {
 	for name, poison := range map[string]error{
-		"starting":     refusal.New(connect.CodeUnavailable, "starting", ""),
-		"policy":       refusal.New(connect.CodeUnavailable, "policy", ""),
-		"record":       refusal.New(connect.CodeUnavailable, "record", ""),
-		"denied":       refusal.New(connect.CodeUnavailable, "denied", ""),
-		"root":         refusal.New(connect.CodeUnavailable, "root", ""),
-		"recipients":   refusal.New(connect.CodeUnavailable, "recipients", ""),
-		"another root": refusal.New(connect.CodeFailedPrecondition, "root", ""),
+		"starting": refusal.New(connect.CodeUnavailable, "starting", ""),
+		"policy":   refusal.New(connect.CodeUnavailable, "policy", ""),
+		"record":   refusal.New(connect.CodeUnavailable, "record", ""),
 	} {
 		sizes, good, bad := batch(t, poison)
 		if good == nil || bad == nil || !slices.Equal(sizes, []int{2}) {
@@ -38,6 +34,22 @@ func TestAnAnswerAboutTheServiceIsNotAskedInHalves(t *testing.T) {
 
 // What speaks of one key parts a gathered call by key, and not further.
 func TestAnAnswerAboutOneKeyPartsTheCallByKey(t *testing.T) {
+	for name, poison := range map[string]error{
+		"wrap":         refusal.New(connect.CodeUnavailable, "wrap", ""),
+		"stale":        refusal.New(connect.CodeUnavailable, "stale", ""),
+		"store":        refusal.New(connect.CodeUnavailable, "store", ""),
+		"denied":       refusal.New(connect.CodeUnavailable, "denied", ""),
+		"root":         refusal.New(connect.CodeUnavailable, "root", ""),
+		"recipients":   refusal.New(connect.CodeUnavailable, "recipients", ""),
+		"another root": refusal.New(connect.CodeFailedPrecondition, "root", ""),
+		"blob":         refusal.New(connect.CodeFailedPrecondition, "blob", ""),
+	} {
+		t.Run(name, func(t *testing.T) { partedByKey(t, poison) })
+	}
+}
+
+// partedByKey gathers three opens of one key and three of another, whose key the service answers with poison.
+func partedByKey(t *testing.T, poison error) {
 	p := newPKI(t)
 	f := newFake()
 	s := serve(t, p, f)
@@ -52,7 +64,7 @@ func TestAnAnswerAboutOneKeyPartsTheCallByKey(t *testing.T) {
 	}
 	f.setRights(func(op, _, scope string) error {
 		if op == "open" && scope == "other" {
-			return refusal.New(connect.CodeUnavailable, "wrap", "")
+			return poison
 		}
 		return nil
 	})
@@ -171,6 +183,91 @@ func TestCallsOfOneMomentWithARefusedToken(t *testing.T) {
 	wg.Wait()
 	if n := f.calls.Load(); n != 2*callers {
 		t.Errorf("%d calls", n)
+	}
+}
+
+// White space around the token, which the transports send differently, makes no other token.
+func TestWhiteSpaceAroundTheTokenMakesNoOtherToken(t *testing.T) {
+	for _, way := range []string{"TLS", "a loopback address"} {
+		for _, content := range []string{"tok \n", " tok\n", "tok\t\n"} {
+			p := newPKI(t)
+			f := newFake()
+			o := options(p, both)
+			if way == "TLS" {
+				o.Addresses = []string{serve(t, p, f).addr}
+			} else {
+				o.Addresses = []string{"http://" + loopback(t, f.handler())}
+				o.CAFile = ""
+			}
+			sockettest.WriteFile(t, p.token, []byte(content))
+			_, c := start(t, o)
+			f.setFault(refusing("never", func(string) {}))
+			_, err := encrypt(t.Context(), c, 1, "key")
+			wantRefusal(t, way, err, connect.CodePermissionDenied, "denied")
+			f.mu.Lock()
+			if len(f.tokens) != 1 {
+				t.Errorf("%s, %q: sent %q", way, content, f.tokens)
+			}
+			f.mu.Unlock()
+		}
+	}
+}
+
+// A time that is named while one part of a parted call is sent is told at once to the callers of the parts that come later.
+func TestANamedTimeIsToldToTheLaterParts(t *testing.T) {
+	p := newPKI(t)
+	f := newFake()
+	s := serve(t, p, f)
+	o := options(p, both, s.addr)
+	o.MaxCalls = 1
+	o.TryTimeout = 30 * time.Second
+	svc, c := start(t, o)
+	blob, err := encrypt(t.Context(), c, 1, "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	svc.SetSleep(func(context.Context, time.Duration) error { <-release; return nil })
+	hold := make(chan struct{})
+	var n atomic.Int32
+	f.setFault(func(w http.ResponseWriter, r *http.Request) bool {
+		switch n.Add(1) {
+		case 1: // the call that the others gather behind
+			<-hold
+		case 2: // the gathered call, which is then halved
+			return answer(connect.CodePermissionDenied, "open")(w, r)
+		case 3: // the first half
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return true
+		}
+		return false
+	})
+	var wg sync.WaitGroup
+	var patient [2]error
+	wg.Go(func() { _, patient[0] = decrypt(t.Context(), c, 1, blob) })
+	waiting(t, "the first call", func() bool { return f.out.Load() == 1 })
+	wg.Go(func() { _, patient[1] = decrypt(t.Context(), c, 1, blob) })
+	waiting(t, "one in the queue", func() bool { return svc.Pending() == 1 })
+	short, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	early := make(chan error, 1)
+	go func() {
+		_, err := decrypt(short, c, 1, blob) // in the second half
+		early <- err
+	}()
+	waiting(t, "two in the queue", func() bool { return svc.Pending() == 2 })
+	close(hold)
+	select {
+	case err := <-early:
+		wantRefusal(t, "the short one", err, connect.CodeResourceExhausted, "busy")
+	case <-time.After(10 * time.Second):
+		t.Error("the short one still waits")
+	}
+	close(release)
+	wg.Wait()
+	if patient[0] != nil || patient[1] != nil {
+		t.Errorf("those who can wait: %v", patient)
 	}
 }
 
