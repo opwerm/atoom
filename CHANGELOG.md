@@ -9,6 +9,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Added
 
+- **`convert/scan-blocks`: a scanned page is read block by block** ([record 0098](docs/decisions/0098-a-page-is-cut-into-blocks-before-it-is-read.md)): a new driver of the convert port with its program `atoom-convert-scan-blocks`. A layout server finds the blocks, and a vision model on a server with the OpenAI shape reads one at a time. See [its page](convert/scan-blocks/README.md). `model` has what it needs: `picture.Upright`, `openai.NewServer` and `Attempt.Status`.
 - **`largefile/postgres`, a new library:** the state of large files in the host's PostgreSQL database, in the host's transactions ([record 0093](docs/decisions/0093-large-files-are-a-port-of-their-own.md#built-in-step-3-the-state)). Tried against a real PostgreSQL in a container; the stores of its tests are in memory.
 - **`largefile/keep`: `Keeper`, `Upload`, `Files` and its errors, `MinLate`.** The work on one store: copying what is missing, reading back, finding what is gone, and replacing a bad copy with bytes that the caller has. `Replace` was tried by hand against Amazon S3.
 - **`largefile`: a delete service of its own, `LargeFileDeleteService`, off by default.** `largefile/fs` and `largefile/s3` serve it only when the host asks (`DeleteHandler`, `--allow-delete`, the setting `allowDelete`). A file under a lock is refused with the reason `locked`. For a store that keeps no versions `largefile/s3` has the setting `unversioned`. Tried by hand against Amazon S3 ([what](largefile/s3/README.md#tests)); no other server of its protocol was tried.
@@ -18,6 +19,11 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 - **`blob/copies`: `FindGone` stops at a store that lost much.** A call that has found 100 copies gone raises the alert `MuchGone`, returns the position that it was given and `ErrMuchGone`; the others keep their words.
 - **`blob/copies`: `FindGone` asks `Lines` again** after the greatest name that it gave, until it gives none further, at most 10 times a call; it then returns a position inside the page. A position of before is read as before. **A name whose question fails no longer stops the listing:** the call returns the new position together with the errors. A host that dropped the position on any error keeps working and repeats a page; take the position when it differs. A call stops at 100 failed questions, or 3 with no answer, and returns where it came to. **A size in the listing no longer marks a copy bad by itself:** the name is asked for, and a store without `Finder` has no sizes judged.
+- **`blocks/token`: the fact `ring.untrusted_key` says the state of the entry** (`Event.State`), so that a host can tell an old `dropped` entry from the others. It is made once an hour for each purpose, kid and state; before, it was for each purpose and kid ([the proof of an entry](blocks/token/docs/token-block.md#the-proof-of-an-entry)).
+
+### Fixed
+
+- **`transcribe/openai`: a server that is busy says how long to wait, and the host reads it.** The `Retry-After` of a 429 is now the `retry_after_ms` of the refusal, as in the other drivers of a model; it was dropped. `model/openai`'s `Heard` has it as `RetryAfter`.
 
 ## v0.39.0 - 2026-12-30
 

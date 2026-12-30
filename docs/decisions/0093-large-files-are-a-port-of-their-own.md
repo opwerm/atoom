@@ -1,6 +1,6 @@
 # 0093. Large files in several stores: a port of their own
 
-Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)); of step 3 the delete service ([what it holds](#built-in-step-3-deleting)) and, not released, the state in PostgreSQL with the replacing of a bad copy ([what it holds](#built-in-step-3-the-state)). **Changed 2026-12-29, the owner's decision:** a reserved name has no time limit ([section 7](#7-the-state-is-in-the-hosts-database)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
+Status: accepted, 2026-12-28 (the owner's decision). Step 1 is built, in 0.37.0 ([what it holds](#built-in-step-1)), and step 2 ([what it holds](#built-in-step-2)); of step 3, in 0.40.0, the delete service ([what it holds](#built-in-step-3-deleting)) and the state in PostgreSQL with the replacing of a bad copy ([what it holds](#built-in-step-3-the-state)). **Changed 2026-12-29, the owner's decision:** a reserved name has no time limit ([section 7](#7-the-state-is-in-the-hosts-database)). It is the "files" half beside the "log" half of [0089](0089-a-log-of-files-that-never-change-is-copied-in-order.md).
 
 ## Context
 
@@ -218,7 +218,7 @@ The order stays: deleting and repair come before going on after a break. Files o
 
 ## Built in step 3, the state
 
-[`postgres`](../../largefile/postgres/README.md) and, in `keep`, the [`Keeper`](../../largefile/keep/README.md#the-keeper), `Upload` and the interface `Files`, after [the design](../../largefile/docs/postgres-design.md). Not released. The kit of section 8 is unchanged.
+[`postgres`](../../largefile/postgres/README.md) and, in `keep`, the [`Keeper`](../../largefile/keep/README.md#the-keeper), `Upload` and the interface `Files`, after [the design](../../largefile/docs/postgres-design.md). The kit of section 8 is unchanged.
 
 **Where it differs from sections 6 and 7:**
 
