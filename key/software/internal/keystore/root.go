@@ -304,17 +304,15 @@ func AddRootVersion(dir string, purposes *purpose.Set, name string, log *slog.Lo
 	}
 	data := next.Octets
 	defer clear(data)
-	tmp, err := writeTemp(dir, data)
-	if err != nil {
+	switch written, err := writeAndPlace(dir, data, path, renameFile); {
+	case err != nil && !written:
 		logTo(log).Error("root key set file cannot be written", "path", dir, "error", err.Error())
 		return 0, fmt.Errorf("keystore: %s cannot be written", rootFile(name))
-	}
-	defer func() { _ = os.Remove(tmp) }()
-	if err := os.Rename(tmp, path); err != nil {
+	case err != nil:
 		logTo(log).Error("root key set file cannot be placed", "path", path, "error", err.Error())
 		return 0, fmt.Errorf("keystore: %s cannot be placed: %w", rootFile(name), withoutPath(err))
 	}
-	if err := syncDir(dir); err != nil {
+	if err := syncState(dir); err != nil {
 		logTo(log).Error("state directory cannot be synced", "path", dir, "error", err.Error())
 		return 0, errors.New("keystore: the state directory cannot be synced")
 	}

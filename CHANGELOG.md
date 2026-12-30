@@ -10,6 +10,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Fixed
 
 - `key/software`: two processes that start in the same moment on one state directory both start and use the same keys; before, one of them could fail to start. A temporary file of a write is now removed at a start only when it is more than a minute old, and one that another process removed is written again ([the state directory](key/software/docs/software-store.md#the-state-directory)).
+- `key/software`: no error of the state directory names a path; some errors of a failed write, link or rename did. The paths are in the log.
 
 ## v0.43.0 - 2026-12-30
 

@@ -64,8 +64,12 @@ const (
 	dirPoll = 10 * time.Millisecond
 )
 
-// linkFile is os.Link; a seam of the tests.
-var linkFile = os.Link
+// The calls on the file system that the tests replace.
+var (
+	linkFile   = os.Link
+	renameFile = os.Rename
+	syncState  = syncDir
+)
 
 // curveOf is the curve of the key of an algorithm.
 func curveOf(algorithm string) elliptic.Curve {
@@ -105,11 +109,16 @@ func logTo(l *slog.Logger) *slog.Logger {
 	return slog.Default()
 }
 
-// withoutPath is err without the path that an *fs.PathError adds to it; errors.Is still sees the cause.
+// withoutPath is err without the path that an *fs.PathError adds to it, or the two that an *os.LinkError (a link, a rename) does;
+// errors.Is still sees the cause.
 func withoutPath(err error) error {
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
 		return pe.Err
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return le.Err
 	}
 	return err
 }
@@ -208,6 +217,10 @@ func checkAll(dir string, purposes *purpose.Set) (map[string]crypto.Signer, map[
 // refuses a directory or a file that Check refuses. Processes may open one directory at the same time, also an empty or absent one. The
 // store writes its lines to log, or to slog.Default() read at each line when log is nil. No error it returns names a path: the paths are
 // in the log.
+//
+// A directory that holds a key is synced: another process may have linked that key and not yet synced it, and this one is about to give
+// it out. Where the directory cannot be synced, as on a file system that is read-only, the store opens all the same and says so in the
+// log.
 func Open(dir string, purposes *purpose.Set, log *slog.Logger) (*Store, error) {
 	if err := makeDir(dir, log); err != nil {
 		return nil, err
@@ -222,6 +235,12 @@ func Open(dir string, purposes *purpose.Set, log *slog.Logger) (*Store, error) {
 		return nil, &ProblemsError{Problems: texts}
 	}
 	removeLeftovers(dir)
+	if len(keys)+len(roots) > 0 {
+		if err := syncState(dir); err != nil {
+			logTo(log).Warn("state directory cannot be synced: a key that another process made a moment ago may not survive a power cut",
+				"path", dir, "error", err.Error())
+		}
+	}
 	return &Store{dir: dir, purposes: purposes, log: log, keys: keys, roots: roots}, nil
 }
 
@@ -322,15 +341,17 @@ func (s *Store) Ensure(name, algorithm string) (spki []byte, created bool, err e
 		return nil, false, fmt.Errorf("keystore: generate: %w", err)
 	}
 	if err := s.write(name, k); err != nil {
+		path := filepath.Join(s.dir, name+fileExt)
 		if !errors.Is(err, fs.ErrExist) {
+			logTo(s.log).Error("key file cannot be written", "purpose", name, "path", path, "error", err.Error())
 			return nil, false, err
 		}
 		// Another writer made the key first: take its key, never replace it. It may not have synced the directory yet, and this process
 		// is about to give the key out.
-		if err := syncDir(s.dir); err != nil {
+		if err := syncState(s.dir); err != nil {
+			logTo(s.log).Error("state directory cannot be synced", "path", s.dir, "error", err.Error())
 			return nil, false, err
 		}
-		path := filepath.Join(s.dir, name+fileExt)
 		theirs, p, wrongKind := readKey(path, decl.Algorithm)
 		if p != "" {
 			logTo(s.log).Warn("key file of another writer refused", "purpose", name, "path", path, "problem", p)
@@ -363,7 +384,7 @@ func (s *Store) CreatedAt(name string) (time.Time, error) {
 	}
 	fi, err := os.Stat(filepath.Join(s.dir, name+fileExt))
 	if err != nil {
-		return time.Time{}, fmt.Errorf("keystore: stat %s: %w", name, err)
+		return time.Time{}, fmt.Errorf("keystore: stat %s: %w", name, withoutPath(err))
 	}
 	return fi.ModTime(), nil
 }
@@ -377,20 +398,29 @@ func (s *Store) write(name string, k crypto.Signer) error {
 		return fmt.Errorf("keystore: marshal: %w", err)
 	}
 	defer clear(der)
-	final := filepath.Join(s.dir, name+fileExt)
+	written, err := writeAndPlace(s.dir, der, filepath.Join(s.dir, name+fileExt), linkFile)
+	switch {
+	case err == nil:
+		return syncState(s.dir)
+	case !written:
+		return err
+	}
+	return fmt.Errorf("keystore: place the key file of purpose %q: %w", name, withoutPath(err))
+}
+
+// writeAndPlace writes data to a temporary file of the state directory, gives it its name with place (a link or a rename) and removes
+// the temporary name. A temporary file that is gone before that, because another process took it for a leftover, is written again. It
+// says whether the data was written; an error is then the error of place, which holds the paths.
+func writeAndPlace(dir string, data []byte, final string, place func(oldpath, newpath string) error) (bool, error) {
 	for attempt := 1; ; attempt++ {
-		tmp, err := writeTemp(s.dir, der)
+		tmp, err := writeTemp(dir, data)
 		if err != nil {
-			return err
+			return false, err
 		}
-		err = linkFile(tmp, final)
+		err = place(tmp, final)
 		_ = os.Remove(tmp)
-		switch {
-		case err == nil:
-			return syncDir(s.dir)
-		case errors.Is(err, fs.ErrNotExist) && attempt < writeAttempts:
-		default:
-			return fmt.Errorf("keystore: place %s: %w", final, err)
+		if !errors.Is(err, fs.ErrNotExist) || attempt == writeAttempts {
+			return true, err
 		}
 	}
 }
@@ -405,7 +435,7 @@ func writeTemp(dir string, data []byte) (string, error) {
 	tmp := filepath.Join(dir, tempMark+hex.EncodeToString(rnd[:]))
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode) //nolint:gosec // a path in the state directory
 	if err != nil {
-		return "", fmt.Errorf("keystore: create %s: %w", tmp, err)
+		return "", fmt.Errorf("keystore: create a temporary file: %w", withoutPath(err))
 	}
 	fail := func(err error) (string, error) {
 		_ = f.Close()
@@ -413,17 +443,17 @@ func writeTemp(dir string, data []byte) (string, error) {
 		return "", err
 	}
 	if _, err := f.Write(data); err != nil {
-		return fail(fmt.Errorf("keystore: write %s: %w", tmp, err))
+		return fail(fmt.Errorf("keystore: write a temporary file: %w", withoutPath(err)))
 	}
 	if err := f.Chmod(fileMode); err != nil { // the umask cannot widen a mode, but be exact
-		return fail(fmt.Errorf("keystore: chmod %s: %w", tmp, err))
+		return fail(fmt.Errorf("keystore: give a temporary file its mode: %w", withoutPath(err)))
 	}
 	if err := f.Sync(); err != nil {
-		return fail(fmt.Errorf("keystore: sync %s: %w", tmp, err))
+		return fail(fmt.Errorf("keystore: sync a temporary file: %w", withoutPath(err)))
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmp)
-		return "", fmt.Errorf("keystore: close %s: %w", tmp, err)
+		return "", fmt.Errorf("keystore: close a temporary file: %w", withoutPath(err))
 	}
 	return tmp, nil
 }
@@ -432,11 +462,11 @@ func writeTemp(dir string, data []byte) (string, error) {
 func syncDir(dir string) error {
 	d, err := os.Open(dir) //nolint:gosec // the state directory
 	if err != nil {
-		return fmt.Errorf("keystore: open %s: %w", dir, err)
+		return fmt.Errorf("keystore: open the state directory: %w", withoutPath(err))
 	}
 	defer func() { _ = d.Close() }()
 	if err := d.Sync(); err != nil {
-		return fmt.Errorf("keystore: sync %s: %w", dir, err)
+		return fmt.Errorf("keystore: sync the state directory: %w", withoutPath(err))
 	}
 	return nil
 }
