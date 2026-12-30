@@ -1,6 +1,6 @@
 # 0101. The transcribe port says where speech was heard and has no text
 
-Status: proposed, 2026-12-30. It adds to the transcribe port of [0074](0074-voice-is-a-port-of-its-own.md).
+Status: accepted, 2026-12-30 (the owner's decision). It adds to the transcribe port of [0074](0074-voice-is-a-port-of-its-own.md).
 
 ## Context
 
