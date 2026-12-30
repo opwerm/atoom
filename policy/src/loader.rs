@@ -29,6 +29,8 @@ pub const DEFAULT_MIN_INTERVAL: Duration = Duration::from_secs(1);
 pub const DEFAULT_POLL_EVERY: Duration = Duration::from_secs(30);
 /// The bound of one call to the source.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest a caller of [`Loader::reload_if_due`] waits for a pass: the read and a second more.
+const WAIT_FOR_PASS: Duration = READ_TIMEOUT.saturating_add(Duration::from_secs(1));
 
 /// A hook the host gives to hear of the start and of every reload that is not [`Pass::Unchanged`], for its audit record.
 pub type OnReload = Arc<dyn Fn(&Outcome) + Send + Sync>;
@@ -192,21 +194,8 @@ struct Inner {
     held: tokio::sync::Mutex<Held>,
     behind: RwLock<Option<Behind>>,
     checked: RwLock<Checked>,
-    /// The pass of [`Loader::reload_if_due`] that runs now: its outcome, once it is there.
+    /// The last pass of [`Loader::reload_if_due`]: its outcome, once it is there. It runs while there is none and its sender lives.
     running: std::sync::Mutex<Option<watch::Receiver<Option<Outcome>>>>,
-}
-
-/// Clears the running pass when its task ends, however it ends.
-struct Ended(Arc<Inner>);
-
-impl Drop for Ended {
-    fn drop(&mut self) {
-        *self
-            .0
-            .running
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    }
 }
 
 impl Inner {
@@ -484,16 +473,21 @@ impl Loader {
     ///
     /// Callers that come while such a pass runs get its outcome, a failure too, and make none of their own. The pass runs in a task of
     /// its own, so a caller that goes away does not end it. A pass that fails keeps the set in force, and the next one is made at the
-    /// earliest `min_interval` later.
+    /// earliest `min_interval` later. A pass whose runtime was dropped counts as none, and the next call makes its own. A caller waits no
+    /// longer than a read may take and a second more, then answers [`Pass::Unavailable`].
     pub async fn reload_if_due(&self) -> Option<Outcome> {
-        let mut rx = {
+        let (mut rx, mine) = {
             let mut running = self
                 .inner
                 .running
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(rx) = &*running {
-                rx.clone()
+            // A pass that ended has its outcome; one that will never end has lost its sender.
+            if let Some(rx) = running
+                .as_ref()
+                .filter(|rx| rx.borrow().is_none() && rx.has_changed().is_ok())
+            {
+                (rx.clone(), None)
             } else {
                 let checked = *self
                     .inner
@@ -506,20 +500,21 @@ impl Loader {
                 }
                 let (tx, rx) = watch::channel(None);
                 *running = Some(rx.clone());
-                let inner = self.inner.clone();
-                tokio::spawn(async move {
-                    let ended = Ended(inner.clone());
-                    let out = inner.pass_and_report(true).await;
-                    drop(ended);
-                    let _ = tx.send(Some(out));
-                });
-                rx
+                (rx, Some(tx))
             }
         };
-        if let Ok(out) = rx.wait_for(Option::is_some).await {
+        // Outside the lock: a runtime that is shutting down drops the task inside `spawn`.
+        if let Some(tx) = mine {
+            let inner = self.inner.clone();
+            tokio::spawn(async move {
+                let _ = tx.send(Some(inner.pass_and_report(true).await));
+            });
+        }
+        if let Ok(Ok(out)) = tokio::time::timeout(WAIT_FOR_PASS, rx.wait_for(Option::is_some)).await
+        {
             return out.clone();
         }
-        // The task ended without an outcome: a hook that panicked.
+        // No outcome: the task was dropped, a hook panicked, or its runtime is not driven.
         Some(Outcome {
             pass: Pass::Unavailable,
             digest: self.current().digest().to_owned(),
@@ -727,6 +722,52 @@ mod age_tests {
         assert_eq!(second.expect("that pass").pass, Pass::Unchanged);
         assert_eq!(fake.1.load(SeqCst), 1, "one read");
         assert!(l.reload_if_due().await.is_none(), "the pass is done");
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    /// A loader and a runtime on which one caller asked for a pass whose task never ran.
+    fn a_pass_left_behind(fake: &Fake) -> (Loader, tokio::runtime::Runtime) {
+        let first = runtime();
+        let l = first.block_on(due(fake));
+        first.block_on(async {
+            let mut call = std::pin::pin!(l.reload_if_due());
+            assert!(futures::poll!(&mut call).is_pending());
+        });
+        (l, first)
+    }
+
+    #[test]
+    fn a_pass_of_a_runtime_that_is_gone_is_made_again() {
+        let fake = fake();
+        let (l, first) = a_pass_left_behind(&fake);
+        drop(first);
+        let out = runtime().block_on(l.reload_if_due()).expect("a pass");
+        assert_eq!(out.pass, Pass::Unchanged);
+        assert_eq!(fake.1.load(SeqCst), 1, "one read");
+    }
+
+    #[test]
+    fn a_pass_of_a_runtime_that_is_not_driven_is_not_waited_for_without_end() {
+        let fake = fake();
+        let (l, first) = a_pass_left_behind(&fake);
+        let second = runtime();
+        second.block_on(async {
+            tokio::time::pause();
+            let began = tokio::time::Instant::now();
+            let out = l.reload_if_due().await.expect("that pass");
+            assert_eq!(out.pass, Pass::Unavailable);
+            assert!(began.elapsed() < Duration::from_secs(60));
+        });
+        assert_eq!(fake.1.load(SeqCst), 0, "no read of its own");
+        drop(first);
+        let out = runtime().block_on(l.reload_if_due()).expect("a pass");
+        assert_eq!(out.pass, Pass::Unchanged);
     }
 
     #[tokio::test]
