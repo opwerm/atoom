@@ -29,10 +29,21 @@ type root struct {
 	aead cipher.AEAD
 
 	decryptN atomic.Int64 // the Decrypt calls that reached the root, whatever their answer
-	fail     atomic.Bool  // the root does not answer: unavailable
-	delay    atomic.Int64 // nanoseconds a Decrypt waits, so that concurrent callers meet
-	keyID    atomic.Pointer[string]
-	gate     atomic.Pointer[gate]
+	// generateN counts the GenerateDataKey calls, encryptN the Encrypt and key pair calls, which the block never makes.
+	generateN atomic.Int64
+	encryptN  atomic.Int64
+	fail      atomic.Bool  // the root does not answer: unavailable
+	delay     atomic.Int64 // nanoseconds a Decrypt waits, so that concurrent callers meet
+	keyID     atomic.Pointer[string]
+	gate      atomic.Pointer[gate]
+	// slow holds the GenerateDataKey calls of the scope "slow" (holdSlow); away is a generation whose Decrypt gets no answer; denied
+	// makes Decrypt refuse by policy, and forged makes it answer another key than the blob holds. shut is a generation whose blob the
+	// root does not open for now.
+	slow   atomic.Pointer[gate]
+	away   atomic.Uint64
+	shut   atomic.Uint64
+	denied atomic.Bool
+	forged atomic.Bool
 
 	mu       sync.Mutex
 	contexts []*keyv1alpha1.EncryptionContext
@@ -52,6 +63,19 @@ func (r *root) hold() (entered <-chan struct{}, release func()) {
 	return g.entered, func() {
 		once.Do(func() {
 			r.gate.Store(nil)
+			close(g.release)
+		})
+	}
+}
+
+// holdSlow makes every GenerateDataKey of the scope "slow" wait until the returned function is called, and says when one is waiting.
+func (r *root) holdSlow() (entered <-chan struct{}, release func()) {
+	g := &gate{entered: make(chan struct{}, 64), release: make(chan struct{})}
+	r.slow.Store(g)
+	var once sync.Once
+	return g.entered, func() {
+		once.Do(func() {
+			r.slow.Store(nil)
 			close(g.release)
 		})
 	}
@@ -141,8 +165,14 @@ func (f *fakeKeys) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha1
 			return nil, ctx.Err()
 		}
 	}
-	if f.root.fail.Load() {
+	if f.root.fail.Load() || (f.root.away.Load() != 0 && req.Msg.GetContext().GetGeneration() == f.root.away.Load()) {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("down"))
+	}
+	if f.root.denied.Load() {
+		return nil, refusal.New(connect.CodePermissionDenied, "denied", "")
+	}
+	if g := f.root.shut.Load(); g != 0 && req.Msg.GetContext().GetGeneration() == g {
+		return nil, refusal.New(connect.CodeInvalidArgument, "blob", "blob")
 	}
 	if !f.declaredRoot(req.Msg.GetPurpose(), purpose.Decrypt) {
 		return nil, refusal.New(connect.CodeInvalidArgument, "purpose", "purpose")
@@ -162,7 +192,45 @@ func (f *fakeKeys) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha1
 	if err != nil {
 		return nil, refusal.New(connect.CodeInvalidArgument, "blob", "blob")
 	}
+	if f.root.forged.Load() {
+		pt = make([]byte, len(pt))
+	}
 	return connect.NewResponse(&keyv1alpha1.DecryptResponse{Plaintext: pt, KeyId: f.root.currentKeyID()}), nil
+}
+
+// GenerateDataKey is the root's side of a data key kept under it: allowed by data_key or encrypt, and it gives the key and its blob.
+func (f *fakeKeys) GenerateDataKey(ctx context.Context, req *connect.Request[keyv1alpha1.GenerateDataKeyRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyResponse], error) {
+	f.root.generateN.Add(1)
+	if g := f.root.slow.Load(); g != nil && req.Msg.GetContext().GetScope() == "slow" {
+		g.entered <- struct{}{}
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if f.root.fail.Load() {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("down"))
+	}
+	if !f.declaredRoot(req.Msg.GetPurpose(), purpose.DataKey) && !f.declaredRoot(req.Msg.GetPurpose(), purpose.Encrypt) {
+		return nil, refusal.New(connect.CodeInvalidArgument, "purpose", "purpose")
+	}
+	if field := validContext(req.Msg.GetContext()); field != "" || req.Msg.GetSpec() != "AES-256" {
+		return nil, refusal.New(connect.CodeInvalidArgument, "context", field)
+	}
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	return connect.NewResponse(&keyv1alpha1.GenerateDataKeyResponse{Plaintext: key, Blob: f.root.encrypt(req.Msg.GetContext(), key), KeyId: f.root.currentKeyID()}), nil
+}
+
+func (f *fakeKeys) Encrypt(context.Context, *connect.Request[keyv1alpha1.EncryptRequest]) (*connect.Response[keyv1alpha1.EncryptResponse], error) {
+	f.root.encryptN.Add(1)
+	return nil, refusal.New(connect.CodeInvalidArgument, "purpose", "purpose")
+}
+
+func (f *fakeKeys) GenerateDataKeyPairWithoutPlaintext(context.Context, *connect.Request[keyv1alpha1.GenerateDataKeyPairWithoutPlaintextRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyPairWithoutPlaintextResponse], error) {
+	f.root.encryptN.Add(1)
+	return nil, refusal.New(connect.CodeInvalidArgument, "purpose", "purpose")
 }
 
 func (f *fakeKeys) decryptContexts() []*keyv1alpha1.EncryptionContext {

@@ -823,9 +823,9 @@ func TestOwnWrapsCachedNumberIsReadAgain(t *testing.T) {
 	}
 }
 
-// When the line is listed with a generation at every look and its wrap is never there to open, a seal that may make a key may be made
-// again, every other call gets the answer of a key that is not there, and nothing is written. The first form, in which the listing opens
-// nothing.
+// When the line is listed with a generation at every look and its wrap is never there to open, a seal or a Mac that may make a key may be
+// made again, every other call gets the answer of a key that is not there, and nothing is written. The first form, in which the listing
+// opens nothing.
 func TestOwnWrapsNoKeyAfterTheLastLook(t *testing.T) {
 	w := newWorld(t, false)
 	w.form = seal.WrapsFirstForm
@@ -844,7 +844,8 @@ func TestOwnWrapsNoKeyAfterTheLastLook(t *testing.T) {
 	}{
 		"seal":                      {conformance.PurposeSeal, func(n *node) error { _, err := n.trySeal(); return err }, 4, connect.CodeUnavailable, seal.ReasonStale, false},
 		"seal that may make no key": {conformance.PurposeSeal, func(n *node) error { _, err := n.trySeal(); return err }, 4, connect.CodePermissionDenied, seal.ReasonCreate, true},
-		"mac":                       {conformance.PurposeMac, func(n *node) error { _, err := n.mac(conformance.PurposeMac, 0, false); return err }, 3, connect.CodePermissionDenied, seal.ReasonCreate, false},
+		"mac":                       {conformance.PurposeMac, func(n *node) error { _, err := n.mac(conformance.PurposeMac, 0, false); return err }, 3, connect.CodeUnavailable, seal.ReasonStale, false},
+		"mac that may make no key":  {conformance.PurposeMac, func(n *node) error { _, err := n.mac(conformance.PurposeMac, 0, false); return err }, 3, connect.CodePermissionDenied, seal.ReasonCreate, true},
 		"existing mac":              {conformance.PurposeMac, func(n *node) error { _, err := n.mac(conformance.PurposeMac, 0, true); return err }, 3, connect.CodeFailedPrecondition, seal.ReasonCreate, false},
 	} {
 		t.Run(name, func(t *testing.T) {

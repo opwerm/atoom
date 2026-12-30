@@ -263,5 +263,7 @@ func BringsKeyMaterial(decls []purpose.Declaration) bool {
 	return false
 }
 
-// maySeal says whether the declaration lets the driver seal under the root.
-func maySeal(d purpose.Declaration) bool { return d.Allows(purpose.Encrypt) }
+// maySeal says whether the declaration lets the driver seal under the root: encrypt, or data_key, whose data keys it seals.
+func maySeal(d purpose.Declaration) bool {
+	return d.Allows(purpose.Encrypt) || d.Allows(purpose.DataKey)
+}

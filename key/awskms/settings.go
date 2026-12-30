@@ -45,7 +45,7 @@ func ReadPurposes(path string) ([]purpose.Declaration, error) {
 }
 
 // BringsKeyMaterial says whether the declaration lets a call carry key material in the clear through the process that runs the driver:
-// a ROOT purpose that allows decrypt or encrypt (Decrypt and GenerateDataKey answer working keys, Encrypt takes them), or any purpose
+// a ROOT purpose that allows decrypt, encrypt or data_key (Decrypt and GenerateDataKey answer working keys, Encrypt takes them), or any purpose
 // that allows agree (Ecdh is DeriveSharedSecret, which answers the raw ECDH shared secret, from which the host derives its keys). A
 // signature is not a secret, so a declaration of signing keys only brings none, and neither does a key that allows no operation. A
 // process that runs such a declaration hardens itself before it makes its client (records 0049 and 0055).
@@ -54,7 +54,7 @@ func BringsKeyMaterial(decls []purpose.Declaration) bool {
 		if d.Allows(purpose.Agree) {
 			return true
 		}
-		if d.Algorithm == purpose.ROOT && (d.Allows(purpose.Decrypt) || d.Allows(purpose.Encrypt)) {
+		if d.Algorithm == purpose.ROOT && (d.Allows(purpose.Decrypt) || d.Allows(purpose.Encrypt) || d.Allows(purpose.DataKey)) {
 			return true
 		}
 	}

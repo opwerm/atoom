@@ -50,6 +50,9 @@ type setup struct {
 	firstUntil   time.Time
 	formerMakers []*ecdh.PublicKey
 	keys         *fakeKeys // a key port that replicas share; a new one when nil
+
+	underRoot    bool   // DataKeysUnderRoot, with no wrap option
+	installation string // "test" when empty
 }
 
 func start(t *testing.T, s setup) *env {
@@ -68,7 +71,15 @@ func start(t *testing.T, s setup) *env {
 	}
 	keys := s.keys
 	if keys == nil {
-		keys = newFakeKeys(seal.KeyPurposes("", s.purposes))
+		decls := seal.KeyPurposes("", s.purposes)
+		if s.underRoot {
+			decls = seal.KeyPurposesUnderRoot("", "", s.purposes)
+		}
+		keys = newFakeKeys(decls)
+	}
+	wraps, dataKeys := cmp.Or(s.wraps, testWraps), seal.DataKeysWrapped
+	if s.underRoot {
+		wraps, dataKeys = 0, seal.DataKeysUnderRoot
 	}
 	khc, kstop := socket.InProcess(keyv1alpha1connect.NewKeyStoreServiceHandler(keys))
 	t.Cleanup(kstop)
@@ -79,8 +90,9 @@ func start(t *testing.T, s setup) *env {
 		Items:              storev1alpha1connect.NewItemServiceClient(ihc, "http://store", call.ClientOptions()...),
 		Purposes:           s.purposes,
 		Rules:              s.rules,
-		Installation:       "test",
-		Wraps:              cmp.Or(s.wraps, testWraps),
+		Installation:       cmp.Or(s.installation, "test"),
+		Wraps:              wraps,
+		DataKeys:           dataKeys,
 		OpenFirstFormUntil: s.firstUntil,
 		FormerMakers:       s.formerMakers,
 		Recipients:         s.recipients,

@@ -54,4 +54,15 @@ echo "conformance-seal: a second run against the same drivers"
 "$tmp/seal-conformance" --key-socket "$tmp/k" --store-socket "$tmp/s"
 echo "conformance-seal: with the wraps of the first form"
 "$tmp/seal-conformance" --key-socket "$tmp/k" --store-socket "$tmp/s" --wraps first-form
+
+# Data keys under the root (record 0099), over the lab root of key/software (development and lab hosts only), made first as a lab makes
+# it, and a driver of its own for that declaration.
+"$tmp/seal-conformance" --print-declaration --data-keys-under-root >"$tmp/under-root.json"
+"$tmp/key-software" root-version --state-dir "$tmp/state-root" --purposes "$tmp/under-root.json" --purpose data-root >/dev/null
+"$tmp/key-software" serve --lab-root --socket "$tmp/r" --state-dir "$tmp/state-root" --purposes "$tmp/under-root.json" &
+root_pid=$!
+pids+=("$root_pid")
+wait_for "key/software with its lab root" "$tmp/r" "$root_pid"
+echo "conformance-seal: with the data keys under the root"
+"$tmp/seal-conformance" --key-socket "$tmp/r" --store-socket "$tmp/s" --data-keys-under-root
 echo "conformance-seal: done"

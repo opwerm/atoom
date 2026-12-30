@@ -5,6 +5,31 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Added
+
+- **`key/service`, a new library with its program `atoom-key-service`:** the root layer of the key port over a service of the seal contract, so that a host keeps its root there and needs no cloud key service ([record 0083](docs/decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md), [its page](key/service/README.md)). Opens of the same moment go together, up to 16 by default (`--max-batch`), and one refused item does not fail the others. Silent connections are found by pings, a call whose connection is lost is sent once more, every address but the last gets three quarters of a caller's remaining time, and an idle connection is closed after 30 s. The program runs on Linux only.
+- **`blocks/seal`: data keys under the root, `Options.DataKeys: DataKeysUnderRoot`** ([record 0099](docs/decisions/0099-data-keys-under-the-root.md), [how](blocks/seal/docs/seal-block.md#data-keys-under-the-root)): each data key is one blob under a root of the key port, so a key store that only seals and opens is enough for a whole host. The current generation is the highest that opens, and one reached by passing over is remembered for at most a minute; a new blob is opened once before it is stored; a root that refuses the caller is `unavailable` (`denied`). The default is as before. The key drivers take the right `data_key`, which makes data keys and no signing pair, and the key kit needs one more root, `conformance-root-data`.
+- **Large files can be uploaded in pieces** (`Begin`, `Part`, `Commit`, `Abort`) with the `largefile/fs` and `largefile/s3` drivers; `largefile/keep` sends a file of two pieces or more that way and has a cache of checked pieces ([record 0093](docs/decisions/0093-large-files-are-a-port-of-their-own.md#built-in-step-4)). `otel` names the four new calls. Tried against Amazon S3: a file of 5.4 GB in 641 pieces.
+- **`socket`: `DialTLS` can ping a silent HTTP/2 connection** (`SendPingTimeout`, `PingTimeout`) and close an idle one (`IdleConnTimeout`); both are off by default.
+
+### Changed
+
+- **`socket`: `DialTLS` limits a dial**, connect and handshake, with `DialTimeout`, 10 s by default.
+- **`largefile/fs` and `largefile/s3` take uploads in pieces without being asked.** The largest such file is `MaxFileBytes` when only that is set, else 5 TiB. `largefile/s3` has the setting `pieces`, on by default and off with `unversioned`; `"pieces": false` keeps the behaviour of before. `largefile/fs` has no such setting.
+- **`largefile/s3`: uploads in pieces need more rights:** `s3:ListMultipartUploadParts` and `s3:AbortMultipartUpload` beside `s3:PutObject`, and `kms:Decrypt` with a KMS key. Set a lifecycle rule for incomplete uploads. A `Keeper` whose store refuses pieces raises the alert `PiecesRefused` once and sends the files that one `Create` takes by one `Create`, so a role without the new rights goes on as before for those.
+- **The `largefile/fs` program removes an unfinished upload** after 7 days without a write or a resume (`--unfinished-after`; 0 never), looking once a day. A Go host sweeps only when it calls `Sweep`.
+- **`largefile/keep`: from the `Commit` of an upload in pieces on,** it waits 1 s more for each 10 MiB beside the idle time.
+- **`largefile/postgres`: migration 2 adds the token of an upload.** It waits up to 10 s for open transactions on `files`, and an older build does not start on the migrated schema; [the page](largefile/postgres/README.md) has the way back.
+- **`blocks/seal`: a list of recipients that does not answer** within the block's own time limit is `unavailable` (`recipients`), not `deadline_exceeded`.
+- **`blocks/seal`: a `Mac` that found no key at every look,** where the rules let it make one, is `unavailable` (`stale`), as a `Seal`, not `permission_denied` (`create`).
+- **`blocks/token`: a pair that the seal block refused** is asked about again after at most five minutes.
+
+### Fixed
+
+- **Key drivers: a blob that is too long, or under a retired OpenBao key version,** is refused as `blob`.
+
 ## v0.40.1 - 2026-12-30
 
 One version for the whole repository: every library is tagged 0.40.1, changed or not.

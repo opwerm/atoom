@@ -105,7 +105,11 @@ func capabilities(ctx context.Context, k *Kit) error {
 	if err != nil {
 		return err
 	}
-	if !labelPattern.MatchString(res.Msg.GetRecipient()) {
+	// A block whose data keys lie under the root (record 0099) has no wrapping key, so no recipient, and says proven_wraps.
+	switch label := res.Msg.GetRecipient(); {
+	case label == "" && !res.Msg.GetProvenWraps():
+		return errors.New("a block with no recipient does not say proven_wraps")
+	case label != "" && !labelPattern.MatchString(label):
 		return errors.New("the recipient is not the lower-case base32 of a thumbprint")
 	}
 	served := map[string]*sealv1alpha1.PurposeInfo{}
@@ -680,7 +684,19 @@ func rewrapCase(ctx context.Context, k *Kit) error {
 		return err
 	}
 	// The recipients are the host's, so the kit holds a pass only to succeed; the block's own tests prove the wraps it writes for others.
-	if _, err := k.Client.Rewrap(ctx, connect.NewRequest(&sealv1alpha1.RewrapRequest{})); err != nil {
+	res, err := k.Client.Capabilities(ctx, connect.NewRequest(&sealv1alpha1.CapabilitiesRequest{}))
+	if err != nil {
+		return err
+	}
+	_, err = k.Client.Rewrap(ctx, connect.NewRequest(&sealv1alpha1.RewrapRequest{}))
+	if res.Msg.GetRecipient() == "" {
+		// The data keys lie under the root: there are no wraps, and a pass says so.
+		if err := refused(err, connect.CodeFailedPrecondition, seal.ReasonUnderRoot); err != nil {
+			return fmt.Errorf("rewrap of a block with no recipient: %w", err)
+		}
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("rewrap: %w", err)
 	}
 	return nil

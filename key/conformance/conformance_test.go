@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -130,7 +132,7 @@ func TestTheCapabilitiesCase(t *testing.T) {
 }
 
 func TestTheSuiteHasItsCases(t *testing.T) {
-	if n := len(conformance.Suite()); n != 23 {
+	if n := len(conformance.Suite()); n != 24 {
 		t.Fatalf("%d cases", n)
 	}
 	if n, none := len(conformance.ReleaseSuite()), len(conformance.NoReleaseSuite()); n != 2 || none != 1 {
@@ -234,7 +236,7 @@ func TestTheRootCasesRunOnlyForAStoreThatServesARoot(t *testing.T) {
 			cases = append(cases, c)
 		}
 	}
-	if len(roots) != 7 {
+	if len(roots) != 8 {
 		t.Fatalf("%d root cases", len(roots))
 	}
 	cases = append(cases, conformance.Case{Name: "plain", Run: ran("")})
@@ -255,6 +257,57 @@ func TestTheRootCasesRunOnlyForAStoreThatServesARoot(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "FAIL "+roots[0]+": the store does not serve the purpose conformance-root of the kit's declaration of root purposes: start the driver with it (key-conformance --print-declaration --root)") {
 		t.Errorf("no advice to start the driver with the root declaration:\n%s", out.String())
+	}
+}
+
+// looseRoot is a root that binds a data key to the fields that bound names and to no other: the data_key case must fail it for every
+// field it leaves out.
+type looseRoot struct {
+	keyv1alpha1connect.UnimplementedKeyStoreServiceHandler
+	left string // the field that the blob is not bound to
+	key  []byte
+}
+
+func (r *looseRoot) bound(c *keyv1alpha1.EncryptionContext) string {
+	fields := map[string]string{"domain": c.GetDomain(), "installation": c.GetInstallation(), "scope": c.GetScope(), "purpose": c.GetPurpose(), "generation": fmt.Sprint(c.GetGeneration())}
+	delete(fields, r.left)
+	return fmt.Sprint(fields)
+}
+
+func (r *looseRoot) GenerateDataKey(_ context.Context, req *connect.Request[keyv1alpha1.GenerateDataKeyRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyResponse], error) {
+	r.key = make([]byte, 32)
+	return connect.NewResponse(&keyv1alpha1.GenerateDataKeyResponse{Plaintext: r.key, Blob: []byte(r.bound(req.Msg.GetContext()))}), nil
+}
+
+func (r *looseRoot) Decrypt(_ context.Context, req *connect.Request[keyv1alpha1.DecryptRequest]) (*connect.Response[keyv1alpha1.DecryptResponse], error) {
+	if string(req.Msg.GetBlob()) != r.bound(req.Msg.GetContext()) {
+		return nil, refusal.New(connect.CodeInvalidArgument, "blob", "blob")
+	}
+	return connect.NewResponse(&keyv1alpha1.DecryptResponse{Plaintext: r.key}), nil
+}
+
+func (r *looseRoot) Encrypt(context.Context, *connect.Request[keyv1alpha1.EncryptRequest]) (*connect.Response[keyv1alpha1.EncryptResponse], error) {
+	return nil, refusal.New(connect.CodeInvalidArgument, "purpose", "purpose")
+}
+
+func (r *looseRoot) GenerateDataKeyPairWithoutPlaintext(context.Context, *connect.Request[keyv1alpha1.GenerateDataKeyPairWithoutPlaintextRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyPairWithoutPlaintextResponse], error) {
+	return nil, refusal.New(connect.CodeInvalidArgument, "purpose", "purpose")
+}
+
+func TestTheDataKeyCaseWantsEveryFieldOfTheContextBound(t *testing.T) {
+	var run func(context.Context, conformance.Client) error
+	for _, c := range conformance.Suite() {
+		if slices.Equal(c.Purposes, []string{conformance.PurposeRootData}) {
+			run = c.Run
+		}
+	}
+	if err := run(context.Background(), client(t, &looseRoot{})); err != nil {
+		t.Fatalf("a root that binds every field: %v", err)
+	}
+	for _, field := range []string{"domain", "installation", "scope", "purpose", "generation"} {
+		if err := run(context.Background(), client(t, &looseRoot{left: field})); err == nil {
+			t.Errorf("a root that does not bind the %s passed", field)
+		}
 	}
 }
 

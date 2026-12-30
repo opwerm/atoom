@@ -21,7 +21,7 @@ import (
 //	<prefix>count/<scope>/<purpose>/<generation>  ->  SealCounter     the seals reserved from the generation
 //	<prefix>mark/<scope>/<purpose>/<generation>   ->  GenerationMark  the generation is compromised
 //
-// The generations of proven wraps have them under count2/ and mark2/.
+// The generations of proven wraps have them under count2/ and mark2/, those of data keys under the root under rootcount/ and rootmark/.
 
 // errLimit says the generation has no seal left: the block rotates.
 var errLimit = errors.New("seal: the generation has made its seals")
@@ -39,6 +39,9 @@ type budget struct {
 }
 
 func (b *Block) stateKey(kind string, ref keyRef) string {
+	if b.underRoot() {
+		kind = "root" + kind // the generations of data keys under the root are numbered apart from the wrapped ones
+	}
 	return b.opts.KeyPrefix + formed(kind, ref.proven) + "/" + scopePart(ref.scope) + "/" + ref.purpose + "/" + strconv.FormatUint(uint64(ref.generation), 10)
 }
 
@@ -143,6 +146,14 @@ func (b *Block) readMark(ctx context.Context, ref keyRef) (bool, error) {
 	return m.GetCompromised(), nil
 }
 
+// readMarkBounded is readMark under the block's own time limit, for a read that nothing else bounds: a lost read must not hold a line's
+// lock, or a caller that has no end of its own.
+func (b *Block) readMarkBounded(ctx context.Context, ref keyRef) (bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, b.bound, errOwnTimeout)
+	defer cancel()
+	return b.readMark(ctx, ref)
+}
+
 // writeMark marks a generation compromised. A mark is never taken back: it is written over whatever is there.
 func (b *Block) writeMark(ctx context.Context, ref keyRef) error {
 	v, err := proto.Marshal(&sealv1alpha1.GenerationMark{Compromised: true})
@@ -177,21 +188,29 @@ func (b *Block) listKeys(ctx context.Context, prefix string) ([]string, error) {
 	return nil, errStore
 }
 
-// deleteLineState deletes the counters and the marks of every generation of a line.
-func (b *Block) deleteLineState(ctx context.Context, l line) error {
-	for _, kind := range []string{"count", "mark"} {
+// deleteLineState deletes the items of the kinds given, counters and marks, of every generation of a line.
+func (b *Block) deleteLineState(ctx context.Context, l line, kinds ...string) error {
+	for _, kind := range kinds {
 		keys, err := b.listKeys(ctx, b.opts.KeyPrefix+formed(kind, l.proven)+"/"+scopePart(l.scope)+"/"+l.purpose+"/")
 		if err != nil {
 			return err
 		}
-		for start := 0; start < len(keys); start += maxDeletes {
-			req := &storev1alpha1.TransactRequest{}
-			for _, k := range keys[start:min(start+maxDeletes, len(keys))] {
-				req.Deletes = append(req.Deletes, &storev1alpha1.Delete{Key: []byte(k)})
-			}
-			if _, err := b.opts.Items.Transact(ctx, connect.NewRequest(req)); err != nil {
-				return errStore
-			}
+		if err := b.deleteKeys(ctx, keys); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deleteKeys deletes items by their keys, in batches the strictest driver takes.
+func (b *Block) deleteKeys(ctx context.Context, keys []string) error {
+	for start := 0; start < len(keys); start += maxDeletes {
+		req := &storev1alpha1.TransactRequest{}
+		for _, k := range keys[start:min(start+maxDeletes, len(keys))] {
+			req.Deletes = append(req.Deletes, &storev1alpha1.Delete{Key: []byte(k)})
+		}
+		if _, err := b.opts.Items.Transact(ctx, connect.NewRequest(req)); err != nil {
+			return errStore
 		}
 	}
 	return nil

@@ -52,6 +52,9 @@ const (
 	Agree   Operation = "agree"   // Ecdh: key agreement with a peer's public key (ECDH-P384)
 	Encrypt Operation = "encrypt" // Encrypt, GenerateDataKey and GenerateDataKeyPairWithoutPlaintext: what a minter may do with a root (ROOT)
 	Decrypt Operation = "decrypt" // Decrypt: what a server may do with a root (ROOT)
+	// DataKey is GenerateDataKey and nothing else, for a server that makes data keys under a root (record 0099, ROOT): it gets a
+	// random key and its blob, and cannot seal a key that it chose. A server has it beside "decrypt".
+	DataKey Operation = "data_key"
 )
 
 // Declaration is one purpose of a host.
@@ -61,8 +64,8 @@ type Declaration struct {
 	Name string `json:"name"`
 	// Algorithm is the algorithm of the key: ES384, ES256, RS256, ECDH-P384 or ROOT. A driver that cannot hold it refuses the declaration.
 	Algorithm string `json:"algorithm"`
-	// Operations are the operations the host allows: sign for ES384, ES256 and RS256, agree for ECDH-P384, encrypt and decrypt for ROOT,
-	// or none.
+	// Operations are the operations the host allows: sign for ES384, ES256 and RS256, agree for ECDH-P384, encrypt, decrypt and data_key
+	// for ROOT, or none.
 	Operations []Operation `json:"operations"`
 	// Slot is the PIV slot of the purpose on a card, two lower-case hex digits. The card driver requires it (record 0021: no slot is
 	// taken from a reference map), except for pin-release, whose slot is the PIN release's own, 87; the others ignore it.
@@ -163,7 +166,7 @@ func checkAlgorithm(where string, d Declaration) []string {
 	case ECDHP384:
 		allowed = []Operation{Agree}
 	case ROOT:
-		allowed = []Operation{Encrypt, Decrypt}
+		allowed = []Operation{Encrypt, Decrypt, DataKey}
 	default:
 		return []string{where + ".algorithm: not ES384, ES256, RS256, ECDH-P384 or ROOT"}
 	}
@@ -181,13 +184,16 @@ func checkAlgorithm(where string, d Declaration) []string {
 	return problems
 }
 
-// joinOps writes the operations an algorithm allows, as "sign" or "encrypt and decrypt".
+// joinOps writes the operations an algorithm allows, as "sign" or "encrypt, decrypt and data_key".
 func joinOps(ops []Operation) string {
 	words := make([]string, len(ops))
 	for i, op := range ops {
 		words[i] = string(op)
 	}
-	return strings.Join(words, " and ")
+	if n := len(words); n > 1 {
+		return strings.Join(words[:n-1], ", ") + " and " + words[n-1]
+	}
+	return strings.Join(words, "")
 }
 
 // checkPolicies holds the card policies to their words: a PIN policy of never, once or always, a touch policy of never or always, or

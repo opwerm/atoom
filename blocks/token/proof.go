@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -60,6 +61,9 @@ const (
 	// macsTTL is how long the block remembers keyed hashes. The data key of the proofs changes when the seal block moves to proven wraps,
 	// and when it is erased: a block that kept the hashes of the key before would put proofs on entries that no other instance believes.
 	macsTTL = 15 * time.Minute
+	// noPairTTL is the longest the block remembers that the seal block answered that a blob is not the pair: what an operator puts right
+	// at the key store is seen again without a restart.
+	noPairTTL = 5 * time.Minute
 	// maxTold bounds the entries that were reported as untrusted; past it no more are reported until the memory is emptied, once in toldTTL.
 	maxTold = 4096
 	toldTTL = time.Hour
@@ -251,6 +255,10 @@ func (b *Block) checkPair(ctx context.Context, p Purpose, k *tokenv1alpha1.RingK
 	input = append(input, k.GetWrappedBlob()...)
 	digest := sha256.Sum256(input)
 	b.proofMu.Lock()
+	if age := now.Sub(b.noPairSince); age >= noPairTTL || age < 0 {
+		maps.DeleteFunc(b.checked, func(_ [32]byte, ok bool) bool { return !ok })
+		b.noPairSince = now
+	}
 	answer, known := b.checked[digest]
 	held := b.waits[digest]
 	b.proofMu.Unlock()

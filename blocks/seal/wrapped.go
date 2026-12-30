@@ -32,7 +32,7 @@ const (
 	ReasonContext   = "context"   // a field of the context that the key port would refuse: empty, or over 1024 octets
 	ReasonAlgorithm = "algorithm" // not ES256 or ES384, not the purpose's algorithm, or not the algorithm of the opened key's curve
 	ReasonRoot      = "root"      // the root layer of the key port did not answer, or answered with another key than the block's root
-	ReasonStale     = "stale"     // a Forget, an Erase or a Close ended while the pair (or, on every attempt of a call, the data key) was being opened, or a Seal found no wrap at the generation it read, at every look: the call is refused, and may be made again
+	ReasonStale     = "stale"     // a Forget, an Erase or a Close ended while the pair (or, on every attempt of a call, the data key) was being opened, or a Seal or a Mac found no key at the generation it read, at every look: the call is refused, and may be made again
 	ReasonRevoked   = "revoked"   // RevokeWrapped named the pair: it is refused until the end of its generation's window, whoever holds its blob
 )
 
@@ -743,14 +743,19 @@ func (b *Block) runPairFlight(ctx context.Context, fr flightRef, algorithm strin
 
 // checkRoot holds the key_id that the root answers to the one the block has: the host's RootKeyID, or else the first answer. A different
 // key, or an empty answer where one is held, is errRootKey.
-func (b *Block) checkRoot(id string) error {
+func (b *Block) checkRoot(id string) error { return b.holdRoot(&b.rootKeyID, id) }
+
+// checkDataRoot is checkRoot for the root of the data keys.
+func (b *Block) checkDataRoot(id string) error { return b.holdRoot(&b.dataRootKeyID, id) }
+
+func (b *Block) holdRoot(held *string, id string) error {
 	b.rootMu.Lock()
 	defer b.rootMu.Unlock()
-	if b.rootKeyID == "" {
-		b.rootKeyID = id
+	if *held == "" {
+		*held = id
 		return nil
 	}
-	if id != b.rootKeyID {
+	if id != *held {
 		return errRootKey
 	}
 	return nil

@@ -88,7 +88,7 @@ func (s *Service) GenerateDataKey(ctx context.Context, req *connect.Request[keyv
 	if !s.root {
 		return s.UnimplementedKeyStoreServiceHandler.GenerateDataKey(ctx, req)
 	}
-	ec, err := s.rootCall(ctx, "GenerateDataKey", req.Msg.GetPurpose(), purpose.Encrypt, req.Msg.GetContext())
+	ec, err := s.rootCall(ctx, "GenerateDataKey", req.Msg.GetPurpose(), purpose.DataKey, req.Msg.GetContext())
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,8 @@ func (s *Service) rootCall(ctx context.Context, method, name string, op purpose.
 	if decl.Algorithm != purpose.ROOT {
 		return nil, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonAlgorithm, "purpose")
 	}
-	if !decl.Allows(op) {
+	// encrypt includes data_key.
+	if !decl.Allows(op) && (op != purpose.DataKey || !decl.Allows(purpose.Encrypt)) {
 		return nil, s.refuse(ctx, method, connect.CodeInvalidArgument, reasonPurpose, "purpose")
 	}
 	if field := purpose.ValidateContext(c); field != "" {

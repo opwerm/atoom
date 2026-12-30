@@ -26,6 +26,8 @@ client := sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.Clien
 
 A wrap of a data key says who made it (`Options.Wraps: seal.WrapsProven`), and only a wrap of a trusted wrapping key is used; `seal.WrapsFirstForm` is the form of earlier releases, for the time of the move ([Moving to proven wraps](docs/seal-block.md#moving-to-proven-wraps)). `Options.Wraps` is required.
 
-`just conformance` runs the kit over the memory drivers of the two ports, `key/software` and `store/memory`, through their sockets (`tools/scripts/conformance-seal.sh`), with proven wraps, and once with the first form; the block's own tests run it over in-memory stand-ins and test what the kit cannot (several recipients, the cache, a port that does not answer).
+A host may instead keep each data key as a blob under a root (`Options.DataKeys: seal.DataKeysUnderRoot`, [record 0099](../../docs/decisions/0099-data-keys-under-the-root.md)): no wrapping key and no key agreement, and the root is all the key store has to offer. It sets no `Wraps` and declares `seal.KeyPurposesUnderRoot`. Data sealed under wrapped keys does not open afterwards, and a lost root loses everything: see [Data keys under the root](docs/seal-block.md#data-keys-under-the-root) before choosing it.
+
+`just conformance` runs the kit over the memory drivers of the two ports, `key/software` and `store/memory`, through their sockets (`tools/scripts/conformance-seal.sh`), with proven wraps, once with the first form and once with the data keys under the root; the block's own tests run it over in-memory stand-ins and test what the kit cannot (several recipients, the cache, a port that does not answer).
 
 Dependencies: the ports `key` (its root layer too, for a wrapped purpose) and `store`, `common`, `socket` (the in-memory transport of the command and the tests), the ConnectRPC and Protobuf runtimes, and `github.com/go-jose/go-jose/v4` for AES key wrap (RFC 3394), as sluis key@ had it.

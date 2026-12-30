@@ -35,7 +35,7 @@ Nothing that Transit cannot do is imitated with something weaker.
 
 ## The keys
 
-The key of the purpose `p` is `atoom-p` in the mount `transit` (`--mount`, `--key-prefix`, or `--key p=name`). Two purposes never share a key. The deployment makes the keys, for example:
+The key of the purpose `p` is `atoom-p` in the mount `transit` (`--mount`, `--key-prefix`, or `--key p=name`). Two purposes share a key only when both are `ROOT` (`Options.KeyNames`); any other sharing is refused at the start. The deployment makes the keys, for example:
 
 ```sh
 bao secrets enable transit
@@ -68,6 +68,21 @@ path "transit/datakey/plaintext/atoom-root" { capabilities = ["update"] } # a mi
 path "transit/decrypt/atoom-root"           { capabilities = ["update"] } # a server
 ```
 
+**A server that keeps its data keys under the root** ([record 0099](../../docs/decisions/0099-data-keys-under-the-root.md): the `seal` block with `DataKeysUnderRoot`) makes data keys and opens them, and never encrypts what it chose. With one Transit key for the pairs and the data keys (named for both purposes by `Options.KeyNames`, which two `ROOT` purposes may share):
+
+```hcl
+# The server: the root of the data keys (data_key, decrypt) and of the pairs (decrypt).
+path "transit/keys/atoom-root"              { capabilities = ["read"] }
+path "transit/datakey/plaintext/atoom-root" { capabilities = ["update"] }
+path "transit/decrypt/atoom-root"           { capabilities = ["update"] }
+
+# The minter: seals signing pairs.
+path "transit/keys/atoom-root"    { capabilities = ["read"] }
+path "transit/encrypt/atoom-root" { capabilities = ["update"] }
+```
+
+The two parts go to the two tokens, never both to one. **An OpenBao policy does not see the context**, so over one key a minter that was broken into could write a data key that it knows. Two Transit keys prevent that: the minter encrypts under the key of the pairs only, and the server has `datakey/plaintext` on the key of the data keys only.
+
 **Never give `create` on `transit/encrypt/*`.** With it, Transit makes a missing key when somebody encrypts under its name. Without it the call is refused. The driver needs no right to write, change or delete a key.
 
 ## Sign-in
@@ -89,7 +104,7 @@ openbao serve --socket /run/atoom/key.sock --address https://bao.example:8200 \
 
 - **The context of a root** is the `associated_data`: `domain`, `installation`, `scope`, `purpose` and `generation` (in decimal), in this order, each as a 32-bit big-endian length and the name, then a length and the value. The form is part of every stored blob and does not change ([record 0079](../../docs/decisions/0079-the-key-and-seal-contracts-do-not-break.md)).
 - **A blob** is Transit's ciphertext, `vault:v<N>:...`, at most 8 KiB. A plaintext is 1 to 4096 octets.
-- **Refusals.** `403` and a failed login: `permission_denied`, `denied`. Sealed, standby, rate limited, unreachable, a token file that cannot be read: `unavailable`. A wrong context or a changed blob: `invalid_argument`, `blob`. No refusal and no log line carries OpenBao's text, a path, a token or a value. A refusal after an answer carries the request id of OpenBao, which its audit log has too.
+- **Refusals.** `403` and a failed login: `permission_denied`, `denied`. Sealed, standby, rate limited, unreachable, a token file that cannot be read: `unavailable`. A wrong context, a changed blob, or a version below `min_decryption_version`: `invalid_argument`, `blob`. No refusal and no log line carries OpenBao's text, a path, a token or a value. A refusal after an answer carries the request id of OpenBao, which its audit log has too.
 - **An answer with an ignored parameter is refused.** A server that does not know `associated_data` would encrypt without it and only warn.
 - **The digest must have the length of the algorithm.** Transit does not check it for ECDSA, so the driver does, and it verifies every signature against the key's public key before it answers.
 - **Bounds.** An answer is at most 1 MiB; a request has 10 seconds (`Options.Timeout`) and ends with its caller.
@@ -103,7 +118,7 @@ The `key_id` of a signing key is `<mount>/<key>:v<N>#<SHA-256 of the public key>
 
 ## The process
 
-A root with `encrypt` or `decrypt` means working keys pass through this process, so the program hardens itself before the first request ([record 0055](../../docs/decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)) and does not start when it cannot. Signing keys alone bring no key material and need no hardening. A host that links the library and serves such a root hardens its own `main`.
+A root with `encrypt`, `data_key` or `decrypt` means working keys pass through this process, so the program hardens itself before the first request ([record 0055](../../docs/decisions/0055-a-key-driver-that-opens-working-keys-hardens-its-process.md)) and does not start when it cannot. Signing keys alone bring no key material and need no hardening. A host that links the library and serves such a root hardens its own `main`.
 
 On AWS Lambda a process cannot keep memory from its own user, so a root starts there only with `--allow-memory-read-by-same-user` ([record 0085](../../docs/decisions/0085-one-program-for-every-installation-shape.md)).
 

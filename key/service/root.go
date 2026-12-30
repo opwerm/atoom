@@ -187,10 +187,10 @@ func (s *Service) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha1.
 }
 
 // GenerateDataKey makes an AES-256 data key in this process and answers it with its blob under the root (record 0048: a driver without
-// a call of its own generates and encrypts).
+// a call of its own generates and encrypts). It takes data_key, or encrypt, which covers it.
 func (s *Service) GenerateDataKey(ctx context.Context, req *connect.Request[keyv1alpha1.GenerateDataKeyRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyResponse], error) {
 	const method = "GenerateDataKey"
-	t, addr, err := s.rootCall(ctx, method, req.Msg.GetPurpose(), req.Msg.GetContext(), purpose.Encrypt)
+	t, addr, err := s.rootCall(ctx, method, req.Msg.GetPurpose(), req.Msg.GetContext(), purpose.Encrypt, purpose.DataKey)
 	if err != nil {
 		return nil, err
 	}

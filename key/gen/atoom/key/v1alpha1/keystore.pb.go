@@ -139,9 +139,9 @@ type PurposeInfo struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Name      string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`           // the purpose
 	Algorithm string                 `protobuf:"bytes,2,opt,name=algorithm,proto3" json:"algorithm,omitempty"` // its algorithm, for life: "ES384", "ES256", "RS256", "ECDH-P384" or "ROOT" (a symmetric root key; the cipher is the store's)
-	// What the host allows: "sign" (Sign), "agree" (Ecdh), "encrypt" (Encrypt, GenerateDataKey and GenerateDataKeyPairWithoutPlaintext) and
-	// "decrypt" (Decrypt); none for a key that is only made and read. "sign" goes with ES384, ES256 and RS256, "agree" with ECDH-P384, and
-	// "encrypt" and "decrypt" with ROOT alone.
+	// What the host allows: "sign" (Sign), "agree" (Ecdh), "encrypt" (Encrypt, GenerateDataKey and GenerateDataKeyPairWithoutPlaintext),
+	// "data_key" (GenerateDataKey only) and "decrypt" (Decrypt); none for a key that is only made and read. "sign" goes with ES384, ES256 and
+	// RS256, "agree" with ECDH-P384, and "encrypt", "data_key" and "decrypt" with ROOT alone.
 	Operations []string `protobuf:"bytes,3,rep,name=operations,proto3" json:"operations,omitempty"`
 	// True when every use of the key waits for a person to touch the card (the touch policy "always" of a card key), so that the host can
 	// ask the person before it calls. Only a card driver sets it (key/yubikey); false for every other store.
@@ -975,7 +975,7 @@ func (x *DecryptResponse) GetStoreRequestId() string {
 // GenerateDataKeyRequest asks the store for a new data key.
 type GenerateDataKeyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Purpose       string                 `protobuf:"bytes,1,opt,name=purpose,proto3" json:"purpose,omitempty"` // the purpose of the ROOT key, declared with "encrypt"
+	Purpose       string                 `protobuf:"bytes,1,opt,name=purpose,proto3" json:"purpose,omitempty"` // the purpose of the ROOT key, declared with "data_key" or "encrypt"
 	Context       *EncryptionContext     `protobuf:"bytes,2,opt,name=context,proto3" json:"context,omitempty"` // the context the blob is bound to
 	Spec          string                 `protobuf:"bytes,3,opt,name=spec,proto3" json:"spec,omitempty"`       // "AES-256" (the only one)
 	unknownFields protoimpl.UnknownFields

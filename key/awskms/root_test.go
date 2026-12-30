@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/binary"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -83,7 +84,7 @@ func TestConformanceOfTheRootLayer(t *testing.T) {
 	for _, line := range []string{
 		"ok   a root encrypts and decrypts under a context", "ok   a root takes key material of 1 to 4096 octets",
 		"ok   a root refuses a context with an empty field", "ok   a root refuses an operation the host did not allow, and a purpose that is not a root",
-		"23 cases, 22 ok, 0 failed, 1 skipped",
+		"24 cases, 23 ok, 0 failed, 1 skipped",
 	} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("no %q in the report", line)
@@ -95,7 +96,7 @@ func TestConformanceOfTheRootLayer(t *testing.T) {
 	if err := conformance.Run(context.Background(), plain, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "23 cases, 15 ok, 0 failed, 8 skipped") || !strings.Contains(out.String(), "skip a root encrypts and decrypts under a context: the store serves no ROOT purpose") {
+	if !strings.Contains(out.String(), "24 cases, 15 ok, 0 failed, 9 skipped") || !strings.Contains(out.String(), "skip a root encrypts and decrypts under a context: the store serves no ROOT purpose") {
 		t.Fatalf("the root cases were not skipped:\n%s", out.String())
 	}
 }
@@ -341,7 +342,10 @@ func TestTheMinterAndTheServerAreSplitByTheDeclaration(t *testing.T) {
 func TestTheRootCallsAreRefusedBeforeKMS(t *testing.T) {
 	f := kmsfake.New()
 	addRoots(t, f, rootPurposes())
-	c, _ := start(t, f, awskms.Options{Purposes: rootPurposes()})
+	// The client retries: a large answer of the fake can be cut off when the request's connection is closed early. The driver's lines
+	// belong to this test, whatever another test did to the default logger.
+	logger := slog.New(slog.NewTextHandler(t.Output(), nil))
+	c, _ := start(t, f, awskms.Options{Purposes: rootPurposes(), KMS: retryingClient(t, f), Logger: logger})
 	ctx := context.Background()
 	long := strings.Repeat("x", 1025)
 	for name, ec := range map[string]*keyv1alpha1.EncryptionContext{
@@ -363,6 +367,9 @@ func TestTheRootCallsAreRefusedBeforeKMS(t *testing.T) {
 	_, err = c.Encrypt(ctx, connect.NewRequest(&keyv1alpha1.EncryptRequest{Purpose: "root", Context: testContext()}))
 	want(t, err, connect.CodeInvalidArgument, "plaintext")
 	_, err = c.Decrypt(ctx, connect.NewRequest(&keyv1alpha1.DecryptRequest{Purpose: "root", Context: testContext()}))
+	want(t, err, connect.CodeInvalidArgument, "blob")
+	// KMS takes at most 6144 octets of ciphertext.
+	_, err = c.Decrypt(ctx, connect.NewRequest(&keyv1alpha1.DecryptRequest{Purpose: "root", Context: testContext(), Blob: make([]byte, 6145)}))
 	want(t, err, connect.CodeInvalidArgument, "blob")
 	_, err = c.GenerateDataKey(ctx, connect.NewRequest(&keyv1alpha1.GenerateDataKeyRequest{Purpose: "root", Context: testContext(), Spec: "AES-128"}))
 	want(t, err, connect.CodeInvalidArgument, "spec")

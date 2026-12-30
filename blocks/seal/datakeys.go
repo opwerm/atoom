@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -55,9 +56,73 @@ var errEraseBusy = fmt.Errorf("%w: the wraps of a line kept coming back while it
 // errWrapBusy says the wraps of a key kept changing under the writes of a Rewrap pass.
 var errWrapBusy = fmt.Errorf("%w: the wraps of a key kept changing while they were written", errStore)
 
-// openTimeout bounds one open of a key from its wrap: the read of the wrap and the ECDH of the key port. A stuck driver ends the open
+// openTimeout bounds one open of a key, and one make of a key: the calls of the store and of the key port. A stuck driver ends the work
 // with this, and not the callers one by one.
 const openTimeout = 20 * time.Second
+
+// errOwnTimeout is the cause of a context that the block's own bound ended, not the caller's.
+var errOwnTimeout = errors.New("seal: the key store did not answer in time")
+
+// errListTimeout says that the host's list of recipients did not answer within the block's own bound.
+var errListTimeout = errors.New("seal: the list of recipients did not answer in time")
+
+// askRecipients asks the host for its list of recipients (Options.Recipients, which is set). When it is the block's own bound that ends
+// the wait, the error is the block's and not a deadline, which would read as the caller's own.
+func (b *Block) askRecipients(ctx context.Context) ([]*ecdh.PublicKey, error) {
+	keys, err := b.opts.Recipients(ctx)
+	switch {
+	case err != nil && errors.Is(context.Cause(ctx), errOwnTimeout):
+		return nil, errListTimeout
+	case err != nil:
+		return nil, fmt.Errorf("seal: the recipients: %w", err)
+	}
+	b.sawRecipients(keys)
+	return keys, nil
+}
+
+// lineLocks holds one lock for each line that somebody is making a key of. The lock is a channel, so that a wait for it ends with the
+// waiter's context; a line that nobody holds or waits for has no entry.
+type lineLocks struct {
+	mu sync.Mutex
+	m  map[line]*lineLock
+}
+
+type lineLock struct {
+	held  chan struct{}
+	users int
+}
+
+// lock takes the lock of a line and returns its unlock, or the context's error.
+func (l *lineLocks) lock(ctx context.Context, k line) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	if l.m == nil {
+		l.m = map[line]*lineLock{}
+	}
+	e := l.m[k]
+	if e == nil {
+		e = &lineLock{held: make(chan struct{}, 1)}
+		l.m[k] = e
+	}
+	e.users++
+	l.mu.Unlock()
+	leave := func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if e.users--; e.users == 0 {
+			delete(l.m, k)
+		}
+	}
+	select {
+	case e.held <- struct{}{}:
+		return func() { <-e.held; leave() }, nil
+	case <-ctx.Done():
+		leave()
+		return nil, ctx.Err()
+	}
+}
 
 // eraseAttempts bounds the passes of list and delete that an Erase makes over one line before it gives up.
 const eraseAttempts = 8
@@ -178,7 +243,7 @@ func (b *Block) runFlight(ctx context.Context, ref keyRef, f *flight) {
 		b.flightMu.Unlock()
 		close(f.done)
 	}()
-	ctx, cancel := context.WithTimeout(ctx, openTimeout)
+	ctx, cancel := context.WithTimeoutCause(ctx, b.bound, errOwnTimeout)
 	defer cancel()
 	key, from, err := b.openOwn(ctx, ref)
 	if err != nil {
@@ -215,30 +280,45 @@ func wrapID(w *sealv1alpha1.DataKeyWrap) []byte {
 	return d[:]
 }
 
-// cachedHeld returns the cached entry of ref when this instance's wrap of it is in the store now and is the wrap the key was opened from.
-// A cached key whose wrap is gone or is another is dropped, and nil is returned. A read that fails is an error, and leaves the cache as
-// it is.
+// cachedHeld returns the cached entry of ref when the item it was opened from is in the store now: this instance's wrap of the key, or
+// under the root the stored data key. A cached key whose item is gone or is another is dropped, and nil is returned. A read that fails is
+// an error, and leaves the cache as it is.
 func (b *Block) cachedHeld(ctx context.Context, ref keyRef) (*entry, error) {
 	e := b.cache.get(ref)
 	if e == nil {
 		return nil, nil
 	}
-	item, found, err := b.getWrap(ctx, ref, b.recipient)
+	now, err := b.storedID(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
-	if found && bytes.Equal(wrapID(item.wrap), e.from) {
+	if now != nil && bytes.Equal(now, e.from) {
 		return e, nil
 	}
 	b.staleKeys(func(r keyRef) bool { return r == ref })
-	b.cache.discard(ref) // the caller holds makeMu: nothing here waits for a call that is using the key
+	b.cache.discard(ref) // nothing here waits for a call that is using the key: a caller may hold the line's lock
 	return nil, nil
+}
+
+// storedID is the identity (entry.from) of the item of ref that the store holds now, or nil when there is none.
+func (b *Block) storedID(ctx context.Context, ref keyRef) ([]byte, error) {
+	if b.underRoot() {
+		return b.rootItemID(ctx, ref)
+	}
+	item, found, err := b.getWrap(ctx, ref, b.recipient)
+	if err != nil || !found {
+		return nil, err
+	}
+	return wrapID(item.wrap), nil
 }
 
 // openOwn reads this instance's wrap of ref and opens it, and returns the wrap's identity (wrapID) with the key: errNoKey when there is
 // no wrap of the key at all, errNotWrapped when there are wraps and none is this instance's, errUntrusted (told to the host) when a
 // proven wrap does not prove its maker.
 func (b *Block) openOwn(ctx context.Context, ref keyRef) (key, from []byte, err error) {
+	if b.underRoot() {
+		return b.openRoot(ctx, ref)
+	}
 	item, found, err := b.getWrap(ctx, ref, b.recipient)
 	if err != nil {
 		return nil, nil, err
@@ -317,11 +397,10 @@ func (b *Block) recipients(ctx context.Context) ([]recipient, error) {
 	if b.opts.Recipients == nil {
 		return []recipient{{label: b.recipient, pub: b.wrapping}}, nil
 	}
-	keys, err := b.opts.Recipients(ctx)
+	keys, err := b.askRecipients(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("seal: the recipients: %w", err)
+		return nil, err
 	}
-	b.sawRecipients(keys)
 	seen := map[string]bool{}
 	var out []recipient
 	for _, k := range keys {
@@ -364,7 +443,7 @@ func (b *Block) wrapFor(ctx context.Context, ref keyRef, r recipient, dataKey []
 	return wrapItem{ref: ref, recipient: r.label, wrap: w}, nil
 }
 
-// make makes the data key of ref when no wrap of it exists, one maker at a time: 32 random bytes from the operating system, wrapped for
+// make makes the data key of ref when no wrap of it exists, one maker of a line at a time: 32 random bytes from the operating system, wrapped for
 // every recipient and written in one transaction of conditional creates. A create that loses means another instance made the key first:
 // this one is discarded and the winner's is opened.
 //
@@ -372,14 +451,19 @@ func (b *Block) wrapFor(ctx context.Context, ref keyRef, r recipient, dataKey []
 // (staleKeys): the key is then not kept, and the make answers errNotKept, because the drop may have been an Erase that removed the wraps
 // this make read or wrote.
 func (b *Block) make(ctx context.Context, ref keyRef) (*entry, error) {
-	b.makeMu.Lock()
-	defer b.makeMu.Unlock()
+	unlock, err := b.makeLocks.lock(ctx, ref.line())
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	return b.makeLocked(ctx, ref)
 }
 
-// makeLocked is make for a caller that holds makeMu. A cached key counts as made only while the store holds the wrap it came from
-// (cachedHeld).
+// makeLocked is make for a caller that holds the line's lock. It is bounded by the block's own time limit, as an open is. A cached key
+// counts as made only while the store holds the item it came from (cachedHeld).
 func (b *Block) makeLocked(ctx context.Context, ref keyRef) (*entry, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, b.bound, errOwnTimeout)
+	defer cancel()
 	// Before this make registers itself: the drop of a cached key that the store no longer holds marks what is under way, and not this make.
 	if e, err := b.cachedHeld(ctx, ref); e != nil || err != nil {
 		return e, err
@@ -414,6 +498,9 @@ func (b *Block) makeLocked(ctx context.Context, ref keyRef) (*entry, error) {
 	}
 	if marked {
 		return nil, errCompromised
+	}
+	if b.underRoot() {
+		return kept(b.makeRoot(ctx, ref, stale.Load))
 	}
 	recips, err := b.recipients(ctx)
 	if err != nil {
@@ -480,6 +567,9 @@ func (b *Block) readLine(ctx context.Context, l line) (uint32, error) {
 	if l.proven {
 		return b.currentProven(ctx, l)
 	}
+	if b.underRoot() {
+		return b.currentRoot(ctx, l)
+	}
 	before := b.cache.seen(l)
 	wraps, err := b.listWraps(ctx, l.proven, b.linePrefix(l))
 	if err != nil {
@@ -499,6 +589,13 @@ func (b *Block) readLine(ctx context.Context, l line) (uint32, error) {
 
 // highest is the highest generation of a line that has an item, whoever made it, read from the store: 0 for none.
 func (b *Block) highest(ctx context.Context, l line) (uint32, error) {
+	if b.underRoot() {
+		_, gens, err := b.listRoot(ctx, l)
+		if err != nil || len(gens) == 0 {
+			return 0, err
+		}
+		return slices.Max(gens), nil
+	}
 	wraps, err := b.listWraps(ctx, l.proven, b.linePrefix(l))
 	if err != nil {
 		return 0, err
@@ -526,7 +623,7 @@ func (b *Block) raise(ctx context.Context, l line, floor uint32, mayCreate bool)
 	if !mayCreate {
 		return 0, errNoKey
 	}
-	if used = l.held(used, floor); used > 0 {
+	if used = b.held(l, used, floor); used > 0 {
 		if floor, err = above(used, floor); err != nil {
 			return 0, err
 		}
@@ -543,9 +640,10 @@ func (b *Block) raise(ctx context.Context, l line, floor uint32, mayCreate bool)
 const firstFormReach = 1024
 
 // held is used, the highest generation held here, as it counts for a move of l to the number asked: in the first form it is 0 when it is
-// more than firstFormReach above that number.
-func (l line) held(used, asked uint32) uint32 {
-	if !l.proven && used > asked && used-asked > firstFormReach {
+// more than firstFormReach above that number. Under the root, as of proven wraps, every held number counts: a data key opens only under
+// its own number.
+func (b *Block) held(l line, used, asked uint32) uint32 {
+	if !l.proven && !b.underRoot() && used > asked && used-asked > firstFormReach {
 		return 0
 	}
 	return used
@@ -565,9 +663,14 @@ func (b *Block) rotate(ctx context.Context, l line, floor uint32) (uint32, error
 	used := b.cache.used(l) // before the line is read, as raise does
 	// Another instance may have rotated since this one cached the generation: read the line again.
 	g, err := b.listed(ctx, l)
+	if b.underRoot() && errors.Is(err, errRootBlob) && !errors.Is(err, errRootSkipped) {
+		// Nothing of the line opens: the rotation takes the first number that is free.
+		g, err = 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
+	// Under the root the current generation is the highest that opens, and a number above it that an item holds is passed over (makeAt).
 	next, err := above(g, floor)
 	if err != nil {
 		return 0, err
@@ -597,7 +700,7 @@ func (b *Block) rotateFrom(ctx context.Context, l line, g, floor uint32, reason 
 // moveTo makes the generation from of a line (makeAt), makes it the current one here and tells the rotation. It starts above used, the
 // highest generation whose key this instance had held before the line was read.
 func (b *Block) moveTo(ctx context.Context, l line, from, used uint32, reason string) (uint32, error) {
-	if used = l.held(used, from); used >= from {
+	if used = b.held(l, used, from); used >= from {
 		next, err := above(used, from)
 		if err != nil {
 			return 0, err
@@ -613,9 +716,9 @@ func (b *Block) moveTo(ctx context.Context, l line, from, used uint32, reason st
 	return g, nil
 }
 
-// erase deletes every wrap of a scope and purpose, of both forms, every generation and every recipient, with the counters and marks of
-// its generations, and drops them from the cache. The opens that are under way are marked first, so that one that read a wrap before it
-// went does not put its key after the drop.
+// erase deletes every wrap of a scope and purpose, of both forms, every generation and every recipient, and every data key of it under
+// the root, whichever the block keeps, with the counters and marks of its generations, and drops them from the cache. The opens that are
+// under way are marked first, so that one that read a wrap before it went does not put its key after the drop.
 func (b *Block) erase(ctx context.Context, scope, purpose string) (int, error) {
 	forms := []line{{scope: scope, purpose: purpose}, {scope: scope, purpose: purpose, proven: true}}
 	n := 0
@@ -626,11 +729,16 @@ func (b *Block) erase(ctx context.Context, scope, purpose string) (int, error) {
 		c, err = b.eraseWraps(ctx, l)
 		n += c
 		if err == nil {
-			err = b.deleteLineState(ctx, l)
+			err = b.deleteLineState(ctx, l, "count", "mark")
 		}
 		if err != nil {
 			break
 		}
+	}
+	if err == nil {
+		var c int
+		c, err = b.eraseRoot(ctx, forms[0])
+		n += c
 	}
 	b.staleKeys(func(r keyRef) bool { return r.scope == scope && r.purpose == purpose })
 	for _, l := range forms {

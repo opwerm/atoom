@@ -10,10 +10,11 @@ import (
 	"time"
 )
 
-// An item that does not prove its maker stays in the store until somebody removes it, and every pass and walk meets it again. The block
-// keeps, in memory and bounded, what it has told the host and which bytes it found not to open, so that such items cost little.
+// An item that is untrusted (a wrap that does not prove its maker, or a data key under the root that does not open) stays in the store
+// until somebody removes it, and every pass and walk meets it again. The block keeps, in memory and bounded, what it has told the host
+// and which bytes it found not to open, so that such items cost little.
 
-// maxRemembered bounds each of the two maps of untrusted. A full one is emptied: a fact may then be told again, and a wrap asked of the
+// maxRemembered bounds each of the two maps of untrusted. A full one is emptied: a fact may then be told again, and an item asked of the
 // key port again.
 const maxRemembered = 4096
 
@@ -49,13 +50,14 @@ func (b *Block) warnLine(ctx context.Context, l line, g uint32, reason string) {
 	b.observe(ctx, Event{Action: EventWarning, Purpose: l.purpose, Scope: l.scope, Generation: g, Reason: reason})
 }
 
-// found names a proven wrap that did not open: its key and the digest of the item's whole value.
+// found names a proven wrap or a data key under the root that did not open: its key and the digest of the item's whole value.
 type found struct {
 	ref    keyRef
 	digest [sha256.Size]byte
 }
 
-// untrusted is what the block remembers of untrusted wraps, each entry for one time to live of the cache.
+// untrusted is what the block remembers of untrusted items: what it told for one time to live of the cache, what did not open for the
+// time that rememberClosed is given.
 type untrusted struct {
 	mu         sync.Mutex
 	told       map[keyRef]time.Time // when the host may be told of a key again
@@ -83,7 +85,7 @@ func prune[K comparable](m map[K]time.Time, last *time.Time, now time.Time, ttl 
 	}
 }
 
-// tellUntrusted tells the host of an untrusted wrap, at most once for a key in each time to live of the cache.
+// tellUntrusted tells the host of an untrusted wrap or data key, at most once for a key in each time to live of the cache.
 func (b *Block) tellUntrusted(ctx context.Context, ref keyRef) {
 	u, now := &b.untrusted, b.opts.Now()
 	u.mu.Lock()
@@ -97,7 +99,8 @@ func (b *Block) tellUntrusted(ctx context.Context, ref keyRef) {
 	b.observe(ctx, Event{Action: EventUntrusted, Purpose: ref.purpose, Scope: ref.scope, Generation: ref.generation, Recipient: b.recipient})
 }
 
-// didNotOpen says whether these bytes of a wrap were found, within the last time to live, not to open under a maker that was known.
+// didNotOpen says whether these bytes of a wrap were found not to open under a maker that was known, or these of a data key under the
+// root not to open under the root, and are still remembered.
 func (b *Block) didNotOpen(f found) bool {
 	u := &b.untrusted
 	u.mu.Lock()
@@ -106,14 +109,14 @@ func (b *Block) didNotOpen(f found) bool {
 	return ok && b.opts.Now().Before(until)
 }
 
-// rememberClosed keeps that a wrap did not open. It is only for an answer of the cipher: a port that failed, or a maker that was not
-// known, may answer otherwise at the next call.
-func (b *Block) rememberClosed(f found) {
+// rememberClosed keeps for ttl that an item, a wrap or a data key under the root, did not open. It is only for an answer of the cipher
+// or of the root: a port that failed, or a maker that was not known, may answer otherwise at the next call.
+func (b *Block) rememberClosed(f found, ttl time.Duration) {
 	u, now := &b.untrusted, b.opts.Now()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	prune(u.closed, &u.pruned, now, b.opts.CacheTTL)
-	u.closed[f] = now.Add(b.opts.CacheTTL)
+	u.closed[f] = now.Add(ttl)
 }
 
 // sawRecipients forgets which wraps did not open when the host's list of recipients is another than the last one seen.
@@ -135,7 +138,7 @@ func (b *Block) sawRecipients(listed []*ecdh.PublicKey) {
 	}
 }
 
-// forgetClosed forgets which wraps did not open (Forget, Close).
+// forgetClosed forgets which wraps and data keys under the root did not open (Forget, Close).
 func (b *Block) forgetClosed() {
 	u := &b.untrusted
 	u.mu.Lock()

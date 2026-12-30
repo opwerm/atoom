@@ -44,7 +44,24 @@ func TestAGoodDeclarationIsKept(t *testing.T) {
 	}
 }
 
-// A ROOT purpose allows encrypt and decrypt, one of them or both, or none; the signing and agreement operations are refused on it, and
+// data_key is an operation of a root alone, on the JSON form as in code, and it is not encrypt or decrypt.
+func TestDataKeyIsAnOperationOfARootAlone(t *testing.T) {
+	s, err := Parse(strings.NewReader(`{"purposes":[{"name":"data-root","algorithm":"ROOT","operations":["data_key","decrypt"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := s.Lookup("data-root")
+	if !d.Allows(DataKey) || !d.Allows(Decrypt) || d.Allows(Encrypt) {
+		t.Errorf("data-root allows %v", d.Operations)
+	}
+	for _, algorithm := range []string{ES256, ES384, RS256, ECDHP384} {
+		if _, err := New([]Declaration{{Name: "p", Algorithm: algorithm, Operations: []Operation{DataKey}}}); err == nil {
+			t.Errorf("%s takes data_key", algorithm)
+		}
+	}
+}
+
+// A ROOT purpose allows encrypt, decrypt and data_key, any of them or none; the signing and agreement operations are refused on it, and
 // encrypt and decrypt on every other algorithm.
 func TestARootPurposeAllowsEncryptAndDecryptOnly(t *testing.T) {
 	s, err := New([]Declaration{
@@ -79,7 +96,7 @@ func TestARootPurposeAllowsEncryptAndDecryptOnly(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	for _, want := range []string{
-		"purposes[0].operations[0]: the algorithm cannot do it (it allows encrypt and decrypt)", "purposes[1].operations[0]: the algorithm cannot do it",
+		"purposes[0].operations[0]: the algorithm cannot do it (it allows encrypt, decrypt and data_key)", "purposes[1].operations[0]: the algorithm cannot do it",
 		"purposes[2].operations[1]: listed twice", "purposes[3].operations[0]: the algorithm cannot do it (it allows sign)",
 		"purposes[4].operations[0]", "purposes[5].operations[0]", "purposes[6].operations[0]: the algorithm cannot do it (it allows agree)",
 	} {

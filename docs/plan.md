@@ -58,14 +58,16 @@ Built since 0.2.0, by release:
 - **0.39.0:** a host reads a large file from several stores, with [`largefile/keep`](../largefile/keep/README.md) ([record 0093](decisions/0093-large-files-are-a-port-of-their-own.md), step 2).
 - **0.40.0:** the state of large files in the host's database, with [`largefile/postgres`](../largefile/postgres/README.md), the replacing of a bad copy, and a delete service that is off by default ([record 0093](decisions/0093-large-files-are-a-port-of-their-own.md), step 3); [`convert/scan-blocks`](../convert/scan-blocks/README.md) reads a scanned page block by block ([record 0098](decisions/0098-a-page-is-cut-into-blocks-before-it-is-read.md)).
 
-Open after 0.40.0:
+- **0.41.0:** [`key/service`](../key/service/README.md), the root of an installation without a cloud key service ([record 0083](decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md), way A); uploads of large files in pieces and a cache of checked pieces ([record 0093](decisions/0093-large-files-are-a-port-of-their-own.md), steps 4 and 5); data keys under the root in [`blocks/seal`](../blocks/seal/docs/seal-block.md#data-keys-under-the-root) ([record 0099](decisions/0099-data-keys-under-the-root.md)).
+
+Open after 0.41.0:
 
 - **Search:** a conformance kit for the vectors, with a second driver, and a query of many word forms joined by OR on PostgreSQL, which reads every place.
 - **`key/openbao`:** a sealing host that routes key agreement to a second driver, and a new signing key without a restart.
 - **`key/sealed`:** to be tried on a test host: a wait of hours, a wrong clock at the certificate, and the move from readable key files.
-- **`largefile`:** deleting for good, retiring a store, and repair from another store without the bytes in hand; upload in pieces; a cache.
+- **`largefile`:** deleting for good, retiring a store, and repair from another store without the bytes in hand.
 
-Decided, not built: a promise that the key and seal contracts do not break ([record 0079](decisions/0079-the-key-and-seal-contracts-do-not-break.md)), sealing that a host does not notice ([record 0082](decisions/0082-encryption-that-a-host-does-not-notice.md)) and the root of an installation without a cloud key service ([record 0083](decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md)).
+Decided, not built: a promise that the key and seal contracts do not break ([record 0079](decisions/0079-the-key-and-seal-contracts-do-not-break.md)) and sealing that a host does not notice ([record 0082](decisions/0082-encryption-that-a-host-does-not-notice.md)).
 
 Not built: the block `export`, the rest of the block `state`, the rest of `key/yubikey`, and the drivers marked planned. `ConfigBinding::trusted_source` and `config::check_dir_with_trust` of the state block remain as deprecated names of the plain path.
 

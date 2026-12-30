@@ -8,6 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 
 	"atoom.id/key/awskms"
+	"atoom.id/key/purpose"
 )
 
 func declare(t *testing.T, json string) string {
@@ -46,6 +47,9 @@ func TestOpenCallsNothingAndKnowsTheMaterial(t *testing.T) {
 	}
 	if !awskms.BringsKeyMaterial(decls) {
 		t.Fatal("a decrypting root brings no material")
+	}
+	if !awskms.BringsKeyMaterial([]purpose.Declaration{{Name: "d", Algorithm: purpose.ROOT, Operations: []purpose.Operation{purpose.DataKey}}}) {
+		t.Fatal("a root with data_key brings no material")
 	}
 	signing, err := awskms.Settings{Purposes: declare(t, signingOnly)}.Declarations()
 	if err != nil {

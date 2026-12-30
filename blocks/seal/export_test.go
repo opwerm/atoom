@@ -1,5 +1,7 @@
 package seal
 
+import "time"
+
 // SetAfterGet sets the seam of SignWrapped between the cache lookup and the use of the entry: a test makes a Forget or an Erase happen
 // exactly there.
 func (b *Block) SetAfterGet(f func()) { b.afterGet = f }
@@ -31,6 +33,15 @@ func SweeperDone(b *Block) <-chan struct{} { return b.sweeper.done }
 func (b *Block) DropCachedKey(scope, purpose string, generation uint32) {
 	b.cache.drop(keyRef{scope: scope, purpose: purpose, generation: generation, proven: b.proven()})
 }
+
+// ForgetGeneration forgets the current generation of a line and keeps its keys: the state of a cache whose current generation ended
+// before its keys did.
+func (b *Block) ForgetGeneration(scope, purpose string) {
+	b.cache.forgetGeneration(line{scope: scope, purpose: purpose, proven: b.proven()})
+}
+
+// SetBound sets the most one open or one make takes, before the block's first call.
+func (b *Block) SetBound(d time.Duration) { b.bound = d }
 
 // CachedKeys is the number of opened data keys the cache holds.
 func (b *Block) CachedKeys() int {

@@ -109,6 +109,9 @@ func (l *live) policy(t *testing.T, decls []purpose.Declaration) string {
 			rule("encrypt/"+key, "update")
 			rule("datakey/plaintext/"+key, "update")
 		}
+		if d.Allows(purpose.DataKey) {
+			rule("datakey/plaintext/"+key, "update")
+		}
 		if d.Allows(purpose.Decrypt) {
 			rule("decrypt/"+key, "update")
 		}
@@ -248,10 +251,10 @@ func TestLiveRotation(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	// The deployment retires the old version: its blobs no longer open, and that is the store's state, not a bad blob.
+	// The deployment retires the old version: its blobs no longer open, which is the answer for a blob.
 	l.admin(t, http.MethodPost, l.mount+"/keys/atoom-root/config", map[string]any{"min_decryption_version": 2})
 	_, err = c.Decrypt(t.Context(), connect.NewRequest(&keyv1alpha1.DecryptRequest{Purpose: "root", Context: ec, Blob: blob.Msg.GetBlob()}))
-	wantRefusal(t, err, connect.CodeFailedPrecondition, "store")
+	wantRefusal(t, err, connect.CodeInvalidArgument, "blob")
 }
 
 func TestLiveLoginWithAJWT(t *testing.T) {

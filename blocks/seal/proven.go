@@ -60,10 +60,9 @@ func (b *Block) maker(ctx context.Context, label string) (*ecdh.PublicKey, error
 	var listed []*ecdh.PublicKey
 	if b.opts.Recipients != nil {
 		var err error
-		if listed, err = b.opts.Recipients(ctx); err != nil {
-			return nil, fmt.Errorf("seal: the recipients: %w", err)
+		if listed, err = b.askRecipients(ctx); err != nil {
+			return nil, err
 		}
-		b.sawRecipients(listed)
 	}
 	for _, keys := range [][]*ecdh.PublicKey{listed, b.opts.FormerMakers} {
 		for _, k := range keys {
@@ -109,7 +108,7 @@ func (b *Block) unwrapProven(ctx context.Context, ref keyRef, item wrapItem) ([]
 	parties := wrap.Parties{Maker: w.GetMaker(), MakerPublic: pub, RecipientPublic: b.wrapping}
 	key, err := wrap.OpenProven(b.wrapContext(ref, b.recipient), parties, w.GetEphemeralPublic(), ze, zs, w.GetWrappedKey())
 	if err != nil {
-		b.rememberClosed(f)
+		b.rememberClosed(f, b.opts.CacheTTL)
 		return nil, errUntrusted
 	}
 	return key, nil
@@ -197,24 +196,40 @@ walk:
 }
 
 // makeAt makes the data key of the generation from of a line, or finds it made. A generation that an untrusted item takes, and a number
-// with no key that is marked compromised, is passed over for the next one. It returns the generation.
+// with no key that is marked compromised, is passed over for the next one; under the root, one with an item that does not open and every
+// marked one. It returns the generation.
 //
 // A make that a drop overtook after it wrote or found the key's wraps (errNotKept) has made the generation: the key is in the store and
 // only not in this instance's cache, so the caller goes on and the next call opens the key from its wrap. Answering a failure there would
 // make the host's retry of a rotation rotate a second time.
 func (b *Block) makeAt(ctx context.Context, l line, from uint32) (uint32, error) {
-	b.makeMu.Lock()
-	defer b.makeMu.Unlock()
+	unlock, err := b.makeLocks.lock(ctx, l)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	skipped := 0
 	for g := from; ; g++ {
-		_, err := b.makeLocked(ctx, l.at(g))
-		switch {
-		case err == nil, errors.Is(err, errNotKept):
-			return g, nil
-		case !errors.Is(err, errUntrusted) && !errors.Is(err, errCompromised):
-			return 0, err
+		// Under the root a number that is marked is passed over, whether it has a data key or not.
+		pass := false
+		if b.underRoot() {
+			if pass, err = b.readMarkBounded(ctx, l.at(g)); err != nil {
+				return 0, err
+			}
+		}
+		if !pass {
+			_, err = b.makeLocked(ctx, l.at(g))
+			switch {
+			case err == nil, errors.Is(err, errNotKept):
+				return g, nil
+			case !errors.Is(err, errUntrusted) && !errors.Is(err, errCompromised) && !errors.Is(err, errRootBlob):
+				return 0, err
+			}
 		}
 		if skipped++; skipped > maxSkipped {
+			if b.underRoot() {
+				return 0, errRootSkipped
+			}
 			return 0, err
 		}
 		if g == math.MaxUint32 {
@@ -244,8 +259,13 @@ func (b *Block) replaceUntrusted(ctx context.Context, ref keyRef) error {
 	if !sole {
 		return errUntrusted
 	}
-	b.makeMu.Lock()
-	defer b.makeMu.Unlock()
+	unlock, err := b.makeLocks.lock(ctx, ref.line())
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeoutCause(ctx, b.bound, errOwnTimeout)
+	defer cancel()
 	stale := &atomic.Bool{}
 	b.flightMu.Lock()
 	b.makes[ref] = stale
