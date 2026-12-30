@@ -15,6 +15,7 @@ require (
 	atoom.id/key v0.43.0
 	atoom.id/key/awskms v0.43.0
 	atoom.id/key/conformance v0.43.0
+	atoom.id/key/openbao v0.43.0
 	atoom.id/key/sealed v0.43.0
 	atoom.id/key/service v0.43.0
 	atoom.id/key/software v0.43.0

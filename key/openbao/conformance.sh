@@ -90,6 +90,9 @@ fi
 echo "conformance: the Go tests of key/openbao against the same OpenBao"
 export ATOOM_OPENBAO_ADDR="$address" ATOOM_OPENBAO_TOKEN="$root" ATOOM_REQUIRE_OPENBAO=1
 go test -count=1 ./...
+# A block may not require a driver nor a driver a block, so this test is with the others that need both.
+echo "conformance: the seal block over this driver, against the same OpenBao (tools/interop)"
+(cd ../../tools/interop && go test -count=1 -run '^TestSealOverOpenBao' .)
 echo "conformance: the Go test of a sealed OpenBao"
 bao PUT sys/seal
 ATOOM_OPENBAO_SEALED=1 go test -count=1 -run '^TestLiveSealedIsUnavailable$' .
