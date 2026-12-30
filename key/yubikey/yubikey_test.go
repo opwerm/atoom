@@ -52,7 +52,7 @@ func TestTheKitPassesOverASimulatedCard(t *testing.T) {
 	if err := conformance.Run(context.Background(), r.key, &out); err != nil {
 		t.Fatalf("the kit failed: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "23 cases, 14 ok, 0 failed, 9 skipped") {
+	if !strings.Contains(out.String(), "24 cases, 14 ok, 0 failed, 10 skipped") {
 		t.Fatalf("report:\n%s", out.String())
 	}
 }

@@ -82,7 +82,8 @@ type KeyStoreServiceClient interface {
 	// declared without the operation, reason "algorithm" (failed_precondition) when the purpose is not a ROOT purpose. A driver that has no
 	// root (a card, the software driver unless its host turns on its lab root) answers these four calls "unimplemented". A driver that
 	// serves a ROOT purpose serves all four, so that a host splits the minter ("encrypt" only) from the server ("decrypt" only) by what it
-	// declares for a purpose. A key service's refusal of the driver's own identity (a KMS key policy or IAM: access denied) is
+	// declares for a purpose. "data_key" is the narrower operation of a server that makes its own data keys (record 0099): it allows
+	// GenerateDataKey and nothing else; "encrypt" allows GenerateDataKey too. A key service's refusal of the driver's own identity (a KMS key policy or IAM: access denied) is
 	// permission_denied, reason "denied"; the answers carry the service's identifier of its call (store_request_id), and a refusal that
 	// followed a call carries it as the detail StoreRequestInfo.
 	Encrypt(context.Context, *connect.Request[v1alpha1.EncryptRequest]) (*connect.Response[v1alpha1.EncryptResponse], error)
@@ -260,7 +261,8 @@ type KeyStoreServiceHandler interface {
 	// declared without the operation, reason "algorithm" (failed_precondition) when the purpose is not a ROOT purpose. A driver that has no
 	// root (a card, the software driver unless its host turns on its lab root) answers these four calls "unimplemented". A driver that
 	// serves a ROOT purpose serves all four, so that a host splits the minter ("encrypt" only) from the server ("decrypt" only) by what it
-	// declares for a purpose. A key service's refusal of the driver's own identity (a KMS key policy or IAM: access denied) is
+	// declares for a purpose. "data_key" is the narrower operation of a server that makes its own data keys (record 0099): it allows
+	// GenerateDataKey and nothing else; "encrypt" allows GenerateDataKey too. A key service's refusal of the driver's own identity (a KMS key policy or IAM: access denied) is
 	// permission_denied, reason "denied"; the answers carry the service's identifier of its call (store_request_id), and a refusal that
 	// followed a call carries it as the detail StoreRequestInfo.
 	Encrypt(context.Context, *connect.Request[v1alpha1.EncryptRequest]) (*connect.Response[v1alpha1.EncryptResponse], error)

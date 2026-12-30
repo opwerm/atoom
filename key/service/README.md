@@ -43,14 +43,16 @@ Give each process what its declaration asks for, per seal purpose and scope, and
 | --- | --- | --- |
 | A minter of key pairs | `encrypt` | `seal` only, for the root of the pairs |
 | A server that opens them | `decrypt` | `open` only, for that root |
-| A server that makes and opens data keys | `encrypt`, `decrypt` | `seal` and `open`, for the root of the data keys |
+| A server that makes and opens data keys, the [`seal` block with data keys under the root](../../blocks/seal/docs/seal-block.md#data-keys-under-the-root) among them | `data_key`, `decrypt` | `seal` and `open`, for the root of the data keys |
+
+`data_key` lets the driver make data keys under the root and nothing else: no `Encrypt` and no pair. `encrypt` covers it. The service knows one right for both, `seal`, so what keeps such a process away from the root of the pairs at the service is that the two roots have their own seal purpose and scope.
 
 ## The check at the start
 
 `serve` and the entry check before they serve, with the rights of the declaration and no other:
 
 - the service declares each root's seal purpose;
-- a root that encrypts seals a value, and opens it again when it decrypts too;
+- a root that may seal (`encrypt` or `data_key`) seals a value, and opens it again when it decrypts too;
 - a root that only decrypts opens the blob of `--proof ROOT=FILE`, which `service proof --root ROOT --out FILE` made in a process that may seal. Without a proof it asks to open what is not an envelope: that shows the right and not the data key, and the service logs one refusal at each start.
 
 A service that is away, locked or busy ends the start with exit status 75 (`ErrUnavailable` in the library): start it again. A wrong setting or a missing right ends it with 1.

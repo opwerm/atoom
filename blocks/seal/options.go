@@ -92,6 +92,18 @@ const (
 	WrapsProven
 )
 
+// DataKeys says where the block's data keys lie (Options.DataKeys, record 0099).
+type DataKeys int
+
+// The places.
+const (
+	// DataKeysWrapped keeps each data key wrapped for the wrapping keys of the installation's instances (ECDH-P384). It is the default.
+	DataKeysWrapped DataKeys = iota
+	// DataKeysUnderRoot keeps each data key as one blob under a root of the key port (algorithm ROOT): no wrapping key, no key agreement.
+	// Data sealed under wrapped keys does not open, and keyed hashes have other values (docs/seal-block.md, "Data keys under the root").
+	DataKeysUnderRoot
+)
+
 // floor is the least generation that a purpose seals or hashes under.
 func (p Purpose) floor() uint32 { return max(1, p.MinGeneration) }
 
@@ -191,7 +203,8 @@ func AllowAll() Rules {
 // block calls it when it makes a key, at each Rewrap, and when it opens a proven wrap that another instance made: every key of the list is
 // trusted to make data keys. So the list comes from the host's configuration or from a document that the host verified, and never as it is
 // from the store that holds the wraps. It must hold this instance's own wrapping key, or no key is made. A nil
-// Recipients is this instance alone.
+// Recipients is this instance alone. The block calls it from several calls at once, so it must be safe for calls at the same time, and
+// it should return when its context ends.
 type Recipients func(ctx context.Context) ([]*ecdh.PublicKey, error)
 
 // Event is a fact the block reports to the host's Observe: an audit fact for a host that keeps them. It names no value and no key.
@@ -203,7 +216,7 @@ type Event struct {
 	Generation uint32
 	Recipient  string // EventWrap, EventUnwrap, EventUntrusted: the recipient the wrap is for
 	Reason     string // EventRefuse: the refusal's reason; EventRotate: "limit", "compromised" or "min_generation" when the block rotated on its own; EventWarning: WarningLower or WarningNotWrapped
-	Count      int    // EventMake: the wraps written; EventErase: the wraps deleted
+	Count      int    // EventMake: the items written (wraps, or the one blob under the root); EventErase: the items deleted
 
 	// PairGeneration is the generation of a wrapped pair (EventOpenPair, EventRevokePair), the key port's uint64.
 	PairGeneration uint64
@@ -211,10 +224,10 @@ type Event struct {
 
 // The actions of an Event.
 const (
-	EventMake   = "data_key.make"   // a data key was made, with its wraps
+	EventMake   = "data_key.make"   // a data key was made, with its wraps or its blob under the root
 	EventWrap   = "wrap.write"      // a wrap was written for a recipient
 	EventUnwrap = "wrap.remove"     // a wrap was removed because its recipient is no longer listed
-	EventErase  = "wrap.erase"      // the wraps of a scope and purpose were deleted
+	EventErase  = "wrap.erase"      // the stored data keys of a scope and purpose were deleted
 	EventRotate = "data_key.rotate" // Reason "limit" when the seal limit made it
 	EventMark   = "generation.compromised"
 	// EventOpenPair is a wrapped signing pair opened through the root (one Decrypt): a cache miss of SignWrapped. It names the purpose,
@@ -226,7 +239,7 @@ const (
 	EventRefuse     = "refusal"
 	// EventUntrusted is a proven wrap for this instance that does not prove its maker, and is not used: the store holds an item that no
 	// trusted key made. A host alarms on it. It names the purpose, the scope, the generation and the recipient, and is told at most once
-	// for a key in each CacheTTL.
+	// for a key in each CacheTTL. With DataKeysUnderRoot it is a stored data key that the root does not open; it names no recipient.
 	EventUntrusted = "wrap.untrusted"
 	// EventWarning is something unusual in the current generation of a line, as read from the store. Nothing is refused because of it. It
 	// names the purpose, the scope, the current generation (0 for none) and a Reason. WarningLower is told once for each time the
@@ -240,7 +253,7 @@ const (
 	// instance does this too.
 	WarningLower = "lower"
 	// WarningNotWrapped is a current generation that has wraps and none for this instance. A call that needs its key is refused, unless
-	// this instance still holds the key in its cache.
+	// this instance still holds the key in its cache. With DataKeysUnderRoot there are no wraps and it is never told.
 	WarningNotWrapped = "not_wrapped"
 )
 
@@ -256,8 +269,17 @@ type Options struct {
 	// Rules is the host's rules hook. It is required: use AllowAll for a test.
 	Rules Rules
 	// Installation names the installation in every wrap's key derivation (sluis: the boundary), so that a wrap cannot be used in
-	// another. 1 to 1024 bytes.
+	// another; with DataKeysUnderRoot, in the context of every data key. 1 to 1024 bytes.
 	Installation string
+	// DataKeys says where the data keys lie: DataKeysWrapped (the default) or DataKeysUnderRoot. Under the root, WrappingPurpose,
+	// WrapDomain, ProvenWrapDomain, Recipients, Wraps, OpenFirstFormUntil and FormerMakers have no meaning and must not be set.
+	DataKeys DataKeys
+	// DataRootPurpose is the key port's purpose of the root of the data keys (algorithm ROOT), with DataKeysUnderRoot: the block declares
+	// it with the operations data_key and decrypt (KeyPurposesUnderRoot). Default DefaultDataRootPurpose. It may name the same key as
+	// RootPurpose in the driver, under its own name.
+	DataRootPurpose string
+	// DataRootKeyID is RootKeyID for the root of the data keys.
+	DataRootKeyID string
 	// WrappingPurpose is the key port's purpose of the wrapping key (ECDH-P384); default DefaultWrappingPurpose.
 	WrappingPurpose string
 	// SealDomain is the first part of every envelope's authenticated data; default DefaultSealDomain (sluis's is "sluis-seal-v1").
@@ -269,7 +291,7 @@ type Options struct {
 	KeyPrefix string
 	// Recipients lists who every data key is wrapped for; nil is this instance alone.
 	Recipients Recipients
-	// Wraps says which form of wrap the block writes and uses: WrapsFirstForm or WrapsProven. It is required and has no default,
+	// Wraps says which form of wrap the block writes and uses: WrapsFirstForm or WrapsProven. With DataKeysWrapped it is required and has no default,
 	// because moving an installation from one to the other is the host's step (docs/seal-block.md, "Moving to proven wraps").
 	Wraps WrapForm
 	// OpenFirstFormUntil, with WrapsProven, lets Open, and Open alone, fall back to a wrap of the first form when no proven key opens a
@@ -321,6 +343,7 @@ const (
 const (
 	DefaultWrappingPurpose = "wrapping"
 	DefaultRootPurpose     = "root"
+	DefaultDataRootPurpose = "data-root"
 	DefaultSealDomain      = "atoom-seal-v1"
 	DefaultWrapDomain      = "atoom-wrap-v1"
 	// DefaultProvenWrapDomain is the domain of proven wraps.
@@ -351,17 +374,25 @@ func validScope(s string) bool { return s == "" || (s != "-" && scopePattern.Mat
 
 // withDefaults fills the defaults and checks the options. Every problem is named, never a value.
 func (o Options) withDefaults() (Options, map[string]Purpose, error) {
-	if o.WrappingPurpose == "" {
-		o.WrappingPurpose = DefaultWrappingPurpose
+	given := o
+	underRoot := o.DataKeys == DataKeysUnderRoot
+	if underRoot {
+		if o.DataRootPurpose == "" {
+			o.DataRootPurpose = DefaultDataRootPurpose
+		}
+	} else {
+		if o.WrappingPurpose == "" {
+			o.WrappingPurpose = DefaultWrappingPurpose
+		}
+		if o.WrapDomain == "" {
+			o.WrapDomain = DefaultWrapDomain
+		}
+		if o.ProvenWrapDomain == "" {
+			o.ProvenWrapDomain = DefaultProvenWrapDomain
+		}
 	}
 	if o.SealDomain == "" {
 		o.SealDomain = DefaultSealDomain
-	}
-	if o.WrapDomain == "" {
-		o.WrapDomain = DefaultWrapDomain
-	}
-	if o.ProvenWrapDomain == "" {
-		o.ProvenWrapDomain = DefaultProvenWrapDomain
 	}
 	if o.KeyPrefix == "" {
 		o.KeyPrefix = DefaultKeyPrefix
@@ -401,10 +432,34 @@ func (o Options) withDefaults() (Options, map[string]Purpose, error) {
 	if len(o.SealDomain) > 64 || len(o.WrapDomain) > 64 || len(o.ProvenWrapDomain) > 64 {
 		add("SealDomain, WrapDomain, ProvenWrapDomain: at most 64 bytes")
 	}
-	if o.Wraps != WrapsFirstForm && o.Wraps != WrapsProven {
-		add("Wraps: the host says which wraps the block writes, WrapsFirstForm or WrapsProven; there is no default")
+	switch o.DataKeys {
+	case DataKeysWrapped:
+		if o.Wraps != WrapsFirstForm && o.Wraps != WrapsProven {
+			add("Wraps: the host says which wraps the block writes, WrapsFirstForm or WrapsProven; there is no default")
+		}
+		if given.DataRootPurpose != "" || given.DataRootKeyID != "" {
+			add("DataRootPurpose, DataRootKeyID: only with DataKeysUnderRoot")
+		}
+	case DataKeysUnderRoot:
+		for _, f := range []struct {
+			name string
+			set  bool
+		}{
+			{"WrappingPurpose", given.WrappingPurpose != ""}, {"WrapDomain", given.WrapDomain != ""},
+			{"ProvenWrapDomain", given.ProvenWrapDomain != ""}, {"Recipients", given.Recipients != nil}, {"Wraps", given.Wraps != 0},
+			{"OpenFirstFormUntil", !given.OpenFirstFormUntil.IsZero()}, {"FormerMakers", len(given.FormerMakers) > 0},
+		} {
+			if f.set {
+				add("%s: it belongs to wrapped data keys, and DataKeysUnderRoot has none", f.name)
+			}
+		}
+		if !namePattern.MatchString(o.DataRootPurpose) || len(o.DataRootPurpose) > purpose.MaxName || (o.DataRootPurpose == o.RootPurpose && hasWrapped(o.Purposes)) {
+			add("DataRootPurpose: not a purpose name, or the name of the root purpose")
+		}
+	default:
+		add("DataKeys: DataKeysWrapped or DataKeysUnderRoot")
 	}
-	if !o.OpenFirstFormUntil.IsZero() && o.Wraps != WrapsProven {
+	if !o.OpenFirstFormUntil.IsZero() && o.Wraps != WrapsProven && !underRoot {
 		add("OpenFirstFormUntil: only with WrapsProven")
 	}
 	o.FormerMakers = slices.Clone(o.FormerMakers)
@@ -428,7 +483,7 @@ func (o Options) withDefaults() (Options, map[string]Purpose, error) {
 	if o.WrappedKeyTTL < 0 || o.WrappedKeyTTL > MaxCacheTTL {
 		add("WrappedKeyTTL: 0 to %s", MaxCacheTTL)
 	}
-	if !namePattern.MatchString(o.WrappingPurpose) || len(o.WrappingPurpose) > purpose.MaxName {
+	if !underRoot && (!namePattern.MatchString(o.WrappingPurpose) || len(o.WrappingPurpose) > purpose.MaxName) {
 		add("WrappingPurpose: not a purpose name")
 	}
 	if !namePattern.MatchString(o.RootPurpose) || len(o.RootPurpose) > purpose.MaxName || o.RootPurpose == o.WrappingPurpose {
@@ -452,6 +507,8 @@ func (o Options) withDefaults() (Options, map[string]Purpose, error) {
 			add("%s.Name: the name of the wrapping purpose", where)
 		case p.Name == o.RootPurpose && hasWrapped(o.Purposes):
 			add("%s.Name: the name of the root purpose", where)
+		case underRoot && p.Name == o.DataRootPurpose && hasDataKeys(o.Purposes):
+			add("%s.Name: the name of the root of the data keys", where)
 		default:
 			if _, dup := byName[p.Name]; dup {
 				add("%s.Name: declared twice", where)
@@ -555,6 +612,24 @@ func KeyPurposesRoot(wrappingPurpose, rootPurpose string, purposes []Purpose) []
 	}
 	return out
 }
+
+// KeyPurposesUnderRoot is the block's declaration with DataKeysUnderRoot: each signing purpose, the root of the pairs as in
+// KeyPurposesRoot when a purpose is UseSignWrapped, and, when a purpose has data keys, last the root of the data keys (algorithm ROOT),
+// allowed "data_key" and "decrypt" (record 0099). There is no wrapping purpose. Empty names are the defaults.
+func KeyPurposesUnderRoot(dataRootPurpose, rootPurpose string, purposes []Purpose) []purpose.Declaration {
+	if dataRootPurpose == "" {
+		dataRootPurpose = DefaultDataRootPurpose
+	}
+	// The declaration of the wrapped form, less its wrapping purpose, which is the first.
+	out := KeyPurposesRoot("", rootPurpose, purposes)[1:]
+	if hasDataKeys(purposes) {
+		out = append(out, purpose.Declaration{Name: dataRootPurpose, Algorithm: purpose.ROOT, Operations: []purpose.Operation{purpose.DataKey, purpose.Decrypt}})
+	}
+	return out
+}
+
+// hasDataKeys says whether the host declared a purpose with data keys.
+func hasDataKeys(purposes []Purpose) bool { return slices.ContainsFunc(purposes, Purpose.dataKey) }
 
 // hasWrapped says whether the host declared a UseSignWrapped purpose.
 func hasWrapped(purposes []Purpose) bool {

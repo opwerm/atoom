@@ -197,13 +197,16 @@ func (c *cache) generation(l line) (uint32, bool) {
 }
 
 // setGeneration remembers the current generation of a line. A lower one than the cache holds is ignored: a generation never goes back.
-func (c *cache) setGeneration(l line, g uint32) {
+func (c *cache) setGeneration(l line, g uint32) { c.setGenerationFor(l, g, c.ttl) }
+
+// setGenerationFor is setGeneration for a time of its own.
+func (c *cache) setGenerationFor(l line, g uint32, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if old, ok := c.current[l]; ok && old.generation > g && c.now().Before(old.expires) {
 		return
 	}
-	c.current[l] = generationEntry{generation: g, expires: c.now().Add(c.ttl)}
+	c.current[l] = generationEntry{generation: g, expires: c.now().Add(ttl)}
 }
 
 // forgetGeneration forgets the current generation of a line, so the next call reads it from the store.

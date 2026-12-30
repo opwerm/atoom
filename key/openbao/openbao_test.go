@@ -213,6 +213,21 @@ func TestCheckRefusesAKeyThatIsNotFit(t *testing.T) {
 	}
 }
 
+func TestDecryptOfARetiredVersionIsABlobThatDoesNotOpen(t *testing.T) {
+	f, url := newFake(t)
+	f.add(t, "atoom-root", "aes256-gcm96")
+	client := serve(t, options(t, url, root))
+	f.answer = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPost {
+			return false
+		}
+		fail(w, http.StatusBadRequest, "ciphertext or signature version is disallowed by policy (too old)")
+		return true
+	}
+	_, err := client.Decrypt(t.Context(), connect.NewRequest(&keyv1alpha1.DecryptRequest{Purpose: "root", Context: ec, Blob: []byte("vault:v1:AAAA")}))
+	wantRefusal(t, err, connect.CodeInvalidArgument, "blob")
+}
+
 func TestStatusesAreTheRefusalsOfThePort(t *testing.T) {
 	for _, c := range []struct {
 		status int
@@ -411,6 +426,22 @@ func TestTheEntryBindsTheDriverAndChecksTheKeys(t *testing.T) {
 	defer stop()
 	if _, err := client.PublicKey(t.Context(), connect.NewRequest(&keyv1alpha1.PublicKeyRequest{Purpose: "sign"})); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The root of the pairs and the root of the data keys may be one key (record 0099); no other two purposes share one.
+func TestTwoRootsMayNameOneKey(t *testing.T) {
+	data := purpose.Declaration{Name: "data-root", Algorithm: purpose.ROOT, Operations: []purpose.Operation{purpose.DataKey, purpose.Decrypt}}
+	o := openbao.Options{Address: "https://bao.example:8200", TokenFile: "t", Purposes: []purpose.Declaration{signing, root, data}, KeyNames: map[string]string{"data-root": "atoom-root"}}
+	if _, err := openbao.New(o); err != nil {
+		t.Fatalf("two roots over one key: %v", err)
+	}
+	o.KeyNames = map[string]string{"data-root": "atoom-sign"}
+	if _, err := openbao.New(o); err == nil {
+		t.Fatal("a root and a signing purpose over one key were taken")
+	}
+	if !openbao.BringsKeyMaterial([]purpose.Declaration{{Name: "d", Algorithm: purpose.ROOT, Operations: []purpose.Operation{purpose.DataKey}}}) {
+		t.Fatal("a root with data_key brings key material")
 	}
 }
 

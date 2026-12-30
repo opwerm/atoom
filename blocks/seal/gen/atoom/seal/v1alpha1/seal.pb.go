@@ -123,11 +123,11 @@ func (*CapabilitiesRequest) Descriptor() ([]byte, []int) {
 type CapabilitiesResponse struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	Purposes           []*PurposeInfo         `protobuf:"bytes,1,rep,name=purposes,proto3" json:"purposes,omitempty"`                                                  // the purposes the host declared: the only names the other calls accept
-	Recipient          string                 `protobuf:"bytes,2,opt,name=recipient,proto3" json:"recipient,omitempty"`                                                // this instance's recipient label: the lower-case base32 of the RFC 7638 thumbprint of its wrapping key
+	Recipient          string                 `protobuf:"bytes,2,opt,name=recipient,proto3" json:"recipient,omitempty"`                                                // this instance's recipient label: the lower-case base32 of the RFC 7638 thumbprint of its wrapping key; empty when the data keys lie under the root
 	SealsPerGeneration uint64                 `protobuf:"varint,3,opt,name=seals_per_generation,json=sealsPerGeneration,proto3" json:"seals_per_generation,omitempty"` // the most seals one generation of a data key makes; the block rotates before it (docs/seal-block.md, "The seal limit")
 	SealReservation    uint32                 `protobuf:"varint,4,opt,name=seal_reservation,json=sealReservation,proto3" json:"seal_reservation,omitempty"`            // how many seals an instance reserves at once in the durable counter of a generation (N)
 	StartId            string                 `protobuf:"bytes,5,opt,name=start_id,json=startId,proto3" json:"start_id,omitempty"`                                     // names this start of the block: random, new at every start. What the block holds in memory (the pairs RevokeWrapped refused) was lost when it changes
-	ProvenWraps        bool                   `protobuf:"varint,6,opt,name=proven_wraps,json=provenWraps,proto3" json:"proven_wraps,omitempty"`                        // the block seals, hashes and makes keys with proven wraps alone (docs/seal-block.md, "Proven wraps")
+	ProvenWraps        bool                   `protobuf:"varint,6,opt,name=proven_wraps,json=provenWraps,proto3" json:"proven_wraps,omitempty"`                        // the block seals, hashes and makes keys with proven wraps alone, or with keys under the root (docs/seal-block.md, "Proven wraps")
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -1613,7 +1613,7 @@ func (x *EraseRequest) GetAuthorization() []byte {
 // EraseResponse says what was deleted.
 type EraseResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Wraps         uint32                 `protobuf:"varint,1,opt,name=wraps,proto3" json:"wraps,omitempty"` // the number of wraps deleted, every generation and every recipient
+	Wraps         uint32                 `protobuf:"varint,1,opt,name=wraps,proto3" json:"wraps,omitempty"` // the number of stored data keys deleted: wraps, every generation and every recipient, and blobs under the root
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2048,6 +2048,61 @@ func (x *DataKeyWrap) GetMaker() string {
 	return ""
 }
 
+// RootDataKey is how the block keeps one data key under the root of the data keys, as the value of a store item (record 0099,
+// docs/seal-block.md, "Data keys under the root"). The scope, the purpose and the generation are those of the item's key and of the context
+// that the blob is bound to. Fields after these are left for what may be added beside the blob, such as recovery recipients.
+type RootDataKey struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Form          uint32                 `protobuf:"varint,1,opt,name=form,proto3" json:"form,omitempty"` // 1: blob is the whole of the key under the root
+	Blob          []byte                 `protobuf:"bytes,2,opt,name=blob,proto3" json:"blob,omitempty"`  // the 32-octet data key under the root and its context, as GenerateDataKey of the key port gave it
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RootDataKey) Reset() {
+	*x = RootDataKey{}
+	mi := &file_atoom_seal_v1alpha1_seal_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RootDataKey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RootDataKey) ProtoMessage() {}
+
+func (x *RootDataKey) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_seal_v1alpha1_seal_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RootDataKey.ProtoReflect.Descriptor instead.
+func (*RootDataKey) Descriptor() ([]byte, []int) {
+	return file_atoom_seal_v1alpha1_seal_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *RootDataKey) GetForm() uint32 {
+	if x != nil {
+		return x.Form
+	}
+	return 0
+}
+
+func (x *RootDataKey) GetBlob() []byte {
+	if x != nil {
+		return x.Blob
+	}
+	return nil
+}
+
 var File_atoom_seal_v1alpha1_seal_proto protoreflect.FileDescriptor
 
 const file_atoom_seal_v1alpha1_seal_proto_rawDesc = "" +
@@ -2205,7 +2260,10 @@ const file_atoom_seal_v1alpha1_seal_proto_rawDesc = "" +
 	"\x10ephemeral_public\x18\x04 \x01(\fR\x0fephemeralPublic\x12\x1f\n" +
 	"\vwrapped_key\x18\x05 \x01(\fR\n" +
 	"wrappedKey\x12\x14\n" +
-	"\x05maker\x18\x06 \x01(\tR\x05maker*Y\n" +
+	"\x05maker\x18\x06 \x01(\tR\x05maker\"5\n" +
+	"\vRootDataKey\x12\x12\n" +
+	"\x04form\x18\x01 \x01(\rR\x04form\x12\x12\n" +
+	"\x04blob\x18\x02 \x01(\fR\x04blob*Y\n" +
 	"\x03Use\x12\x13\n" +
 	"\x0fUSE_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bUSE_SEAL\x10\x01\x12\v\n" +
@@ -2241,7 +2299,7 @@ func file_atoom_seal_v1alpha1_seal_proto_rawDescGZIP() []byte {
 }
 
 var file_atoom_seal_v1alpha1_seal_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_atoom_seal_v1alpha1_seal_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_atoom_seal_v1alpha1_seal_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_atoom_seal_v1alpha1_seal_proto_goTypes = []any{
 	(Use)(0),                        // 0: atoom.seal.v1alpha1.Use
 	(*CapabilitiesRequest)(nil),     // 1: atoom.seal.v1alpha1.CapabilitiesRequest
@@ -2275,6 +2333,7 @@ var file_atoom_seal_v1alpha1_seal_proto_goTypes = []any{
 	(*SealCounter)(nil),             // 29: atoom.seal.v1alpha1.SealCounter
 	(*GenerationMark)(nil),          // 30: atoom.seal.v1alpha1.GenerationMark
 	(*DataKeyWrap)(nil),             // 31: atoom.seal.v1alpha1.DataKeyWrap
+	(*RootDataKey)(nil),             // 32: atoom.seal.v1alpha1.RootDataKey
 }
 var file_atoom_seal_v1alpha1_seal_proto_depIdxs = []int32{
 	3,  // 0: atoom.seal.v1alpha1.CapabilitiesResponse.purposes:type_name -> atoom.seal.v1alpha1.PurposeInfo
@@ -2324,7 +2383,7 @@ func file_atoom_seal_v1alpha1_seal_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_seal_v1alpha1_seal_proto_rawDesc), len(file_atoom_seal_v1alpha1_seal_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   31,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -20,6 +20,8 @@ const (
 	// maxPlaintext is the most that Encrypt takes, in octets: what KMS Encrypt takes. A root encrypts key material, never a stored
 	// value: a value is sealed by a data key, and one Decrypt opens the data key for as long as the host caches it.
 	maxPlaintext = 4096
+	// maxCiphertext is the longest ciphertext that KMS Decrypt takes, in octets: a longer blob is none of the root's.
+	maxCiphertext = 6144
 )
 
 // The specs of a data key and of a data key pair, as the port names them.
@@ -55,7 +57,7 @@ func (s *Service) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha1.
 	if err != nil {
 		return nil, err
 	}
-	if len(req.Msg.GetBlob()) == 0 {
+	if len(req.Msg.GetBlob()) == 0 || len(req.Msg.GetBlob()) > maxCiphertext {
 		return nil, s.refuse(ctx, "Decrypt", connect.CodeInvalidArgument, reasonBlob, "blob")
 	}
 	out, kerr := s.api.Decrypt(ctx, &kms.DecryptInput{KeyId: &k.id, CiphertextBlob: req.Msg.GetBlob(), EncryptionContext: kmsCtx})
@@ -82,7 +84,7 @@ func (s *Service) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha1.
 // GenerateDataKey asks KMS for a new AES-256 data key under the root: KMS GenerateDataKey, with the request's context. The plaintext is
 // the key, and the blob is the same key as Decrypt opens it.
 func (s *Service) GenerateDataKey(ctx context.Context, req *connect.Request[keyv1alpha1.GenerateDataKeyRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyResponse], error) {
-	k, kmsCtx, err := s.rootCall(ctx, "GenerateDataKey", req.Msg.GetPurpose(), purpose.Encrypt, req.Msg.GetContext())
+	k, kmsCtx, err := s.rootCall(ctx, "GenerateDataKey", req.Msg.GetPurpose(), purpose.DataKey, req.Msg.GetContext())
 	if err != nil {
 		return nil, err
 	}
@@ -136,8 +138,9 @@ func (s *Service) rootCall(ctx context.Context, method, name string, op purpose.
 	if decl.Algorithm != ROOT {
 		return nil, nil, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonAlgorithm, "purpose")
 	}
-	// A purpose declared without the operation is not one this host lets do it: the minter declares encrypt, the server decrypt.
-	if !decl.Allows(op) {
+	// A purpose declared without the operation is not one this host lets do it: the minter declares encrypt, the server decrypt, and a
+	// server that makes data keys data_key, which encrypt includes.
+	if !decl.Allows(op) && (op != purpose.DataKey || !decl.Allows(purpose.Encrypt)) {
 		return nil, nil, s.refuse(ctx, method, connect.CodeInvalidArgument, reasonPurpose, "purpose")
 	}
 	kmsCtx, field := encryptionContext(c)

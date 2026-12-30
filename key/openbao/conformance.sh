@@ -62,6 +62,7 @@ while read -r name algorithm operations; do
     rule "keys/atoom-$name" read
     case ",$operations," in *,sign,*) rule "sign/atoom-$name" update ;; esac
     case ",$operations," in *,encrypt,*) rule "encrypt/atoom-$name" update && rule "datakey/plaintext/atoom-$name" update ;; esac
+    case ",$operations," in *,data_key,*) rule "datakey/plaintext/atoom-$name" update ;; esac
     case ",$operations," in *,decrypt,*) rule "decrypt/atoom-$name" update ;; esac
 done < <(jq -r '.purposes[] | "\(.name) \(.algorithm) \(.operations // [] | join(","))"' "$tmp/purposes.json")
 bao PUT sys/policies/acl/kit "$(jq -n --arg p "$policy" '{policy: $p}')"

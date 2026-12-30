@@ -1,8 +1,8 @@
 // Command seal-conformance runs the kit of the seal block.
 //
-//	seal-conformance --key-socket PATH --store-socket PATH [--installation NAME] [--wraps proven|first-form]
+//	seal-conformance --key-socket PATH --store-socket PATH [--installation NAME] [--wraps proven|first-form | --data-keys-under-root]
 //	seal-conformance --socket PATH
-//	seal-conformance --print-declaration
+//	seal-conformance --print-declaration [--data-keys-under-root]
 //
 // With --key-socket and --store-socket it hosts the block in this process, over the key driver and the store driver that listen on those
 // sockets, with the kit's purposes, rules and seal limit, and runs the kit against it through an in-memory transport (socket.InProcess): the block's
@@ -10,6 +10,9 @@
 // with the declaration that --print-declaration writes, the JSON file that the thin mains take as --purposes. With --socket it runs the
 // kit against a block that another host serves on a socket, with the kit's purposes, rules and seal limit (conformance.Purposes,
 // conformance.Rules, conformance.SealsPerGeneration and conformance.SealReservation).
+//
+// With --data-keys-under-root the hosted block keeps its data keys under a root of the key driver (seal.DataKeysUnderRoot), and the
+// declaration is seal.KeyPurposesUnderRoot's.
 //
 // It prints one line for each case and exits 0 when no case failed, 1 when one failed, and 2 on a usage error.
 package main
@@ -50,8 +53,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	blockSocket := fs.String("socket", "", "the UNIX socket of a block that another host serves")
 	printDecl := fs.Bool("print-declaration", false, "write the key purposes the key driver must serve, as JSON, and exit")
 	wraps := fs.String("wraps", "proven", "the wraps the hosted block writes: proven or first-form (seal.Options.Wraps)")
+	underRoot := fs.Bool("data-keys-under-root", false, "the hosted block keeps its data keys under a root (seal.DataKeysUnderRoot)")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	decls := seal.KeyPurposes("", conformance.Purposes())
+	options := seal.Options{}
+	if *underRoot {
+		decls = seal.KeyPurposesUnderRoot("", "", conformance.Purposes())
+		options.DataKeys = seal.DataKeysUnderRoot
 	}
 	hosted := *keySocket != "" || *storeSocket != ""
 	form := map[string]seal.WrapForm{"proven": seal.WrapsProven, "first-form": seal.WrapsFirstForm}[*wraps]
@@ -63,7 +73,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "seal-conformance: no arguments are taken")
 		return 2
 	case *printDecl && !hosted && *blockSocket == "":
-		set, err := purpose.New(seal.KeyPurposes("", conformance.Purposes()))
+		set, err := purpose.New(decls)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "seal-conformance:", err)
 			return 1
@@ -86,17 +96,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// The client of the block's HTTP, for the case that sends what a Client cannot.
 	var web *http.Client
 	if hosted {
-		b, err := seal.New(ctx, seal.Options{
-			Keys:         keyv1alpha1connect.NewKeyStoreServiceClient(socket.Client(*keySocket), "http://key", call.ClientOptions()...),
-			Items:        storev1alpha1connect.NewItemServiceClient(socket.Client(*storeSocket), "http://store", call.ClientOptions()...),
-			Purposes:     conformance.Purposes(),
-			Rules:        conformance.Rules(),
-			Installation: *installation,
-			Wraps:        form,
-			// The kit seals past the limit of a generation, so the block it hosts has the kit's small one.
-			SealsPerGeneration: conformance.SealsPerGeneration,
-			SealReservation:    conformance.SealReservation,
-		})
+		options.Keys = keyv1alpha1connect.NewKeyStoreServiceClient(socket.Client(*keySocket), "http://key", call.ClientOptions()...)
+		options.Items = storev1alpha1connect.NewItemServiceClient(socket.Client(*storeSocket), "http://store", call.ClientOptions()...)
+		options.Purposes, options.Rules, options.Installation = conformance.Purposes(), conformance.Rules(), *installation
+		if !*underRoot {
+			options.Wraps = form
+		}
+		// The kit seals past the limit of a generation, so the block it hosts has the kit's small one.
+		options.SealsPerGeneration, options.SealReservation = conformance.SealsPerGeneration, conformance.SealReservation
+		b, err := seal.New(ctx, options)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "seal-conformance:", err)
 			return 1

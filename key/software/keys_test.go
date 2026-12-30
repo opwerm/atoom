@@ -67,7 +67,7 @@ func TestConformanceOverKeysOfTheHost(t *testing.T) {
 	if err := conformance.Run(context.Background(), c, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "23 cases, 22 ok, 0 failed, 1 skipped") {
+	if !strings.Contains(out.String(), "24 cases, 23 ok, 0 failed, 1 skipped") {
 		t.Fatalf("report: %s", out.String())
 	}
 	if left, err := os.ReadDir("."); err != nil || len(left) != 0 {

@@ -61,6 +61,7 @@ const (
 	PurposeRootOther  = "conformance-root-other"  // ROOT, encrypt and decrypt: a second key, to show that a blob of another root is refused
 	PurposeRootMinter = "conformance-root-minter" // ROOT, encrypt only: the minter, which cannot decrypt
 	PurposeRootServer = "conformance-root-server" // ROOT, decrypt only: the server, which cannot encrypt
+	PurposeRootData   = "conformance-root-data"   // ROOT, data_key and decrypt: a server that makes data keys and no signing pair
 )
 
 // Declaration is the declaration of the kit's purposes, for the host that starts the driver under test. The slots are those of a card
@@ -89,6 +90,7 @@ func RootDeclaration() []purpose.Declaration {
 		{Name: PurposeRootOther, Algorithm: ROOT, Operations: both},
 		{Name: PurposeRootMinter, Algorithm: ROOT, Operations: []purpose.Operation{purpose.Encrypt}},
 		{Name: PurposeRootServer, Algorithm: ROOT, Operations: []purpose.Operation{purpose.Decrypt}},
+		{Name: PurposeRootData, Algorithm: ROOT, Operations: []purpose.Operation{purpose.DataKey, purpose.Decrypt}},
 	}
 }
 
@@ -270,6 +272,7 @@ func Suite() []Case {
 		{Name: "a root's key pair has the private key in a blob that opens to PKCS#8 for its public key", Root: true, Purposes: []string{PurposeRoot}, Run: caseRootKeyPair},
 		{Name: "a root refuses a context with an empty field", Root: true, Purposes: []string{PurposeRoot}, Run: caseRootEmptyContext},
 		{Name: "a root refuses an operation the host did not allow, and a purpose that is not a root", Root: true, Purposes: []string{PurposeRoot, PurposeRootMinter, PurposeRootServer}, Run: caseRootOperations},
+		{Name: "a root's data_key operation makes data keys and nothing else", Root: true, Purposes: []string{PurposeRootData}, Run: caseRootDataKeyOnly},
 	}
 }
 

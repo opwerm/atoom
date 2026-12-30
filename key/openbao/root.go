@@ -103,9 +103,11 @@ func (s *Service) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha1.
 	if err != nil {
 		// A blob that does not open is the caller's: another context, another root, or a changed blob. Transit answers 400 and cannot say
 		// which, so the port does not either.
+		// A version of the key below min_decryption_version ("disallowed by policy (too old)") is the same answer: the blob does not open.
 		var status *statusError
 		if errors.As(err, &status) && status.status == http.StatusBadRequest &&
-			(status.says("message authentication failed") || status.says("invalid ciphertext")) {
+			(status.says("message authentication failed") || status.says("invalid ciphertext") ||
+				(status.says("disallowed by policy") && status.says("too old"))) {
 			return nil, s.refuse(ctx, "Decrypt", connect.CodeInvalidArgument, reasonBlob, "blob")
 		}
 		return nil, s.failed(ctx, "Decrypt", err)
@@ -118,7 +120,7 @@ func (s *Service) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha1.
 
 // GenerateDataKey asks OpenBao for a new AES-256 data key under the root: Transit datakey, plaintext, with the context as associated data.
 func (s *Service) GenerateDataKey(ctx context.Context, req *connect.Request[keyv1alpha1.GenerateDataKeyRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyResponse], error) {
-	k, aad, err := s.rootCall(ctx, "GenerateDataKey", req.Msg.GetPurpose(), purpose.Encrypt, req.Msg.GetContext())
+	k, aad, err := s.rootCall(ctx, "GenerateDataKey", req.Msg.GetPurpose(), purpose.DataKey, req.Msg.GetContext())
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +193,8 @@ func (s *Service) rootCall(ctx context.Context, method, name string, op purpose.
 	if decl.Algorithm != ROOT {
 		return nil, nil, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonAlgorithm, "purpose")
 	}
-	if !decl.Allows(op) {
+	// encrypt includes data_key.
+	if !decl.Allows(op) && (op != purpose.DataKey || !decl.Allows(purpose.Encrypt)) {
 		return nil, nil, s.refuse(ctx, method, connect.CodeInvalidArgument, reasonPurpose, "purpose")
 	}
 	if field := purpose.ValidateContext(c); field != "" {

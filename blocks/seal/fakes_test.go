@@ -202,15 +202,25 @@ type fakeItems struct {
 	// beforeQuery, when set, runs before each Query takes its lock, with the prefix: a test uses it to change the store between two
 	// listings of one caller.
 	beforeQuery atomic.Pointer[func(prefix string)]
+	// failQuery, when set, fails each Query whose prefix holds it.
+	failQuery atomic.Pointer[string]
+	// loseGet, when set, loses one Get whose key holds it: that call gets no answer until its context ends, and lostGet is closed.
+	loseGet atomic.Pointer[string]
+	lostGet chan struct{}
 }
 
 func newFakeItems() *fakeItems { return &fakeItems{items: map[string]*storev1alpha1.DriverItem{}} }
 
 func (f *fakeItems) down() error { return refusal.New(connect.CodeUnavailable, "engine", "") }
 
-func (f *fakeItems) Get(_ context.Context, req *connect.Request[storev1alpha1.ItemGetRequest]) (*connect.Response[storev1alpha1.ItemGetResponse], error) {
+func (f *fakeItems) Get(ctx context.Context, req *connect.Request[storev1alpha1.ItemGetRequest]) (*connect.Response[storev1alpha1.ItemGetResponse], error) {
 	if f.fail.Load() {
 		return nil, f.down()
+	}
+	if p := f.loseGet.Load(); p != nil && strings.Contains(string(req.Msg.GetKey()), *p) && f.loseGet.CompareAndSwap(p, nil) {
+		close(f.lostGet)
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
 	f.mu.Lock()
 	it, ok := f.items[string(req.Msg.GetKey())]
@@ -230,6 +240,9 @@ func (f *fakeItems) Query(_ context.Context, req *connect.Request[storev1alpha1.
 	}
 	if hook := f.beforeQuery.Load(); hook != nil {
 		(*hook)(string(req.Msg.GetPrefix()))
+	}
+	if p := f.failQuery.Load(); p != nil && strings.Contains(string(req.Msg.GetPrefix()), *p) {
+		return nil, f.down()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

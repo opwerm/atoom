@@ -15,7 +15,8 @@
 // declared key to its algorithm, and refuses one that may be exported or backed up in plaintext.
 //
 // What it does not offer, and says so. Transit has no key agreement, so a declaration with ECDH-P384 is refused and Capabilities does not
-// list it. A seal block needs a key that agrees, so a host with a seal block keeps that purpose on another driver (atoom.id/key/route).
+// list it. A seal block with wrapped data keys needs a key that agrees, so such a host keeps that purpose on another driver
+// (atoom.id/key/route); a seal block with data keys under the root needs a root only.
 // Transit has no data key pair either: GenerateDataKeyPairWithoutPlaintext makes the pair in this process and encrypts the private key,
 // which record 0048 names for a driver without a call of its own. OpenBao cannot attest where a key was born, so Attest and
 // VerifyAttestation answer unimplemented.
@@ -74,8 +75,8 @@ type Options struct {
 	// KeyPrefix is put before a purpose to name its Transit key; empty is DefaultKeyPrefix. One engine can hold several installations,
 	// each under a prefix of its own.
 	KeyPrefix string
-	// KeyNames names the Transit key of a purpose and wins over the prefix. Only a declared purpose may be named, and no two purposes
-	// share a key.
+	// KeyNames names the Transit key of a purpose and wins over the prefix. Only a declared purpose may be named, and only two ROOT
+	// purposes may share a key.
 	KeyNames map[string]string
 	// Purposes are the purposes the host declares, each with its algorithm and its operations (key/purpose). Required. ECDH-P384 is
 	// refused: Transit has no key agreement.
@@ -170,16 +171,17 @@ func keyNames(set *purpose.Set, prefix string, given map[string]string) (map[str
 		}
 	}
 	names := make(map[string]string, set.Len())
-	used := map[string]bool{}
+	used := map[string]string{} // the algorithm of the first purpose of each key
 	for _, d := range set.List() {
 		k := given[d.Name]
 		if k == "" {
 			k = prefix + d.Name
 		}
-		if used[k] {
-			return nil, fmt.Errorf("openbao: the purpose %q shares its key with another", d.Name)
+		// Two roots may name one key: the root of the pairs and the root of the data keys can be one (record 0099). No other purposes share.
+		if first, ok := used[k]; ok && (first != purpose.ROOT || d.Algorithm != purpose.ROOT) {
+			return nil, fmt.Errorf("openbao: the purpose %q shares its key with another, which only two ROOT purposes may", d.Name)
 		}
-		used[k] = true
+		used[k] = d.Algorithm
 		names[d.Name] = k
 	}
 	return names, nil
@@ -289,11 +291,11 @@ func (s *Service) log() *slog.Logger {
 }
 
 // BringsKeyMaterial says whether the declaration lets a call carry key material in the clear through the process that runs the driver: a
-// ROOT purpose that allows decrypt or encrypt. A signature is not a secret, so a declaration of signing keys only brings none. A process
+// ROOT purpose that allows decrypt, encrypt or data_key. A signature is not a secret, so a declaration of signing keys only brings none. A process
 // that runs such a declaration hardens itself before it makes the driver (records 0049 and 0055).
 func BringsKeyMaterial(decls []purpose.Declaration) bool {
 	for _, d := range decls {
-		if d.Algorithm == purpose.ROOT && (d.Allows(purpose.Decrypt) || d.Allows(purpose.Encrypt)) {
+		if d.Algorithm == purpose.ROOT && (d.Allows(purpose.Decrypt) || d.Allows(purpose.Encrypt) || d.Allows(purpose.DataKey)) {
 			return true
 		}
 	}

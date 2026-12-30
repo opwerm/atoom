@@ -356,6 +356,46 @@ func caseRootOperations(ctx context.Context, c Client) error {
 	return nil
 }
 
+// caseRootDataKeyOnly: a purpose declared with data_key and decrypt (a server that makes data keys, record 0099) gets a data key whose
+// blob it opens under the same context and no other, and can neither encrypt what it chose nor make a key pair.
+func caseRootDataKeyOnly(ctx context.Context, c Client) error {
+	ec := ctxFor("scope-e", 1)
+	res, err := c.GenerateDataKey(ctx, connect.NewRequest(&keyv1alpha1.GenerateDataKeyRequest{Purpose: PurposeRootData, Context: ec, Spec: "AES-256"}))
+	if err != nil {
+		return fmt.Errorf("GenerateDataKey: %w", err)
+	}
+	dec, err := decrypt(ctx, c, PurposeRootData, ec, res.Msg.GetBlob())
+	if err != nil {
+		return err
+	}
+	if len(res.Msg.GetPlaintext()) != 32 || !bytes.Equal(dec.GetPlaintext(), res.Msg.GetPlaintext()) {
+		return errors.New("the blob of a data key does not open to its 32 octets")
+	}
+	for name, change := range map[string]func(*keyv1alpha1.EncryptionContext){
+		"domain":       func(x *keyv1alpha1.EncryptionContext) { x.Domain += "-x" },
+		"installation": func(x *keyv1alpha1.EncryptionContext) { x.Installation += "-x" },
+		"scope":        func(x *keyv1alpha1.EncryptionContext) { x.Scope += "-x" },
+		"purpose":      func(x *keyv1alpha1.EncryptionContext) { x.Purpose += "-x" },
+		"generation":   func(x *keyv1alpha1.EncryptionContext) { x.Generation++ },
+	} {
+		other := ctxFor("scope-e", 1)
+		change(other)
+		_, err := c.Decrypt(ctx, connect.NewRequest(&keyv1alpha1.DecryptRequest{Purpose: PurposeRootData, Context: other, Blob: res.Msg.GetBlob()}))
+		if err := wantRefusal(err, connect.CodeInvalidArgument, reasonBlob); err != nil {
+			return fmt.Errorf("a data key under another %s: %w", name, err)
+		}
+	}
+	_, err = c.Encrypt(ctx, connect.NewRequest(&keyv1alpha1.EncryptRequest{Purpose: PurposeRootData, Context: ec, Plaintext: []byte("x")}))
+	if err := wantRefusal(err, connect.CodeInvalidArgument, reasonPurpose); err != nil {
+		return fmt.Errorf("an Encrypt with data_key: %w", err)
+	}
+	_, err = c.GenerateDataKeyPairWithoutPlaintext(ctx, connect.NewRequest(&keyv1alpha1.GenerateDataKeyPairWithoutPlaintextRequest{Purpose: PurposeRootData, Context: ec, Spec: "P-256"}))
+	if err := wantRefusal(err, connect.CodeInvalidArgument, reasonPurpose); err != nil {
+		return fmt.Errorf("a key pair with data_key: %w", err)
+	}
+	return nil
+}
+
 // hasPurpose says whether the store serves the purpose of the kit's declaration (a store that serves a root and no signing purpose is not
 // failed for it: the case then leaves out the refusals that need one).
 func hasPurpose(ctx context.Context, c Client, name string) bool {

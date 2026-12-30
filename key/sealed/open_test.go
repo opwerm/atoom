@@ -89,6 +89,7 @@ func TestItWaitsWhileTheServiceAnswersLater(t *testing.T) {
 	}{
 		{connect.CodeUnavailable, "keys"},
 		{connect.CodeUnavailable, "store"},
+		{connect.CodeUnavailable, "denied"},
 		{connect.CodeResourceExhausted, ""},
 		{connect.CodeAborted, "version"},
 		{connect.CodeInternal, "wrap"},

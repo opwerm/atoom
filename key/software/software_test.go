@@ -506,7 +506,7 @@ func TestConformancePassesAgainstItself(t *testing.T) {
 	if err := conformance.Run(context.Background(), r.client, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "23 cases, 15 ok, 0 failed, 8 skipped") || !strings.Contains(out.String(), "skip the PIN release key") || !strings.Contains(out.String(), "the store serves no ROOT purpose") {
+	if !strings.Contains(out.String(), "24 cases, 15 ok, 0 failed, 9 skipped") || !strings.Contains(out.String(), "skip the PIN release key") || !strings.Contains(out.String(), "the store serves no ROOT purpose") {
 		t.Fatalf("report: %s", out.String())
 	}
 }

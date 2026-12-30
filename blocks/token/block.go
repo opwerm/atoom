@@ -80,14 +80,16 @@ type Block struct {
 	revokedKids map[string]bool
 	// What the block remembers of the proofs of ring entries (proof.go), guarded by proofMu: the keyed hashes by the digest of their input,
 	// the answers of CheckWrapped by the digest of what was asked, the pairs that could not be checked yet, and the kids it reported.
-	// macsSince is when the memory of the keyed hashes was last emptied (macsTTL).
-	proofMu   sync.Mutex
-	macs      map[[32]byte][]byte
-	macsSince time.Time
-	checked   map[[32]byte]bool
-	waits     map[[32]byte]*checkWait
-	told      map[toldEntry]struct{}
-	toldSince time.Time
+	// macsSince is when the memory of the keyed hashes was last emptied (macsTTL), noPairSince when the answers that a blob is not the
+	// pair were (noPairTTL).
+	proofMu     sync.Mutex
+	macs        map[[32]byte][]byte
+	macsSince   time.Time
+	checked     map[[32]byte]bool
+	noPairSince time.Time
+	waits       map[[32]byte]*checkWait
+	told        map[toldEntry]struct{}
+	toldSince   time.Time
 }
 
 // refusedPair names a wrapped pair of a ring purpose that the seal block was told to refuse.

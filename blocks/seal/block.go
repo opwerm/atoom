@@ -45,8 +45,10 @@ const (
 	ReasonWrap        = "wrap"        // the key exists and is not wrapped for this instance yet, or this instance is not a recipient
 	ReasonStore       = "store"       // the store port did not answer
 	ReasonKey         = "key"         // the key port did not answer
-	ReasonRecipients  = "recipients"  // a Rewrap that removes wraps, and the host gave the block no list of recipients to match them to
+	ReasonRecipients  = "recipients"  // the host's list of recipients did not answer in time, or a Rewrap that removes wraps has none
 	ReasonCompromised = "compromised" // the current generation is marked compromised and no newer one exists
+	ReasonUnderRoot   = "under_root"  // a Rewrap of a block whose data keys lie under the root: it has no wraps (DataKeysUnderRoot)
+	ReasonDenied      = "denied"      // the key store refuses the block a call to the root of the data keys: its sign-in or its policy
 )
 
 // The limits of a call.
@@ -75,8 +77,11 @@ type Block struct {
 	// wipeEpoch counts the Forgets, Erases of wrapped purposes, RevokeWrapped calls and Closes (under flightMu): see openPair.
 	wipeEpoch atomic.Uint64
 	// makes holds the makes of data keys that are under way (make), under flightMu, for staleKeys to mark as it marks the flights.
-	makes  map[keyRef]*atomic.Bool
-	makeMu sync.Mutex
+	makes map[keyRef]*atomic.Bool
+	// makeLocks lets one maker at a time work on a line; a caller that waits for it leaves when its context ends.
+	makeLocks lineLocks
+	// bound is the most one open or one make takes (openTimeout).
+	bound time.Duration
 
 	// sweeper wipes what has ended in the two caches; Close stops it, and so does the cleanup of a block dropped without Close.
 	sweeper *sweeper
@@ -86,9 +91,11 @@ type Block struct {
 	revokeMu sync.Mutex
 	revoked  map[revokedRef]time.Time
 
-	// rootKeyID is the key_id that the root answered first, or the host's RootKeyID: another answer is refused.
-	rootMu    sync.Mutex
-	rootKeyID string
+	// rootKeyID is the key_id that the root answered first, or the host's RootKeyID: another answer is refused. dataRootKeyID is the same
+	// of the root of the data keys (DataKeysUnderRoot), which may be another key.
+	rootMu        sync.Mutex
+	rootKeyID     string
+	dataRootKeyID string
 	// afterGet is a seam of the tests, called between the cache lookup of SignWrapped and the use of the entry.
 	afterGet func()
 	// afterEpoch is a seam of the tests, called in SignWrapped between the read of the wipe epoch and the check of the set of the revoked:
@@ -109,7 +116,8 @@ func (b *Block) proven() bool { return b.opts.Wraps == WrapsProven }
 
 // New checks the options, makes sure the wrapping key and the signing keys exist in the key store (Ensure, which never exports), and
 // returns the block. It reads the key store's Capabilities first and refuses one that does not serve the block's declaration
-// (KeyPurposes), so a host that started its driver without it learns at the start and not at the first seal.
+// (KeyPurposes, or KeyPurposesUnderRoot), so a host that started its driver without it learns at the start and not at the first seal.
+// With DataKeysUnderRoot there is no wrapping key, and the root is first used by the first call that needs a data key.
 func New(ctx context.Context, opts Options) (*Block, error) {
 	opts, byName, err := opts.withDefaults()
 	if err != nil {
@@ -123,24 +131,34 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 	for _, p := range caps.Msg.GetPurposes() {
 		served[p.GetName()] = p
 	}
-	for _, d := range KeyPurposesRoot(opts.WrappingPurpose, opts.RootPurpose, opts.Purposes) {
+	decls, helper := KeyPurposesRoot(opts.WrappingPurpose, opts.RootPurpose, opts.Purposes), "seal.KeyPurposes"
+	if opts.DataKeys == DataKeysUnderRoot {
+		decls, helper = KeyPurposesUnderRoot(opts.DataRootPurpose, opts.RootPurpose, opts.Purposes), "seal.KeyPurposesUnderRoot"
+	}
+	for _, d := range decls {
 		p := served[d.Name]
-		if p == nil || p.GetAlgorithm() != d.Algorithm || !slices.Contains(p.GetOperations(), string(d.Operations[0])) {
-			return nil, fmt.Errorf("seal: the key store does not serve the purpose %q as %s with %s: start it with seal.KeyPurposes", d.Name, d.Algorithm, d.Operations[0])
+		for _, op := range d.Operations {
+			if p == nil || p.GetAlgorithm() != d.Algorithm || !slices.Contains(p.GetOperations(), string(op)) {
+				return nil, fmt.Errorf("seal: the key store does not serve the purpose %q as %s with %s: start it with %s", d.Name, d.Algorithm, op, helper)
+			}
 		}
 		if d.Algorithm == purpose.ROOT && slices.Contains(p.GetOperations(), string(purpose.Encrypt)) {
-			// The block is the server of record 0049: it opens blobs and never makes a key, so a root that it could encrypt under is a
-			// configuration that lets a leaked block make keys.
-			return nil, fmt.Errorf("seal: the key store lets this block encrypt under the root %q: declare the root with decrypt only for the seal block (record 0049: the server never encrypts)", d.Name)
+			// The block is the server of records 0049 and 0099: it opens blobs and at most makes data keys, so a root that it could encrypt
+			// under is a configuration that lets a leaked block make signing pairs.
+			return nil, fmt.Errorf("seal: the key store lets this block encrypt under the root %q: declare it without encrypt for the seal block (record 0049: the server never encrypts)", d.Name)
 		}
 	}
-	res, err := opts.Keys.Ensure(ctx, connect.NewRequest(&keyv1alpha1.EnsureRequest{Purpose: opts.WrappingPurpose, Algorithm: purpose.ECDHP384}))
-	if err != nil {
-		return nil, fmt.Errorf("seal: the wrapping key: %w", err)
-	}
-	wrapping, err := parseP384(res.Msg.GetSpkiDer())
-	if err != nil {
-		return nil, err
+	var wrapping *ecdh.PublicKey
+	var label string
+	if opts.DataKeys != DataKeysUnderRoot {
+		res, err := opts.Keys.Ensure(ctx, connect.NewRequest(&keyv1alpha1.EnsureRequest{Purpose: opts.WrappingPurpose, Algorithm: purpose.ECDHP384}))
+		if err != nil {
+			return nil, fmt.Errorf("seal: the wrapping key: %w", err)
+		}
+		if wrapping, err = parseP384(res.Msg.GetSpkiDer()); err != nil {
+			return nil, err
+		}
+		label = recipientLabel(wrapping)
 	}
 	for _, p := range opts.Purposes {
 		if p.Use != UseSign {
@@ -151,7 +169,8 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 		}
 	}
 	b := &Block{
-		opts: opts, purposes: byName, wrapping: wrapping, recipient: recipientLabel(wrapping), startID: rand.Text(),
+		opts: opts, purposes: byName, wrapping: wrapping, recipient: label, startID: rand.Text(), dataRootKeyID: opts.DataRootKeyID,
+		bound: openTimeout,
 		cache: newCache(opts.CacheTTL, opts.Now), flights: map[keyRef]*flight{}, budgets: map[keyRef]*budget{},
 		pairs: newPairCache(opts.WrappedKeyTTL, opts.Now), pairFlights: map[flightRef]*pairFlight{},
 		rootKeyID: opts.RootKeyID, revoked: map[revokedRef]time.Time{},
@@ -223,10 +242,12 @@ func (b *Block) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
 	return sealv1alpha1connect.NewSealServiceHandler(b, codec.HandlerOptions(opts...)...)
 }
 
-// Recipient is this instance's recipient label: the lower-case base32 of the RFC 7638 thumbprint of its wrapping key.
+// Recipient is this instance's recipient label: the lower-case base32 of the RFC 7638 thumbprint of its wrapping key. It is empty with
+// DataKeysUnderRoot, which has no wrapping key.
 func (b *Block) Recipient() string { return b.recipient }
 
-// WrappingKey is this instance's wrapping public key, for a host that lists the recipients of its installation.
+// WrappingKey is this instance's wrapping public key, for a host that lists the recipients of its installation. It is nil with
+// DataKeysUnderRoot.
 func (b *Block) WrappingKey() *ecdh.PublicKey { return b.wrapping }
 
 // Forget drops every cached data key and wipes it, and forgets the current generations: the next call opens its key again from its wrap.
@@ -290,6 +311,17 @@ func (b *Block) failure(ctx context.Context, op Op, p string, err error, forOpen
 		return b.refuse(ctx, op, p, connect.CodePermissionDenied, ReasonOpen, "")
 	case errors.Is(err, errNoKey):
 		return b.refuse(ctx, op, p, connect.CodePermissionDenied, ReasonCreate, "")
+	case errors.Is(err, errRootBlob), errors.Is(err, errRootUnproven):
+		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonBlob, "")
+	case errors.Is(err, errRootDenied):
+		// Unavailable, not permission_denied: a sign-in that was withdrawn is renewed at a later call, and a caller that waits asks again.
+		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonDenied, "")
+	case errors.Is(err, errListTimeout):
+		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonRecipients, "")
+	case errors.Is(err, errRoot):
+		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonRoot, "")
+	case errors.Is(err, errRootKey):
+		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonRoot, "")
 	case errors.Is(err, errNoList):
 		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonRecipients, "")
 	case errors.Is(err, errNotWrapped), errors.Is(err, errNoSelf), errors.Is(err, errUntrusted):
@@ -332,7 +364,7 @@ func validAddress(a []string) bool {
 
 // Capabilities says what the block serves.
 func (b *Block) Capabilities(context.Context, *connect.Request[sealv1alpha1.CapabilitiesRequest]) (*connect.Response[sealv1alpha1.CapabilitiesResponse], error) {
-	out := &sealv1alpha1.CapabilitiesResponse{Recipient: b.recipient, SealsPerGeneration: b.opts.SealsPerGeneration, SealReservation: b.opts.SealReservation, StartId: b.startID, ProvenWraps: b.proven()}
+	out := &sealv1alpha1.CapabilitiesResponse{Recipient: b.recipient, SealsPerGeneration: b.opts.SealsPerGeneration, SealReservation: b.opts.SealReservation, StartId: b.startID, ProvenWraps: b.proven() || b.underRoot()}
 	for _, p := range b.opts.Purposes {
 		info := &sealv1alpha1.PurposeInfo{Name: p.Name, Algorithm: p.Algorithm, CallerGeneration: p.CallerGeneration, Code: uint32(p.Code)}
 		switch p.Use {
@@ -377,7 +409,8 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 	l := line{scope: m.GetScope(), purpose: p.Name, proven: b.proven()}
 	var refused uint32 // the generation whose wrap did not prove its maker at the look before
 	var last error     // of the key at the round before
-	for range 4 {
+	reread := false    // under the root: the line was read once more for a data key that did not open
+	for looks := 0; looks < 4; looks++ {
 		g, err := b.current(ctx, l)
 		if err != nil {
 			return nil, b.failure(ctx, OpSeal, p.Name, err, false)
@@ -420,6 +453,12 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 			// The wrap does not prove its maker, and the current generation may have been read before it changed: look once more. The same
 			// generation again is the answer.
 			refused = g
+			b.cache.forgetGeneration(l)
+			continue
+		case errors.Is(err, errRootBlob) && !reread:
+			// The cached current generation no longer opens: read the line once more, where another instance may have rotated past it.
+			reread = true
+			looks-- // it is not one of the looks for a key that is there
 			b.cache.forgetGeneration(l)
 			continue
 		case errors.Is(err, errCompromised):
@@ -496,6 +535,8 @@ func (b *Block) Open(ctx context.Context, req *connect.Request[sealv1alpha1.Open
 // WrapsProven the first one until Options.OpenFirstFormUntil.
 func (b *Block) openForms() []bool {
 	switch {
+	case b.underRoot():
+		return []bool{false} // one kind of key, and nothing of the wrapped ones is read
 	case !b.proven():
 		return []bool{false, true}
 	case b.opts.Now().Before(b.opts.OpenFirstFormUntil):
@@ -569,7 +610,8 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 	create := d.MayCreate && !m.GetExisting()
 	var tag []byte
 	var refused uint32 // as in Seal
-	for range 3 {
+	reread := false    // as in Seal
+	for looks := 0; looks < 3; looks++ {
 		g := m.GetGeneration()
 		if !p.CallerGeneration {
 			if g, err = b.current(ctx, l); err != nil {
@@ -593,6 +635,12 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 			tag = macTag(key, label, m.GetInput())
 			return nil
 		})
+		if errors.Is(err, errRootBlob) && !reread && !p.CallerGeneration {
+			reread = true
+			looks--
+			b.cache.forgetGeneration(l)
+			continue
+		}
 		if errors.Is(err, errNoKey) && !p.CallerGeneration {
 			b.cache.forgetGeneration(l)
 			continue
@@ -619,10 +667,14 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 	if m.GetExisting() && errors.Is(err, errNoKey) {
 		return nil, b.refuse(ctx, OpMac, p.Name, connect.CodeFailedPrecondition, ReasonCreate, "")
 	}
+	if errors.Is(err, errNoKey) && d.MayCreate && !p.CallerGeneration {
+		// As in Seal: the line changed at every look, and the call may be made again.
+		return nil, b.refuse(ctx, OpMac, p.Name, connect.CodeUnavailable, ReasonStale, "")
+	}
 	if err != nil {
 		return nil, b.failure(ctx, OpMac, p.Name, err, false)
 	}
-	return connect.NewResponse(&sealv1alpha1.MacResponse{Mac: tag, ProvenWraps: b.proven()}), nil
+	return connect.NewResponse(&sealv1alpha1.MacResponse{Mac: tag, ProvenWraps: b.proven() || b.underRoot()}), nil
 }
 
 // missing is the refusal of a Mac that asks for an existing key and found no current generation at floor or above. A line that has items
@@ -714,10 +766,11 @@ func (b *Block) Rotate(ctx context.Context, req *connect.Request[sealv1alpha1.Ro
 	return connect.NewResponse(&sealv1alpha1.RotateResponse{Generation: g}), nil
 }
 
-// Erase deletes every wrap of a scope, for the purposes named or for every data-key purpose: every generation and every recipient. It
+// Erase deletes every wrap of a scope, for the purposes named or for every data-key purpose: every generation and every recipient, and
+// every data key under the root (record 0099), whichever the block keeps; the answer's count is of both. It
 // lists and deletes until a listing finds no wrap, so a wrap that a Rewrap elsewhere wrote between a listing and its delete goes too. What
-// was sealed under them no longer opens, because the wrap was the only route to the key. A later Seal that may make a key makes a new
-// one, which opens nothing sealed under the erased one. Another instance stops opening at its next Rewrap, or when its cache entry ends.
+// was sealed under them does not open while they are gone. A later Seal that may make a key makes a new one, which opens nothing
+// sealed under the erased one. Another instance stops opening at its next Rewrap, or when its cache entry ends.
 // The opened signing pairs of the scope and of the wrapped purposes named (SignWrapped; every wrapped purpose when none is named) are
 // dropped from this instance's memory too, and the rules decide on each of those purposes like on the others; their blobs are the host's
 // to delete.
@@ -838,7 +891,13 @@ func (b *Block) MarkCompromised(ctx context.Context, req *connect.Request[sealv1
 // list does not hold, for each data key this instance opens: the wraps then match the list. Called again with the same list it does
 // nothing. It never removes this instance's own wrap and never leaves a data key with no wrap, and it is refused when the host gave the
 // block no list of recipients (docs/seal-block.md, "Removing a recipient").
+//
+// With DataKeysUnderRoot there are no wraps and no recipients, and the call is refused (failed_precondition, under_root). An erasure or a
+// mark made by another instance takes effect here when the cached key ends (CacheTTL), or at Forget.
 func (b *Block) Rewrap(ctx context.Context, req *connect.Request[sealv1alpha1.RewrapRequest]) (*connect.Response[sealv1alpha1.RewrapResponse], error) {
+	if b.underRoot() {
+		return nil, b.refuse(ctx, OpRewrap, "", connect.CodeFailedPrecondition, ReasonUnderRoot, "")
+	}
 	remove := req.Msg.GetRemoveUnlisted()
 	if _, err := b.decide(ctx, Request{Op: OpRewrap}, ""); err != nil {
 		return nil, err

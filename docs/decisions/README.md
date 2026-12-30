@@ -103,6 +103,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0095](0095-telemetry-with-the-official-libraries.md) | Telemetry with the official OpenTelemetry libraries, in mains and hosts alone: nothing leaves without an address, traces are off, programs that use keys never send | 2026-12-29 |
 | [0097](0097-a-sealed-key-can-prove-who-made-it.md) | A second form of `key/pair` that proves to the recipient which pair made a sealed key | accepted |
 | [0098](0098-a-page-is-cut-into-blocks-before-it-is-read.md) | A scanned page is cut into blocks by a layout server before a model reads it, one block at a time: the driver `convert/scan-blocks` | 2026-12-30 |
+| [0099](0099-data-keys-under-the-root.md) | Data keys as blobs under the root, with a right that cannot make a signing pair | 2026-12-30 |
 
 0039 is not used.
 
