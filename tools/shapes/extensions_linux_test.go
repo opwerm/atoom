@@ -246,6 +246,34 @@ func openBao(t *testing.T) string {
 	return server.URL
 }
 
+// sealService answers the two calls of the seal contract that the start of a root that only encrypts makes, over HTTP/2 without TLS on
+// a loopback address, and returns that address. The messages are written by hand: this module has no stubs of the contract.
+func sealService(t *testing.T) string {
+	t.Helper()
+	// CapabilitiesResponse: one purpose, {name "keys", use USE_SEAL, code 1}. SealResponse: an envelope of 57 bytes, the
+	// length of the envelope of the driver's check value.
+	answers := map[string]string{
+		"/atoom.seal.v1alpha1.SealService/Capabilities": "\x0a\x0a\x0a\x04keys\x10\x01\x18\x01",
+		"/atoom.seal.v1alpha1.SealService/Seal":         "\x0a\x39" + strings.Repeat("e", 57),
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer, ok := answers[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/proto")
+		_, _ = io.WriteString(w, answer)
+	}))
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	server.Config.Protocols = protocols
+	server.Start()
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
 // notStarted are the released extensions that this test does not start, each with why.
 var notStarted = map[string]string{
 	"transport-nats": "it connects to its broker before it serves; the conformance run of the transport port has one",
@@ -303,6 +331,15 @@ func TestEveryReleasedExtensionStartsAsLambdaStartsIt(t *testing.T) {
 	cases = append(cases,
 		extension{name: "key-openbao", id: "key-openbao", args: openbao("s", "ES256", "sign")},
 		extension{name: "key-openbao with a root", id: "key-openbao", args: openbao("r", "ROOT", "decrypt"), refused: allow})
+	// Every purpose of key-service is a root, so it starts with the setting alone.
+	sealer := sealService(t)
+	keyService := func(id string, more ...string) []string {
+		declared := write(t, "purposes.json", `{"purposes":[{"name":"example","algorithm":"ROOT","operations":["encrypt"]}]}`)
+		return append([]string{"--socket", socket("ks" + id), "--address", sealer, "--seal-purpose", "keys", "--purposes", declared}, more...)
+	}
+	cases = append(cases,
+		extension{name: "key-service", id: "key-service", args: keyService("r"), refused: allow},
+		extension{name: "key-service with the setting", id: "key-service", args: keyService("a", allow), open: true})
 	for _, id := range []string{"convert-scan-openai", "describe-openai", "embed-openai", "rerank-openai", "transcribe-openai"} {
 		cases = append(cases,
 			extension{name: id, id: id, args: model(id, "r"), refused: allow},

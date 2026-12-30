@@ -45,7 +45,20 @@ type DialConfig struct {
 	// csi-driver-spiffe writes), presented when the server asks for one. They are read at the start and again every 30 seconds, at the
 	// next dial; a new pair is taken only when the two match, otherwise the old one is kept and the failure logged.
 	CertFile, KeyFile string
+	// DialTimeout is the longest that one connection may take to be made, the TCP connect and the TLS handshake together; 0 or less
+	// is [DefaultDialTimeout]. It bounds the dial alone, never a request: a dial goes on when the request that began it has ended.
+	DialTimeout time.Duration
+	// SendPingTimeout, when above 0, asks an HTTP/2 connection with a ping when nothing was received on it for this long, and the
+	// connection is closed, with the calls on it, when no answer comes within PingTimeout (0 is Go's default, 15 seconds). So a
+	// connection that died without a word is left. Off when 0; an HTTP/1.1 connection is never asked.
+	SendPingTimeout, PingTimeout time.Duration
+	// IdleConnTimeout, when above 0, closes a connection that has had no request on it for this long, and with it the pings. Off
+	// when 0: the connection is kept until it breaks or the client's CloseIdleConnections is called.
+	IdleConnTimeout time.Duration
 }
+
+// DefaultDialTimeout is the DialTimeout of a [DialConfig] that sets none.
+const DefaultDialTimeout = 10 * time.Second
 
 // ErrTokenFile is what errors.Is finds in the error of a call that a client of [DialTLS] did not send because its token file is
 // missing, unreadable or empty.
@@ -82,7 +95,14 @@ func DialTLS(cfg DialConfig) (*http.Client, error) {
 			return nil, fmt.Errorf("socket: DialTLS: the client certificate: %w", err)
 		}
 	}
+	limit := cfg.DialTimeout
+	if limit <= 0 {
+		limit = DefaultDialTimeout
+	}
 	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		// http.Transport does not end a dial with the request that began it, and its handshake limit is for its own TLS alone.
+		ctx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
 		var d net.Dialer
 		raw, err := d.DialContext(ctx, "tcp", cfg.Address)
 		if err != nil {
@@ -112,6 +132,10 @@ func DialTLS(cfg DialConfig) (*http.Client, error) {
 		DialTLSContext:    dial,
 		Protocols:         &protocols,
 		ForceAttemptHTTP2: true,
+		IdleConnTimeout:   max(cfg.IdleConnTimeout, 0),
+	}
+	if cfg.SendPingTimeout > 0 {
+		tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: cfg.SendPingTimeout, PingTimeout: cfg.PingTimeout}
 	}
 	if cfg.TokenFile == "" {
 		return &http.Client{Transport: httpsOnly{next: tr}}, nil

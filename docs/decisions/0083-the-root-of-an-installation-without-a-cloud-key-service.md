@@ -1,6 +1,6 @@
 # 0083. The root of an installation without a cloud key service
 
-Status: accepted, 2026-12-27 (the owner's decision). Design only; nothing is built. It adds to the section "Where each root runs" of [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md), and changes one rule of [the architecture](../architecture.md) (section 3).
+Status: accepted, 2026-12-27 (the owner's decision). Way A is built ([`key/service`](../../key/service/README.md)). It adds to the section "Where each root runs" of [0049](0049-keys-that-never-leave-a-store-and-the-rules-for-processes-that-hold-opened-keys.md), and changes one rule of [the architecture](../architecture.md) (section 3).
 
 ## Context
 
