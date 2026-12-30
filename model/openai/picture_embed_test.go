@@ -72,6 +72,25 @@ func TestAPictureAndTheMarker(t *testing.T) {
 	}
 }
 
+// Behind a server that starts and stops models, each has a path of its own, and both addresses stay under it.
+func TestAPictureBehindAPrefix(t *testing.T) {
+	const prefix = "/upstream/pictures"
+	var paths []string
+	_, url := stand(t, func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			paths = append(paths, r.Method+" "+r.URL.Path)
+			r.URL.Path = strings.TrimPrefix(r.URL.Path, prefix)
+			h.ServeHTTP(w, r)
+		})
+	})
+	if _, err := see(t, pictureEmbedder(t, pictureOptions(url+prefix, io.Discard)), "a picture"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(paths, ", "); got != "GET "+prefix+"/props, POST "+prefix+"/embeddings" {
+		t.Error(got)
+	}
+}
+
 // A server with no picture file is denied, never killed, also when it was started again without one.
 func TestNoVision(t *testing.T) {
 	s, url := stand(t, nil)
