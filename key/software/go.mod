@@ -12,7 +12,8 @@ require (
 	atoom.id/key/sealed v0.42.0
 	atoom.id/socket v0.42.0
 	connectrpc.com/connect v1.21.1
-	golang.org/x/sys v0.43.0 // indirect
+	filippo.io/age v1.4.0
+	golang.org/x/sys v0.47.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -20,5 +21,7 @@ require (
 	atoom.id/blocks/seal v0.42.0 // indirect
 	atoom.id/store v0.42.0 // indirect
 	atoom.id/strictjson v0.42.0 // indirect
+	filippo.io/hpke v0.4.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.7 // indirect
+	golang.org/x/crypto v0.55.0 // indirect
 )
