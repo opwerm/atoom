@@ -17,6 +17,38 @@ import (
 // key port again.
 const maxRemembered = 4096
 
+// warning names a warning about a line, for the limit on how often it is told.
+type warning struct {
+	line   line
+	reason string
+}
+
+// checkCurrent tells the host of what is unusual in the current generation g of a line as just read from the store (0 for none), with
+// before as cache.seen answered ahead of that read, and own saying whether g has a wrap for this instance. It refuses nothing. A lower
+// generation is told once for each time it is lower.
+func (b *Block) checkCurrent(ctx context.Context, l line, before, g uint32, own bool) {
+	if b.cache.fell(l, before, g) {
+		b.observe(ctx, Event{Action: EventWarning, Purpose: l.purpose, Scope: l.scope, Generation: g, Reason: WarningLower})
+	}
+	if g > 0 && !own {
+		b.warnLine(ctx, l, g, WarningNotWrapped)
+	}
+}
+
+// warnLine tells a warning about a line, at most once for the line and the reason in each time to live of the cache.
+func (b *Block) warnLine(ctx context.Context, l line, g uint32, reason string) {
+	u, now, w := &b.untrusted, b.opts.Now(), warning{line: l, reason: reason}
+	u.mu.Lock()
+	if until, told := u.warned[w]; told && now.Before(until) {
+		u.mu.Unlock()
+		return
+	}
+	prune(u.warned, &u.warnedPruned, now, b.opts.CacheTTL)
+	u.warned[w] = now.Add(b.opts.CacheTTL)
+	u.mu.Unlock()
+	b.observe(ctx, Event{Action: EventWarning, Purpose: l.purpose, Scope: l.scope, Generation: g, Reason: reason})
+}
+
 // found names a proven wrap that did not open: its key and the digest of the item's whole value.
 type found struct {
 	ref    keyRef
@@ -28,9 +60,12 @@ type untrusted struct {
 	mu         sync.Mutex
 	told       map[keyRef]time.Time // when the host may be told of a key again
 	toldPruned time.Time
-	closed     map[found]time.Time // until when these bytes are not asked of the key port again
-	pruned     time.Time
-	makers     [sha256.Size]byte // the digest of the list of recipients as last seen
+	// warned is when a warning about a line may be told again.
+	warned       map[warning]time.Time
+	warnedPruned time.Time
+	closed       map[found]time.Time // until when these bytes are not asked of the key port again
+	pruned       time.Time
+	makers       [sha256.Size]byte // the digest of the list of recipients as last seen
 }
 
 // prune drops the entries that have ended, at most once in each ttl, and empties a map that is still full. The caller holds the lock.

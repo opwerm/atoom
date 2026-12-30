@@ -156,7 +156,7 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 		pairs: newPairCache(opts.WrappedKeyTTL, opts.Now), pairFlights: map[flightRef]*pairFlight{},
 		rootKeyID: opts.RootKeyID, revoked: map[revokedRef]time.Time{},
 		makes:     map[keyRef]*atomic.Bool{},
-		untrusted: untrusted{told: map[keyRef]time.Time{}, closed: map[found]time.Time{}},
+		untrusted: untrusted{told: map[keyRef]time.Time{}, warned: map[warning]time.Time{}, closed: map[found]time.Time{}},
 	}
 	b.sweeper = startSweeper(b.cache, b.pairs)
 	// A block that its host drops without Close is still collected: the sweeper holds the two caches and not the block, and the
@@ -294,6 +294,8 @@ func (b *Block) failure(ctx context.Context, op Op, p string, err error, forOpen
 		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonRecipients, "")
 	case errors.Is(err, errNotWrapped), errors.Is(err, errNoSelf), errors.Is(err, errUntrusted):
 		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonWrap, "")
+	case errors.Is(err, errCompromised):
+		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonCompromised, "")
 	case errors.Is(err, errExhausted):
 		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonGeneration, "")
 	case errors.Is(err, errKeyStale):
@@ -373,6 +375,8 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 		return nil, err
 	}
 	l := line{scope: m.GetScope(), purpose: p.Name, proven: b.proven()}
+	var refused uint32 // the generation whose wrap did not prove its maker at the look before
+	var last error     // of the key at the round before
 	for range 4 {
 		g, err := b.current(ctx, l)
 		if err != nil {
@@ -382,13 +386,14 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 			if g == 0 && !d.MayCreate {
 				return nil, b.refuse(ctx, OpSeal, p.Name, connect.CodePermissionDenied, ReasonCreate, "")
 			}
-			if g, err = b.raise(ctx, l, g, p.floor()); err != nil {
+			if g, err = b.raise(ctx, l, p.floor(), d.MayCreate); err != nil {
 				return nil, b.failure(ctx, OpSeal, p.Name, err, false)
 			}
 		}
 		ref := l.at(g)
 		var env []byte
-		err = b.withKeyMarked(ctx, ref, d.MayCreate, func(key []byte, compromised bool) error {
+		// The number was read from the store, so no key is made at it here: a floor and a rotation make keys.
+		last = b.withKeyMarked(ctx, ref, false, func(key []byte, compromised bool) error {
 			if compromised {
 				return errCompromised
 			}
@@ -400,21 +405,26 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 			env, e = envelope.Seal(key, b.opts.SealDomain, p.Code, g, m.GetAddress(), m.GetPlaintext())
 			return e
 		})
-		switch {
+		switch err := last; {
+		case errors.Is(err, errNoKey):
+			// The generation that was read has no wrap now: read the line again.
+			b.cache.forgetGeneration(l)
+			continue
 		case errors.Is(err, errLimit):
 			// The generation has made its seals: move to the next, which another instance may have made already.
 			if _, err := b.rotateFrom(ctx, l, g, p.floor(), "limit"); err != nil {
 				return nil, b.failure(ctx, OpSeal, p.Name, err, false)
 			}
 			continue
-		case errors.Is(err, errUntrusted):
-			// The wrap was changed since the current generation was read: read it again, which skips this one.
+		case errors.Is(err, errUntrusted) && g != refused:
+			// The wrap does not prove its maker, and the current generation may have been read before it changed: look once more. The same
+			// generation again is the answer.
+			refused = g
 			b.cache.forgetGeneration(l)
 			continue
 		case errors.Is(err, errCompromised):
 			// A newer generation exists when the mark was made through MarkCompromised; without one, the seal is refused.
-			b.cache.forgetGeneration(l)
-			if cur, err := b.current(ctx, l); err == nil && cur > g {
+			if cur, err := b.listed(ctx, l); err == nil && cur > g {
 				continue
 			}
 			return nil, b.refuse(ctx, OpSeal, p.Name, connect.CodeFailedPrecondition, ReasonCompromised, "")
@@ -422,6 +432,13 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 			return nil, b.failure(ctx, OpSeal, p.Name, err, false)
 		}
 		return connect.NewResponse(&sealv1alpha1.SealResponse{Envelope: env}), nil
+	}
+	if errors.Is(last, errNoKey) {
+		if d.MayCreate {
+			// The line changed at every look: the call may be made again.
+			return nil, b.refuse(ctx, OpSeal, p.Name, connect.CodeUnavailable, ReasonStale, "")
+		}
+		return nil, b.failure(ctx, OpSeal, p.Name, last, false) // the refusal of a key that is not there
 	}
 	return nil, b.refuse(ctx, OpSeal, p.Name, connect.CodeUnavailable, ReasonWrap, "")
 }
@@ -551,6 +568,7 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 	// With existing, the call makes no key and writes over none, whatever the rules allow.
 	create := d.MayCreate && !m.GetExisting()
 	var tag []byte
+	var refused uint32 // as in Seal
 	for range 3 {
 		g := m.GetGeneration()
 		if !p.CallerGeneration {
@@ -564,18 +582,27 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 				if g == 0 && !d.MayCreate {
 					return nil, b.refuse(ctx, OpMac, p.Name, connect.CodePermissionDenied, ReasonCreate, "")
 				}
-				if g, err = b.raise(ctx, l, g, p.floor()); err != nil {
+				if g, err = b.raise(ctx, l, p.floor(), d.MayCreate); err != nil {
 					return nil, b.failure(ctx, OpMac, p.Name, err, false)
 				}
 			}
 		}
 		ref := l.at(g)
-		err = b.withKey(ctx, ref, create, func(key []byte) error {
+		// As in Seal, a key is made here only at a number that the caller names.
+		err = b.withKey(ctx, ref, create && p.CallerGeneration, func(key []byte) error {
 			tag = macTag(key, label, m.GetInput())
 			return nil
 		})
+		if errors.Is(err, errNoKey) && !p.CallerGeneration {
+			b.cache.forgetGeneration(l)
+			continue
+		}
 		if errors.Is(err, errUntrusted) {
 			if !p.CallerGeneration {
+				if g == refused {
+					break
+				}
+				refused = g
 				b.cache.forgetGeneration(l)
 				continue
 			}
@@ -775,7 +802,6 @@ func (b *Block) MarkCompromised(ctx context.Context, req *connect.Request[sealv1
 	}
 	l := line{scope: m.GetScope(), purpose: p.Name, proven: b.proven()}
 	ref := l.at(m.GetGeneration())
-	b.cache.forgetGeneration(l)
 	// Against the listing and not the current generation, which takes the key port to prove: a mark is written while that port is down.
 	highest, err := b.highest(ctx, l)
 	if err != nil {
@@ -791,8 +817,7 @@ func (b *Block) MarkCompromised(ctx context.Context, req *connect.Request[sealv1
 	b.staleKeys(func(r keyRef) bool { return r == ref }) // an open under way read the mark before it was written: it is not kept
 	b.cache.drop(ref)
 	b.observe(ctx, Event{Action: EventMark, Purpose: p.Name, Scope: l.scope, Generation: ref.generation})
-	b.cache.forgetGeneration(l)
-	cur, err := b.current(ctx, l)
+	cur, err := b.listed(ctx, l)
 	if err != nil {
 		return nil, b.failure(ctx, OpMark, p.Name, err, false)
 	}
