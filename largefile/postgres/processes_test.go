@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
 	"sync"
@@ -208,9 +209,15 @@ func TestReplaceTwiceAtOnce(t *testing.T) {
 				if p != point {
 					return
 				}
+				// The signal stops the process a moment later: without the wait for the SIGCONT the code under test would run on
+				// past the point, with the clock already ahead, and its deadline would not see the stop.
+				resumed := make(chan os.Signal, 1)
+				signal.Notify(resumed, syscall.SIGCONT)
 				if err := syscall.Kill(os.Getpid(), syscall.SIGSTOP); err != nil {
 					t.Fatal(err)
 				}
+				<-resumed
+				signal.Stop(resumed)
 				// As long as it was stopped for a real process whose others stopped waiting: longer than the minute of a delete.
 				later = 2 * time.Minute
 			}}
