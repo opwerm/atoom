@@ -8,6 +8,9 @@ import (
 // SetSleep replaces the wait after "too many".
 func (s *Service) SetSleep(f func(context.Context, time.Duration) error) { s.sleep = f }
 
+// SetClock replaces the time of the waits after "too many".
+func (s *Service) SetClock(now func() time.Time) { s.clock = now }
+
 // SetIdle makes the drivers made from now on close an idle connection after d, until the returned function is called.
 func SetIdle(d time.Duration) func() {
 	old := idleConnTimeout

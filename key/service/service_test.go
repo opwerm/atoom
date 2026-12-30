@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -193,7 +194,7 @@ func TestTheNextAddress(t *testing.T) {
 		}
 		bad.setFault(fault)
 		o := options(p, both, addr, good.addr)
-		o.TryTimeout = 500 * time.Millisecond
+		o.TryTimeout = tryTime(name, 3*time.Second)
 		_, c := start(t, o)
 		before := good.opens.Load()
 		if got, err := decrypt(t.Context(), c, 1, blob); err != nil || got != "key" {
@@ -224,7 +225,7 @@ func TestTheNextAddress(t *testing.T) {
 		}
 		bad.setFault(next[name])
 		o := options(p, both, addr)
-		o.TryTimeout = 500 * time.Millisecond
+		o.TryTimeout = tryTime(name, 500*time.Millisecond)
 		_, c := start(t, o)
 		_, err := decrypt(t.Context(), c, 1, blob)
 		wantRefusal(t, name, err, want.code, want.reason)
@@ -237,6 +238,15 @@ func TestTheNextAddress(t *testing.T) {
 		_, err := decrypt(t.Context(), c, 1, blob)
 		wantRefusal(t, "locked and down", err, connect.CodeFailedPrecondition, "locked")
 	}
+}
+
+// tryTime is the time of a try of a case of TestTheNextAddress: slow where the address does not answer, and else long enough that a
+// loaded machine is not taken for one that does not.
+func tryTime(name string, slow time.Duration) time.Duration {
+	if name == "slow" {
+		return slow
+	}
+	return time.Minute
 }
 
 func TestARefusalIsFinal(t *testing.T) {
@@ -305,20 +315,35 @@ func TestNoRedirectIsFollowed(t *testing.T) {
 	}
 }
 
+// standStill gives the driver a clock that stands still but for the waits that it is told of: a stall of the machine is no time waited.
+// The func it returns moves the clock on.
+func standStill(svc *service.Service) func(time.Duration) {
+	started := time.Now()
+	var passed atomic.Int64
+	svc.SetClock(func() time.Time { return started.Add(time.Duration(passed.Load())) })
+	return func(d time.Duration) { passed.Add(int64(d)) }
+}
+
+// Nothing here waits for the machine: the waits are counted by a clock of the test, a try has a minute, and without TLS a ping has as
+// long for its answer.
 func TestTooMany(t *testing.T) {
 	p := newPKI(t)
-	f := newFake()
-	s := serve(t, p, f)
-	other := serve(t, p, newFake())
+	f, second := newFake(), newFake()
+	address := "http://" + loopback(t, f.handler())
+	otherAddress := "http://" + loopback(t, second.handler())
 	var waits []time.Duration
 	var mu sync.Mutex
-	// A fresh driver for each case: the time that a service named is kept, and the faked wait does not pass it.
+	// A fresh driver for each case: the time that a service named is kept.
 	fresh := func() keyv1alpha1connect.KeyStoreServiceClient {
-		svc, c := start(t, options(p, both, s.addr, other.addr))
+		o := options(p, both, address, otherAddress)
+		o.TryTimeout = time.Minute
+		svc, c := start(t, o)
+		pass := standStill(svc)
 		svc.SetSleep(func(_ context.Context, d time.Duration) error {
 			mu.Lock()
 			defer mu.Unlock()
 			waits = append(waits, d)
+			pass(d)
 			return nil
 		})
 		waits = nil
@@ -346,7 +371,7 @@ func TestTooMany(t *testing.T) {
 	if _, err := encrypt(t.Context(), c, 1, "key"); err != nil {
 		t.Fatal(err)
 	}
-	if len(waits) != 2 || waits[0] < 3900*time.Millisecond || waits[0] > 5*time.Second+time.Millisecond {
+	if len(waits) != 2 || waits[0] < 4*time.Second || waits[0] > 5*time.Second+time.Millisecond {
 		t.Errorf("the named time of 4s: waited %v", waits)
 	}
 
@@ -355,7 +380,7 @@ func TestTooMany(t *testing.T) {
 	if _, err := encrypt(t.Context(), c, 1, "key"); err != nil {
 		t.Fatal(err)
 	}
-	if len(waits) != 2 || waits[0] < 400*time.Millisecond || waits[1] < 900*time.Millisecond || waits[1] > 2*time.Second {
+	if len(waits) != 2 || waits[0] < 500*time.Millisecond || waits[1] < time.Second || waits[1] > 2*time.Second {
 		t.Errorf("no time named: waited %v", waits)
 	}
 
@@ -379,13 +404,13 @@ func TestTooMany(t *testing.T) {
 	}
 
 	// A wait past the caller's deadline, or past a minute, is not begun.
-	for name, header := range map[string]string{"past the deadline": "30", "past a minute": "3600"} {
+	for name, header := range map[string]string{"past the deadline": "60", "past a minute": "3600"} {
 		c = fresh()
 		f.setFault(limited(100, header))
 		ctx := t.Context()
-		if header == "30" {
+		if header == "60" {
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, 3*time.Second)
+			ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 		}
 		_, err := encrypt(ctx, c, 1, "key")
@@ -398,7 +423,7 @@ func TestTooMany(t *testing.T) {
 			t.Errorf("%s: waited %v", name, waits)
 		}
 	}
-	if n := other.calls.Load(); n != 0 {
+	if n := second.calls.Load(); n != 0 {
 		t.Errorf("another address was asked %d times after \"too many\"", n)
 	}
 }

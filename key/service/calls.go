@@ -288,7 +288,7 @@ func (s *Service) waitTurn(ctx context.Context, sl *slot, b *backend) *callError
 			return callerError(ctx.Err())
 		}
 		until := b.heldUntil()
-		if left := time.Until(until); left > 0 && until.After(waited) {
+		if left := until.Sub(s.now()); left > 0 && until.After(waited) {
 			// A random quarter more, so that the callers that were held together do not come back together.
 			wait := left + rand.N(left/4+time.Millisecond) //nolint:gosec // jitter, not a secret
 			s.turnAway(b, sl.jobs)
@@ -466,9 +466,9 @@ func askOne[T any](ctx context.Context, s *Service, sl *slot, b *backend, last b
 			wait, backoff = backoff, 2*backoff
 		}
 		ce.after = min(wait, maxNamedWait)
-		until := time.Now().Add(ce.after)
+		until := s.now().Add(ce.after)
 		// One line for a wait, not one for each call that was told to wait.
-		if b.hold(until) {
+		if b.hold(until, s.now()) {
 			s.log().Warn("the key service says too many", "address", slices.Index(s.backends, b), "wait", ce.after)
 		}
 		if named > 0 {

@@ -54,7 +54,7 @@ func TestTheCallsAreCounted(t *testing.T) {
 	t.Cleanup(observe.Set(seen, nil))
 	p := newPKI(t)
 	f := newFake()
-	s := serve(t, p, f)
+	address := "http://" + loopback(t, f.handler())
 	n := 0
 	f.setFault(func(w http.ResponseWriter, _ *http.Request) bool {
 		if n++; n > 2 {
@@ -64,9 +64,10 @@ func TestTheCallsAreCounted(t *testing.T) {
 		return true
 	})
 	var log bytes.Buffer
-	o := options(p, both, s.addr)
-	o.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	o := options(p, both, address)
+	o.Logger, o.TryTimeout = slog.New(slog.NewTextHandler(&log, nil)), time.Minute
 	svc, c := start(t, o)
+	standStill(svc) // the address stays held between the two refusals, however long the machine takes
 	svc.SetSleep(func(context.Context, time.Duration) error { return nil })
 	base := time.Now()
 	now := base
