@@ -760,10 +760,10 @@ func TestSealsKeepToTheMostCalls(t *testing.T) {
 func TestAWaitAfterTooManyHoldsNoSlot(t *testing.T) {
 	p := newPKI(t)
 	f := newFake()
-	s := serve(t, p, f)
-	o := options(p, both, s.addr)
-	o.MaxCalls = 1
+	o := options(p, both, "http://"+loopback(t, f.handler()))
+	o.MaxCalls, o.TryTimeout = 1, time.Minute
 	svc, c := start(t, o)
+	standStill(svc)
 	blob, err := encrypt(t.Context(), c, 1, "key")
 	if err != nil {
 		t.Fatal(err)

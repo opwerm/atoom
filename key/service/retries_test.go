@@ -120,6 +120,7 @@ func TestARefusedTokenIsReadAgainAndSentOnceMore(t *testing.T) {
 			o.Addresses = []string{"http://" + loopback(t, f.handler())}
 			o.CAFile = ""
 		}
+		o.TryTimeout = time.Minute // no address is silent here: a loaded machine is not to be taken for one
 		_, c := start(t, o)
 		sent := func() []string {
 			f.mu.Lock()
@@ -162,7 +163,9 @@ func TestCallsOfOneMomentWithARefusedToken(t *testing.T) {
 	p := newPKI(t)
 	f := newFake()
 	s := serve(t, p, f)
-	_, c := start(t, options(p, both, s.addr))
+	o := options(p, both, s.addr)
+	o.TryTimeout = time.Minute
+	_, c := start(t, o)
 	const callers = 4
 	var here sync.WaitGroup
 	here.Add(callers)
@@ -200,6 +203,7 @@ func TestWhiteSpaceAroundTheTokenMakesNoOtherToken(t *testing.T) {
 				o.CAFile = ""
 			}
 			sockettest.WriteFile(t, p.token, []byte(content))
+			o.TryTimeout = time.Minute
 			_, c := start(t, o)
 			f.setFault(refusing("never", func(string) {}))
 			_, err := encrypt(t.Context(), c, 1, "key")

@@ -102,11 +102,19 @@ func (b *backend) heldUntil() time.Time {
 	return b.held
 }
 
-// hold keeps every caller from the address until the time, and says whether the address was not held before.
-func (b *backend) hold(until time.Time) (first bool) {
+// now is the time of the waits after "too many".
+func (s *Service) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
+}
+
+// hold keeps every caller from the address until the time, and says whether the address was not held before, at now.
+func (b *backend) hold(until, now time.Time) (first bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	first = !b.held.After(time.Now())
+	first = !b.held.After(now)
 	if until.After(b.held) {
 		b.held = until
 	}

@@ -60,18 +60,19 @@ func TestTheLineOfAFailedCall(t *testing.T) {
 	p := newPKI(t)
 	for name, tc := range map[string]struct {
 		setup  func(*fake)
+		try    time.Duration
 		code   connect.Code
 		reason string
 	}{
-		"no answer in time": {func(f *fake) { f.setFault(slow(time.Second)) }, connect.CodeUnavailable, "slow"},
-		"an unnamed answer": {func(f *fake) { f.setFault(answer(connect.CodePermissionDenied, "")) }, connect.CodePermissionDenied, "denied"},
+		"no answer in time": {func(f *fake) { f.setFault(slow(time.Second)) }, 100 * time.Millisecond, connect.CodeUnavailable, "slow"},
+		"an unnamed answer": {func(f *fake) { f.setFault(answer(connect.CodePermissionDenied, "")) }, time.Minute, connect.CodePermissionDenied, "denied"},
 	} {
 		f := newFake()
 		s := serve(t, p, f)
 		tc.setup(f)
 		log := &journal{}
 		o := options(p, both, s.addr)
-		o.TryTimeout, o.Logger = 100*time.Millisecond, log.logger()
+		o.TryTimeout, o.Logger = tc.try, log.logger()
 		o.Caller = func(context.Context) string { return "" }
 		_, c := start(t, o)
 		_, err := encrypt(t.Context(), c, 1, "key")

@@ -201,8 +201,8 @@ func TestKeyMaterialThatIsNotAnsweredIsWiped(t *testing.T) {
 func TestTheTimeThatAServiceNamedDoesNotGoBack(t *testing.T) {
 	b := &backend{}
 	later := time.Now().Add(time.Minute)
-	b.hold(later)
-	b.hold(later.Add(-30 * time.Second))
+	b.hold(later, time.Now())
+	b.hold(later.Add(-30*time.Second), time.Now())
 	if got := b.heldUntil(); !got.Equal(later) {
 		t.Errorf("held until %v, not %v", got, later)
 	}

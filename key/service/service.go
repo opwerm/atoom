@@ -127,6 +127,7 @@ type Service struct {
 	tryTimeout time.Duration
 	slots      chan struct{} // one for each call that may be out
 	sleep      func(context.Context, time.Duration) error
+	clock      func() time.Time // the time that the waits after "too many" are counted by; a test has its own, else nil
 	token      tokenLook
 	calls      *tally // what was sent, for the log
 

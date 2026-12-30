@@ -44,9 +44,10 @@ func (s *Service) open(ctx context.Context, item *sealv1alpha1.OpenItem) ([]byte
 	s.mu.Lock()
 	// An address that the service named a time for is not waited for past the caller's deadline.
 	until := s.backends[s.current].heldUntil()
-	if deadline, ok := ctx.Deadline(); ok && time.Until(until) > 0 && deadline.Before(until) {
+	left := until.Sub(s.now())
+	if deadline, ok := ctx.Deadline(); ok && left > 0 && deadline.Before(until) {
 		s.mu.Unlock()
-		return nil, busyError(time.Until(until))
+		return nil, busyError(left)
 	}
 	if len(s.pending) >= maxPending {
 		s.mu.Unlock()
@@ -103,7 +104,7 @@ func (s *Service) deliver(j *openJob, r openResult) {
 // of the gathered call that waits for it, and, when b is the address in use, those of the queue.
 func (s *Service) turnAway(b *backend, sent []*openJob) {
 	until := b.namedUntil()
-	left := time.Until(until)
+	left := until.Sub(s.now())
 	if left <= 0 {
 		return
 	}
