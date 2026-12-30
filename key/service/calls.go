@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -393,8 +394,9 @@ func ask[T any](ctx context.Context, s *Service, sl *slot, from int, do func(con
 	return zero, &out
 }
 
-// once is what a call does at most one time.
+// once is what a call does at most one time, and whether it has sent.
 type once struct {
+	sent  bool // a request has gone out: each further one is counted as sent again
 	lost  bool // a lost connection has been answered with a second try
 	token bool // a refused sign-in has been answered with a second try, with another token
 }
@@ -423,7 +425,8 @@ func askOne[T any](ctx context.Context, s *Service, sl *slot, b *backend, last b
 			}
 			limit = min(limit, rest)
 		}
-		st := &status{}
+		st := &status{again: done.sent}
+		done.sent = true
 		tctx, cancel := context.WithTimeout(st.watch(ctx), limit)
 		start := time.Now()
 		out, err := do(tctx, b.client)
@@ -431,7 +434,7 @@ func askOne[T any](ctx context.Context, s *Service, sl *slot, b *backend, last b
 		if err != nil {
 			ce = classify(ctx, tctx, err, st)
 			if !done.lost && st.lost(ce, err) && s.waitTurn(tctx, sl, b) == nil {
-				done.lost, st.connected = true, false
+				done.lost, st.connected, st.again = true, false, true
 				if out, err = do(tctx, b.client); err != nil {
 					ce = classify(ctx, tctx, err, st)
 				}
@@ -439,7 +442,7 @@ func askOne[T any](ctx context.Context, s *Service, sl *slot, b *backend, last b
 			// The token may have ended between two reads of its file, which is renewed from outside.
 			if err != nil && !done.token && ce.code == connect.CodeUnauthenticated && s.token.renewed(st.sent, time.Now()) &&
 				s.waitTurn(tctx, sl, b) == nil {
-				done.token, *st = true, status{}
+				done.token, *st = true, status{again: true}
 				if out, err = do(tctx, b.client); err != nil {
 					ce = classify(ctx, tctx, err, st)
 				}
@@ -464,7 +467,10 @@ func askOne[T any](ctx context.Context, s *Service, sl *slot, b *backend, last b
 		}
 		ce.after = min(wait, maxNamedWait)
 		until := time.Now().Add(ce.after)
-		b.hold(until)
+		// One line for a wait, not one for each call that was told to wait.
+		if b.hold(until) {
+			s.log().Warn("the key service says too many", "address", slices.Index(s.backends, b), "wait", ce.after)
+		}
 		if named > 0 {
 			b.name(until)
 		}

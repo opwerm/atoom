@@ -102,13 +102,15 @@ func (b *backend) heldUntil() time.Time {
 	return b.held
 }
 
-// hold keeps every caller from the address until the time.
-func (b *backend) hold(until time.Time) {
+// hold keeps every caller from the address until the time, and says whether the address was not held before.
+func (b *backend) hold(until time.Time) (first bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	first = !b.held.After(time.Now())
 	if until.After(b.held) {
 		b.held = until
 	}
+	return first
 }
 
 func (b *backend) close() { b.http.CloseIdleConnections() }
@@ -121,6 +123,7 @@ type status struct {
 	connected  bool          // the request got a connection
 	answered   bool          // something answered that does not speak the protocol, such as a proxy with a page of its own
 	named      bool          // the answer has a Retry-After
+	again      bool          // the request is sent after the call had sent before
 	// sent is the tokenDigest of the token of the request that was answered; zero when it had none.
 	sent [sha256.Size]byte
 }
@@ -139,12 +142,17 @@ func (s *status) lost(e *callError, err error) bool {
 	return e.kind == kindAway && e.cause == "unreachable" && s.connected && !s.answered && !strings.Contains(err.Error(), "stream error:")
 }
 
-// recorder notes the status of each answer in the status of the call's context.
-type recorder struct{ next http.RoundTripper }
+// recorder counts each request, and notes the status of its answer in the status of the call's context.
+type recorder struct {
+	next  http.RoundTripper
+	calls *tally
+}
 
 func (r recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	res, err := r.next.RoundTrip(req)
-	if s, ok := req.Context().Value(statusKey{}).(*status); ok && res != nil {
+	s, ok := req.Context().Value(statusKey{}).(*status)
+	r.calls.add(req.URL.Path, ok && s.again, res)
+	if ok && res != nil {
 		// An answer of the service that may be lost on its way is Protobuf with status 200; anything else has been said.
 		s.answered = s.answered || res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/proto"
 		s.named = s.named || res.Header.Get("Retry-After") != ""
@@ -204,7 +212,7 @@ func (b bearer) CloseIdleConnections() {
 }
 
 // dial makes one backend for each address. It connects to nothing.
-func dial(o Options) ([]*backend, error) {
+func dial(o Options, calls *tally) ([]*backend, error) {
 	if len(o.Addresses) == 0 {
 		return nil, errors.New("service: an address is required")
 	}
@@ -216,7 +224,7 @@ func dial(o Options) ([]*backend, error) {
 		if slices.Index(o.Addresses, address) != i {
 			return nil, errors.New("service: an address is named twice")
 		}
-		b, err := newBackend(o, address)
+		b, err := newBackend(o, address, calls)
 		if err != nil {
 			return nil, fmt.Errorf("service: address %d: %w", i, err)
 		}
@@ -226,12 +234,12 @@ func dial(o Options) ([]*backend, error) {
 }
 
 // newBackend makes the client of an address.
-func newBackend(o Options, address string) (*backend, error) {
+func newBackend(o Options, address string, calls *tally) (*backend, error) {
 	hc, base, err := dialOne(o, address)
 	if err != nil {
 		return nil, err
 	}
-	hc.Transport = recorder{next: hc.Transport}
+	hc.Transport = recorder{next: hc.Transport, calls: calls}
 	// A redirect would carry the token and the key material to an address that was not given.
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	opts := append(call.ClientOptions(),

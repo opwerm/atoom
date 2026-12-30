@@ -32,5 +32,8 @@ func (s *Service) Pending() int {
 	return len(s.pending)
 }
 
+// SetCallClock replaces the clock of the count of the calls.
+func (s *Service) SetCallClock(now func() time.Time) { s.calls.now = now }
+
 // Slots is the number of calls that hold a slot.
 func (s *Service) Slots() int { return len(s.slots) }
