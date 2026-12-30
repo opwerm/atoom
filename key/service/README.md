@@ -57,13 +57,13 @@ Give each process what its declaration asks for, per seal purpose and scope, and
 
 A service that is away, locked or busy ends the start with exit status 75 (`ErrUnavailable` in the library): start it again. A wrong setting or a missing right ends it with 1.
 
-The error names the root, the call that failed (`capabilities`, `seal` or `open`), its seal purpose and scope at the service and how the driver signed in, so that an operator sees which right is missing:
+The error of a call of the check names the call that failed (`capabilities`, `seal` or `open`) and how the driver signed in, and for `seal` and `open` also the root and its seal purpose and scope at the service, so that an operator sees which right is missing:
 
 ```
 service: the root "root-docs": seal with the seal purpose "keys" and the scope "root-docs", signed in with the token of the token file: the call failed: refused (permission_denied, rule)
 ```
 
-The sign-in is named by its setting: the driver reads no name out of a token or a certificate.
+The sign-in is named by its setting: the driver reads no name out of a token or a certificate. The client certificate is named only when an address has TLS, since it goes to no other.
 
 ## Addresses
 
@@ -134,7 +134,7 @@ msg="calls to the key service in one minute" operation=open sent=42 ok=40 too_ma
 | the token file cannot be read | `unavailable` | `store` |
 | an answer that is not one of the contract | `internal` | `store` |
 
-The log line of a failure has the method, the reason, a word for the cause (`locked`, `unreachable`, `timeout`, `tls`, `not_ready`, `busy`, `refused`, `answer`, `token_file`, `too_large`) and the service's code and, when it gave one, reason word. It names the caller when the host does (`Options.Caller`; the program writes the uid at the other end of its socket, as `uid 1000`), and has no `caller` otherwise. With several addresses the one `cause` and reason are those of the address whose answer says the most. An address is named by its number in the list, from 0. No refusal holds a token, a value, an address or a path, and no line of the driver does. Package [socket](../../socket/README.md), which holds the TLS connections, writes the path of a CA file or a client certificate that it cannot read again to `slog.Default()`.
+The log line of a failure has the method, the reason, a word for the cause (`locked`, `unreachable`, `timeout`, `tls`, `not_ready`, `busy`, `refused`, `answer`, `token_file`, `too_large`) and the service's code and, when it gave one, reason word. It names the caller when the host does (`Options.Caller`; the program writes the uid at the other end of its socket, as `uid 1000`), and has no `caller` otherwise. With several addresses the one `cause` and reason are those of one answer: a refusal, which is final; else "locked" before any other, and any other before `tls`; among equals, that of the address asked first, so a timeout followed by an address that is not reached gives `slow`. A service that itself answers `deadline_exceeded` gives `slow` too. An address is named by its number in the list, from 0. No refusal holds a token, a value, an address or a path, and no line of the driver does. Package [socket](../../socket/README.md), which holds the TLS connections, writes the path of a CA file or a client certificate that it cannot read again to `slog.Default()`.
 
 ## When the service is away
 

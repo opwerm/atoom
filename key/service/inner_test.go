@@ -252,3 +252,27 @@ func TestARefusalThatArrivedIsARefusal(t *testing.T) {
 		t.Errorf("a caller that is over: %v", got)
 	}
 }
+
+// A client certificate goes to an address with TLS only, and an error says no more than what is presented.
+func TestTheSignInThatAnErrorNames(t *testing.T) {
+	const (
+		tls, unix, loopback = "keys.example:8443", "unix:/run/keys.sock", "http://127.0.0.1:8080"
+		token, cert         = "signed in with the token of the token file", "signed in with the client certificate"
+	)
+	for name, tc := range map[string]struct {
+		o    Options
+		want string
+	}{
+		"a certificate over TLS":      {Options{Addresses: []string{tls}, CertFile: "c"}, cert},
+		"a certificate on a socket":   {Options{Addresses: []string{unix}, CertFile: "c"}, "without a sign-in"},
+		"a certificate on loopback":   {Options{Addresses: []string{loopback, unix}, CertFile: "c"}, "without a sign-in"},
+		"a certificate on one of two": {Options{Addresses: []string{unix, tls}, CertFile: "c"}, cert + " (at an address with TLS only)"},
+		"both on a socket":            {Options{Addresses: []string{unix}, CertFile: "c", TokenFile: "t"}, token},
+		"both over TLS":               {Options{Addresses: []string{tls}, CertFile: "c", TokenFile: "t"}, token + " and the client certificate"},
+		"nothing":                     {Options{Addresses: []string{tls}}, "without a sign-in"},
+	} {
+		if got := signInOf(tc.o); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}

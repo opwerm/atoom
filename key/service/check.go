@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 
 	"connectrpc.com/connect"
 
@@ -46,16 +48,24 @@ func (s *Service) sealPurposes(ctx context.Context) (map[string]bool, error) {
 	return out, nil
 }
 
-// signInOf says how the driver signs in, by the settings that the operator gave. It names no token, no file and nothing of a
-// certificate.
+// signInOf says what the driver presents, by the settings that the operator gave. The client certificate goes to an address with TLS
+// only. It names no token, no file and nothing of a certificate.
 func signInOf(o Options) string {
+	plain := func(a string) bool { return strings.HasPrefix(a, "unix:") || strings.HasPrefix(a, "http://") }
+	cert := ""
+	if o.CertFile != "" && slices.ContainsFunc(o.Addresses, func(a string) bool { return !plain(a) }) {
+		cert = "the client certificate"
+		if slices.ContainsFunc(o.Addresses, plain) {
+			cert += " (at an address with TLS only)"
+		}
+	}
 	switch {
-	case o.TokenFile != "" && o.CertFile != "":
-		return "signed in with the token of the token file and the client certificate"
+	case o.TokenFile != "" && cert != "":
+		return "signed in with the token of the token file and " + cert
 	case o.TokenFile != "":
 		return "signed in with the token of the token file"
-	case o.CertFile != "":
-		return "signed in with the client certificate"
+	case cert != "":
+		return "signed in with " + cert
 	}
 	return "without a sign-in"
 }
