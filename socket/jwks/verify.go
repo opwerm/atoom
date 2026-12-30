@@ -43,9 +43,10 @@ type Verifier struct {
 
 // New checks the options and returns a verifier. It makes no request and starts nothing: a missing discovery document or key set shows
 // as [ErrKeys] on each request, never as an error of New. The first request that needs a key set fetches it (one fetch, shared, and at
-// most one attempt in 30 seconds when it fails; a request waits for it at most the fetch timeout), and a set that is older than its
-// refresh interval is refreshed before a request is answered from it, in the same way. ctx bounds those fetches. A host that wants
-// to fail fast calls [Verifier.Prefetch] at startup; one that wants the key sets kept warm with no request calls [Verifier.Start].
+// most one attempt in 30 seconds when it fails; a request waits for it at most the fetch timeout). A set that is older than its
+// refresh interval is refreshed in the background; one older than twice the interval makes requests wait for the refresh, at most 2
+// seconds. ctx bounds those fetches. A host that wants to fail fast calls [Verifier.Prefetch] at startup; one that wants the key sets
+// kept warm with no request calls [Verifier.Start].
 func New(ctx context.Context, o Options) (*Verifier, error) {
 	p := o.Profile
 	switch {

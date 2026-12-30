@@ -11,7 +11,8 @@ import (
 
 // source is the key set of one issuer: fetched in the background, refetched for an unknown kid at most once per floor by one fetch that
 // every waiting request shares, and kept for the keep-last-good window when a refresh fails. A request that finds the set older than its
-// refresh interval waits for the refresh. A static source never fetches and never goes stale.
+// refresh interval starts the refresh and is answered from the set; one that finds it older than twice the interval waits for the
+// refresh, at most dueWait. A static source never fetches and never goes stale.
 //
 // Ages are those of package age: the loop's timer and the monotonic clock stand still in a frozen process (AWS Lambda), and the
 // requests after it must not be answered from the old set.
@@ -30,7 +31,12 @@ type source struct {
 	lastErr      string        // why the last fetch failed; "" after a good one
 	next         time.Duration // when the loop fetches again
 	every        time.Duration // the refresh interval of the set that is held
+	round        chan struct{} // closed when the wait that requests share for a set past twice its interval is over
+	gaveUp       time.Time     // when the last such wait ended without a new set; zero after a good fetch
 }
+
+// dueWait is the longest a request with a usable set waits for a refresh. It is shorter than FetchTimeout.
+const dueWait = 2 * time.Second
 
 func newSource(v *Verifier, cfg Issuer) (*source, error) {
 	s := &source{v: v, cfg: cfg, next: RefreshEvery, every: RefreshEvery}
@@ -76,9 +82,48 @@ func (s *source) freshLocked() bool {
 	return s.keys != nil && age.Of(s.v.o.Now(), s.fetched) <= s.v.o.KeepLastGood
 }
 
-// overdueLocked reports whether the set that is held is due for its refresh. s.mu is held.
-func (s *source) overdueLocked() bool {
-	return !s.static && age.Of(s.v.o.Now(), s.fetched) >= s.every
+// olderLocked reports whether the set that is held was fetched at least d ago. s.mu is held.
+func (s *source) olderLocked(d time.Duration) bool {
+	return !s.static && age.Of(s.v.o.Now(), s.fetched) >= d
+}
+
+// roundLocked returns the wait that a request joins when the set is past twice its refresh interval, or nil when it is not to wait:
+// there is no fetch to wait for, or a wait ended without a new set less than RetryEvery ago. fetch is the fetch in flight. s.mu is held.
+func (s *source) roundLocked(fetch chan struct{}) chan struct{} {
+	if s.round != nil {
+		return s.round
+	}
+	if fetch == nil || age.Of(s.v.o.Now(), s.gaveUp) < RetryEvery {
+		return nil
+	}
+	round := make(chan struct{})
+	s.round = round
+	go func() {
+		limit := time.NewTimer(dueWait)
+		defer limit.Stop()
+		for fetch != nil {
+			select {
+			case <-limit.C:
+				fetch = nil
+			case <-fetch:
+				// A fetch that began before the process was frozen brings a set that is old already: ask once more.
+				s.mu.Lock()
+				fetch = nil
+				if s.olderLocked(2 * s.every) {
+					fetch = s.fetchIfDueLocked()
+				}
+				s.mu.Unlock()
+			}
+		}
+		s.mu.Lock()
+		if s.olderLocked(2 * s.every) {
+			s.gaveUp = s.v.o.Now()
+		}
+		s.round = nil
+		s.mu.Unlock()
+		close(round)
+	}()
+	return round
 }
 
 // fetchIfDueLocked returns the fetch in flight, or starts one when the last attempt is at least RetryEvery old (or there was none), or
@@ -93,26 +138,34 @@ func (s *source) fetchIfDueLocked() chan struct{} {
 	return nil
 }
 
-// key finds the key of kid and alg. With no key set recent enough, or one that is due for its refresh, it asks for a fetch (one,
-// shared, at most every RetryEvery) and waits for it: the fetch has its own time limit. A set that the fetch did not renew is used while
-// it is recent enough. With a set that is not due and a known kid it makes no network call; an unknown kid is fetched once more, at most
-// once per floor.
+// key finds the key of kid and alg. With no key set recent enough it asks for a fetch (one, shared, at most every RetryEvery) and
+// waits for it: the fetch has its own time limit. A set that is due for its refresh starts one and is used meanwhile; past twice the
+// refresh interval the request waits for it first, at most dueWait, and uses the set that is held if none came. With a set that is not
+// due and a known kid it makes no network call; an unknown kid is fetched once more, at most once per floor.
 func (s *source) key(ctx context.Context, kid string, alg Algorithm) ([]key, error) {
 	s.mu.Lock()
-	if !s.freshLocked() || s.overdueLocked() {
-		if wait := s.fetchIfDueLocked(); wait != nil {
-			s.mu.Unlock()
-			select {
-			case <-wait:
-			case <-ctx.Done():
-				return nil, ErrKeys
-			}
-			s.mu.Lock()
+	var due chan struct{}
+	switch {
+	case !s.freshLocked():
+		due = s.fetchIfDueLocked()
+	case s.olderLocked(s.every):
+		fetch := s.fetchIfDueLocked()
+		if s.olderLocked(2 * s.every) {
+			due = s.roundLocked(fetch)
 		}
-		if !s.freshLocked() {
-			s.mu.Unlock()
+	}
+	if due != nil {
+		s.mu.Unlock()
+		select {
+		case <-due:
+		case <-ctx.Done():
 			return nil, ErrKeys
 		}
+		s.mu.Lock()
+	}
+	if !s.freshLocked() {
+		s.mu.Unlock()
+		return nil, ErrKeys
 	}
 	if ks := s.lookupLocked(kid, alg); ks != nil {
 		s.mu.Unlock()
@@ -192,7 +245,8 @@ func (s *source) loop(ctx context.Context) {
 func (s *source) startFetchLocked(ctx context.Context) chan struct{} {
 	done := make(chan struct{})
 	s.inflight = done
-	s.lastAttempt = s.v.o.Now()
+	started := s.v.o.Now()
+	s.lastAttempt = started
 	go func() {
 		keys, maxAge, err := s.fetch(ctx)
 		s.mu.Lock()
@@ -202,7 +256,9 @@ func (s *source) startFetchLocked(ctx context.Context) chan struct{} {
 			s.v.o.Logger.Warn("jwks: the key set was not fetched; the last one is kept", "issuer", s.cfg.Name, "error", err,
 				"last_fetched", s.fetched)
 		} else {
-			s.keys, s.fetched, s.lastErr = keys, s.v.o.Now(), ""
+			// The age of a set counts from when it was asked for: a fetch that was frozen half way does not bring a new one.
+			s.keys, s.fetched, s.lastErr = keys, started, ""
+			s.gaveUp = time.Time{}
 			s.next = NextRefresh(maxAge)
 			s.every = s.next
 		}
