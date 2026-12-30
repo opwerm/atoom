@@ -10,6 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/age"
 	sourcev1alpha1 "atoom.id/source/gen/atoom/source/v1alpha1"
 	"atoom.id/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
 )
@@ -94,6 +95,20 @@ type Loader struct {
 	// pollAfter is the poll_after of the last answer of a POLL source.
 	pollAfter time.Duration
 	behind    atomic.Pointer[behind] // nil while the set in force is the one that the source serves
+	now       func() time.Time       // the clock of ReloadIfDue; a test sets it
+
+	// due guards the four below, for ReloadIfDue. It is never held across a read.
+	due     sync.Mutex
+	tried   time.Time     // when the last pass began
+	checked time.Time     // when the last pass that was Applied or Unchanged began
+	after   time.Duration // pollAfter, as of the last pass
+	running *flight       // the pass of ReloadIfDue that runs now, or nil
+}
+
+// flight is one pass that several callers wait for.
+type flight struct {
+	done chan struct{} // closed when out is there
+	out  Outcome
 }
 
 type behind struct {
@@ -121,7 +136,7 @@ func New(ctx context.Context, opts Options) (*Loader, error) {
 			return nil, fmt.Errorf("policy: Options.Schema: %w", err)
 		}
 	}
-	l := &Loader{opts: opts}
+	l := &Loader{opts: opts, now: time.Now}
 	out := l.Reload(ctx)
 	if out.Result != Applied {
 		return nil, fmt.Errorf("policy: no valid policy set at start: %w", out.Err)
@@ -151,7 +166,14 @@ func (l *Loader) Decide(r Request) (Decision, error) { return l.Current().Decide
 func (l *Loader) Reload(ctx context.Context) Outcome {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	began := l.now()
 	out := l.pass(ctx)
+	l.due.Lock()
+	l.tried, l.after = began, l.pollAfter
+	if out.Result == Applied || out.Result == Unchanged {
+		l.checked = began
+	}
+	l.due.Unlock()
 	if cur := l.current.Load(); cur != nil {
 		out.Digest = cur.Digest()
 	}
@@ -169,6 +191,46 @@ func (l *Loader) Reload(ctx context.Context) Outcome {
 		l.opts.OnReload(out)
 	}
 	return out
+}
+
+// ReloadIfDue makes one pass (Reload) when the last check that succeeded is older than the time between two polls (the source's
+// poll_after, else PollEvery), and says whether there was one. A host whose process can stand still, such as an AWS Lambda function,
+// calls it at the start of each invocation, before it decides: the timer of Run does not advance while the process is frozen, and Decide
+// does no I/O, so it cannot do this itself. The age is that of package age, by the longer of the monotonic and the wall clock.
+//
+// Callers of one moment share one pass, bounded in time as every pass is; a caller whose ctx ends leaves it with Unavailable. A pass
+// that fails keeps the set in force, as Reload does, and the next one is made at the earliest MinInterval later.
+func (l *Loader) ReloadIfDue(ctx context.Context) (Outcome, bool) {
+	l.due.Lock()
+	f := l.running
+	if f == nil {
+		every := l.opts.PollEvery
+		if l.after > 0 {
+			every = l.after
+		}
+		now := l.now()
+		if age.Of(now, l.checked) <= max(every, l.opts.MinInterval) || age.Of(now, l.tried) < l.opts.MinInterval {
+			l.due.Unlock()
+			return Outcome{}, false
+		}
+		f = &flight{done: make(chan struct{})}
+		l.running = f
+		// The pass is every waiting caller's, so the end of one caller's context does not end it; pass bounds it.
+		go func(ctx context.Context) {
+			f.out = l.Reload(ctx)
+			l.due.Lock()
+			l.running = nil
+			l.due.Unlock()
+			close(f.done)
+		}(context.WithoutCancel(ctx))
+	}
+	l.due.Unlock()
+	select {
+	case <-f.done:
+		return f.out, true
+	case <-ctx.Done():
+		return Outcome{Result: Unavailable, Digest: l.Current().Digest(), Err: ctx.Err()}, true
+	}
 }
 
 func (l *Loader) pass(ctx context.Context) Outcome {

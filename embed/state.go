@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"atoom.id/common/age"
 	embedv1alpha1 "atoom.id/embed/gen/atoom/embed/v1alpha1"
 )
 
@@ -54,7 +55,8 @@ func (p *spaceState) doubtful(since uint64) bool {
 func (p *spaceState) good() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return !p.failed && p.passed && p.passAway == p.away && p.now().Sub(p.passAt) <= p.every
+	// The age by package age: a pass gets old also while the process is frozen.
+	return !p.failed && p.passed && p.passAway == p.away && age.Of(p.now(), p.passAt) <= p.every
 }
 
 // said by Capabilities. An old pass is still "checked": no call failed since.

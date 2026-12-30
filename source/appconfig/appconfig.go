@@ -32,6 +32,7 @@ import (
 	"github.com/aws/smithy-go"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	"atoom.id/common/age"
 	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	sourcev1alpha1 "atoom.id/source/gen/atoom/source/v1alpha1"
@@ -137,16 +138,9 @@ func (e *entry) reset() {
 	e.token, e.data, e.version, e.have, e.polled, e.every = "", nil, "", false, time.Time{}, 0
 }
 
-// left is how long until the next poll is due, 0 or less when it is. The age of the last poll is the longer one of two clocks: the
-// monotonic one stands still while a process is frozen (AWS Lambda, between two calls), and the wall clock can be set back, which makes
-// the poll due at once when it then reads before the last one. Round(0) takes the monotonic reading off a time.
-func (e *entry) left(now time.Time) time.Duration {
-	wall := now.Round(0).Sub(e.polled.Round(0))
-	if wall < 0 {
-		return 0
-	}
-	return e.every - max(wall, now.Sub(e.polled))
-}
+// left is how long until the next poll is due, 0 or less when it is. A frozen process and a clock set back are counted as package age
+// does.
+func (e *entry) left(now time.Time) time.Duration { return e.every - age.Of(now, e.polled) }
 
 var _ sourcev1alpha1connect.SourceServiceHandler = (*Service)(nil)
 

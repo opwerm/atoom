@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"atoom.id/common/age"
 )
 
 // The bounds of what the client reads.
@@ -38,17 +40,6 @@ type client struct {
 	token string
 	began time.Time     // when the login of the token was sent
 	life  time.Duration // how long after it the token is used; 0: the token has no end
-}
-
-// usable says whether a token that a login sent at began got is still used. Its age is the longer one of two clocks: the monotonic
-// one stands still while a process is frozen (AWS Lambda, between two calls), and the wall clock can be set back, which ends the token
-// when it then reads before the login. Round(0) takes the monotonic reading off a time.
-func usable(now, began time.Time, life time.Duration) bool {
-	if life == 0 {
-		return true
-	}
-	wall := now.Round(0).Sub(began.Round(0))
-	return wall >= 0 && max(wall, now.Sub(began)) < life
 }
 
 // reply is the part of an answer of OpenBao that the driver reads.
@@ -121,7 +112,7 @@ func (c *client) signIn(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	token, began, life := c.token, c.began, c.life
 	c.mu.Unlock()
-	if token != "" && usable(c.now(), began, life) {
+	if token != "" && (life == 0 || age.Of(c.now(), began) < life) {
 		return token, nil
 	}
 	jwt, err := readSecret(c.jwtFile)
