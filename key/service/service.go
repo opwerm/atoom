@@ -127,6 +127,7 @@ type Service struct {
 	slots      chan struct{} // one for each call that may be out
 	sleep      func(context.Context, time.Duration) error
 	token      tokenLook
+	calls      *tally // what was sent, for the log
 
 	// mu guards the three below. It is never held across a call.
 	mu      sync.Mutex
@@ -171,15 +172,18 @@ func New(opts Options) (*Service, error) {
 	if opts.TryTimeout == 0 {
 		opts.TryTimeout = DefaultTryTimeout
 	}
-	backends, err := dial(opts)
+	calls := &tally{now: time.Now}
+	backends, err := dial(opts, calls)
 	if err != nil {
 		return nil, err
 	}
-	return &Service{
+	s := &Service{
 		purposes: set, targets: targets, proofs: opts.Proofs, caller: opts.Caller, logger: opts.Logger,
 		backends: backends, maxBatch: opts.MaxBatch, tryTimeout: opts.TryTimeout,
-		slots: make(chan struct{}, opts.MaxCalls), sleep: sleep, token: tokenLook{file: opts.TokenFile},
-	}, nil
+		slots: make(chan struct{}, opts.MaxCalls), sleep: sleep, token: tokenLook{file: opts.TokenFile}, calls: calls,
+	}
+	calls.logger = s.log
+	return s, nil
 }
 
 // targetsOf is the seal purpose and scope of each declared root.
@@ -237,8 +241,9 @@ func Run(ctx context.Context, opts Options, host Host) error {
 	return host.Serve(ctx, path, h)
 }
 
-// Close closes the idle connections to the service.
+// Close writes the count of the calls that is open and closes the idle connections to the service.
 func (s *Service) Close() {
+	s.calls.flush()
 	for _, b := range s.backends {
 		b.close()
 	}
