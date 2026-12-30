@@ -11,10 +11,16 @@
 // and only the passphrase and the scrypt cost stand in the way. Nor does it protect against whoever can read the memory of the running
 // process. It is a software key, and the rules of record 0049 for anchor purposes stay.
 //
-// The passphrase: Create and Open set every octet of the slice they were given to zero before they return, on every path, a panic
-// included. A host that opens two files with one passphrase gives each call a copy. Go and age keep copies that nobody wipes: age takes a
-// string, the conversion and age each copy it, the HMAC inside scrypt keeps it in padded form, and age's keys, its buffer with the private
-// key and scrypt's table are not cleared.
+// The directory of the file must not be writable by others: whoever can write it can remove the file or put another in its place (Open
+// refuses another key, and the key is then lost to the host).
+//
+// The passphrase: a slice belongs to one call. Create and Open copy it and set every octet of the slice to zero at once, work on the copy
+// and set the copy to zero on every path, a panic included. A host that makes two calls with one passphrase gives each call its own copy;
+// a second use of a slice is refused (ErrForm). Two calls must not share a slice at the same time: that is a data race.
+//
+// What is not wiped: age takes a string, so the conversion and age each keep a copy of the passphrase; the HMAC inside scrypt keeps it
+// in padded form; age's keys, its buffer with the private key and scrypt's table are not cleared; and the private keys that Go parses
+// from the octets (in Create and Open, to check them, and in the driver) stay in memory until the collector takes them.
 //
 // Neither call can be cancelled, so neither takes a context: scrypt cannot be stopped once it runs.
 package lockedfile
@@ -29,14 +35,16 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
+	"syscall"
+	"unicode"
 	"unicode/utf8"
 
 	"filippo.io/age"
 
 	"atoom.id/key/purpose"
 	"atoom.id/key/software"
-	"atoom.id/key/software/internal/keystore"
 )
 
 // The refusals. errors.Is finds each. No text holds a path, a passphrase or an octet of a key.
@@ -56,9 +64,18 @@ var (
 	// ErrMemory is a process that locks its memory and whose lock limit leaves no room for scrypt. It is checked before scrypt runs. It is
 	// no promise: other goroutines and programs may use memory meanwhile.
 	ErrMemory = errors.New("lockedfile: the memory lock limit leaves no room for the scrypt step")
+	// ErrForm is a passphrase that cannot be meant: Create refuses a control character (a NUL or a line end among them), Open a slice
+	// of zeros only.
+	ErrForm = errors.New("lockedfile: the passphrase holds a control character or only zeros: was this slice already used?")
+	// ErrNotSynced comes from Create together with the key: the file is written and whole, and the sync of its directory failed, so it
+	// may not survive a power cut. The host keeps the KeyID.
+	ErrNotSynced = errors.New("lockedfile: the file is written, but its directory could not be synced: it may not survive a power cut")
 )
 
-var errAlgorithm = errors.New("lockedfile: the algorithm must be ES256, ES384, RS256 or ECDH-P384")
+var (
+	errAlgorithm = errors.New("lockedfile: the algorithm must be ES256, ES384, RS256 or ECDH-P384")
+	errIrregular = errors.New("lockedfile: not a regular file")
+)
 
 const (
 	minLogN        = 18 // 256 MiB, which age itself writes
@@ -92,22 +109,32 @@ func (o Options) costs() (write, read int, err error) {
 
 // The seams of the tests.
 var (
-	place       = keystore.PlaceFile
+	place       = placeFile
 	checkMemory = enoughMemory
 )
 
+// take is the call's own copy of the passphrase; the caller's slice is zero afterwards.
+func take(passphrase []byte) []byte {
+	own := slices.Clone(passphrase)
+	clear(passphrase)
+	return own
+}
+
 // Create makes a new key of the algorithm (ES256, ES384, RS256 or ECDH-P384) and writes it, locked with the passphrase, to a new file at
-// path. It zeroes passphrase before it returns, on every path. The host keeps the KeyID of the key apart from the file, for Open, and
-// clears its Octets.
+// path. It copies passphrase and zeroes the slice at once. The passphrase has 15 characters or more (ErrShort), in UTF-8, with no control
+// character (ErrForm). The host keeps the KeyID of the key apart from the file, for Open, and clears its Octets.
 //
 // The file is encrypted in memory; a temporary file beside path holds only ciphertext (mode 0600, synced), is hard-linked to path, and is
 // removed; then the directory is synced. A crash may leave a file ".tmp-…" of ciphertext. A file at path is never replaced (ErrExists).
-// When the sync of the directory fails, Create fails and the file may be there.
+// The file system must have hard links. When only the sync of the directory fails, Create returns the key AND ErrNotSynced: the file is
+// there and opens, so keep the KeyID (and clear the Octets); it may not survive a power cut. With every other error there is no key and
+// no file.
 //
 // Create does not open the file again before it succeeds: that is a second scrypt run of the same memory and time, and reading back what
 // was just written shows the copy in the page cache, not the one on the disk. So a host opens the file once, with Open, before it relies
 // on the key: before it publishes the public key or lets anything be signed or locked with it.
 func Create(path, algorithm string, passphrase []byte, o Options) (software.Key, error) {
+	passphrase = take(passphrase)
 	defer clear(passphrase)
 	logN, _, err := o.costs()
 	if err != nil {
@@ -116,11 +143,15 @@ func Create(path, algorithm string, passphrase []byte, o Options) (software.Key,
 	if !known(algorithm) {
 		return software.Key{}, errAlgorithm
 	}
+	// A slice that another call zeroed, in whole or in part, has a NUL.
+	if bytes.IndexFunc(passphrase, unicode.IsControl) >= 0 {
+		return software.Key{}, ErrForm
+	}
 	if !utf8.Valid(passphrase) || utf8.RuneCount(passphrase) < minCharacters {
 		return software.Key{}, ErrShort
 	}
 	// Before the work; the hard link is what guarantees it.
-	switch _, err := os.Lstat(path); {
+	switch _, err := os.Lstat(path); { //nolint:gosec // the path is the host's own
 	case err == nil:
 		return software.Key{}, ErrExists
 	case !errors.Is(err, fs.ErrNotExist):
@@ -143,11 +174,14 @@ func Create(path, algorithm string, passphrase []byte, o Options) (software.Key,
 	if err != nil {
 		return software.Key{}, err
 	}
-	if err := place(path, sealed); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return software.Key{}, ErrExists
-		}
-		return software.Key{}, bare(err)
+	switch err := place(path, sealed); {
+	case errors.Is(err, fs.ErrExist):
+		return software.Key{}, ErrExists
+	case errors.Is(err, ErrNotSynced):
+		done = true
+		return key, err
+	case err != nil:
+		return software.Key{}, err
 	}
 	done = true
 	return key, nil
@@ -155,11 +189,13 @@ func Create(path, algorithm string, passphrase []byte, o Options) (software.Key,
 
 // Open reads the file at path with the passphrase and returns its key, which must be a key of the algorithm with the keyID that the host
 // expects (ErrOtherKey): a file swapped for another is refused. The file holds no algorithm: a P-384 key opens as ES384 and as ECDH-P384.
-// Open zeroes passphrase before it returns, on every path. The host clears the Octets of the key.
+// Open copies passphrase and zeroes the slice at once; a slice of zeros only is ErrForm. The path is a regular file, or a link to one.
+// The host clears the Octets of the key.
 //
 // The cost of the file is read and judged before scrypt runs. A file that is not there, and an I/O error, are errors of the file system
 // (errors.Is finds fs.ErrNotExist).
 func Open(path, algorithm, keyID string, passphrase []byte, o Options) (software.Key, error) {
+	passphrase = take(passphrase)
 	defer clear(passphrase)
 	_, most, err := o.costs()
 	if err != nil {
@@ -167,6 +203,9 @@ func Open(path, algorithm, keyID string, passphrase []byte, o Options) (software
 	}
 	if !known(algorithm) {
 		return software.Key{}, errAlgorithm
+	}
+	if len(passphrase) > 0 && bytes.Count(passphrase, []byte{0}) == len(passphrase) {
+		return software.Key{}, ErrForm
 	}
 	raw, err := readFile(path)
 	if err != nil {
@@ -297,11 +336,18 @@ func onePKCS8(der []byte) bool {
 }
 
 func readFile(path string) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // the path is the host's own
+	// Without O_NONBLOCK the open of a FIFO waits for a writer.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0) //nolint:gosec // the path is the host's own
 	if err != nil {
 		return nil, bare(err)
 	}
 	defer func() { _ = f.Close() }()
+	switch fi, err := f.Stat(); {
+	case err != nil:
+		return nil, bare(err)
+	case !fi.Mode().IsRegular():
+		return nil, errIrregular
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxFile+1))
 	if err != nil {
 		return nil, bare(err)

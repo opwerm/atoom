@@ -1,6 +1,6 @@
 // Command software is the thin main of the software key driver: it serves the key port over keys held in files, or sealed by a
 // key service, on a UNIX socket, and makes the sealed files. The library (atoom.id/key/software) is the driver; a larger system that needs names for
-// its callers or a command line of its own wraps the library instead (sluis does, until its host is deleted).
+// its callers or a command line of its own wraps the library instead.
 //
 //	software serve --socket PATH --state-dir DIR --purposes FILE [--lab-root]
 //	               [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]

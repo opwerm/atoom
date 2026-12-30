@@ -323,7 +323,7 @@ func TestAFileIsNeverReplaced(t *testing.T) {
 	defer func() { place = keep }()
 	late := filepath.Join(t.TempDir(), "late")
 	place = func(path string, data []byte) error {
-		if err := os.WriteFile(path, []byte("theirs"), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte("theirs"), 0o600); err != nil { //nolint:gosec // a file of the test
 			t.Fatal(err)
 		}
 		return keep(path, data)
