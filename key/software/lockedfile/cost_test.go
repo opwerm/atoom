@@ -2,6 +2,7 @@ package lockedfile
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,6 +28,11 @@ var atReal struct {
 }
 
 func TestMain(m *testing.M) {
+	// Before the tests lower it: what is shipped is the minimum of the record.
+	if lowestLogN != 18 || minLogN != 18 {
+		fmt.Fprintf(os.Stderr, "the package ships the lowest cost %d (constant %d), want 18\n", lowestLogN, minLogN)
+		os.Exit(1)
+	}
 	lowestLogN = testLogN
 	code := m.Run()
 	if atReal.dir != "" {
