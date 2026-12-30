@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"atoom.id/common/age"
 )
 
 // tallyWindow is the time whose calls one count holds: the time the limit of a service is usually given for.
@@ -14,11 +16,11 @@ const tallyWindow = time.Minute
 // operations are the calls that the driver makes, in the order their counts are written.
 var operations = [...]string{"seal", "open", "capabilities"}
 
-// count is what was sent of one operation. sent is ok, tooMany and failed together; again is the part of sent that a call sent after
-// it had sent before.
-type count struct{ sent, ok, tooMany, failed, again int }
+// count is the tries of one operation, also those where nothing reached the service (no connection, a token file that cannot be read):
+// they are failed. tries is ok, tooMany and failed together; again is the part of tries made by a call that had tried before.
+type count struct{ tries, ok, tooMany, failed, again int }
 
-// tally counts the requests that are sent to the service and writes them in the log, so that an operator sees how near the service's
+// tally counts the tries of the requests to the service and writes them in the log, so that an operator sees how near the service's
 // limit of calls the driver is, also in a program that has no metrics. It has no goroutine: a window is written by the first request
 // after it, or by Close.
 type tally struct {
@@ -33,13 +35,13 @@ type tally struct {
 // add counts one request: path is its URL path, whose last part is the method, and res its answer, nil when there is none.
 func (t *tally) add(path string, again bool, res *http.Response) {
 	name := strings.ToLower(path[strings.LastIndexByte(path, '/')+1:])
-	now := t.now()
 	t.mu.Lock()
-	// The wall clock, which runs while a process is frozen; one that was set back ends the window too. Round(0) takes the monotonic
-	// reading off a time.
+	// Read under the lock: a time read before it can lie before the window that another request opened meanwhile.
+	now := t.now()
 	var done [len(operations)]count
 	var since time.Time
-	if age := now.Round(0).Sub(t.since.Round(0)); !t.since.IsZero() && (age < 0 || age >= tallyWindow) {
+	// The age of package age: a frozen process is counted, and a clock that was set back ends the window too.
+	if !t.since.IsZero() && age.Of(now, t.since) >= tallyWindow {
 		done, since = t.counts, t.since
 		t.counts, t.since = [len(operations)]count{}, time.Time{}
 	}
@@ -51,7 +53,7 @@ func (t *tally) add(path string, again bool, res *http.Response) {
 			t.since = now
 		}
 		c := &t.counts[i]
-		c.sent++
+		c.tries++
 		switch {
 		case res != nil && res.StatusCode == http.StatusOK:
 			c.ok++
@@ -79,8 +81,8 @@ func (t *tally) flush() {
 
 func (t *tally) write(since time.Time, counts [len(operations)]count) {
 	for i, c := range counts {
-		if c.sent > 0 {
-			t.logger().Info("calls to the key service in one minute", "operation", operations[i], "sent", c.sent, "ok", c.ok,
+		if c.tries > 0 {
+			t.logger().Info("calls to the key service in one minute", "operation", operations[i], "tries", c.tries, "ok", c.ok,
 				"too_many", c.tooMany, "failed", c.failed, "again", c.again, "since", since.Round(0))
 		}
 	}
