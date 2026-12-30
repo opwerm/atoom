@@ -23,6 +23,7 @@ import (
 	"atoom.id/blocks/seal"
 	sealv1alpha1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
 	tokenv1alpha1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
+	"atoom.id/common/age"
 	"atoom.id/common/refusal"
 )
 
@@ -172,7 +173,7 @@ func (b *Block) mac(ctx context.Context, p Purpose, input []byte, existing bool)
 	digest := sha256.Sum256(input)
 	now := b.now()
 	b.proofMu.Lock()
-	if age := now.Sub(b.macsSince); age >= macsTTL || age < 0 {
+	if age.Of(now, b.macsSince) >= macsTTL {
 		clear(b.macs)
 		b.macsSince = now
 	}
@@ -255,7 +256,7 @@ func (b *Block) checkPair(ctx context.Context, p Purpose, k *tokenv1alpha1.RingK
 	input = append(input, k.GetWrappedBlob()...)
 	digest := sha256.Sum256(input)
 	b.proofMu.Lock()
-	if age := now.Sub(b.noPairSince); age >= noPairTTL || age < 0 {
+	if age.Of(now, b.noPairSince) >= noPairTTL {
 		maps.DeleteFunc(b.checked, func(_ [32]byte, ok bool) bool { return !ok })
 		b.noPairSince = now
 	}
@@ -323,7 +324,7 @@ func (b *Block) reportUntrusted(ctx context.Context, op Op, p Purpose, k *tokenv
 	key := toldEntry{purpose: p.Name, kid: factKid(k.GetKid()), state: stateWord(k.GetState())}
 	now := b.now()
 	b.proofMu.Lock()
-	if age := now.Sub(b.toldSince); age >= toldTTL || age < 0 {
+	if age.Of(now, b.toldSince) >= toldTTL {
 		clear(b.told)
 		b.toldSince = now
 	}

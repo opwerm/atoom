@@ -25,6 +25,7 @@ import (
 	"atoom.id/blocks/seal"
 	sealv1alpha1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
 	tokenv1alpha1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
+	"atoom.id/common/age"
 	commonv1alpha1 "atoom.id/common/gen/atoom/common/v1alpha1"
 	"atoom.id/common/refusal"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
@@ -599,7 +600,8 @@ func (b *Block) noteSealStart(start string) bool {
 func (b *Block) askSealStart(ctx context.Context) {
 	now := b.now()
 	b.refusedMu.Lock()
-	if now.Before(b.sealAsk) && b.sealAsk.Sub(now) <= SealStartEvery { // a clock that stepped back does not stop the asking
+	// The last question was SealStartEvery before sealAsk. Its age counts a frozen process, and a clock set back does not stop the asking.
+	if age.Of(now, b.sealAsk.Add(-SealStartEvery)) < SealStartEvery {
 		b.refusedMu.Unlock()
 		return
 	}

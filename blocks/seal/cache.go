@@ -3,6 +3,8 @@ package seal
 import (
 	"sync"
 	"time"
+
+	"atoom.id/common/age"
 )
 
 // keyRef names a data key: its scope ("" for the installation's own), its purpose, its generation and the form of its wraps. The two
@@ -28,10 +30,10 @@ func (l line) at(generation uint32) keyRef {
 // entry is an opened data key in the cache. Users hold the read lock while they use the bytes, so the key is never zeroed under a
 // running operation.
 type entry struct {
-	mu      sync.RWMutex
-	key     []byte
-	expires time.Time
-	dead    bool
+	mu   sync.RWMutex
+	key  []byte
+	made time.Time // when the key was put
+	dead bool
 	// compromised is the generation's mark as the block read it when it put the entry (docs/seal-block.md, "Compromised generations").
 	compromised bool
 	// from is the identity of this instance's wrap that the key was opened from, or that the make wrote (wrapID). It is set when the
@@ -73,12 +75,16 @@ type cache struct {
 
 type generationEntry struct {
 	generation uint32
-	expires    time.Time
+	made       time.Time
 }
 
 func newCache(ttl time.Duration, now func() time.Time) *cache {
 	return &cache{m: map[keyRef]*entry{}, current: map[line]generationEntry{}, ttl: ttl, now: now}
 }
+
+// ended says whether what was made at made is past its time to live at now. The age is that of package age: the monotonic clock stands
+// still in a frozen process (AWS Lambda), and a wall clock that was set back ends what it dates.
+func (c *cache) ended(now, made time.Time) bool { return age.Of(now, made) >= c.ttl }
 
 // get returns the live entry of ref, or nil. An expired entry is wiped and dropped.
 func (c *cache) get(ref keyRef) *entry {
@@ -88,7 +94,7 @@ func (c *cache) get(ref keyRef) *entry {
 	if e == nil {
 		return nil
 	}
-	if !c.now().Before(e.expires) {
+	if c.ended(c.now(), e.made) {
 		delete(c.m, ref)
 		go e.wipe()
 		return nil
@@ -101,7 +107,7 @@ func (c *cache) get(ref keyRef) *entry {
 // a Close marked the open or the make that read the key (staleKeys). The check is made under the lock that the drops take, and the mark
 // is set before they run, so a key is either dropped after it is put, or never put.
 func (c *cache) put(ref keyRef, key, from []byte, compromised bool, stale func() bool) *entry {
-	e := &entry{key: key, expires: c.now().Add(c.ttl), compromised: compromised, from: from}
+	e := &entry{key: key, made: c.now(), compromised: compromised, from: from}
 	c.mu.Lock()
 	if stale != nil && stale() {
 		c.mu.Unlock()
@@ -126,7 +132,7 @@ func (c *cache) generation(l line) (uint32, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	g, ok := c.current[l]
-	if !ok || !c.now().Before(g.expires) {
+	if !ok || c.ended(c.now(), g.made) {
 		delete(c.current, l)
 		return 0, false
 	}
@@ -137,10 +143,10 @@ func (c *cache) generation(l line) (uint32, bool) {
 func (c *cache) setGeneration(l line, g uint32) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if old, ok := c.current[l]; ok && old.generation > g && c.now().Before(old.expires) {
+	if old, ok := c.current[l]; ok && old.generation > g && !c.ended(c.now(), old.made) {
 		return
 	}
-	c.current[l] = generationEntry{generation: g, expires: c.now().Add(c.ttl)}
+	c.current[l] = generationEntry{generation: g, made: c.now()}
 }
 
 // forgetGeneration forgets the current generation of a line, so the next call reads it from the store.
@@ -193,17 +199,18 @@ func (c *cache) drop(ref keyRef) {
 // sweep drops every entry whose time to live has ended and wipes its key, and forgets the current generations that have ended: the
 // block's sweeper calls it each minute, so an entry that no call looks up again is still wiped on time. It wipes before it returns.
 func (c *cache) sweep() {
-	now := c.now()
 	c.mu.Lock()
+	// Read under the lock: an entry put after a time read before it would be dated after that time, and taken for one of a clock set back.
+	now := c.now()
 	var dead []*entry
 	for ref, e := range c.m {
-		if !now.Before(e.expires) {
+		if c.ended(now, e.made) {
 			delete(c.m, ref)
 			dead = append(dead, e)
 		}
 	}
 	for l, g := range c.current {
-		if !now.Before(g.expires) {
+		if c.ended(now, g.made) {
 			delete(c.current, l)
 		}
 	}
