@@ -142,6 +142,24 @@ func knownWords(r *run) {
 	if last := f.Times[len(f.Times)-1].GetEndMs(); e.GetTotalMs() != 0 && e.GetTotalMs() < last || e.GetReadMs() > e.GetTotalMs() {
 		r.errorf("extent %v of a recording that says something until %d ms (0 means not known)", e, last)
 	}
+	r.checkUnread(e)
+}
+
+// checkUnread holds the times of speech with no text, of a driver that reports them, to their order, the recording and their
+// number.
+func (r *run) checkUnread(e *transcribev1alpha1.Extent) {
+	times := e.GetUnread().GetTimes()
+	if len(times) > transcribe.MaxUnread {
+		r.errorf("%d times of unread speech, at most %d", len(times), transcribe.MaxUnread)
+	}
+	last := uint64(0)
+	for i, t := range times {
+		if t.GetStartMs() < last || t.GetEndMs() < t.GetStartMs() || e.GetTotalMs() != 0 && t.GetEndMs() > e.GetTotalMs() {
+			r.errorf("unread speech %d at %v: out of order or outside the %d ms of the recording", i+1, t, e.GetTotalMs())
+			return
+		}
+		last = t.GetEndMs()
+	}
 }
 
 func engineAndBuild(r *run) {
@@ -171,6 +189,9 @@ func noSpeech(r *run) {
 		}
 		if res.GetEngine().GetName() == "" || res.GetBuild() == "" {
 			r.errorf("no engine or no build")
+		}
+		if n := len(res.GetExtent().GetUnread().GetTimes()); n != 0 {
+			r.errorf("%d times of unread speech in a recording without speech", n)
 		}
 	}
 }

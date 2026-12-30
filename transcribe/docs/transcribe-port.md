@@ -53,12 +53,24 @@ The limits below or above which a text is doubtful are the host's: the values ar
 - `extent`: `total_ms` of the recording and `read_ms`, what was read of it; 0 means not known. `input_cut`: the recording is longer than was read. Longer than the limit is not a refusal. `text_cut`: text of what was read was cut at `text_bytes`, on a character boundary. `text_bytes` counts, for each segment, the bytes of its text **and 128 more** (`transcribe.SegmentBytes`).
 - `engine`, `build`: in every answer, also one with no segment.
 
+### Speech with no text
+
+An engine can hear speech and give no text for it. `extent.unread` says where ([record 0101](../../docs/decisions/0101-the-transcribe-port-says-where-speech-has-no-text.md)):
+
+| `extent.unread` | What it says |
+| --- | --- |
+| unset | the engine does not report it. Nothing is known: speech may be lost |
+| set, no `times` | the engine reports that it knows of no lost speech |
+| set, with `times` | speech was heard there and the answer has no text for it |
+
+The `times` come in the order of the recording, without overlap, within it, at most 1024 (`transcribe.MaxUnread`); they do not count towards `text_bytes`. A time that starts after what `duration_ms` keeps is left out: `input_cut` says it. It is the engine's own report and no proof: music or noise can look like speech, and a time of which only a part of the text is missing need not be listed. So it is no refusal. A host that must lose no speech marks the text and has a person listen there. An answer with no segment and with `times` means that speech was heard and none of it was written down.
+
 ## Outcomes
 
 | Reason | Code | What the host does |
 | --- | --- | --- |
 | (an answer with segments) | | keeps them |
-| (an answer with no segment) | | keeps the empty text: the recording was read and nothing is said in it |
+| (an answer with no segment) | | keeps the empty text: the recording was read and nothing of what was said is in it ([speech with no text](#speech-with-no-text) says whether some was heard) |
 | `bound` | `failed_precondition` | never with this build; again after the limit goes up |
 | `kind`, `broken` | `failed_precondition` | never with this build |
 | `slow` | `deadline_exceeded` | tries a limited number of times |

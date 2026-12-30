@@ -6,6 +6,8 @@ It has been tried with the whisper.cpp server 1.9.6 on a processor, with `large-
 
 A recording gives one segment for each stretch the server heard: its text, its time, `confidence` (`exp(avg_logprob)`) and `no_speech` (`no_speech_prob`), as far as the server says. The answer has one `language` and, when asked (`--language-confidence`), `language_confidence` (`detected_language_probability`, only when the language found is the one of the answer). The whisper.cpp server repeats the language of the recording before for one in which it hears nothing: **an answer with no segment has no language**. The whole-text field of the server is not read. The text is a model's: it can hold words that were not said.
 
+A server may add `"unread": [{"start": 1.5, "end": 4.0}]` to `verbose_json`: the times, in seconds, where it heard speech and has no text for it, and an empty list when it lost none that it knows of. The driver gives it as [`extent.unread`](../docs/transcribe-port.md#speech-with-no-text). For a server without the field, such as whisper.cpp, `extent.unread` is unset. The list must be in order, without overlap, within `duration`, with no negative time and at most 1024 long; else the answer is not taken (`killed`).
+
 The driver decodes no audio. It reads the structure at the start of a file (two audio frames of an MP3, the first page of Ogg, the chunks of WAV, the first block of FLAC, the `ftyp` box of MP4, the document type of WebM), takes the ID3 tags off an MP3 file, refuses what is not of the kind the host named (`kind`), and also refuses a recording of any of these kinds with `<MPD`, `#EXTM3U`, `ffconcat`, `<CompositionPlaylist` or `c=IN IP` (the words of DASH, HLS, ffconcat, IMF and SDP) in the first 4 KiB it would send.
 
 **This narrows what reaches the server; it does not make a file safe.** A converter such as ffmpeg picks its reader from the content, and a file that passes these checks can still hold text that it takes for a playlist of other files or addresses. **The server needs its own restriction** of the formats and protocols its converter opens, and no access to files or addresses it does not need. It goes to the address of the settings and nowhere else: no redirect is followed and no proxy is taken from the environment. One request, no retry. No text of a transcript and no byte of a recording is logged or put into an error.
@@ -36,6 +38,7 @@ It has no login: a network rule is its only wall. It does one recording after an
 | --- | --- |
 | speech | one segment for each stretch |
 | nothing heard | no segment, no language |
+| speech that the server has no text for | `extent.unread`, when the server reports it |
 | longer than `--duration-ms` | the segments that start within it, with `input_cut`. The server still works through the whole file |
 | more text than `--text-bytes` | cut, with `text_cut` |
 | the header says it is longer than `--max-duration-ms` | `bound`, and nothing is sent |

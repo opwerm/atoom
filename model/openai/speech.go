@@ -90,11 +90,19 @@ type Segment struct {
 	AvgLogprob, NoSpeech *float64
 }
 
+// Span is a part of a recording, in seconds from its start.
+type Span struct{ Start, End float64 }
+
 // Transcript is what the server heard.
 type Transcript struct {
 	Segments []Segment
-	Duration float64 // of the recording, in seconds; 0 when the server does not say
-	Language string  // as the server names it: a code or an English name
+	// Unread is where the server heard speech and has no text for it (the field "unread" of its answer), in order, without
+	// overlap and within Duration. SaysUnread says that the answer had the field: then an empty Unread means that the server
+	// knows of no lost speech. Without it, nothing is known.
+	Unread     []Span
+	SaysUnread bool
+	Duration   float64 // of the recording, in seconds; 0 when the server does not say
+	Language   string  // as the server names it: a code or an English name
 	// DetectedLanguage is the language the server found when asked how sure it is, and LanguageProbability its estimate for that
 	// language; "" and nil when it does not say. It need not be Language.
 	DetectedLanguage    string
@@ -220,14 +228,41 @@ func (s *segments) UnmarshalJSON(raw []byte) error {
 	return decodeAtMost(raw, (*[]segment)(s), maxSegments)
 }
 
+type unreadSpan struct {
+	Start *float64 `json:"start"`
+	End   *float64 `json:"end"`
+}
+
+type unreadSpans []unreadSpan
+
+// UnmarshalJSON decodes at most maxUnread.
+func (u *unreadSpans) UnmarshalJSON(raw []byte) error {
+	return decodeAtMost(raw, (*[]unreadSpan)(u), maxUnread)
+}
+
+// spans is the list, when every entry has both times, starts at 0 or after the one before it, ends after it starts and ends
+// within duration. A list that does not is not corrected: nobody could say what was lost.
+func (u unreadSpans) spans(duration float64) ([]Span, bool) {
+	var out []Span
+	last := 0.0
+	for _, s := range u {
+		if s.Start == nil || s.End == nil || !(*s.Start >= last && *s.End > *s.Start && *s.End <= duration) {
+			return nil, false
+		}
+		out, last = append(out, Span{Start: *s.Start, End: *s.End}), *s.End
+	}
+	return out, true
+}
+
 // transcript reads a verbose_json answer. The field with the whole text is not read: the segments are the text.
 func transcript(raw []byte) (Transcript, bool) {
 	var res struct {
-		Duration float64   `json:"duration"`
-		Language string    `json:"language"`
-		Segments *segments `json:"segments"`
-		Detected string    `json:"detected_language"`
-		Sure     *float64  `json:"detected_language_probability"`
+		Duration float64      `json:"duration"`
+		Language string       `json:"language"`
+		Segments *segments    `json:"segments"`
+		Unread   *unreadSpans `json:"unread"`
+		Detected string       `json:"detected_language"`
+		Sure     *float64     `json:"detected_language_probability"`
 	}
 	if json.Unmarshal(raw, &res) != nil || res.Segments == nil {
 		return Transcript{}, false
@@ -247,6 +282,13 @@ func transcript(raw []byte) (Transcript, bool) {
 		t.Segments = append(t.Segments, Segment{
 			Start: start, End: max(seconds(g.End), start), Text: g.Text, AvgLogprob: g.AvgLogprob, NoSpeech: g.NoSpeechProb,
 		})
+	}
+	if res.Unread != nil {
+		var ok bool
+		if t.Unread, ok = res.Unread.spans(t.Duration); !ok {
+			return Transcript{}, false
+		}
+		t.SaysUnread = true
 	}
 	return t, true
 }

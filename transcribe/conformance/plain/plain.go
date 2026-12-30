@@ -134,6 +134,8 @@ func (j *job) Transcribe(ctx context.Context) (*transcribev1alpha1.TranscribeRes
 		})
 	}
 	segments, extent.TextCut = transcribe.Cut(segments, j.limits.GetTextBytes())
+	// Every stretch of the format has its words, so this engine reports that nothing was lost.
+	extent.Unread = &transcribev1alpha1.UnreadSpeech{}
 	res := &transcribev1alpha1.TranscribeResponse{Segments: segments, Extent: extent, Engine: engine(), Build: build}
 	if len(segments) > 0 {
 		res.Language = language

@@ -35,7 +35,7 @@ import (
 
 // rules is the version of what the driver itself does to a request and to an answer. A change that can change an answer changes
 // it, and with it the build.
-const rules = "1"
+const rules = "2"
 
 // LanguageAuto is what the whisper.cpp server takes as "find the language yourself"; its own default is English.
 const LanguageAuto = "auto"
@@ -313,8 +313,10 @@ func (d *Driver) response(t client.Transcript, asked bool) *transcribev1alpha1.T
 	segments, textCut := transcribe.Cut(segments, d.limits.GetTextBytes())
 	res := &transcribev1alpha1.TranscribeResponse{
 		Segments: segments,
-		Extent:   &transcribev1alpha1.Extent{TotalMs: total, ReadMs: min(total, limit), InputCut: cut || total > limit, TextCut: textCut},
-		Engine:   engine(d.speech.Info().Engine), Build: d.build, Usage: &transcribev1alpha1.Usage{},
+		Extent: &transcribev1alpha1.Extent{
+			TotalMs: total, ReadMs: min(total, limit), InputCut: cut || total > limit, TextCut: textCut, Unread: unread(t, limit),
+		},
+		Engine: engine(d.speech.Info().Engine), Build: d.build, Usage: &transcribev1alpha1.Usage{},
 	}
 	if len(segments) > 0 {
 		res.Language = code(t.Language)
@@ -324,6 +326,21 @@ func (d *Driver) response(t client.Transcript, asked bool) *transcribev1alpha1.T
 		}
 	}
 	return res
+}
+
+// unread is what the server reports of speech with no text, nil when it reports nothing of it. As a segment, a time that starts
+// in the part that is kept is whole; a later one is left out.
+func unread(t client.Transcript, limit uint64) *transcribev1alpha1.UnreadSpeech {
+	if !t.SaysUnread {
+		return nil
+	}
+	out := &transcribev1alpha1.UnreadSpeech{}
+	for _, s := range t.Unread {
+		if start := millis(s.Start); start < limit {
+			out.Times = append(out.Times, &transcribev1alpha1.TimeSpan{StartMs: start, EndMs: millis(s.End)})
+		}
+	}
+	return out
 }
 
 func engine(e model.Engine) *transcribev1alpha1.Engine {
