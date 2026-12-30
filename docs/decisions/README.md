@@ -106,6 +106,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0099](0099-data-keys-under-the-root.md) | Data keys as blobs under the root, with a right that cannot make a signing pair | 2026-12-30 |
 | [0100](0100-which-generation-of-a-data-key-is-current.md) | Which generation of a data key is the current one: near enough to the ones below it, and a rotation that says whether it is finished | 2026-12-30 |
 | [0101](0101-the-transcribe-port-says-where-speech-has-no-text.md) | The transcribe port says where speech was heard and has no text, and whether the engine reports it at all | 2026-12-30 |
+| [0102](0102-a-key-in-a-file-that-a-passphrase-locks.md) | A software key in a file that only a passphrase opens: an age file with one scrypt stanza, one key per file, the package `key/software/lockedfile` (proposed) | 2026-12-30 |
 
 0039 is not used.
 
