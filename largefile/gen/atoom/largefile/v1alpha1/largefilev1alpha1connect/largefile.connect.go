@@ -17,6 +17,9 @@
 //   taken    already_exists       the name holds a file
 //   absent   not_found            no file of that name
 //   locked   failed_precondition  Delete: a lock of the store holds the file; ask again later
+//
+// Of an upload in pieces (Begin, Part, Commit, Abort) two of them mean more: "digest" also says that a Commit has another list of
+// pieces than the store holds, or that pieces are missing, and "absent" with the field "token" says that the token names no upload.
 //   rule     permission_denied    the driver may not do it
 //   engine   unavailable          the backend failed
 
@@ -68,6 +71,14 @@ const (
 	LargeFileServiceStatProcedure = "/atoom.largefile.v1alpha1.LargeFileService/Stat"
 	// LargeFileServiceListProcedure is the fully-qualified name of the LargeFileService's List RPC.
 	LargeFileServiceListProcedure = "/atoom.largefile.v1alpha1.LargeFileService/List"
+	// LargeFileServiceBeginProcedure is the fully-qualified name of the LargeFileService's Begin RPC.
+	LargeFileServiceBeginProcedure = "/atoom.largefile.v1alpha1.LargeFileService/Begin"
+	// LargeFileServicePartProcedure is the fully-qualified name of the LargeFileService's Part RPC.
+	LargeFileServicePartProcedure = "/atoom.largefile.v1alpha1.LargeFileService/Part"
+	// LargeFileServiceCommitProcedure is the fully-qualified name of the LargeFileService's Commit RPC.
+	LargeFileServiceCommitProcedure = "/atoom.largefile.v1alpha1.LargeFileService/Commit"
+	// LargeFileServiceAbortProcedure is the fully-qualified name of the LargeFileService's Abort RPC.
+	LargeFileServiceAbortProcedure = "/atoom.largefile.v1alpha1.LargeFileService/Abort"
 	// LargeFileDeleteServiceDeleteProcedure is the fully-qualified name of the LargeFileDeleteService's
 	// Delete RPC.
 	LargeFileDeleteServiceDeleteProcedure = "/atoom.largefile.v1alpha1.LargeFileDeleteService/Delete"
@@ -86,6 +97,16 @@ type LargeFileServiceClient interface {
 	Stat(context.Context, *connect.Request[v1alpha1.StatRequest]) (*connect.Response[v1alpha1.StatResponse], error)
 	// List answers one page of the files whose names start with a prefix, in byte order.
 	List(context.Context, *connect.Request[v1alpha1.ListRequest]) (*connect.Response[v1alpha1.ListResponse], error)
+	// Begin starts an upload in pieces, or goes on with the one of a token: it answers the token and the pieces the store holds.
+	// An unfinished upload is never read or listed. A driver that Capabilities gives no pieces answers these four calls unimplemented.
+	Begin(context.Context, *connect.Request[v1alpha1.BeginRequest]) (*connect.Response[v1alpha1.BeginResponse], error)
+	// Part sends one piece: first a message with the header, then the bytes in chunks. A piece whose bytes do not have the size and
+	// the hash of its header is not held. A piece that is held may be sent again.
+	Part(context.Context) *connect.ClientStreamForClient[v1alpha1.PartRequest, v1alpha1.PartResponse]
+	// Commit gives the file its name when the store holds exactly the pieces of the list and the name is free. Nothing is replaced.
+	Commit(context.Context, *connect.Request[v1alpha1.CommitRequest]) (*connect.Response[v1alpha1.CommitResponse], error)
+	// Abort ends an unfinished upload. It never removes a file, and succeeds also when there is no such upload.
+	Abort(context.Context, *connect.Request[v1alpha1.AbortRequest]) (*connect.Response[v1alpha1.AbortResponse], error)
 }
 
 // NewLargeFileServiceClient constructs a client for the atoom.largefile.v1alpha1.LargeFileService
@@ -129,6 +150,30 @@ func NewLargeFileServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(largeFileServiceMethods.ByName("List")),
 			connect.WithClientOptions(opts...),
 		),
+		begin: connect.NewClient[v1alpha1.BeginRequest, v1alpha1.BeginResponse](
+			httpClient,
+			baseURL+LargeFileServiceBeginProcedure,
+			connect.WithSchema(largeFileServiceMethods.ByName("Begin")),
+			connect.WithClientOptions(opts...),
+		),
+		part: connect.NewClient[v1alpha1.PartRequest, v1alpha1.PartResponse](
+			httpClient,
+			baseURL+LargeFileServicePartProcedure,
+			connect.WithSchema(largeFileServiceMethods.ByName("Part")),
+			connect.WithClientOptions(opts...),
+		),
+		commit: connect.NewClient[v1alpha1.CommitRequest, v1alpha1.CommitResponse](
+			httpClient,
+			baseURL+LargeFileServiceCommitProcedure,
+			connect.WithSchema(largeFileServiceMethods.ByName("Commit")),
+			connect.WithClientOptions(opts...),
+		),
+		abort: connect.NewClient[v1alpha1.AbortRequest, v1alpha1.AbortResponse](
+			httpClient,
+			baseURL+LargeFileServiceAbortProcedure,
+			connect.WithSchema(largeFileServiceMethods.ByName("Abort")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -139,6 +184,10 @@ type largeFileServiceClient struct {
 	read         *connect.Client[v1alpha1.ReadRequest, v1alpha1.ReadResponse]
 	stat         *connect.Client[v1alpha1.StatRequest, v1alpha1.StatResponse]
 	list         *connect.Client[v1alpha1.ListRequest, v1alpha1.ListResponse]
+	begin        *connect.Client[v1alpha1.BeginRequest, v1alpha1.BeginResponse]
+	part         *connect.Client[v1alpha1.PartRequest, v1alpha1.PartResponse]
+	commit       *connect.Client[v1alpha1.CommitRequest, v1alpha1.CommitResponse]
+	abort        *connect.Client[v1alpha1.AbortRequest, v1alpha1.AbortResponse]
 }
 
 // Capabilities calls atoom.largefile.v1alpha1.LargeFileService.Capabilities.
@@ -166,6 +215,26 @@ func (c *largeFileServiceClient) List(ctx context.Context, req *connect.Request[
 	return c.list.CallUnary(ctx, req)
 }
 
+// Begin calls atoom.largefile.v1alpha1.LargeFileService.Begin.
+func (c *largeFileServiceClient) Begin(ctx context.Context, req *connect.Request[v1alpha1.BeginRequest]) (*connect.Response[v1alpha1.BeginResponse], error) {
+	return c.begin.CallUnary(ctx, req)
+}
+
+// Part calls atoom.largefile.v1alpha1.LargeFileService.Part.
+func (c *largeFileServiceClient) Part(ctx context.Context) *connect.ClientStreamForClient[v1alpha1.PartRequest, v1alpha1.PartResponse] {
+	return c.part.CallClientStream(ctx)
+}
+
+// Commit calls atoom.largefile.v1alpha1.LargeFileService.Commit.
+func (c *largeFileServiceClient) Commit(ctx context.Context, req *connect.Request[v1alpha1.CommitRequest]) (*connect.Response[v1alpha1.CommitResponse], error) {
+	return c.commit.CallUnary(ctx, req)
+}
+
+// Abort calls atoom.largefile.v1alpha1.LargeFileService.Abort.
+func (c *largeFileServiceClient) Abort(ctx context.Context, req *connect.Request[v1alpha1.AbortRequest]) (*connect.Response[v1alpha1.AbortResponse], error) {
+	return c.abort.CallUnary(ctx, req)
+}
+
 // LargeFileServiceHandler is an implementation of the atoom.largefile.v1alpha1.LargeFileService
 // service.
 type LargeFileServiceHandler interface {
@@ -180,6 +249,16 @@ type LargeFileServiceHandler interface {
 	Stat(context.Context, *connect.Request[v1alpha1.StatRequest]) (*connect.Response[v1alpha1.StatResponse], error)
 	// List answers one page of the files whose names start with a prefix, in byte order.
 	List(context.Context, *connect.Request[v1alpha1.ListRequest]) (*connect.Response[v1alpha1.ListResponse], error)
+	// Begin starts an upload in pieces, or goes on with the one of a token: it answers the token and the pieces the store holds.
+	// An unfinished upload is never read or listed. A driver that Capabilities gives no pieces answers these four calls unimplemented.
+	Begin(context.Context, *connect.Request[v1alpha1.BeginRequest]) (*connect.Response[v1alpha1.BeginResponse], error)
+	// Part sends one piece: first a message with the header, then the bytes in chunks. A piece whose bytes do not have the size and
+	// the hash of its header is not held. A piece that is held may be sent again.
+	Part(context.Context, *connect.ClientStream[v1alpha1.PartRequest]) (*connect.Response[v1alpha1.PartResponse], error)
+	// Commit gives the file its name when the store holds exactly the pieces of the list and the name is free. Nothing is replaced.
+	Commit(context.Context, *connect.Request[v1alpha1.CommitRequest]) (*connect.Response[v1alpha1.CommitResponse], error)
+	// Abort ends an unfinished upload. It never removes a file, and succeeds also when there is no such upload.
+	Abort(context.Context, *connect.Request[v1alpha1.AbortRequest]) (*connect.Response[v1alpha1.AbortResponse], error)
 }
 
 // NewLargeFileServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -219,6 +298,30 @@ func NewLargeFileServiceHandler(svc LargeFileServiceHandler, opts ...connect.Han
 		connect.WithSchema(largeFileServiceMethods.ByName("List")),
 		connect.WithHandlerOptions(opts...),
 	)
+	largeFileServiceBeginHandler := connect.NewUnaryHandler(
+		LargeFileServiceBeginProcedure,
+		svc.Begin,
+		connect.WithSchema(largeFileServiceMethods.ByName("Begin")),
+		connect.WithHandlerOptions(opts...),
+	)
+	largeFileServicePartHandler := connect.NewClientStreamHandler(
+		LargeFileServicePartProcedure,
+		svc.Part,
+		connect.WithSchema(largeFileServiceMethods.ByName("Part")),
+		connect.WithHandlerOptions(opts...),
+	)
+	largeFileServiceCommitHandler := connect.NewUnaryHandler(
+		LargeFileServiceCommitProcedure,
+		svc.Commit,
+		connect.WithSchema(largeFileServiceMethods.ByName("Commit")),
+		connect.WithHandlerOptions(opts...),
+	)
+	largeFileServiceAbortHandler := connect.NewUnaryHandler(
+		LargeFileServiceAbortProcedure,
+		svc.Abort,
+		connect.WithSchema(largeFileServiceMethods.ByName("Abort")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/atoom.largefile.v1alpha1.LargeFileService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case LargeFileServiceCapabilitiesProcedure:
@@ -231,6 +334,14 @@ func NewLargeFileServiceHandler(svc LargeFileServiceHandler, opts ...connect.Han
 			largeFileServiceStatHandler.ServeHTTP(w, r)
 		case LargeFileServiceListProcedure:
 			largeFileServiceListHandler.ServeHTTP(w, r)
+		case LargeFileServiceBeginProcedure:
+			largeFileServiceBeginHandler.ServeHTTP(w, r)
+		case LargeFileServicePartProcedure:
+			largeFileServicePartHandler.ServeHTTP(w, r)
+		case LargeFileServiceCommitProcedure:
+			largeFileServiceCommitHandler.ServeHTTP(w, r)
+		case LargeFileServiceAbortProcedure:
+			largeFileServiceAbortHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -258,6 +369,22 @@ func (UnimplementedLargeFileServiceHandler) Stat(context.Context, *connect.Reque
 
 func (UnimplementedLargeFileServiceHandler) List(context.Context, *connect.Request[v1alpha1.ListRequest]) (*connect.Response[v1alpha1.ListResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.largefile.v1alpha1.LargeFileService.List is not implemented"))
+}
+
+func (UnimplementedLargeFileServiceHandler) Begin(context.Context, *connect.Request[v1alpha1.BeginRequest]) (*connect.Response[v1alpha1.BeginResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.largefile.v1alpha1.LargeFileService.Begin is not implemented"))
+}
+
+func (UnimplementedLargeFileServiceHandler) Part(context.Context, *connect.ClientStream[v1alpha1.PartRequest]) (*connect.Response[v1alpha1.PartResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.largefile.v1alpha1.LargeFileService.Part is not implemented"))
+}
+
+func (UnimplementedLargeFileServiceHandler) Commit(context.Context, *connect.Request[v1alpha1.CommitRequest]) (*connect.Response[v1alpha1.CommitResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.largefile.v1alpha1.LargeFileService.Commit is not implemented"))
+}
+
+func (UnimplementedLargeFileServiceHandler) Abort(context.Context, *connect.Request[v1alpha1.AbortRequest]) (*connect.Response[v1alpha1.AbortResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.largefile.v1alpha1.LargeFileService.Abort is not implemented"))
 }
 
 // LargeFileDeleteServiceClient is a client for the atoom.largefile.v1alpha1.LargeFileDeleteService

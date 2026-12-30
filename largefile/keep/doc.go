@@ -5,8 +5,10 @@
 //   - [Store] gives blob/copies a store behind the large file port: a file is streamed, so its size is bounded by the driver and
 //     not by a message.
 //   - [Limit] gives a store a largest speed, shared by copying and reading back.
+//   - [Cache] keeps checked pieces on a local disk, for a [Reader].
 //   - [Reader] reads a file that several stores hold, or a range of it, and goes on with the next store when one fails.
-//   - [Upload] sends one file, and succeeds only when the store holds exactly its bytes.
+//   - [Upload] sends one file, and succeeds only when the store holds exactly its bytes. With [Resume] an upload that broke off
+//     goes on.
 //   - [Keeper] is the work on one store over the host's list of files ([Files]): it copies what is missing, reads back, looks for
 //     what is gone, and replaces a bad copy with good bytes.
 //

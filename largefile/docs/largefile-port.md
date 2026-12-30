@@ -4,8 +4,9 @@
 
 | Call | What it does |
 | --- | --- |
-| `Capabilities` | the largest file of one `Create` |
+| `Capabilities` | the largest file of one `Create`; for [uploads in pieces](#uploads-in-pieces) the bounds of a piece, the most pieces, the largest file and whether an upload can be resumed |
 | `Create` | a stream: the header (path, size, SHA-256), then chunks. Writes when the name is free |
+| `Begin`, `Part`, `Commit`, `Abort` | [an upload in pieces](#uploads-in-pieces) |
 | `Read` | path, offset and length (0: to the end). The answers: the size of the whole file, then chunks of the range |
 | `Stat` | the size, the time, and the hash the store itself has checked, when it keeps one (`fs` keeps none) |
 | `List` | names under a prefix with size and time, in byte order, one page at a time (1,000 by default, at most 10,000) |
@@ -13,9 +14,26 @@
 ## A file
 
 - **It is written once.** A file is never replaced; there is no rename and no append, and only the [delete service](#deleting) removes one. Of any number of writers of one name exactly one wins.
-- **The host says what it is before it sends it:** name, size and the SHA-256 of the bytes as they are stored. The port never sees a key, and never the hash of readable content. `largefile.NewHasher` gives the size, the hash and the hashes of the pieces in one pass; the pieces are 8 MiB, or more for a file of over 10,000 of them (`PieceSize`). Step 1 sends no piece hashes: a host records them for later.
+- **The host says what it is before it sends it:** name, size and the SHA-256 of the bytes as they are stored. The port never sees a key, and never the hash of readable content. `largefile.NewHasher` gives the size, the hash and the hashes of the pieces in one pass; the pieces are 8 MiB, or more for a file of over 10,000 of them (`PieceSize`). `Create` sends no piece hashes; an upload in pieces does.
 - **All or nothing.** A stream that breaks, ends short, runs long or has another hash than said leaves nothing, and no temporary name is listed. `Put` sends the last bytes only when its source has ended, so a source that fails leaves nothing too.
 - **A path** is a path of the blob port: segments joined by `/`, none empty, none starting with a dot, no NUL, at most 255 bytes a segment, 32 segments and 1024 bytes. A name should be random and say nothing.
+
+## Uploads in pieces
+
+For a file that is too large for one `Create`, or whose upload should go on after a break. A driver without them answers `unimplemented`, and its `Capabilities` says 0 pieces. The design is in [parts-design.md](parts-design.md).
+
+| Call | What it does |
+| --- | --- |
+| `Begin` | path, size, SHA-256, piece size and a token, or none. Goes on with the upload of the token when the store holds one of exactly this file, else starts one. Answers the token to use and the pieces already held |
+| `Part` | a stream: path, token, number (from 1), size and SHA-256 of the piece, then its bytes. A piece sent again replaces the held one |
+| `Commit` | the hashes of all pieces, in order. The file gets its name when the store holds exactly these and the name is free. It says `WHOLE` when the store checked the hash of the whole file, `PIECES` when it checked each piece |
+| `Abort` | ends an upload and removes what it held. No such upload is no error |
+
+- **Nothing is seen before `Commit`,** and no call here replaces or removes a file.
+- **Every piece but the last has the size of `Begin`,** within the bounds of `Capabilities`.
+- **A token** is at most 2,048 bytes, belongs to one driver and one path, and is not a secret. A token the store does not know is `absent`, also under another path than its own: send again from `Begin`.
+- **A `Commit` that ran beside another write of the name** may be answered `absent` instead of `taken`: the store ended the upload, as S3 does with its 409. Asking again with `Begin` then answers `taken` when the other write got the name.
+- **The sender checks the whole.** `largefile.PutPieces` reads the whole source, also the pieces it does not send, and commits only when every piece and the whole have the hashes it was given. A held piece with another hash is sent again. A source that fails leaves the upload, so it goes on next time; a source with other bytes ends it (`ErrDigest`).
 
 ## Deleting
 
@@ -53,7 +71,7 @@ A refusal is a Connect error with the `atoom.common.v1alpha1.Refusal` detail. It
 | `bound` | `out_of_range` | an offset past the end of the file (at the end: no bytes, and no error) |
 | `digest` | `invalid_argument` | the bytes do not have the size and the hash that were said |
 | `taken` | `already_exists` | the name holds a file |
-| `absent` | `not_found` | no file of that name |
+| `absent` | `not_found` | no file of that name; with the field `token`, no upload of that token |
 | `locked` | `failed_precondition` | `Delete`: a lock of the store holds the file |
 | `rule` | `permission_denied` | the driver may not do it |
 | `engine` | `unavailable` | the backend failed, or the outcome is not known. Ask with `Stat`, or send again |

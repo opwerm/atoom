@@ -29,6 +29,8 @@ type Reader struct {
 	// Failed, when set, hears of each failure of a store, so that the host can order a repair. It is called by the goroutine that
 	// reads, before the next store is asked, so it must not block, and readings side by side call it side by side.
 	Failed func(Failure)
+	// Cache, when set, is asked for each piece of a checked read before the stores, and is given what they gave. See [NewCache].
+	Cache *Cache
 }
 
 // Copy is one store that may hold the file.
@@ -295,30 +297,41 @@ func (d *reading) piece() error {
 		d.buf = make([]byte, min(d.file.PieceBytes, d.file.Size))
 	}
 	buf := d.buf[:min(d.file.PieceBytes, d.file.Size-start)]
+	if d.Cache != nil && d.Cache.get(d.file.Pieces[k], buf) {
+		return d.take(start, buf)
+	}
 	for _, i := range d.order() {
 		err := d.fetch(i, start, buf, d.file.Pieces[k])
 		if cerr := d.ctx.Err(); cerr != nil {
 			return cerr // not the store's fault
 		}
 		if err == nil {
-			stop := min(int64(len(buf)), d.end-start)
-			if d.sum != nil {
-				d.sum.Write(buf)
+			if d.Cache != nil {
+				d.Cache.put(d.file.Pieces[k], buf)
 			}
-			from := d.pos - start
-			d.pos = start + stop
-			// Every piece is right and the whole is not: the record is wrong, and no store is to blame.
-			if d.pos == d.end && !d.proven() {
-				return largefile.ErrDigest
-			}
-			d.pending = buf[from:stop]
-			return nil
+			return d.take(start, buf)
 		}
 		fault, lasting := faultOf(err)
 		d.down[i] = d.down[i] || lasting
 		d.report(i, start, fault)
 	}
 	return d.noneGives()
+}
+
+// take gives out the part of a checked piece at start that was asked for.
+func (d *reading) take(start int64, buf []byte) error {
+	stop := min(int64(len(buf)), d.end-start)
+	if d.sum != nil {
+		d.sum.Write(buf)
+	}
+	from := d.pos - start
+	d.pos = start + stop
+	// Every piece is right and the whole is not: the record is wrong, and no store is to blame.
+	if d.pos == d.end && !d.proven() {
+		return largefile.ErrDigest
+	}
+	d.pending = buf[from:stop]
+	return nil
 }
 
 // fetch fills buf with the piece at start from one store and checks it.

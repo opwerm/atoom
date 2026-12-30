@@ -13,7 +13,8 @@ import (
 )
 
 // Store is a store of blob/copies behind the large file port, a driver of it: on a socket, or mounted in this process. It holds one
-// chunk of a file in memory. A break starts a file again: the port has no upload in pieces yet.
+// chunk of a file in memory. A break starts a file again, and a file is at most what one Create of the driver takes: a
+// copies.File has no piece hashes. A [Keeper] and [Upload], which have them, send in pieces.
 func Store(c largefile.Client) copies.Store { return store{c} }
 
 type store struct{ c largefile.Client }

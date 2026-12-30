@@ -10,7 +10,7 @@ configuration is an **instance**: one driver, on its own UNIX socket or network 
 | [`source-appconfig`](../../source/appconfig/README.md) | source | `application`, `environment` (required), `profiles`, `pollInterval` |
 | [`source-ssm`](../../source/ssm/README.md) | source | `path`, `parameters` |
 | [`blob-s3`](../../blob/s3/README.md) | blob | `bucket` (required), `prefix`, `pointers`, `pathStyle`, `sseKmsKeyId` |
-| [`largefile-s3`](../../largefile/s3/README.md) | largefile | `bucket` (required), `prefix`, `pathStyle`, `sseKmsKeyId`, `maxFileBytes`, `allowDelete` (a UNIX socket only: [deleting](../../largefile/s3/README.md#deleting)), `unversioned` (the store keeps no versions; off by default), `uploadIdle`, `uploadMax`, `downloadIdle` |
+| [`largefile-s3`](../../largefile/s3/README.md) | largefile | `bucket` (required), `prefix`, `pathStyle`, `sseKmsKeyId`, `maxFileBytes`, `maxUploadBytes`, `pieces` ([uploads in pieces](../../largefile/s3/README.md#in-pieces); on by default, off with `unversioned`), `allowDelete` (a UNIX socket only: [deleting](../../largefile/s3/README.md#deleting)), `unversioned` (the store keeps no versions; off by default), `uploadIdle`, `uploadMax`, `downloadIdle` |
 | [`transport-sqs`](../../transport/sqs/README.md) | transport | `queueUrl` (required), `emitter`, `messageGroup`, `waitTime`, `visibilityTimeout` |
 
 ## Commands

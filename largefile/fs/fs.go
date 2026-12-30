@@ -6,6 +6,7 @@
 //     directories are synced before the answer.
 //   - No path of a caller starts a segment with a dot, so no caller reads, lists or takes a temporary file. A process that dies in
 //     a write can leave one; nothing removes it.
+//   - An upload in pieces goes on after a break (pieces.go). One that is not finished stays until [Driver.Abort] or [Driver.Sweep].
 //   - Every path is opened through an [os.Root] of the directory, so that no name leaves it, and a symlink is served as nothing.
 //   - Nothing is deleted, unless a host mounts [Driver.DeleteHandler] too. A delete removes the name of one regular file and syncs
 //     its directory. It follows no symlink, and removes no directory and no temporary file.
@@ -53,6 +54,8 @@ type Options struct {
 	Root string
 	// MaxFileBytes is the largest file of one Create; 0 is [DefaultMaxFileBytes].
 	MaxFileBytes int64
+	// MaxUploadBytes is the largest file in pieces; 0 is MaxFileBytes when that is set, else [DefaultMaxUploadBytes].
+	MaxUploadBytes int64
 	// Limits bound the waits for a caller.
 	Limits largefile.Limits
 	// Logger receives the lines of the driver; nil means slog.Default().
@@ -63,6 +66,8 @@ type Options struct {
 type Driver struct {
 	root *os.Root
 	o    Options
+	// at is called at each step of an upload in pieces; only a test sets it, to end the process there.
+	at func(step string)
 }
 
 var (
@@ -72,8 +77,15 @@ var (
 
 // New checks the options and opens the directory.
 func New(o Options) (*Driver, error) {
-	if o.Root == "" || o.MaxFileBytes < 0 {
+	if o.Root == "" || o.MaxFileBytes < 0 || o.MaxUploadBytes < 0 {
 		return nil, errors.New("fs: a root is required, and the largest file is not negative")
+	}
+	// A host that bounded its files and says nothing of uploads in pieces bounds both.
+	if o.MaxUploadBytes == 0 {
+		o.MaxUploadBytes = o.MaxFileBytes
+	}
+	if o.MaxUploadBytes == 0 {
+		o.MaxUploadBytes = DefaultMaxUploadBytes
 	}
 	if o.MaxFileBytes == 0 {
 		o.MaxFileBytes = DefaultMaxFileBytes
@@ -159,20 +171,36 @@ func (d *Driver) Delete(ctx context.Context, name string) (err error) {
 	}
 	defer func() { err = errors.Join(err, dir.Close()) }()
 	base := name[strings.LastIndexByte(name, '/')+1:]
-	var st unix.Stat_t
-	switch err := unix.Fstatat(int(dir.Fd()), base, &st, unix.AT_SYMLINK_NOFOLLOW); {
-	case errors.Is(err, unix.ENOENT):
-		// A call before this one may have removed the name and ended before its sync.
+	// The name is not there. A call before this one may have removed it and ended before its sync.
+	gone := func() error {
 		if err := dir.Sync(); err != nil {
 			return err
 		}
 		return d.missing()
+	}
+	var st unix.Stat_t
+	switch err := unix.Fstatat(int(dir.Fd()), base, &st, unix.AT_SYMLINK_NOFOLLOW); {
+	case errors.Is(err, unix.ENOENT):
+		return gone()
 	case err != nil:
 		return err
 	case st.Mode&unix.S_IFMT != unix.S_IFREG:
 		return d.missing()
 	case st.Nlink > 1:
-		return linked{}
+		// The second name may be that of the upload that made the file: it is removed, and any other keeps the file.
+		if err := removeUploadNames(dir, st); err != nil {
+			return err
+		}
+		d.step("delete: looked for the upload's name")
+		switch err := unix.Fstatat(int(dir.Fd()), base, &st, unix.AT_SYMLINK_NOFOLLOW); {
+		case errors.Is(err, unix.ENOENT):
+			return gone() // another delete came first
+		case err != nil:
+			return err
+		}
+		if st.Nlink > 1 {
+			return linked{}
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -295,6 +323,7 @@ func (d *Driver) syncDirs(dirs []string) error {
 			return err
 		}
 	}
+	d.step("sync: the directories")
 	return nil
 }
 

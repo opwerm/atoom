@@ -155,6 +155,9 @@ func (k *Keeper) remove(ctx context.Context, file File, open func() (io.ReadClos
 		if err := answered(true); err != nil {
 			return err
 		}
+		// A store may refuse to complete an upload that was begun before the delete, as S3 does: a new one is begun. The old
+		// one is ended, as far as the store lets that.
+		k.dropUpload(ctx, file.Path)
 		return k.put(ctx, file, open)
 	case largefile.Refused(err, "locked") || largefile.Refused(err, "rule"):
 		return errors.Join(fmt.Errorf("keep: the bad copy stays: %w", err), answered(false))
@@ -177,9 +180,18 @@ func (k *Keeper) put(ctx context.Context, file File, open func() (io.ReadCloser,
 	case !f.Mark.Missing:
 		return errAgain
 	}
-	if err := upload(ctx, k.o.Client, file, open, k.stall(), k.pace); err != nil {
+	// An upload in pieces runs long: the mark is asked again just before its Commit.
+	how := k.sending()
+	how.beforeCommit = k.notWaiting(file.Path)
+	switch err := upload(ctx, k.o.Client, file, open, k.stall(), k.pace, how); {
+	case errors.Is(err, errOneCreate):
+		// This call may have deleted the copy, so it sends the file at once, after it has asked the mark again. There is no
+		// second round: the Keeper sends such a file by one Create from now on.
+		return k.put(ctx, file, open)
+	case err != nil:
 		return err
 	}
+	_ = k.tokens.SetToken(ctx, k.o.Name, file.Path, nil)
 	// Due at once: it was not read. When the mark was changed meanwhile, the next round reads the copy and marks it.
 	wctx, cancel := writing(ctx)
 	defer cancel()

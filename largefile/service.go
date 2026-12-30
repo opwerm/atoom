@@ -191,7 +191,12 @@ func (s *service) refusalOf(ctx context.Context, call string, err error) error {
 }
 
 func (s *service) Capabilities(context.Context, *connect.Request[largefilev1alpha1.CapabilitiesRequest]) (*connect.Response[largefilev1alpha1.CapabilitiesResponse], error) {
-	return connect.NewResponse(&largefilev1alpha1.CapabilitiesResponse{MaxFileBytes: uint64(s.b.MaxFileBytes())}), nil //nolint:gosec // not negative
+	res := &largefilev1alpha1.CapabilitiesResponse{MaxFileBytes: uint64(s.b.MaxFileBytes())} //nolint:gosec // not negative
+	if _, l, err := s.uploader(); err == nil {
+		res.MinPieceBytes, res.MaxPieceBytes = uint64(l.Min), uint64(l.Max)                   //nolint:gosec // not negative
+		res.MaxPieces, res.MaxUploadBytes, res.Resume = uint32(l.Count), uint64(l.File), true //nolint:gosec // not negative
+	}
+	return connect.NewResponse(res), nil
 }
 
 // header reads and judges the first message of Create.

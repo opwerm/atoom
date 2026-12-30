@@ -149,6 +149,7 @@ func (f *Fake) remove(w http.ResponseWriter, r *http.Request, bucket, key string
 			f.buckets[bucket][key] = newest.object
 		}
 	}
+	f.deleted(bucket, key)
 	w.WriteHeader(http.StatusNoContent)
 }
 

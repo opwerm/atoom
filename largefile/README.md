@@ -4,7 +4,7 @@ The large file port: large files that are written once, put and read as streams,
 
 | Module | What it is |
 | --- | --- |
-| `atoom.id/largefile` | the port: the proto and the Go stubs (`gen/`); for a host `Put`, `Open`, `NewHasher`, `Refused` and `DeleteClient`; for a driver `Backend` and `NewHandler`, and to delete `Deleter` and `NewDeleteHandler` |
+| `atoom.id/largefile` | the port: the proto and the Go stubs (`gen/`); for a host `Put`, `PutPieces`, `Open`, `NewHasher`, `Refused` and `DeleteClient`; for a driver `Backend` and `NewHandler`, and to delete `Deleter` and `NewDeleteHandler` |
 | `atoom.id/largefile/conformance` | [the conformance kit](conformance/README.md), with `largefile-conformance` |
 | `atoom.id/largefile/fs` | [the driver for a local directory](fs/README.md): the library and its program `atoom-largefile-fs` |
 | `atoom.id/largefile/s3` | [the driver for Amazon S3](s3/README.md): a library, served by [`atoom-aws`](../programs/aws/README.md) |
@@ -20,6 +20,6 @@ err := largefile.Put(ctx, client, sums.File("files/7f3a"), source) // one chunk 
 r, size, err := largefile.Open(ctx, client, "files/7f3a", 0, 0)    // or a range
 ```
 
-**Built are steps 1 and 2 of the record, and of step 3 the delete service.** Step 1, released in 0.37.0: `Capabilities`, `Create`, `Read`, `Stat` and `List`. Step 2: [reading from several stores](keep/README.md#reading) in `keep`. Step 3, so far: [`Delete`](docs/largefile-port.md#deleting), the [`Keeper`](keep/README.md#the-keeper) and [the state in PostgreSQL](postgres/README.md); the one delete that `keep` orders is that of a bad copy it replaces, and nothing is deleted for good. There is no upload in pieces (a break starts the file again) and no cache.
+**Built are steps 1 and 2 of the record, and of step 3 the delete service.** Step 1, released in 0.37.0: `Capabilities`, `Create`, `Read`, `Stat` and `List`. Step 2: [reading from several stores](keep/README.md#reading) in `keep`. Step 3, so far: [`Delete`](docs/largefile-port.md#deleting), the [`Keeper`](keep/README.md#the-keeper) and [the state in PostgreSQL](postgres/README.md); the one delete that `keep` orders is that of a bad copy it replaces, and nothing is deleted for good. Step 4: [uploads in pieces](docs/largefile-port.md#uploads-in-pieces), in both drivers, `keep`, `postgres` and the kit. Step 5: [a cache](docs/cache-design.md) in `keep`.
 
 Status: v1alpha1. A field may change until the contract becomes v1beta1; a breaking change raises the minor version of the repository.

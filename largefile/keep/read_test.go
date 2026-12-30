@@ -511,11 +511,13 @@ func TestADriverThatEndsAnIdleStream(t *testing.T) {
 	}
 }
 
-// Reading slowly is not the store's fault.
+// Reading slowly is not the store's fault, and no store is said to have failed. The idle time is wide, so that a store on a busy
+// machine is not late by it.
 func TestASlowCaller(t *testing.T) {
 	data := content(3 * largefile.ChunkBytes)
 	_, s := newStore(t, "one", data)
-	r := keep.Reader{Stores: []keep.Copy{s}, Idle: 200 * time.Millisecond}
+	var failed []keep.Failure
+	r := keep.Reader{Stores: []keep.Copy{s}, Idle: 2 * time.Second, Failed: func(f keep.Failure) { failed = append(failed, f) }}
 	for way, open := range both(r) {
 		rc, err := open(context.Background(), record(data, piece), 0, 0)
 		if err != nil {
@@ -525,11 +527,11 @@ func TestASlowCaller(t *testing.T) {
 		if _, err := io.ReadFull(rc, got); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(2 * r.Idle)
+		time.Sleep(3 * time.Second)
 		rest, err := io.ReadAll(rc)
 		_ = rc.Close()
-		if err != nil || !bytes.Equal(append(got, rest...), data) {
-			t.Errorf("%s: %v", way, err)
+		if err != nil || !bytes.Equal(append(got, rest...), data) || len(failed) != 0 {
+			t.Errorf("%s: %v, failures %+v", way, err, failed)
 		}
 	}
 }

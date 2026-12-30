@@ -1,7 +1,7 @@
 // Package s3fake is an in-process fake of the part of S3 the S3 drivers call (blob/s3 and, through cmd/s3server, largefile/s3), for
 // their tests and conformance runs: PutObject with If-None-Match: * and If-Match, GetObject (also of a range), HeadObject and
-// ListObjectsV2 (with encoding-type=url), on path-style URLs (/bucket/key), and the calls of versions.go: versions, deletes and
-// the locks of an object. Objects are kept in memory. The ETag is the MD5 of the bytes, quoted, as S3 answers for an object written in one part without KMS; an object written with
+// ListObjectsV2 (with encoding-type=url), on path-style URLs (/bucket/key), the calls of versions.go: versions, deletes and
+// the locks of an object, and those of multipart.go. Objects are kept in memory. The ETag is the MD5 of the bytes, quoted, as S3 answers for an object written in one part without KMS; an object written with
 // SSE-KMS gets an ETag that is not the MD5 of its bytes, as on S3. A PutObject whose x-amz-checksum-sha256 is not that of its body is
 // refused, and a bucket can be made to require a checksum, as one with a default retention of S3 Object Lock does (RequireChecksum); no
 // default retention is applied. The fake records the server-side encryption headers of each write (Encryption) and answers them back; it encrypts
@@ -45,6 +45,9 @@ type Fake struct {
 	// NoVersions, set before the fake serves, makes it a server without versions: the calls about versions and the locks of a
 	// version are 501 NotImplemented.
 	NoVersions bool
+	uploads    map[string]*upload // the multipart uploads that are open, by id (multipart.go)
+	// PartsPage, when above 0, is the most parts of one answer of ListParts.
+	PartsPage int
 }
 
 // RequireChecksum makes bucket refuse a PutObject that carries neither Content-MD5 nor an x-amz-checksum- header, as S3 does for a bucket
@@ -202,7 +205,7 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "NoSuchBucket")
 		return
 	}
-	if f.extra(w, r, bucketName, key) {
+	if f.multipart(w, r, bucketName, key) || f.extra(w, r, bucketName, key) {
 		return
 	}
 	switch {

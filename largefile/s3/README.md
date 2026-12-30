@@ -6,7 +6,7 @@ The Amazon S3 driver of the [large file port](../docs/largefile-port.md), over o
 | --- | --- |
 | Go module | `atoom.id/largefile/s3` (requires the port, the common types and the AWS SDK for Go v2; no other driver) |
 | Library | package `s3`: `New(Options)` takes an S3 client (`API`; `*s3.Client` is one), the bucket, a key prefix and, optionally, the largest file, a KMS key and the times; `Handler()` is the Connect handler, `DeleteHandler()` that of [deleting](#deleting) |
-| Program | [`atoom-aws`](../../programs/aws/README.md), an instance with `"driver": "largefile-s3"`; settings `bucket` (required), `prefix`, `pathStyle`, `sseKmsKeyId`, `maxFileBytes`, `allowDelete`, `unversioned`, `uploadIdle`, `uploadMax`, `downloadIdle` (durations as `"30s"`) |
+| Program | [`atoom-aws`](../../programs/aws/README.md), an instance with `"driver": "largefile-s3"`; settings `bucket` (required), `prefix`, `pathStyle`, `sseKmsKeyId`, `maxFileBytes`, `maxUploadBytes`, `pieces`, `allowDelete`, `unversioned`, `uploadIdle`, `uploadMax`, `downloadIdle` (durations as `"30s"`) |
 
 A writer needs `s3:PutObject` and `s3:GetObject` on the prefix's keys and `s3:ListBucket` on the bucket; a reader the last two. Without `s3:ListBucket` S3 answers 403 for a file that is not there, and the driver says `rule`. With a KMS key named, a writer also needs `kms:GenerateDataKey` and a reader `kms:Decrypt`. Without the delete service the driver never deletes, and needs no right to.
 
@@ -21,7 +21,7 @@ There are two ways, and the host chooses: the driver never finds out what the st
 | For | Amazon S3, with versioning on, suspended or never set; a server of its protocol that answers `ListObjectVersions` | a server of S3's protocol that keeps no versions and has no such call, such as Cloudflare R2 by its documents |
 | Calls | `ListObjectVersions`, `DeleteObject` of each version, `ListObjectVersions` | `HeadObject`, `DeleteObject` without a version, `HeadObject` |
 | A lock | retention and legal hold of a version | a rule of the bucket, which the store names |
-| Tried against a real server | Amazon S3 | Amazon S3, a bucket whose versioning was never set |
+| Tried against a real server | Amazon S3 ([when and what](#tests)) | Amazon S3, a bucket whose versioning was never set |
 
 The rights, in IAM's names:
 
@@ -59,7 +59,7 @@ A server that has its own kind of access key needs one that may read, list and d
 
 ## What it keeps
 
-- **One `PutObject`,** with `If-None-Match: *`: of any number of writers exactly one wins. It takes at most **5 GiB**; more needs the upload in pieces, which is not built.
+- **One `PutObject`,** with `If-None-Match: *`: of any number of writers exactly one wins. It takes at most **5 GiB**; a larger file goes [in pieces](#in-pieces).
 - **S3 checks the hash.** The SHA-256 of the file goes in `x-amz-checksum-sha256`, and S3 refuses bytes that do not have it. It also lets a bucket with a default retention of Object Lock take the write.
 - **Passed through,** not held: the body is not signed (`UNSIGNED-PAYLOAD`), so it is read once. Its last bytes are sent only when the whole stream of the caller has been checked. Use HTTPS.
 - **One attempt:** a stream cannot be sent again. No answer, a 5xx, and the `409` of a write of the same name in flight are `engine`, never `taken`; ask with `Stat`, or send again.
@@ -69,8 +69,50 @@ A server that has its own kind of access key needs one that may read, list and d
 
 `Stat` gives the SHA-256 that S3 keeps of the object. A time is S3's `Last-Modified`.
 
+## In pieces
+
+[The port's upload in pieces](../docs/largefile-port.md#uploads-in-pieces) is S3's multipart upload. A piece is 5 MiB to 5 GiB, a file at most `maxUploadBytes` (not set: `maxFileBytes` when that is set, else 5 TiB). The client of a Go host must also have the calls of `PartsAPI` (`*s3.Client` does), else the driver has no upload in pieces.
+
+**The setting `pieces`** (`Options.Pieces`) turns them off or on. Not set, they are on, and **off with `unversioned`**: the completion of an upload keeps a file from being replaced only where the store honours `If-None-Match: *` on `CompleteMultipartUpload`, and a server of S3's protocol may ignore it. Before `"pieces": true` for such a server, try it on a bucket of no consequence: upload in pieces under a name, begin a second upload under the same name before the first is completed, complete the first, then the second. The second must be refused and the file must stay the first.
+
+| Call | S3 |
+| --- | --- |
+| `Begin` | `HeadObject`; with a token `ListParts`; else `CreateMultipartUpload` with SHA-256 checksums |
+| `Part` | `UploadPart` with `x-amz-checksum-sha256`, one attempt |
+| `Commit` | `CompleteMultipartUpload` with `If-None-Match: *`, the checksum of each part and `x-amz-mp-object-size`, one attempt |
+| `Abort` | `AbortMultipartUpload`, then `ListParts`: while parts are listed the abort is sent again, three times at most, and after that the call is `engine` |
+
+- **S3 checks each part,** not the whole file: `Commit` says `PIECES`. `Stat` says no SHA-256 for such an object.
+- **The token holds the upload's id** and what it was begun for; a token of another file starts a new upload.
+- **The name is never replaced:** a name that was taken is `taken`.
+- **S3's error code decides** about a completion, whatever the status, also an error inside a `200`. `ConditionalRequestConflict` (a write of the name in flight, or a delete of it since the upload began), `InvalidPart`, `InvalidPartOrder` and `EntityTooSmall` end the upload: the answer is `absent` for the token, and the next try begins anew. The driver aborts it; when that fails it only logs it, and the lifecycle rule below removes the parts. `OperationAborted` and anything else are `engine`, and the same upload is tried again.
+- **Rights:** beside those above, a writer needs `s3:ListMultipartUploadParts` and `s3:AbortMultipartUpload`; with a KMS key also `kms:Decrypt`. A call refused for lack of one is `rule`, and the log names once what may be missing: `s3:PutObject, or kms:Decrypt with a KMS key`, `s3:ListMultipartUploadParts` or `s3:AbortMultipartUpload`. A [`Keeper`](../keep/README.md#uploads-in-pieces) then sends a file that one `Create` takes by one `Create`. An `Abort` by a role that may abort and may not list says `rule` although S3 did abort.
+- **An `Abort` while a part is on its way** can leave that part and the upload; a second `Abort`, or the lifecycle rule, removes them (seen on 30 December 2026).
+- **Set a lifecycle rule** that aborts incomplete multipart uploads after some days. The driver removes only what `Abort` names, and S3 keeps, and bills, the parts of an upload that nobody finishes.
+
 ## Tests
 
 `go test ./...` runs the driver through the real AWS SDK client against the in-memory S3 of [`blob/s3`](../../blob/s3/README.md)'s tests, run as a process behind a proxy that looks at the requests and answers some itself. `just conformance` runs the kit against `atoom-aws` over the same fake. The fake's versions, deletes and locks are written after S3's documents, and its mode without versions (`--no-versions`) after Cloudflare R2's; the rule of a bucket that locks is answered by the proxy. Nothing in the tests reaches AWS.
 
-**Tried by hand against Amazon S3 on 2026-12-29,** in one new bucket: the kit, with deleting, in a bucket whose versioning was never set (both ways of deleting), on and suspended; retention in both modes and a legal hold (`locked`, and gone when they ended); a missing right (`rule`, with its name in the log); a rule of the bucket that leaves only the rights on keys that the table above names (those on the bucket were not taken away); and, with versioning on, `keep`'s `Replace` of a spoiled copy. **Not tried:** `Replace` in a bucket without versions, and another server of S3's protocol, such as Cloudflare R2.
+**Tried by hand against Amazon S3 on 2026-12-29,** in one new bucket: the kit, with deleting, in a bucket whose versioning was never set (both ways of deleting), on and suspended; retention in both modes and a legal hold (`locked`, and gone when they ended); a missing right (`rule`, with its name in the log); a rule of the bucket that leaves only the rights on keys that the table above names (those on the bucket were not taken away); and, with versioning on, `keep`'s `Replace` of a spoiled copy.
+
+**Uploads in pieces, tried against Amazon S3 on 30 December 2026** (`eu-west-1`, one new bucket, versioning never set and then on):
+
+| What | S3 answered |
+| --- | --- |
+| the kit, without deleting, with versioning never set and on | 26 cases passed, 12 of them of pieces; the 6 of deleting skipped; one of its cases leaves an upload unfinished |
+| a part with a wrong SHA-256 | `400 BadDigest`, the driver says `digest`; the part is not kept |
+| `ListParts`, in pages too | the SHA-256, size and ETag of each part |
+| the completed object | a composite checksum; `Stat` gives no SHA-256 |
+| a completion of a name that is taken, and two completions at once, 8 times | `412`; one of the two wins. No `409` came of this |
+| a wrong `x-amz-mp-object-size` | `400 InvalidRequest`, no object; the driver says `engine` |
+| a delete of the name while an upload was open, also of a name that held nothing, with versioning never set and on | `409 ConditionalRequestConflict` to the completion; `absent`, and the next try succeeded, also for a role that may not abort |
+| the same completion sent again, with versioning never set and on | `200` |
+| the sending process killed with `SIGKILL` | the next one sent only the missing pieces |
+| an `Abort` while a part of 16 MiB was half sent | `200` to both; the upload was still listed with that part 15 s later, and a second `Abort` removed both |
+| a role without `s3:ListMultipartUploadParts` | `rule`; a `Keeper` sent the file by one `Create`, with one alert |
+| a role without `s3:AbortMultipartUpload` | `rule` to `Abort`; an upload still completes |
+| SSE-KMS with the key `aws/s3`, full rights | works; a composite checksum, no SHA-256 from `Stat` |
+| 5,369,757,696 bytes in 641 pieces of 8 MiB | up in 80 s and back in 80 s, the SHA-256 right, at most 65 MiB of memory |
+
+**Not tried:** a role without `kms:Decrypt`; what the lifecycle rule does; a suspended versioning with pieces; an error inside a `200`; and another server of S3's protocol, such as Cloudflare R2.
