@@ -135,6 +135,7 @@ struct Held {
     poll_after: Option<Duration>,
     /// When `run` read last.
     last: Option<Moment>,
+    refused: Option<Refused>,
 }
 
 impl Held {
@@ -144,6 +145,7 @@ impl Held {
             digest: [0; 48],
             poll_after: None,
             last: None,
+            refused: None,
         }
     }
 }
@@ -206,9 +208,18 @@ enum Step {
     Apply(Arc<Set>),
     Unchanged,
     Fail(Pass, LoadError),
+    /// The document of the last refusal, told less than a poll time ago and not compiled again; only a quiet pass answers so.
+    Repeat(LoadError),
 }
 
-async fn pass(opts: &Options, held: &mut Held, current: Option<&Arc<Set>>) -> Step {
+/// The last document that was refused: its digest, when it was reported, and why.
+struct Refused {
+    sum: [u8; 48],
+    at: Moment,
+    why: LoadError,
+}
+
+async fn pass(opts: &Options, held: &mut Held, current: Option<&Arc<Set>>, quiet: bool) -> Step {
     let read = tokio::time::timeout(
         READ_TIMEOUT,
         rpc(&opts.source).read(ReadRequest {
@@ -247,9 +258,31 @@ async fn pass(opts: &Options, held: &mut Held, current: Option<&Arc<Set>>) -> St
             )
         };
     }
+    let mut seen = [0u8; 48];
+    seen.copy_from_slice(digest::digest(&digest::SHA384, &r.data).as_ref());
+    let every = held
+        .poll_after
+        .filter(|d| !d.is_zero())
+        .unwrap_or(opts.poll_every);
+    let now = Moment::now();
+    if quiet
+        && let Some(last) = &held.refused
+        && last.sum == seen
+        && now.age_of(last.at) < every
+    {
+        return Step::Repeat(last.why.clone());
+    }
+    let refuse = |held: &mut Held, why: LoadError| {
+        held.refused = Some(Refused {
+            sum: seen,
+            at: now,
+            why: why.clone(),
+        });
+        Step::Fail(Pass::Rejected, why)
+    };
     let sum = match read_document(&r.data) {
         Ok(sum) => sum,
-        Err(e) => return Step::Fail(Pass::Rejected, e),
+        Err(e) => return refuse(held, e),
     };
     // There is no seq floor (record 0052): a document with the digest in force is the same, and any other valid one replaces the set,
     // an earlier one included.
@@ -263,7 +296,7 @@ async fn pass(opts: &Options, held: &mut Held, current: Option<&Arc<Set>>) -> St
             held.digest = sum;
             Step::Apply(Arc::new(s))
         }
-        Err(f) => Step::Fail(Pass::Rejected, LoadError::Bundle(f)),
+        Err(f) => refuse(held, LoadError::Bundle(f)),
     }
 }
 
@@ -297,9 +330,9 @@ impl Loader {
         }
         let mut held = Held::new();
         let began = Moment::now();
-        let set = match pass(&opts, &mut held, None).await {
+        let set = match pass(&opts, &mut held, None, false).await {
             Step::Apply(s) => s,
-            Step::Fail(_, e) => return Err(e),
+            Step::Fail(_, e) | Step::Repeat(e) => return Err(e),
             Step::Unchanged => {
                 return Err(LoadError::Unavailable(
                     "the source answered unchanged with nothing in force".into(),
@@ -351,10 +384,20 @@ impl Loader {
     /// One pass: read the source with the version label in force, read the document, compile, and swap the set in, or keep the set in
     /// force. [`Loader::run`] calls it.
     pub async fn reload(&self) -> Outcome {
+        self.pass_and_report(false).await
+    }
+
+    /// [`Loader::reload`]. With `quiet`, a document that was refused less than a poll time ago is not compiled and reported again.
+    async fn pass_and_report(&self, quiet: bool) -> Outcome {
         let mut held = self.held.lock().await;
         let current = self.current();
         let began = Moment::now();
-        let (p, error) = match pass(&self.opts, &mut held, Some(&current)).await {
+        let mut repeat = false;
+        let (p, error) = match pass(&self.opts, &mut held, Some(&current), quiet).await {
+            Step::Repeat(e) => {
+                repeat = true;
+                (Pass::Rejected, Some(e))
+            }
             Step::Apply(s) => {
                 *self
                     .current
@@ -374,6 +417,7 @@ impl Loader {
             c.after = held.poll_after;
             if error.is_none() {
                 c.checked = began;
+                held.refused = None;
             }
         }
         {
@@ -393,6 +437,7 @@ impl Loader {
             error,
         };
         if p != Pass::Unchanged
+            && !repeat
             && let Some(hook) = &self.opts.on_reload
         {
             hook(&out);
@@ -406,6 +451,9 @@ impl Loader {
     /// advance while the process is frozen, and a decision does no I/O, so it cannot do this itself. The age is by the longer of the
     /// monotonic and the wall clock.
     ///
+    /// A document that was refused is read again at each call that is due, so that a changed one is taken at once; the same one is
+    /// compiled and reported (`on_reload`) once in the time between two polls.
+    ///
     /// Callers of one moment wait for one pass. A pass that fails keeps the set in force, and the next one is made at the earliest
     /// `min_interval` later.
     pub async fn reload_if_due(&self) -> Option<Outcome> {
@@ -417,7 +465,7 @@ impl Loader {
         if !checked.is_due(Moment::now(), self.opts.poll_every, self.opts.min_interval) {
             return None;
         }
-        Some(self.reload().await)
+        Some(self.pass_and_report(true).await)
     }
 
     /// Waits until the minimum interval has passed since the last read by `run`, then reloads.
@@ -496,6 +544,15 @@ impl Loader {
 
 #[cfg(test)]
 mod age_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    use atoom_source::atoom::source::v1alpha1::{
+        CapabilitiesResponse, ReadResponse, SourceService, SourceServiceExt, SourceWatchResponse,
+    };
+    use connectrpc::{
+        RequestContext, Response, Router, ServiceRequest, ServiceResult, ServiceStream,
+    };
+
     use super::*;
 
     const HOUR: Duration = Duration::from_secs(3600);
@@ -506,6 +563,80 @@ mod age_tests {
             wall: if back { now.wall - by } else { now.wall + by },
             ..now
         }
+    }
+
+    /// A source with one document, which the test replaces.
+    #[derive(Clone)]
+    struct Fake(Arc<std::sync::Mutex<(Vec<u8>, u64)>>);
+
+    #[allow(refining_impl_trait)]
+    impl SourceService for Fake {
+        async fn capabilities(
+            &self,
+            _ctx: RequestContext,
+            _r: ServiceRequest<'_, CapabilitiesRequest>,
+        ) -> ServiceResult<CapabilitiesResponse> {
+            Response::ok(CapabilitiesResponse::default())
+        }
+
+        async fn read(
+            &self,
+            _ctx: RequestContext,
+            _r: ServiceRequest<'_, ReadRequest>,
+        ) -> ServiceResult<ReadResponse> {
+            let held = self.0.lock().unwrap();
+            Response::ok(ReadResponse {
+                data: held.0.clone(),
+                version: held.1.to_string(),
+                ..ReadResponse::default()
+            })
+        }
+
+        async fn watch(
+            &self,
+            _ctx: RequestContext,
+            _r: ServiceRequest<'_, SourceWatchRequest>,
+        ) -> ServiceResult<ServiceStream<SourceWatchResponse>> {
+            Err(ConnectError::unimplemented("watch"))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_document_is_reported_once_in_a_poll_time() {
+        let good = br#"{"schema":"entity User; entity Route; action \"GET\" appliesTo { principal: [User], resource: [Route] };","policies":{}}"#;
+        let fake = Fake(Arc::new(std::sync::Mutex::new((good.to_vec(), 1))));
+        let told = Arc::new(AtomicUsize::new(0));
+        let router: Router = Arc::new(fake.clone()).register(Router::new());
+        let mut opts = Options::new(atoom_socket::in_process(router));
+        let count = told.clone();
+        opts.on_reload = Some(Arc::new(move |_| {
+            count.fetch_add(1, SeqCst);
+        }));
+        let l = Loader::start(opts).await.unwrap();
+        // The last good check was long ago by the wall clock, so that a pass is due.
+        {
+            let mut c = l.checked.write().unwrap();
+            c.checked.wall -= HOUR;
+            c.tried.wall -= HOUR;
+        }
+        let call = async || {
+            l.checked.write().unwrap().tried.wall -= HOUR;
+            l.reload_if_due().await.expect("a pass is due").pass
+        };
+        told.store(0, SeqCst);
+        fake.0.lock().unwrap().0 = b"not a bundle".to_vec();
+        for _ in 0..3 {
+            assert_eq!(call().await, Pass::Rejected);
+        }
+        assert_eq!(told.load(SeqCst), 1, "the same document");
+        fake.0.lock().unwrap().0 = b"another that is not one".to_vec();
+        assert_eq!(call().await, Pass::Rejected);
+        assert_eq!(told.load(SeqCst), 2, "a changed document");
+        l.held.lock().await.refused.as_mut().unwrap().at.wall -= HOUR;
+        assert_eq!(call().await, Pass::Rejected);
+        assert_eq!(told.load(SeqCst), 3, "a poll time later");
+        assert_eq!(l.reload().await.pass, Pass::Rejected);
+        assert_eq!(told.load(SeqCst), 4, "reload reports as it did");
     }
 
     #[test]

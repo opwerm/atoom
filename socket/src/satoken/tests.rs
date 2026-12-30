@@ -957,3 +957,16 @@ async fn an_issuer_that_is_away_is_asked_once_in_each_pause() {
     e.clock.add(RETRY_EVERY);
     assert_eq!(e.verify(&token()).await.err(), Some(Error::Kid));
 }
+
+#[tokio::test]
+async fn a_set_past_twice_its_interval_is_asked_for_again_soon() {
+    let e = ready(|_| {}).await;
+    let token = || e.iss.mint(&Token::of(e.claims()));
+    e.iss.set_failing(true);
+    e.clock.add(REFRESH_EVERY * 2);
+    assert!(e.verify(&token()).await.is_ok(), "the set that is held");
+    e.iss.unpublish("rsa-1");
+    e.iss.set_failing(false);
+    e.clock.add(Duration::from_secs(1));
+    assert_eq!(e.verify(&token()).await.err(), Some(Error::Kid));
+}
