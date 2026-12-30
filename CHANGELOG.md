@@ -9,6 +9,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 - **`transcribe`: `Extent.unread`** says where the engine heard speech and has no text for it ([record 0101](docs/decisions/0101-the-transcribe-port-says-where-speech-has-no-text.md)); `transcribe/openai` reads it from a server that reports it, and its `build` changes; `model/openai` gives it as `Transcript.Unread`, and the `build` of its speech client changes too, so what a host cached by `build` is made again.
 - `key/service`: no halving for answers about the service or one key, one retry with a renewed token, and callers that cannot wait a named `Retry-After` are told at once.
+- `source/appconfig`, `key/openbao`: a process that was frozen between two calls (AWS Lambda) no longer uses a cached document past its poll interval, or a login's token past its time.
 
 ## v0.42.0 - 2026-12-30
 

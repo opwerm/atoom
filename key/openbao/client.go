@@ -31,10 +31,24 @@ type client struct {
 	tokenFile                string
 	jwtFile, authMount, role string
 
+	now func() time.Time // the clock; a test sets it
+
 	// mu guards the token of a login and its end. It is never held across a request.
-	mu     sync.Mutex
-	token  string
-	expiry time.Time // zero: the token has no end
+	mu    sync.Mutex
+	token string
+	began time.Time     // when the login of the token was sent
+	life  time.Duration // how long after it the token is used; 0: the token has no end
+}
+
+// usable says whether a token that a login sent at began got is still used. Its age is the longer one of two clocks: the monotonic
+// one stands still while a process is frozen (AWS Lambda, between two calls), and the wall clock can be set back, which ends the token
+// when it then reads before the login. Round(0) takes the monotonic reading off a time.
+func usable(now, began time.Time, life time.Duration) bool {
+	if life == 0 {
+		return true
+	}
+	wall := now.Round(0).Sub(began.Round(0))
+	return wall >= 0 && max(wall, now.Sub(began)) < life
 }
 
 // reply is the part of an answer of OpenBao that the driver reads.
@@ -105,9 +119,9 @@ func (c *client) signIn(ctx context.Context) (string, error) {
 		return readSecret(c.tokenFile)
 	}
 	c.mu.Lock()
-	token, expiry := c.token, c.expiry
+	token, began, life := c.token, c.began, c.life
 	c.mu.Unlock()
-	if token != "" && (expiry.IsZero() || time.Now().Before(expiry)) {
+	if token != "" && usable(c.now(), began, life) {
 		return token, nil
 	}
 	jwt, err := readSecret(c.jwtFile)
@@ -119,7 +133,7 @@ func (c *client) signIn(ctx context.Context) (string, error) {
 		return "", errLogin
 	}
 	defer clear(body)
-	began := time.Now()
+	began = c.now()
 	res, err := c.send(ctx, http.MethodPost, "auth/"+c.authMount+"/login", "", body)
 	var status *statusError
 	switch {
@@ -130,13 +144,13 @@ func (c *client) signIn(ctx context.Context) (string, error) {
 	case res.Auth == nil || res.Auth.ClientToken == "":
 		return "", errAnswer
 	}
-	expiry = time.Time{}
+	life = 0
 	if d := res.Auth.LeaseDuration; d > 0 {
 		// A new login after two thirds of the lease, so that a request never carries a token that ends on the way.
-		expiry = began.Add(time.Duration(min(d, 1<<30)) * time.Second * 2 / 3)
+		life = time.Duration(min(d, 1<<30)) * time.Second * 2 / 3
 	}
 	c.mu.Lock()
-	c.token, c.expiry = res.Auth.ClientToken, expiry
+	c.token, c.began, c.life = res.Auth.ClientToken, began, life
 	c.mu.Unlock()
 	return res.Auth.ClientToken, nil
 }

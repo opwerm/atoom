@@ -209,7 +209,7 @@ func newClient(opts Options) (*client, error) {
 	if (opts.TokenFile == "") == (opts.JWTFile == "") {
 		return nil, errors.New("openbao: exactly one of a token file and a JWT file is required")
 	}
-	c := &client{base: u.Scheme + "://" + u.Host + "/v1/", tokenFile: opts.TokenFile, jwtFile: opts.JWTFile, timeout: opts.Timeout}
+	c := &client{base: u.Scheme + "://" + u.Host + "/v1/", tokenFile: opts.TokenFile, jwtFile: opts.JWTFile, timeout: opts.Timeout, now: time.Now}
 	if c.timeout <= 0 {
 		c.timeout = DefaultTimeout
 	}
