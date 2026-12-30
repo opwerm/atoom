@@ -29,7 +29,7 @@ type openJob struct {
 	item *sealv1alpha1.OpenItem
 	done chan openResult // holds one
 	gone bool            // its caller left; guarded by Service.mu
-	told bool            // it was answered before its call was; guarded by Service.mu
+	told bool            // it has its answer; guarded by Service.mu
 }
 
 type openResult struct {
@@ -95,6 +95,7 @@ func (s *Service) deliver(j *openJob, r openResult) {
 		clear(r.plaintext)
 		r = openResult{err: callerError(context.Canceled)}
 	}
+	j.told = true
 	j.done <- r
 }
 
@@ -139,6 +140,8 @@ func (s *Service) drain() {
 			return
 		}
 		s.mu.Unlock()
+		// The whole gathered call, whatever parts it is sent in: a named time is told to all of it.
+		sl.jobs = batch
 		ctx, stop := batchContext(batch)
 		s.openBatch(ctx, sl, -1, batch)
 		stop()
@@ -234,7 +237,6 @@ func (s *Service) openBatch(ctx context.Context, sl *slot, from int, batch []*op
 	for i, j := range batch {
 		req.Items[i] = j.item
 	}
-	sl.jobs = batch
 	res, err := ask(ctx, s, sl, from, func(ctx context.Context, c sealv1alpha1connect.SealServiceClient) (*sealv1alpha1.OpenResponse, error) {
 		res, err := c.Open(ctx, connect.NewRequest(req))
 		if err != nil {

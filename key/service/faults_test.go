@@ -645,15 +645,10 @@ func TestAnAnswerAboutOneItemStaysWithIt(t *testing.T) {
 }
 
 func TestAnAnswerAboutTheCallIsNotAskedInHalves(t *testing.T) {
-	// The store of the service is away: the gathered call is the one call.
-	for name, poison := range map[string]error{
-		"store":                        refusal.New(connect.CodeUnavailable, "store", ""),
-		"unavailable without a reason": refusal.New(connect.CodeUnavailable, "", ""),
-	} {
-		sizes, good, bad := batch(t, poison)
-		if good == nil || bad == nil || len(sizes) != 1 {
-			t.Errorf("%s: %v, %v, calls of %v", name, good, bad, sizes)
-		}
+	// The service says no more than that it cannot serve: the gathered call is the one call.
+	sizes, good, bad := batch(t, refusal.New(connect.CodeUnavailable, "", ""))
+	if good == nil || bad == nil || len(sizes) != 1 {
+		t.Errorf("unavailable without a reason: %v, %v, calls of %v", good, bad, sizes)
 	}
 	for name, poison := range map[string]error{
 		"locked":          refusal.New(connect.CodeUnavailable, "key", ""),

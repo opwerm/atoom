@@ -98,8 +98,8 @@ func (e *callError) reachOf() reach {
 	switch {
 	case e.kind == kindLocked || e.kind == kindBusy || e.kind == kindCaller || e.code == connect.CodeUnauthenticated:
 		return reachCall
-	// The store of the service is away, or the service says no more than that it cannot serve now.
-	case e.reason == "store" || e.code == connect.CodeUnavailable && e.reason == "":
+	// The service says no more than that it cannot serve now.
+	case e.code == connect.CodeUnavailable && e.reason == "":
 		return reachCall
 	case e.reset:
 		return reachItem
@@ -107,15 +107,16 @@ func (e *callError) reachOf() reach {
 		return reachCall
 	}
 	switch {
-	// The service is starting, has no policy, cannot write its records, cannot reach its root or its list of recipients, or its
-	// root refuses it or is another one.
-	case e.code == connect.CodeUnavailable && (e.reason == "starting" || e.reason == "policy" || e.reason == "record" ||
-		e.reason == "denied" || e.reason == "root" || e.reason == "recipients"),
-		e.code == connect.CodeFailedPrecondition && e.reason == "root":
+	// The service is starting, has no policy or cannot write its records.
+	case e.code == connect.CodeUnavailable && (e.reason == "starting" || e.reason == "policy" || e.reason == "record"):
 		return reachCall
-	// A data key that is not wrapped for this instance, was dropped while it was opened, or does not open under the root.
-	case e.code == connect.CodeUnavailable && (e.reason == "wrap" || e.reason == "stale"),
-		e.code == connect.CodeFailedPrecondition && e.reason == "blob":
+	// What the service needs to open a data key that it does not hold: the wrap for it, the store, the root or the list of
+	// recipients. A key that it holds still opens, and each other key is asked for under its own name. A key that was dropped while
+	// it was opened, and a root that is another one, are judged for each key too.
+	case e.reason == "store",
+		e.code == connect.CodeUnavailable && (e.reason == "wrap" || e.reason == "stale" || e.reason == "denied" ||
+			e.reason == "root" || e.reason == "recipients"),
+		e.code == connect.CodeFailedPrecondition && (e.reason == "blob" || e.reason == "root"):
 		return reachKey
 	}
 	return reachItem
@@ -253,7 +254,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 type slot struct {
 	s    *Service
 	held bool
-	jobs []*openJob // the opens of the gathered call that uses the slot, or nil
+	jobs []*openJob // all opens of the gathered call that uses the slot, or nil
 }
 
 // take holds a slot, within ctx.
