@@ -43,15 +43,24 @@ The octets are those of the files in a state directory. The registry entry has n
 Package [`lockedfile`](lockedfile/lockedfile.go) keeps one key in a file that a passphrase locks ([record 0102](../../docs/decisions/0102-a-key-in-a-file-that-a-passphrase-locks.md)). It is for the host's own process; no socket and no thin main has it. Only a program that imports it links age.
 
 ```go
-// Once. The passphrase slice is zero when the call returns, on every path.
-k, err := lockedfile.Create(path, purpose.ES384, passphrase, lockedfile.Options{})
-// keep k.KeyID in the settings, apart from the file; clear(k.Octets)
-// Open the file once before you rely on the key: Create does not read it back.
+// Every call zeroes the slice that it gets, so each call gets its own copy.
+defer clear(passphrase)
 
-// Each time, with the passphrase again:
-k, err = lockedfile.Open(path, purpose.ES384, settings.KeyID, passphrase, lockedfile.Options{})
+// Once.
+k, err := lockedfile.Create(path, purpose.ES384, slices.Clone(passphrase), lockedfile.Options{})
+// keep k.KeyID in the settings, apart from the file; clear(k.Octets)
+// (with errors.Is(err, lockedfile.ErrNotSynced) the file is there: keep k.KeyID too)
+
+// Open the file once before you rely on the key (Create does not read it back), and at each start:
+k, err = lockedfile.Open(path, purpose.ES384, k.KeyID, slices.Clone(passphrase), lockedfile.Options{})
 // give k to Options.Keys, then clear(k.Octets)
 ```
+
+- **The directory must not be writable by others.** Whoever can write it can remove the file or put another in its place.
+- **One slice, one call.** `Create` and `Open` copy the slice and zero it at once. A second use is refused (`ErrForm`), and two calls must not share a slice at the same time.
+- **The passphrase** of a new file has no control character, no line end among them (`ErrForm`): cut the newline off what you read from a terminal or a file.
+- **`ErrNotSynced`** comes with the key: the file is written and opens, but its directory could not be synced, so it may not survive a power cut. A file system without hard links cannot hold the file: `Create` fails and leaves nothing.
+- **What is not wiped** also includes the private keys that Go parses from the octets, in the package and in the driver.
 
 - **A copy of the file can be guessed at for ever.** There is no lock-out and no delay. Only the passphrase and the scrypt cost stand in the way, and 15 characters of common words are still weak.
 - **The file is an age file.** Plain `age -d` opens it with the passphrase and writes the private key (PKCS#8, DER) in the open to where you send it. Keep the `key_id` beside your settings: `Open` needs it.
@@ -87,7 +96,7 @@ client := keyv1alpha1connect.NewKeyStoreServiceClient(httpClient, baseURL)
 
 ## The purposes are the host's
 
-The driver holds a key for the purposes in `Options.Purposes` and for no other name: a name, an algorithm and the operations allowed ([the declaration](../docs/key-port.md#the-declaration-of-purposes)). The thin main reads the same list as the JSON file of `--purposes`. A host that wants the purposes of sluis as they were passes `purpose.Reference()`.
+The driver holds a key for the purposes in `Options.Purposes` and for no other name: a name, an algorithm and the operations allowed ([the declaration](../docs/key-port.md#the-declaration-of-purposes)). The thin main reads the same list as the JSON file of `--purposes`. A host that wants the reference set of a key service passes `purpose.Reference()`.
 
 ## Where it runs is the host's choice
 

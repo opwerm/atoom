@@ -1,5 +1,5 @@
-// Package software is the software key driver of atoom: the key port, atoom.key.v1alpha1, served over keys held in files (sluis
-// ADR 0011, "The local installation"). It holds a key for every purpose its host declares, ES256, ES384,
+// Package software is the software key driver of atoom: the key port, atoom.key.v1alpha1, served over keys held in files, for a
+// local installation. It holds a key for every purpose its host declares, ES256, ES384,
 // RS256 or ECDH-P384 as the declaration says (key/purpose), and for no other name. The Go module is atoom.id/key/software.
 //
 // It is a library and a thin main. The library is the Connect handler and the logic behind it: New opens a state directory and returns

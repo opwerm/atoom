@@ -20,6 +20,7 @@ package lockedfile // atoom.id/key/software/lockedfile
 var ErrPassphrase, ErrDamaged, ErrExists error // wrong passphrase (see below), damaged file, the name is taken
 var ErrCost, ErrOtherKey, ErrShort error       // scrypt cost out of bounds, another key, passphrase too short
 var ErrMemory error                            // added 2026-12-30: the memory lock limit leaves no room for scrypt
+var ErrForm, ErrNotSynced error                // added 2026-12-30: control characters or only zeros; written, directory not synced
 
 type Options struct{ LogN, MaxLogN int } // 0 means 18 and 19; both from 18 to 22, LogN <= MaxLogN
 
