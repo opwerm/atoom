@@ -20,9 +20,9 @@ test: go-test rust-test
 lint: go-lint rust-lint proto-lint shell-lint workflow-lint check-go-parts
 
 # The parts that CI builds and tests the Go modules in, each in a job of its own (ci.yaml): `keys` is the modules under key/, `pdf` is
-# convert/pdf, whose tests alone take ten minutes, `search` the search port and its drivers, about as long, `rest` is every other module. `just check-go-parts` holds that no module falls
-# out and that CI runs every part.
-go-parts := "keys pdf search rest"
+# convert/pdf, whose tests alone take ten minutes, `search` the search port and its drivers, about as long, `seal` is blocks/seal, whose
+# tests take longer still, `rest` is every other module. `just check-go-parts` holds that no module falls out and that CI runs every part.
+go-parts := "keys pdf search seal rest"
 
 # The Go modules of the workspace (go.work), one directory per line; with a part (go-parts), those of that part.
 [private]
@@ -35,7 +35,8 @@ go-modules part="":
         keys) grep -E '^\./key(/|$)' <<<"$all" ;;
         pdf) grep -E '^\./convert/pdf(/|$)' <<<"$all" ;;
         search) grep -E '^\./search(/|$)' <<<"$all" ;;
-        rest) grep -vE '^\./(key|convert/pdf|search)(/|$)' <<<"$all" ;;
+        seal) grep -E '^\./blocks/seal(/|$)' <<<"$all" ;;
+        rest) grep -vE '^\./(key|convert/pdf|search|blocks/seal)(/|$)' <<<"$all" ;;
         *) echo "go-modules: no part '{{ part }}' (parts: {{ go-parts }})" >&2; exit 1 ;;
     esac
 
@@ -76,9 +77,10 @@ go-test part="":
     for d in $modules; do
         echo "go test: $d"
         # The search modules run their whole kit over SQLite in Go, some 25 times slower under the race detector: on a busy machine that
-        # is more than go test's own ten minutes. So are the tests of convert/pdf, which start its processes many times.
+        # is more than go test's own ten minutes. So are the tests of convert/pdf, which start its processes many times, and those of
+        # blocks/seal, which go through thousands of items.
         limit=10m
-        case "$d" in *search/*|*convert/pdf) limit=20m ;; esac
+        case "$d" in *search/*|*convert/pdf) limit=20m ;; *blocks/seal) limit=35m ;; esac
         (cd "$d" && go test -race -timeout "$limit" -count=1 -v ./... 2>&1 \
           | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/ && !/^no test files$/' ; test "${PIPESTATUS[0]}" -eq 0)
     done
