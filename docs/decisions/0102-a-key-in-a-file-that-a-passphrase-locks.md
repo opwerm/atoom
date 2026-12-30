@@ -59,7 +59,9 @@ Added 2026-12-30: before scrypt runs, after the cost is known, `Create` and `Ope
 
 ## What is wiped, and what is not
 
-- **Wiped:** the caller's passphrase slice; the package's own buffers of the key; on an error, everything it would return. The host clears `Key.Octets`.
+- **Wiped:** the caller's passphrase slice; the package's own buffers of the key; on an error, everything it would return, except with `ErrNotSynced`, which comes together with the key. The host clears `Key.Octets`.
+- **The directory** of the file must not be writable by others: who can write it can remove the file or put another in its place.
+- **Parsed keys:** the private keys that Go parses from the octets, in the package and in the driver, are not wiped.
 - **Not wiped:** age takes a string and copies it (`scrypt.go:123-128`), so the conversion and age each leave a copy of the passphrase. The HMAC inside scrypt keeps it in padded form. age's derived key, file key and the reader's buffer with the opened private key are not cleared, nor is scrypt's large table. The driver's parsed key lives as long as the driver. The collector frees memory and does not zero it at once.
 
 ## Consequences

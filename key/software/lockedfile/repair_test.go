@@ -36,20 +36,19 @@ func refused(t *testing.T, passphrase []byte, want error) {
 
 // A host that uses one slice twice must not get a file that a slice of zeros opens.
 func TestASliceUsedTwiceIsRefused(t *testing.T) {
-	dir := t.TempDir()
 	p := pass()
-	k, err := Create(filepath.Join(dir, "a"), purpose.ES384, p, Options{})
-	if err != nil {
+	if _, err := Create(filepath.Join(t.TempDir(), "a"), purpose.ES384, p, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	refused(t, p, ErrForm)
+	path, keyID := realFile(t) // at the real cost, so that the allocations show whether scrypt ran
 	if n := allocated(func() {
 		for _, size := range []int{1, len(p), 64} {
-			if _, err := Open(filepath.Join(dir, "a"), purpose.ES384, k.KeyID, make([]byte, size), Options{}); !errors.Is(err, ErrForm) {
+			if _, err := Open(path, purpose.ES384, keyID, make([]byte, size), Options{}); !errors.Is(err, ErrForm) {
 				t.Errorf("%d zeros: %v", size, err)
 			}
 		}
-		if _, err := Open(filepath.Join(dir, "a"), purpose.ES384, k.KeyID, p, Options{}); !errors.Is(err, ErrForm) {
+		if _, err := Open(path, purpose.ES384, keyID, p, Options{}); !errors.Is(err, ErrForm) {
 			t.Errorf("the used slice: %v", err)
 		}
 	}); n > 16<<20 {
@@ -219,7 +218,71 @@ func TestADirectoryThatCannotBeSynced(t *testing.T) {
 	if !errors.Is(err, ErrNotSynced) || !errors.Is(err, syscall.EIO) || k.KeyID == "" || k.Octets == nil {
 		t.Fatalf("%v, key %v", err, k)
 	}
-	opens(t, "the file that was not synced", path, purpose.ES384, k.KeyID, phrase, Options{}, nil)
+	again := opens(t, "the file that was not synced", path, purpose.ES384, k.KeyID, phrase, Options{}, nil)
+	if !bytes.Equal(again.Octets, k.Octets) || again.KeyID != k.KeyID {
+		t.Error("the key of Create is not the key in the file")
+	}
+	onlyFile(t, filepath.Dir(path), "k")
+}
+
+// A link that was made and reported an error all the same, as a network file system can: the call succeeds.
+func TestALinkThatWorkedAndReportedAnError(t *testing.T) {
+	for _, cause := range []syscall.Errno{syscall.EEXIST, syscall.EIO} {
+		path, k, err := fails(t, "linked", cause)
+		if err != nil {
+			t.Fatalf("%v: %v", cause, err)
+		}
+		again := opens(t, "the linked file", path, purpose.ES384, k.KeyID, phrase, Options{}, nil)
+		if !bytes.Equal(again.Octets, k.Octets) {
+			t.Errorf("%v: another key", cause)
+		}
+		onlyFile(t, filepath.Dir(path), "k")
+	}
+}
+
+// A link that failed while another file has the name, whatever the error says: ErrExists, and that file stays as it is.
+func TestALinkThatFailedAndAnotherFileHasTheName(t *testing.T) {
+	keep := step
+	defer func() { step = keep }()
+	path := filepath.Join(t.TempDir(), "k")
+	step = func(name string) error {
+		if name != "link" {
+			return nil
+		}
+		if err := os.WriteFile(path, []byte("theirs"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return syscall.EIO
+	}
+	k, err := Create(path, purpose.ES384, pass(), Options{})
+	if !errors.Is(err, ErrExists) || k.Octets != nil || k.KeyID != "" {
+		t.Errorf("%v, key %v", err, k)
+	}
+	if string(read(t, path)) != "theirs" {
+		t.Error("the file was changed")
+	}
+	onlyFile(t, filepath.Dir(path), "k")
+}
+
+// The link reported an error and the name cannot be looked at: no key, and the error says that the file may be there.
+func TestALookThatFails(t *testing.T) {
+	keep := step
+	defer func() { step = keep }()
+	step = func(name string) error {
+		switch name {
+		case "linked":
+			return syscall.EIO
+		case "look":
+			return syscall.EACCES
+		}
+		return nil
+	}
+	path := filepath.Join(t.TempDir(), "k")
+	k, err := Create(path, purpose.ES384, pass(), Options{})
+	if !errors.Is(err, syscall.EACCES) || errors.Is(err, ErrExists) || !strings.Contains(err.Error(), "may be there") ||
+		strings.Contains(err.Error(), path) || k.Octets != nil || k.KeyID != "" {
+		t.Errorf("%v, key %v", err, k)
+	}
 	onlyFile(t, filepath.Dir(path), "k")
 }
 

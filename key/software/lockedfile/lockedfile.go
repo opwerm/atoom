@@ -96,21 +96,24 @@ type Options struct {
 func (o Options) costs() (write, read int, err error) {
 	write, read = o.LogN, o.MaxLogN
 	if write == 0 {
-		write = minLogN
+		write = lowestLogN
 	}
 	if read == 0 {
-		read = defaultMaxLogN
+		read = usualMaxLog
 	}
-	if write < minLogN || read > maxLogN || write > read {
+	if write < lowestLogN || read > maxLogN || write > read {
 		return 0, 0, ErrCost
 	}
 	return write, read, nil
 }
 
-// The seams of the tests.
+// The seams of the tests. The two costs are lowered by the tests, where the cost is not what they test; no option reaches them.
 var (
 	place       = placeFile
 	checkMemory = enoughMemory
+
+	lowestLogN  = minLogN        // the lowest cost that is written or read, and the one that Create writes by default
+	usualMaxLog = defaultMaxLogN // the highest cost that Open reads by default
 )
 
 // take is the call's own copy of the passphrase; the caller's slice is zero afterwards.
@@ -127,8 +130,9 @@ func take(passphrase []byte) []byte {
 // The file is encrypted in memory; a temporary file beside path holds only ciphertext (mode 0600, synced), is hard-linked to path, and is
 // removed; then the directory is synced. A crash may leave a file ".tmp-…" of ciphertext. A file at path is never replaced (ErrExists).
 // The file system must have hard links. When only the sync of the directory fails, Create returns the key AND ErrNotSynced: the file is
-// there and opens, so keep the KeyID (and clear the Octets); it may not survive a power cut. With every other error there is no key and
-// no file.
+// there and opens, so keep the KeyID (and clear the Octets); it may not survive a power cut. With every other error there is no key, and
+// no file of this call is at path, with one exception: the hard link reported an error and the name could not be looked at afterwards.
+// The error then says that the file may be there; its key is lost to the caller, so a person removes it.
 //
 // Create does not open the file again before it succeeds: that is a second scrypt run of the same memory and time, and reading back what
 // was just written shows the copy in the page cache, not the one on the disk. So a host opens the file once, with Open, before it relies
@@ -215,7 +219,7 @@ func Open(path, algorithm, keyID string, passphrase []byte, o Options) (software
 	if err != nil {
 		return software.Key{}, err
 	}
-	if logN < minLogN || logN > most {
+	if logN < lowestLogN || logN > most {
 		return software.Key{}, ErrCost
 	}
 	if err := checkMemory(logN); err != nil {

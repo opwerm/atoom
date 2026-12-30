@@ -85,6 +85,11 @@ go-test part="":
           | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/ && !/^no test files$/' ; test "${PIPESTATUS[0]}" -eq 0)
     done
 
+# The cases of key/software/lockedfile that lock the memory, without the race detector. They need an unlimited memory lock limit; with
+# ATOOM_REQUIRE_LOCKED_MEMORY=1, as in CI, a case that cannot run fails.
+go-test-locked:
+    cd key/software && go test -count=1 -v -run '^TestHardened$' ./lockedfile
+
 # Lint every Go module with the one configuration of the root.
 go-lint:
     #!/usr/bin/env bash

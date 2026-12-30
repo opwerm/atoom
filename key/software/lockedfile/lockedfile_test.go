@@ -8,11 +8,11 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -173,7 +173,7 @@ func TestWhatWasChanged(t *testing.T) {
 	}{
 		{"salt", flip(raw, salt), ErrPassphrase},
 		{"stanza body", flip(raw, body), ErrPassphrase},
-		{"cost within bounds", bytes.Replace(raw, []byte(" 18\n"), []byte(" 19\n"), 1), ErrPassphrase},
+		{"cost within bounds", withCost(t, raw, testLogN, testLogN+1), ErrPassphrase},
 		{"header MAC", flip(raw, mac), ErrDamaged},
 		{"payload", append(bytes.Clone(raw[:len(raw)-1]), raw[len(raw)-1]^1), ErrDamaged},
 		{"cut payload", raw[:len(raw)-20], ErrDamaged},
@@ -184,7 +184,7 @@ func TestWhatWasChanged(t *testing.T) {
 		{"another stanza type", bytes.Replace(raw, []byte("-> scrypt"), []byte("-> scrypu"), 1), ErrDamaged},
 		{"a second stanza", second, ErrDamaged},
 		{"salt of another length", bytes.Replace(raw, raw[salt:salt+4], nil, 1), ErrDamaged},
-		{"cost that is no number", bytes.Replace(raw, []byte(" 18\n"), []byte(" 1x\n"), 1), ErrDamaged},
+		{"cost that is no number", bytes.Replace(raw, []byte(" "+strconv.Itoa(testLogN)+"\n"), []byte(" 1x\n"), 1), ErrDamaged},
 		{"over 4 KiB", append(bytes.Clone(raw), make([]byte, maxFile)...), ErrDamaged},
 	} {
 		opens(t, c.name, write(t, c.raw), purpose.ES384, k.KeyID, phrase, Options{}, c.want)
@@ -204,9 +204,7 @@ func ageFile(t *testing.T, content []byte, logN int) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if logN != 0 {
-		r.SetWorkFactor(logN)
-	}
+	r.SetWorkFactor(logN)
 	var out bytes.Buffer
 	w, err := age.Encrypt(&out, r)
 	if err != nil {
@@ -221,22 +219,10 @@ func ageFile(t *testing.T, content []byte, logN int) []byte {
 	return out.Bytes()
 }
 
-// The defaults of the age library are what the plain age command uses, in both directions.
-func TestTheDefaultsOfAge(t *testing.T) {
-	path, k := newFile(t, purpose.ES384)
-	id, err := age.NewScryptIdentity(phrase)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := age.Decrypt(bytes.NewReader(read(t, path)), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := io.ReadAll(r)
-	if err != nil || !bytes.Equal(der, k.Octets) {
-		t.Fatal("age reads another content", err)
-	}
-	opens(t, "a file of age", write(t, ageFile(t, k.Octets, 0)), purpose.ES384, k.KeyID, phrase, Options{}, nil)
+// A file that the age library, and so the age command, writes opens. The other direction is in TestTheNormalMinimumHolds.
+func TestAFileOfAgeOpens(t *testing.T) {
+	_, k := newFile(t, purpose.ES384)
+	opens(t, "a file of age", write(t, ageFile(t, k.Octets, testLogN)), purpose.ES384, k.KeyID, phrase, Options{}, nil)
 }
 
 func TestWhatIsNotOneKey(t *testing.T) {
@@ -248,7 +234,7 @@ func TestWhatIsNotOneKey(t *testing.T) {
 		"a key and one octet": append(bytes.Clone(k.Octets), 0),
 		"the key as base64":   []byte(base64.StdEncoding.EncodeToString(k.Octets)),
 	} {
-		opens(t, name, write(t, ageFile(t, content, 0)), purpose.ES384, k.KeyID, phrase, Options{}, ErrDamaged)
+		opens(t, name, write(t, ageFile(t, content, testLogN)), purpose.ES384, k.KeyID, phrase, Options{}, ErrDamaged)
 	}
 }
 
@@ -259,33 +245,6 @@ func allocated(f func()) uint64 {
 	f()
 	runtime.ReadMemStats(&after)
 	return after.TotalAlloc - before.TotalAlloc
-}
-
-func TestCosts(t *testing.T) {
-	_, k := newFile(t, purpose.ES384)
-	low := write(t, ageFile(t, k.Octets, 17))
-	path := filepath.Join(t.TempDir(), "k20")
-	k20, err := Create(path, purpose.ES384, pass(), Options{LogN: 20, MaxLogN: 20})
-	if err != nil {
-		t.Fatal(err)
-	}
-	high := write(t, bytes.Replace(read(t, path), []byte(" 20\n"), []byte(" 23\n"), 1))
-	if n := allocated(func() {
-		opens(t, "cost 17", low, purpose.ES384, k.KeyID, phrase, Options{}, ErrCost)
-		opens(t, "cost 20 by default", path, purpose.ES384, k20.KeyID, phrase, Options{}, ErrCost)
-		opens(t, "cost 23", high, purpose.ES384, k20.KeyID, phrase, Options{MaxLogN: 22}, ErrCost)
-	}); n > 16<<20 {
-		t.Errorf("a refused cost allocated %d octets: scrypt ran", n)
-	}
-	opens(t, "cost 20 with MaxLogN 20", path, purpose.ES384, k20.KeyID, phrase, Options{MaxLogN: 20}, nil)
-	for _, o := range []Options{{LogN: 17}, {LogN: 20}, {LogN: -1}, {MaxLogN: 17}, {MaxLogN: 23}, {LogN: 21, MaxLogN: 20}} {
-		p := pass()
-		if _, err := Create(filepath.Join(t.TempDir(), "k"), purpose.ES384, p, o); !errors.Is(err, ErrCost) {
-			t.Errorf("Create %+v: %v", o, err)
-		}
-		wiped(t, p)
-		opens(t, "Open with options out of bounds", path, purpose.ES384, k20.KeyID, phrase, o, ErrCost)
-	}
 }
 
 func TestShortPassphrase(t *testing.T) {
