@@ -10,17 +10,10 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unsafe"
 
+	"atoom.id/common/age/agetest"
 	"atoom.id/common/observe"
 )
-
-// shifted is t with its wall clock moved by d and its monotonic reading as it was: what a process sees after it was frozen for d, or
-// after its wall clock was set. The first word of a time.Time with a monotonic reading holds the wall seconds above 30 bits.
-func shifted(t time.Time, d time.Duration) time.Time {
-	*(*uint64)(unsafe.Pointer(&t)) += uint64(int64(d/time.Second) << 30) //nolint:gosec // a test of clocks
-	return t
-}
 
 // clientCalls is an observer that keeps the client calls of the seal contract.
 type clientCalls struct {
@@ -90,23 +83,23 @@ func TestTheCallsAreCounted(t *testing.T) {
 		t.Errorf("the observer saw %q, want %q", seen.codes, want)
 	}
 	// The process is frozen for ten minutes: the window is over by the wall clock alone.
-	now = shifted(base, 10*time.Minute)
+	now = agetest.Step(base, 10*time.Minute)
 	call()
 	got := lines(&log, "in one minute")
-	if len(got) != 1 || !strings.Contains(got[0], "operation=seal sent=3 ok=1 too_many=2 failed=0 again=2") {
+	if len(got) != 1 || !strings.Contains(got[0], "operation=seal tries=3 ok=1 too_many=2 failed=0 again=2") {
 		t.Errorf("the first window: %q", got)
 	}
 	// A wall clock that was set back ends a window too.
 	log.Reset()
-	now = shifted(base, -time.Hour)
+	now = agetest.Step(base, -time.Hour)
 	call()
-	if got := lines(&log, "in one minute"); len(got) != 1 || !strings.Contains(got[0], "sent=1 ok=1 too_many=0 failed=0 again=0") {
+	if got := lines(&log, "in one minute"); len(got) != 1 || !strings.Contains(got[0], "tries=1 ok=1 too_many=0 failed=0 again=0") {
 		t.Errorf("after the clock was set back: %q", got)
 	}
 	// Close writes what is left.
 	log.Reset()
 	svc.Close()
-	if got := lines(&log, "in one minute"); len(got) != 1 || !strings.Contains(got[0], "sent=1 ") {
+	if got := lines(&log, "in one minute"); len(got) != 1 || !strings.Contains(got[0], "tries=1 ") {
 		t.Errorf("at the close: %q", got)
 	}
 }
