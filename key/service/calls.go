@@ -63,10 +63,22 @@ type callError struct {
 	silent bool
 	// reset says that the other side gave up the one request with an internal error, as a server does that fails on what it was sent.
 	reset bool
-	// about says that an address gave an answer that may be about what was asked; at is its place in the list, or -1.
-	about bool
+	// about is the most that the answer of an address may be about; at is that address's place in the list, or -1.
+	about reach
 	at    int
 }
+
+// reach is what an answer may be about, and so which other parts of a gathered call may get another one.
+type reach int
+
+const (
+	// reachCall: the service, or the call as a whole. No part of it is answered otherwise.
+	reachCall reach = iota
+	// reachKey: one data key. The items of another key may open.
+	reachKey
+	// reachItem: perhaps one item. The others may open.
+	reachItem
+)
 
 func (e *callError) Error() string {
 	s := "the call failed: " + e.cause + " (" + e.code.String()
@@ -81,22 +93,36 @@ func (e *callError) Is(target error) bool {
 	return target == ErrUnavailable && (e.kind == kindLocked || e.kind == kindBusy || e.kind == kindAway && e.cause != "tls")
 }
 
-// aboutRequest says whether the answer may be about what was asked, so that a part of a gathered call may get another one.
-func (e *callError) aboutRequest() bool {
+// reachOf says what the answer may be about.
+func (e *callError) reachOf() reach {
 	switch {
 	case e.kind == kindLocked || e.kind == kindBusy || e.kind == kindCaller || e.code == connect.CodeUnauthenticated:
-		return false
+		return reachCall
 	// The store of the service is away, or the service says no more than that it cannot serve now.
 	case e.reason == "store" || e.code == connect.CodeUnavailable && e.reason == "":
-		return false
+		return reachCall
 	case e.reset:
-		return true
+		return reachItem
+	case e.cause == "timeout" || e.cause == "tls" || e.cause == "unreachable" || e.cause == "token_file":
+		return reachCall
 	}
-	return e.cause != "timeout" && e.cause != "tls" && e.cause != "unreachable" && e.cause != "token_file"
+	switch {
+	// The service is starting, has no policy, cannot write its records, cannot reach its root or its list of recipients, or its
+	// root refuses it or is another one.
+	case e.code == connect.CodeUnavailable && (e.reason == "starting" || e.reason == "policy" || e.reason == "record" ||
+		e.reason == "denied" || e.reason == "root" || e.reason == "recipients"),
+		e.code == connect.CodeFailedPrecondition && e.reason == "root":
+		return reachCall
+	// A data key that is not wrapped for this instance, was dropped while it was opened, or does not open under the root.
+	case e.code == connect.CodeUnavailable && (e.reason == "wrap" || e.reason == "stale"),
+		e.code == connect.CodeFailedPrecondition && e.reason == "blob":
+		return reachKey
+	}
+	return reachItem
 }
 
 // errAnswer is an answer that does not have what the call asked for.
-var errAnswer = &callError{kind: kindBroken, cause: "answer", code: connect.CodeInternal, about: true, at: -1}
+var errAnswer = &callError{kind: kindBroken, cause: "answer", code: connect.CodeInternal, about: reachItem, at: -1}
 
 // callerError is the error of a caller whose context ended with err.
 func callerError(err error) *callError {
@@ -227,6 +253,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 type slot struct {
 	s    *Service
 	held bool
+	jobs []*openJob // the opens of the gathered call that uses the slot, or nil
 }
 
 // take holds a slot, within ctx.
@@ -251,7 +278,7 @@ func (t *slot) free() {
 }
 
 // waitTurn waits until the address may be asked, holding no slot while it waits, and then holds one. A caller whose deadline lies
-// before that time is told at once.
+// before that time is told at once, also one that waits in the queue or in this gathered call.
 func (s *Service) waitTurn(ctx context.Context, sl *slot, b *backend) *callError {
 	var waited time.Time
 	for {
@@ -262,6 +289,7 @@ func (s *Service) waitTurn(ctx context.Context, sl *slot, b *backend) *callError
 		if left := time.Until(until); left > 0 && until.After(waited) {
 			// A random quarter more, so that the callers that were held together do not come back together.
 			wait := left + rand.N(left/4+time.Millisecond) //nolint:gosec // jitter, not a secret
+			s.turnAway(b, sl.jobs)
 			if deadline, ok := ctx.Deadline(); ok {
 				if deadline.Before(until) {
 					return busyError(left)
@@ -323,21 +351,20 @@ func ask[T any](ctx context.Context, s *Service, sl *slot, from int, do func(con
 		s.mu.Unlock()
 	}
 	var worst *callError
-	// again: a lost connection has been answered with a second try; once in a call.
-	again := false
+	var done once
 	// stay: the first address was passed over after a try too short to say that it is silent, so the address in use stays.
-	stay, about, at := false, false, -1
+	stay, about, at := false, reachCall, -1
 	for i := range s.backends {
 		n := (from + i) % len(s.backends)
-		out, err := askOne(ctx, s, sl, s.backends[n], i == len(s.backends)-1, &again, do)
+		out, err := askOne(ctx, s, sl, s.backends[n], i == len(s.backends)-1, &done, do)
 		if err == nil {
 			if !stay {
 				s.use(n)
 			}
 			return out, nil
 		}
-		if !about && err.aboutRequest() {
-			about, at = true, n
+		if r := err.reachOf(); r > about {
+			about, at = r, n
 		}
 		// A silent address is left, also when this caller gets no answer of another one.
 		switch {
@@ -365,15 +392,22 @@ func ask[T any](ctx context.Context, s *Service, sl *slot, from int, do func(con
 	return zero, &out
 }
 
+// once is what a call does at most one time.
+type once struct {
+	lost  bool // a lost connection has been answered with a second try
+	token bool // a refused sign-in has been answered with a second try, with another token
+}
+
 // askOne asks one address, and asks it again after a wait while it says "too many" and the caller has the time. A try of the last
 // address may take all the time the caller has left, and a try of any other three quarters of it.
 //
-// A try whose connection was lost is sent once more, on a new connection and within the same time, unless again says that this call
-// has done so; a time that the service has named meanwhile is waited for first. Every call that the driver makes may arrive twice:
+// A try whose connection was lost is sent once more, on a new connection and within the same time, unless done says that this call
+// has done so; a time that the service has named meanwhile is waited for first. So is, once in a call, a try that the service refused
+// as unauthenticated when the token file holds another token than the one that was sent. Every call that the driver makes may arrive twice:
 // Seal gives another envelope that is as good, and the one that was lost is used by nobody; Open and Capabilities change nothing.
 // Nothing is left behind but what the service counts and writes of any call: one more in its limits, one more seal of the data key, a
 // line in its journal.
-func askOne[T any](ctx context.Context, s *Service, sl *slot, b *backend, last bool, again *bool, do func(context.Context, sealv1alpha1connect.SealServiceClient) (T, error)) (T, *callError) {
+func askOne[T any](ctx context.Context, s *Service, sl *slot, b *backend, last bool, done *once, do func(context.Context, sealv1alpha1connect.SealServiceClient) (T, error)) (T, *callError) {
 	var zero T
 	backoff := firstBusyWait
 	for try := 0; ; try++ {
@@ -395,8 +429,16 @@ func askOne[T any](ctx context.Context, s *Service, sl *slot, b *backend, last b
 		var ce *callError
 		if err != nil {
 			ce = classify(ctx, tctx, err, st)
-			if !*again && st.lost(ce, err) && s.waitTurn(tctx, sl, b) == nil {
-				*again, st.connected = true, false
+			if !done.lost && st.lost(ce, err) && s.waitTurn(tctx, sl, b) == nil {
+				done.lost, st.connected = true, false
+				if out, err = do(tctx, b.client); err != nil {
+					ce = classify(ctx, tctx, err, st)
+				}
+			}
+			// The token may have ended between two reads of its file, which is renewed from outside.
+			if err != nil && !done.token && ce.code == connect.CodeUnauthenticated && s.token.renewed(st.sent, time.Now()) &&
+				s.waitTurn(tctx, sl, b) == nil {
+				done.token, *st = true, status{}
 				if out, err = do(tctx, b.client); err != nil {
 					ce = classify(ctx, tctx, err, st)
 				}
@@ -420,7 +462,11 @@ func askOne[T any](ctx context.Context, s *Service, sl *slot, b *backend, last b
 			wait, backoff = backoff, 2*backoff
 		}
 		ce.after = min(wait, maxNamedWait)
-		b.hold(time.Now().Add(ce.after))
+		until := time.Now().Add(ce.after)
+		b.hold(until)
+		if named > 0 {
+			b.name(until)
+		}
 		if try == maxBusy || named > maxNamedWait {
 			ce.after = wait
 			return zero, ce

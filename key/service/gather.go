@@ -29,6 +29,7 @@ type openJob struct {
 	item *sealv1alpha1.OpenItem
 	done chan openResult // holds one
 	gone bool            // its caller left; guarded by Service.mu
+	told bool            // it was answered before its call was; guarded by Service.mu
 }
 
 type openResult struct {
@@ -86,11 +87,42 @@ func (s *Service) abandon(j *openJob) {
 func (s *Service) deliver(j *openJob, r openResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if j.told {
+		clear(r.plaintext)
+		return
+	}
 	if j.gone || j.ctx.Err() != nil {
 		clear(r.plaintext)
 		r = openResult{err: callerError(context.Canceled)}
 	}
 	j.done <- r
+}
+
+// turnAway answers "busy" at once to the opens whose deadline lies before the time that the service named for the address b: those
+// of the gathered call that waits for it, and, when b is the address in use, those of the queue.
+func (s *Service) turnAway(b *backend, sent []*openJob) {
+	until := b.namedUntil()
+	left := time.Until(until)
+	if left <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	turn := func(j *openJob) bool {
+		deadline, ok := j.ctx.Deadline()
+		if !ok || !deadline.Before(until) || j.told || j.gone {
+			return false
+		}
+		j.told = true
+		j.done <- openResult{err: busyError(left)}
+		return true
+	}
+	for _, j := range sent {
+		turn(j)
+	}
+	if s.backends[s.current] == b {
+		s.pending = slices.DeleteFunc(s.pending, turn)
+	}
 }
 
 // drain takes a slot and then what waits, and opens it, until nothing waits.
@@ -175,14 +207,34 @@ func batchContext(batch []*openJob) (context.Context, context.CancelFunc) {
 	}
 }
 
+// byKey parts the jobs by the data key that opens them, in the order they came. The purpose and the scope name it, and the first six
+// octets of an envelope of the contract, its version, purpose code and generation.
+func byKey(batch []*openJob) [][]*openJob {
+	var out [][]*openJob
+	at := map[[3]string]int{}
+	for _, j := range batch {
+		e := j.item.GetEnvelope()
+		key := [3]string{j.item.GetPurpose(), j.item.GetScope(), string(e[:min(len(e), 6)])}
+		i, ok := at[key]
+		if !ok {
+			i, at[key] = len(out), len(out)
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], j)
+	}
+	return out
+}
+
 // openBatch opens the items of the jobs in one call. Open is all or none and an answer does not say which item it is about, so a batch
-// with an answer that may be about one item is halved until the answer reaches the callers it belongs to. The halves are asked from the
-// address that gave such an answer; from is that address, or -1 for the one in use.
+// with an answer that may be about one item is halved until the answer reaches the callers it belongs to, and one with an answer about
+// one key is parted by key. Those parts are asked from the address that gave such an answer; from is that address, or -1 for the one in
+// use.
 func (s *Service) openBatch(ctx context.Context, sl *slot, from int, batch []*openJob) {
 	req := &sealv1alpha1.OpenRequest{Items: make([]*sealv1alpha1.OpenItem, len(batch))}
 	for i, j := range batch {
 		req.Items[i] = j.item
 	}
+	sl.jobs = batch
 	res, err := ask(ctx, s, sl, from, func(ctx context.Context, c sealv1alpha1connect.SealServiceClient) (*sealv1alpha1.OpenResponse, error) {
 		res, err := c.Open(ctx, connect.NewRequest(req))
 		if err != nil {
@@ -197,10 +249,20 @@ func (s *Service) openBatch(ctx context.Context, sl *slot, from int, batch []*op
 		err = errAnswer
 	}
 	var ce *callError
-	if errors.As(err, &ce) && len(batch) > 1 && ce.about && ctx.Err() == nil {
-		s.openBatch(ctx, sl, ce.at, batch[:len(batch)/2])
-		s.openBatch(ctx, sl, ce.at, batch[len(batch)/2:])
-		return
+	if errors.As(err, &ce) && len(batch) > 1 && ctx.Err() == nil {
+		var parts [][]*openJob
+		switch ce.about {
+		case reachItem:
+			parts = [][]*openJob{batch[:len(batch)/2], batch[len(batch)/2:]}
+		case reachKey:
+			parts = byKey(batch)
+		}
+		if len(parts) > 1 {
+			for _, part := range parts {
+				s.openBatch(ctx, sl, ce.at, part)
+			}
+			return
+		}
 	}
 	for i, j := range batch {
 		r := openResult{err: err}

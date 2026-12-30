@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -38,8 +39,54 @@ type backend struct {
 	http   *http.Client // its connections
 	client sealv1alpha1connect.SealServiceClient
 
-	mu   sync.Mutex
-	held time.Time // the service named it: nothing is sent before
+	mu    sync.Mutex
+	held  time.Time // after "too many": nothing is sent before
+	named time.Time // the part of held that the service named itself, with Retry-After
+}
+
+func (b *backend) namedUntil() time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.named
+}
+
+// name notes that the service named the time itself.
+func (b *backend) name(until time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if until.After(b.named) {
+		b.named = until
+	}
+}
+
+// tokenLook is the token file as it was last read after a refused sign-in.
+type tokenLook struct {
+	file string
+
+	mu  sync.Mutex
+	at  time.Time         // when the last read began
+	sum [sha256.Size]byte // of the header that the token of that read makes; zero when there was none
+}
+
+// renewed says whether the file holds another token than the one whose header has the digest sent, which the service refused at
+// refused. Refusals that arrived before the last read began take what it found: calls of one moment read the file once.
+func (l *tokenLook) renewed(sent [sha256.Size]byte, refused time.Time) bool {
+	var none [sha256.Size]byte
+	if l.file == "" || sent == none {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.at.After(refused) {
+		l.at, l.sum = time.Now(), none
+		if raw, err := secretfile.Read(l.file, maxToken); err == nil {
+			if token := strings.TrimSpace(string(raw)); token != "" {
+				l.sum = sha256.Sum256([]byte("Bearer " + token))
+			}
+			clear(raw)
+		}
+	}
+	return l.sum != none && l.sum != sent
 }
 
 func (b *backend) heldUntil() time.Time {
@@ -67,6 +114,8 @@ type status struct {
 	connected  bool          // the request got a connection
 	answered   bool          // something answered that does not speak the protocol, such as a proxy with a page of its own
 	named      bool          // the answer has a Retry-After
+	// sent is the digest of the Authorization header of the request that was answered; zero when it had none.
+	sent [sha256.Size]byte
 }
 
 type statusKey struct{}
@@ -92,6 +141,12 @@ func (r recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 		// An answer of the service that may be lost on its way is Protobuf with status 200; anything else has been said.
 		s.answered = s.answered || res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/proto"
 		s.named = s.named || res.Header.Get("Retry-After") != ""
+		// The transport under this one adds the token to a copy of the request: the answer has the request as it went.
+		if res.Request != nil {
+			if header := res.Request.Header.Get("Authorization"); header != "" {
+				s.sent = sha256.Sum256([]byte(header))
+			}
+		}
 		if res.StatusCode == http.StatusTooManyRequests {
 			s.tooMany, s.retryAfter = true, retryAfter(res.Header.Get("Retry-After"), time.Now())
 		}
