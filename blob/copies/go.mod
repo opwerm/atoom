@@ -5,8 +5,8 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/blob v0.42.0
-	atoom.id/common v0.42.0
+	atoom.id/blob v0.43.0
+	atoom.id/common v0.43.0
 	connectrpc.com/connect v1.21.1
 )
 

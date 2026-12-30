@@ -5,7 +5,27 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.43.0 - 2026-12-30
+
+One version for the whole repository: every library is tagged 0.43.0, changed or not.
+
+Libraries that changed since v0.42.0:
+- `blocks/seal`
+- `blocks/token`
+- `common`
+- `embed`
+- `key`
+- `key/openbao`
+- `key/service`
+- `key/software`
+- `model`
+- `policy`
+- `rerank`
+- `socket`
+- `source/appconfig`
+- `transcribe`
+- `transcribe/conformance`
+- `transcribe/openai`
 
 ### Added
 
