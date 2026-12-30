@@ -63,7 +63,7 @@ An engine can hear speech and give no text for it. `extent.unread` says where ([
 | set, no `times` | the engine reports that it knows of no lost speech |
 | set, with `times` | speech was heard there and the answer has no text for it |
 
-The `times` come in the order of the recording, without overlap, within it, at most 1024 (`transcribe.MaxUnread`); they do not count towards `text_bytes`. A time that starts after what `duration_ms` keeps is left out: `input_cut` says it. It is the engine's own report and no proof: music or noise can look like speech, and a time of which only a part of the text is missing need not be listed. So it is no refusal. A host that must lose no speech marks the text and has a person listen there. An answer with no segment and with `times` means that speech was heard and none of it was written down.
+The `times` come in the order of the recording, without overlap, within it, at most 1024 (`transcribe.MaxUnread`); they do not count towards `text_bytes`. A driver whose engine names more joins the rest into the last one, which can then cover speech that was read. A time that starts after what `duration_ms` keeps is left out: `input_cut` says it. It is the engine's own report and no proof: music or noise can look like speech, and a time of which only a part of the text is missing need not be listed. So it is no refusal. A host that must lose no speech marks the text and has a person listen there. An answer with no segment and with `times` means that speech was heard and none of it was written down.
 
 ## Outcomes
 

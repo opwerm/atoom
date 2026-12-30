@@ -1149,7 +1149,8 @@ func (x *Extent) GetUnread() *UnreadSpeech {
 type UnreadSpeech struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// In the order of the recording, without overlap, each within the recording; at most 1024. A time that starts after the part
-	// that was kept (Limits.duration_ms) is left out: input_cut says it.
+	// that was kept (Limits.duration_ms) is left out: input_cut says it. When the engine names more than fit, the last one covers
+	// all the rest, and so can cover speech that was read.
 	Times         []*TimeSpan `protobuf:"bytes,1,rep,name=times,proto3" json:"times,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

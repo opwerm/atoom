@@ -62,6 +62,7 @@ func TestUnreadSpeechIsGivenAsTheServerSaysIt(t *testing.T) {
 		"null":                        {unread: `, "unread": null`},
 		"nothing lost":                {unread: `, "unread": []`, want: spans()},
 		"two times":                   {unread: `, "unread": [{"start": 0, "end": 0.25}, {"start": 1.5, "end": 5.2}]`, want: spans([2]uint64{0, 250}, [2]uint64{1500, 5200})},
+		"one that starts at its end":  {unread: `, "unread": [{"start": 1.5, "end": 2}, {"start": 2, "end": 3}]`, limit: 2000, want: spans([2]uint64{1500, 2000})},
 		"one that starts in the part": {unread: `, "unread": [{"start": 1.5, "end": 4}, {"start": 4.5, "end": 5}]`, limit: 2000, want: spans([2]uint64{1500, 4000})},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -80,13 +81,38 @@ func TestUnreadSpeechIsGivenAsTheServerSaysIt(t *testing.T) {
 	}
 }
 
-func TestAsManyUnreadTimesAsThePortHoldsAreGiven(t *testing.T) {
-	res, err := answering(t, shaped(many(transcribe.MaxUnread)), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := len(res.GetExtent().GetUnread().GetTimes()); n != transcribe.MaxUnread {
-		t.Errorf("%d times", n)
+// The times of many are a millisecond long and start every second millisecond: time i is from 2i to 2i+1.
+func TestMoreUnreadTimesThanThePortHoldsAreJoinedInTheLast(t *testing.T) {
+	for name, c := range map[string]struct {
+		given       int
+		limit, last uint64 // the duration kept, and where the last time ends
+		want        int
+	}{
+		"as many as fit":                      {given: 1024, last: 2047, want: 1024},
+		"one more":                            {given: 1025, last: 2049, want: 1024},
+		"many more":                           {given: 1128, last: 2255, want: 1024},
+		"the later ones are dropped first":    {given: 1128, limit: 2000, last: 1999, want: 1000},
+		"dropped ones are not in the joining": {given: 1128, limit: 2050, last: 2049, want: 1024},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := answering(t, shaped(many(c.given)), c.limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			times := res.GetExtent().GetUnread().GetTimes()
+			if len(times) != c.want || c.want > transcribe.MaxUnread {
+				t.Fatalf("%d times, want %d", len(times), c.want)
+			}
+			for i, s := range times[:len(times)-1] {
+				if s.GetStartMs() != uint64(2*i) || s.GetEndMs() != uint64(2*i+1) {
+					t.Fatalf("time %d is %v", i, s)
+				}
+			}
+			last := times[len(times)-1]
+			if last.GetStartMs() != uint64(2*(c.want-1)) || last.GetEndMs() != c.last || last.GetEndMs() > res.GetExtent().GetTotalMs() { //nolint:gosec // above 0
+				t.Errorf("the last time is %v, want to %d ms", last, c.last)
+			}
+		})
 	}
 }
 
@@ -102,7 +128,6 @@ func TestABadListOfUnreadSpeechIsABadAnswer(t *testing.T) {
 		"out of order":     `, "unread": [{"start": 3, "end": 4}, {"start": 1, "end": 2}]`,
 		"overlap":          `, "unread": [{"start": 1, "end": 3}, {"start": 2, "end": 4}]`,
 		"past the end":     `, "unread": [{"start": 5, "end": 5.3}]`,
-		"too many":         many(transcribe.MaxUnread + 1),
 		"past all numbers": `, "unread": [{"start": 1, "end": 1e999}]`,
 	} {
 		t.Run(name, func(t *testing.T) {

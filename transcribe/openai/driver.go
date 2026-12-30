@@ -329,7 +329,9 @@ func (d *Driver) response(t client.Transcript, asked bool) *transcribev1alpha1.T
 }
 
 // unread is what the server reports of speech with no text, nil when it reports nothing of it. As a segment, a time that starts
-// in the part that is kept is whole; a later one is left out.
+// in the part that is kept is whole; a later one is left out. Of more times than the port holds, the last place takes one from
+// the start of the first that does not fit on its own to the end of the last: it can cover speech that was read, and hides none
+// that was not.
 func unread(t client.Transcript, limit uint64) *transcribev1alpha1.UnreadSpeech {
 	if !t.SaysUnread {
 		return nil
@@ -339,6 +341,10 @@ func unread(t client.Transcript, limit uint64) *transcribev1alpha1.UnreadSpeech 
 		if start := millis(s.Start); start < limit {
 			out.Times = append(out.Times, &transcribev1alpha1.TimeSpan{StartMs: start, EndMs: millis(s.End)})
 		}
+	}
+	if n := len(out.Times); n > transcribe.MaxUnread {
+		out.Times[transcribe.MaxUnread-1].EndMs = out.Times[n-1].GetEndMs()
+		out.Times = out.Times[:transcribe.MaxUnread]
 	}
 	return out
 }
