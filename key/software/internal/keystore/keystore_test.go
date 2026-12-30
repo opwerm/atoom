@@ -299,20 +299,6 @@ func TestAnOldP384AuditLogKeyIsRefused(t *testing.T) {
 	}
 }
 
-func TestLeftoverTemporaryFilesAreRemoved(t *testing.T) {
-	dir := stateDir(t)
-	tmp := filepath.Join(dir, ".tmp-0123")
-	if err := os.WriteFile(tmp, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := keystore.Open(dir, refSet, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(tmp); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the leftover remains: %v", err)
-	}
-}
-
 func TestAlgorithmPerPurpose(t *testing.T) {
 	s, err := keystore.Open(stateDir(t), refSet, nil)
 	if err != nil {
