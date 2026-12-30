@@ -127,7 +127,7 @@ func (b *Block) reserve(ctx context.Context, ref keyRef) (uint64, error) {
 	return 0, errStore
 }
 
-// readMark reads whether a generation is marked compromised.
+// readMark reads whether a generation is marked compromised. An item there that does not decode counts as a mark.
 func (b *Block) readMark(ctx context.Context, ref keyRef) (bool, error) {
 	res, err := b.opts.Items.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: []byte(b.stateKey("mark", ref)), Linearizable: true}))
 	if err != nil {
@@ -138,7 +138,7 @@ func (b *Block) readMark(ctx context.Context, ref keyRef) (bool, error) {
 	}
 	m := &sealv1alpha1.GenerationMark{}
 	if proto.Unmarshal(res.Msg.GetItem().GetValue(), m) != nil {
-		return false, errors.New("seal: a mark does not decode")
+		return true, nil
 	}
 	return m.GetCompromised(), nil
 }

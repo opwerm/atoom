@@ -1,6 +1,7 @@
 package seal
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
@@ -29,7 +30,7 @@ var errUntrusted = errors.New("seal: the wrap does not prove its maker")
 var errExhausted = errors.New("seal: the line has no generation left")
 
 const (
-	// maxSkipped is the most untrusted generations a walk goes past before it refuses.
+	// maxSkipped is the most generations, untrusted or marked compromised, that a walk goes past before it refuses.
 	maxSkipped = 32
 	// sharedSecretLen is the length of the x-coordinate of a P-384 point: what Ecdh answers.
 	sharedSecretLen = 48
@@ -115,21 +116,27 @@ func (b *Block) unwrapProven(ctx context.Context, ref keyRef, item wrapItem) ([]
 }
 
 // currentProven returns the current generation of a line of proven wraps: from the highest down, the first whose wrap for this instance
-// proves its maker, or that has wraps and none for this instance (which the use of the key then refuses, as in the first form). It is 0
-// when there is none. An untrusted generation is skipped, at most maxSkipped of them.
+// proves its maker, or that has wraps and none for this instance, or that has an untrusted wrap for this instance and wraps for others
+// (the use of the key then refuses the last two, as in the first form). It is 0 when there is none. A generation that has nothing but an
+// untrusted wrap for this instance is skipped, at most maxSkipped of them. A generation that is refused for its untrusted wrap is not
+// cached, so the next call reads the store again and sees a repair or another instance's rotation. A cached key that the listed wrap of
+// this instance is not the one of is not counted: the wrap is opened as one that was never opened.
 func (b *Block) currentProven(ctx context.Context, l line) (uint32, error) {
-	if g, ok := b.cache.generation(l); ok {
-		return g, nil
-	}
 walk:
 	for range 3 {
+		before := b.cache.seen(l)
 		wraps, err := b.listWraps(ctx, l.proven, b.linePrefix(l))
 		if err != nil {
 			return 0, err
 		}
-		own := map[uint32]bool{}
+		own, others := map[uint32]bool{}, map[uint32]bool{}
+		mine := map[uint32]wrapItem{}
 		for _, w := range wraps {
 			own[w.ref.generation] = own[w.ref.generation] || w.recipient == b.recipient
+			others[w.ref.generation] = others[w.ref.generation] || w.recipient != b.recipient
+			if w.recipient == b.recipient {
+				mine[w.ref.generation] = w
+			}
 		}
 		gens := make([]uint32, 0, len(own))
 		for g := range own {
@@ -141,12 +148,36 @@ walk:
 		for _, g := range gens {
 			ref := l.at(g)
 			err := error(nil)
-			if own[g] && b.cache.get(ref) == nil {
-				_, err = b.openShared(ctx, ref)
+			if own[g] {
+				e := b.cache.get(ref)
+				if e != nil && !bytes.Equal(wrapID(mine[g].wrap), e.from) {
+					b.staleKeys(func(r keyRef) bool { return r == ref })
+					b.cache.discard(ref)
+					e = nil
+				}
+				// A key below a generation that was passed over, cached before with no mark: the mark is read once before it is used.
+				if e != nil && skipped > 0 && !e.compromised {
+					marked, err := b.readMark(ctx, ref)
+					if err != nil {
+						return 0, err
+					}
+					if marked {
+						b.staleKeys(func(r keyRef) bool { return r == ref })
+						b.cache.discard(ref)
+						e = nil // opened again, with its mark
+					}
+				}
+				if e == nil {
+					_, err = b.openShared(ctx, ref)
+				}
 			}
 			switch {
 			case err == nil, errors.Is(err, errNotWrapped):
+				b.checkCurrent(ctx, l, before, g, own[g])
 				b.cache.setGeneration(l, g)
+				return g, nil
+			case errors.Is(err, errUntrusted) && others[g]:
+				b.checkCurrent(ctx, l, before, g, own[g])
 				return g, nil
 			case errors.Is(err, errUntrusted):
 				if skipped++; skipped > maxSkipped {
@@ -159,13 +190,14 @@ walk:
 				return 0, err
 			}
 		}
+		b.checkCurrent(ctx, l, before, 0, false)
 		return 0, nil
 	}
 	return 0, errKeyStale
 }
 
-// makeAt makes the data key of the generation from of a line, or finds it made. A generation that an untrusted item takes is passed over
-// for the next one. It returns the generation. In the first form nothing is untrusted, and it is from.
+// makeAt makes the data key of the generation from of a line, or finds it made. A generation that an untrusted item takes, and a number
+// with no key that is marked compromised, is passed over for the next one. It returns the generation.
 //
 // A make that a drop overtook after it wrote or found the key's wraps (errNotKept) has made the generation: the key is in the store and
 // only not in this instance's cache, so the caller goes on and the next call opens the key from its wrap. Answering a failure there would
@@ -179,11 +211,11 @@ func (b *Block) makeAt(ctx context.Context, l line, from uint32) (uint32, error)
 		switch {
 		case err == nil, errors.Is(err, errNotKept):
 			return g, nil
-		case !errors.Is(err, errUntrusted):
+		case !errors.Is(err, errUntrusted) && !errors.Is(err, errCompromised):
 			return 0, err
 		}
 		if skipped++; skipped > maxSkipped {
-			return 0, errUntrusted
+			return 0, err
 		}
 		if g == math.MaxUint32 {
 			return 0, errExhausted
@@ -223,6 +255,14 @@ func (b *Block) replaceUntrusted(ctx context.Context, ref keyRef) error {
 		delete(b.makes, ref)
 		b.flightMu.Unlock()
 	}()
+	// A number that is marked compromised gets no key, over an item or not. The mark is read after the registration, as a make reads it.
+	marked, err := b.readMark(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if marked {
+		return errCompromised
+	}
 	for range wrapAttempts {
 		there, ok, err := b.getWrap(ctx, ref, b.recipient)
 		if err != nil {

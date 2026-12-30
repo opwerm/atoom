@@ -196,13 +196,13 @@ type Recipients func(ctx context.Context) ([]*ecdh.PublicKey, error)
 
 // Event is a fact the block reports to the host's Observe: an audit fact for a host that keeps them. It names no value and no key.
 type Event struct {
-	Action     string // EventMake, EventWrap, EventUnwrap, EventErase, EventRotate, EventUntrusted or EventRefuse
+	Action     string // EventMake, EventWrap, EventUnwrap, EventErase, EventRotate, EventUntrusted, EventWarning or EventRefuse
 	Op         Op     // the call, for EventRefuse
 	Purpose    string
 	Scope      string
 	Generation uint32
 	Recipient  string // EventWrap, EventUnwrap, EventUntrusted: the recipient the wrap is for
-	Reason     string // EventRefuse: the refusal's reason; EventRotate: "limit", "compromised" or "min_generation" when the block rotated on its own
+	Reason     string // EventRefuse: the refusal's reason; EventRotate: "limit", "compromised" or "min_generation" when the block rotated on its own; EventWarning: WarningLower or WarningNotWrapped
 	Count      int    // EventMake: the wraps written; EventErase: the wraps deleted
 
 	// PairGeneration is the generation of a wrapped pair (EventOpenPair, EventRevokePair), the key port's uint64.
@@ -228,6 +228,20 @@ const (
 	// trusted key made. A host alarms on it. It names the purpose, the scope, the generation and the recipient, and is told at most once
 	// for a key in each CacheTTL.
 	EventUntrusted = "wrap.untrusted"
+	// EventWarning is something unusual in the current generation of a line, as read from the store. Nothing is refused because of it. It
+	// names the purpose, the scope, the current generation (0 for none) and a Reason. WarningLower is told once for each time the
+	// generation is lower, WarningNotWrapped at most once for a line in each CacheTTL.
+	EventWarning = "generation.warning"
+)
+
+// The reasons of an EventWarning.
+const (
+	// WarningLower is a current generation lower than one whose key this instance has held since it started. An Erase made by another
+	// instance does this too.
+	WarningLower = "lower"
+	// WarningNotWrapped is a current generation that has wraps and none for this instance. A call that needs its key is refused, unless
+	// this instance still holds the key in its cache.
+	WarningNotWrapped = "not_wrapped"
 )
 
 // Options is what a host gives the block.

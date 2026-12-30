@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Security
+
+- **`blocks/seal`: security fix, please update.** Update every instance that shares a store. Details follow in a later release.
+
 ## v0.40.0 - 2026-12-30
 
 One version for the whole repository: every library is tagged 0.40.0, changed or not.

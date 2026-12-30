@@ -32,7 +32,7 @@ const (
 	ReasonContext   = "context"   // a field of the context that the key port would refuse: empty, or over 1024 octets
 	ReasonAlgorithm = "algorithm" // not ES256 or ES384, not the purpose's algorithm, or not the algorithm of the opened key's curve
 	ReasonRoot      = "root"      // the root layer of the key port did not answer, or answered with another key than the block's root
-	ReasonStale     = "stale"     // a Forget, an Erase or a Close ended while the pair (or, on every attempt of a call, the data key) was being opened: the call is refused, and may be made again
+	ReasonStale     = "stale"     // a Forget, an Erase or a Close ended while the pair (or, on every attempt of a call, the data key) was being opened, or a Seal found no wrap at the generation it read, at every look: the call is refused, and may be made again
 	ReasonRevoked   = "revoked"   // RevokeWrapped named the pair: it is refused until the end of its generation's window, whoever holds its blob
 )
 
