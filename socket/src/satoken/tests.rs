@@ -1025,3 +1025,39 @@ async fn an_issuer_that_is_down_is_asked_less_and_less() {
     assert!(e.verify(&token()).await.is_ok());
     assert_eq!(e.iss.fetches() - before, 2, "a freeze starts anew");
 }
+
+#[tokio::test]
+async fn a_good_fetch_starts_the_pauses_again() {
+    let e = ready(|o| o.jwks_url = Some(format!("{}/openid/v1/jwks", o.issuer))).await;
+    let verify = async || {
+        // A new token each time: the steps of the clock outlive one.
+        let token = e.iss.mint(&Token::of(e.claims()));
+        assert!(e.verify(&token).await.is_ok(), "the set that is held");
+    };
+    e.iss.set_failing(true);
+    e.clock.add(REFRESH_EVERY * 2);
+    for _ in 0..121 {
+        verify().await;
+        e.clock.add(Duration::from_secs(1));
+    }
+    e.iss.set_failing(false);
+    verify().await; // waits for the good fetch
+    e.iss.set_failing(true);
+    // Up to twice the interval the set is refreshed behind the requests, every `RETRY_EVERY`.
+    for _ in 0..(REFRESH_EVERY * 2).as_secs() / RETRY_EVERY.as_secs() {
+        verify().await;
+        // The fetch behind the request ends.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        // An unknown kid keeps the issuer asked, so that no freeze is seen.
+        let unknown = Token::of(e.claims()).with_header("kid", Some(json!("made-up")));
+        assert!(e.verify(&e.iss.mint(&unknown)).await.is_err());
+        e.clock.add(RETRY_EVERY);
+    }
+    let before = e.iss.fetches();
+    for _ in 0..30 {
+        verify().await;
+        e.clock.add(Duration::from_secs(1));
+    }
+    // The try and one more at once, then tries after 1, 2, 4 and 8 seconds.
+    assert_eq!(e.iss.fetches() - before, 6);
+}

@@ -25,6 +25,9 @@
 //! A request looks at the age of the set too, by the wall clock as well, because the timer does not run in a frozen process. Past
 //! twice the refresh interval it waits for a new set, at most 2 seconds: a key that the issuer took away can still be accepted until
 //! the set is that old, and also after that while the issuer does not answer with a new set in that time, up to `keep_last_good`.
+//!
+//! While the set is that old the pause between two tries starts at 1 second and doubles. While the issuer was down the pause grows to
+//! 30 seconds, so a key that was taken away can still be accepted for up to 30 seconds after the issuer answers again.
 
 mod claims;
 mod fetch;

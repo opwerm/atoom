@@ -266,3 +266,43 @@ func TestASetFromBeforeAFreezeAfterAGivenUpWaitIsWaitedFor(t *testing.T) {
 	_, err := e.v.Verify(context.Background(), tok)
 	wantErr(t, "a key that the issuer took away", err, jwks.ErrKid)
 }
+
+// A good fetch starts the pauses again: after an outage, a recovery and a second outage the first pause is staleRetry, not the last one
+// of the first outage. Requests with an unknown kid keep the issuer asked between the two, so that no freeze is seen.
+func TestAGoodFetchStartsThePausesAgain(t *testing.T) {
+	e := ready(t, func(o *jwks.Options) { o.KeepLastGood = 24 * time.Hour })
+	verify := func() {
+		t.Helper()
+		// A new token each time: the steps of the clock outlive one.
+		verifyAll(t, e, e.iss.mint(t, "rsa-1", nil, e.claims()), 1)
+	}
+	down := func(failing bool) { e.iss.set(func() { e.iss.failing = failing }) }
+	down(true)
+	e.clock.Add(2*jwks.RefreshEvery + time.Second)
+	for range 121 {
+		verify()
+		e.clock.Add(time.Second)
+	}
+	down(false)
+	verify() // waits for the good fetch
+	down(true)
+	// Up to twice the interval the set is refreshed behind the requests, every RetryEvery.
+	for range 2 * jwks.RefreshEvery / jwks.RetryEvery {
+		verify()
+		time.Sleep(20 * time.Millisecond) // the fetch behind the request ends
+		unknown := e.iss.mint(t, "rsa-1", map[string]any{"kid": "made-up"}, e.claims())
+		if _, err := e.v.Verify(context.Background(), unknown); err == nil {
+			t.Fatal("a made-up kid verified")
+		}
+		e.clock.Add(jwks.RetryEvery)
+	}
+	hits := e.iss.Hits()
+	for range 30 {
+		verify()
+		e.clock.Add(time.Second)
+	}
+	// The try and one more at once, then tries after 1, 2, 4 and 8 seconds.
+	if got := e.iss.Hits() - hits; got != 6 {
+		t.Errorf("%d requests to the issuer in 30 s of the second outage; want 6", got)
+	}
+}
