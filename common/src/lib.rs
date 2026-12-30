@@ -6,5 +6,6 @@
 #![allow(clippy::all, missing_docs, unreachable_pub, unused_qualifications)]
 connectrpc::include_generated!();
 
+pub mod age;
 pub mod place;
 pub mod refusal;

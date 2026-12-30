@@ -207,6 +207,25 @@ async fn a_plain_document_is_loaded() {
 }
 
 #[tokio::test]
+async fn reload_if_due_makes_a_pass_only_when_one_is_due() {
+    let f = Fake::new(Watch::POLL);
+    f.set(bundle(PERMIT));
+    let l = Loader::start(Options::new(f.client())).await.unwrap();
+    f.set(bundle(FORBID));
+    assert!(l.reload_if_due().await.is_none(), "a pass just after one");
+    assert!(allowed(&l));
+    // With times that have passed already, a pass is due.
+    let mut opts = Options::new(f.client());
+    opts.poll_every = Duration::from_nanos(1);
+    opts.min_interval = Duration::from_nanos(1);
+    let l = Loader::start(opts).await.unwrap();
+    f.set(bundle(PERMIT));
+    let out = l.reload_if_due().await.expect("a pass is due");
+    assert_eq!(out.pass, Pass::Applied);
+    assert!(allowed(&l));
+}
+
+#[tokio::test]
 async fn a_cold_start_without_a_valid_set_is_refused() {
     let cases: Vec<(&str, Option<Vec<u8>>, Check)> = vec![
         ("no document", None, |e| {
