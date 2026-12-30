@@ -1,6 +1,6 @@
 # 0098. A page is cut into blocks before it is read
 
-Status: accepted, 2026-12-30 (the owner's decision). It adds to [0071](0071-ai-is-a-port-for-each-task.md), and uses the port of [0068](0068-convert-is-a-port.md) as it is.
+Status: accepted, 2026-12-30 (the owner's decision). Built, in 0.40.0: [`convert/scan-blocks`](../../convert/scan-blocks/README.md). It adds to [0071](0071-ai-is-a-port-for-each-task.md), and uses the port of [0068](0068-convert-is-a-port.md) as it is.
 
 ## Context
 

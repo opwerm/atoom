@@ -35,8 +35,6 @@ slog.SetDefault(t.Logger()) // stderr always, and the collector where an address
 defer t.Shutdown(ctx)
 ```
 
-**Not released.**
-
 ## Settings
 
 The standard variables. An empty variable is not set.
