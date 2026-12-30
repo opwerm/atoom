@@ -1,6 +1,6 @@
 # 0102. A key in a file that only a passphrase opens
 
-Status: proposed, 2026-12-30. Nothing is built or run; what is said about code was read.
+Status: accepted, 2026-12-30 (the owner's decision). When it was written nothing was built or run; what is said about code was read.
 
 ## Context
 
