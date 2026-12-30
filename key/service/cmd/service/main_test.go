@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"atoom.id/common/harden"
+	atoomsocket "atoom.id/socket"
 )
 
 func write(t *testing.T, text string) string {
@@ -58,6 +63,54 @@ func TestAServiceThatIsAwayHasItsOwnExitStatus(t *testing.T) {
 	args := []string{"check", "--address", away, "--seal-purpose", "keys", "--try-timeout", "1s", "--purposes", decl}
 	if code := run(context.Background(), args, &out, &said); code != exitAway {
 		t.Errorf("status %d: %s", code, &said)
+	}
+	// The program's name is said once, though the library's errors begin with the same word.
+	if line := said.String(); !strings.Contains(line, "service: the key service: capabilities, without a sign-in: ") || strings.Contains(line, "service: service:") {
+		t.Errorf("%s", line)
+	}
+}
+
+func TestTheCallerOfASocketIsItsUid(t *testing.T) {
+	if name := peerName(context.Background()); name != "" {
+		t.Errorf("a context of no call names %q", name)
+	}
+	dir, err := os.MkdirTemp("", "s") // t.TempDir is too long for a socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "s")
+	ctx, stop := context.WithCancel(context.Background())
+	named := make(chan string, 1)
+	served := make(chan error, 1)
+	go func() {
+		served <- atoomsocket.Serve(ctx, atoomsocket.Config{Socket: path}, "/", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			named <- peerName(r.Context())
+		}))
+	}()
+	defer func() {
+		stop()
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	}()
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", path)
+	}}}
+	defer client.CloseIdleConnections()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		res, err := client.Get("http://key/")
+		if err == nil {
+			_ = res.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
+	if name, want := <-named, fmt.Sprintf("uid %d", os.Getuid()); name != want {
+		t.Errorf("%q, want %q", name, want)
 	}
 }
 

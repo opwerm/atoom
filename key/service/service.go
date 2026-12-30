@@ -120,6 +120,7 @@ type Service struct {
 	proofs   map[string]string
 	caller   func(context.Context) string
 	logger   *slog.Logger
+	signIn   string // how the driver signs in, for the error of a check
 
 	backends   []*backend
 	maxBatch   int
@@ -179,7 +180,7 @@ func New(opts Options) (*Service, error) {
 	}
 	s := &Service{
 		purposes: set, targets: targets, proofs: opts.Proofs, caller: opts.Caller, logger: opts.Logger,
-		backends: backends, maxBatch: opts.MaxBatch, tryTimeout: opts.TryTimeout,
+		signIn: signInOf(opts), backends: backends, maxBatch: opts.MaxBatch, tryTimeout: opts.TryTimeout,
 		slots: make(chan struct{}, opts.MaxCalls), sleep: sleep, token: tokenLook{file: opts.TokenFile}, calls: calls,
 	}
 	calls.logger = s.log

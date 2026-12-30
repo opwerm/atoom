@@ -46,6 +46,26 @@ func (s *Service) sealPurposes(ctx context.Context) (map[string]bool, error) {
 	return out, nil
 }
 
+// signInOf says how the driver signs in, by the settings that the operator gave. It names no token, no file and nothing of a
+// certificate.
+func signInOf(o Options) string {
+	switch {
+	case o.TokenFile != "" && o.CertFile != "":
+		return "signed in with the token of the token file and the client certificate"
+	case o.TokenFile != "":
+		return "signed in with the token of the token file"
+	case o.CertFile != "":
+		return "signed in with the client certificate"
+	}
+	return "without a sign-in"
+}
+
+// refusedAt says which call of a check failed, at which seal purpose and scope of the service and with which sign-in, so that an
+// operator sees which right is missing.
+func (s *Service) refusedAt(call string, t Target, err error) error {
+	return fmt.Errorf("%s with the seal purpose %q and the scope %q, %s: %w", call, t.Purpose, t.Scope, s.signIn, err)
+}
+
 // Check holds each declared root to the service, with the rights that the declaration asks for and no other. The service declares the
 // seal purpose. A root that encrypts seals a value, and opens it again when it decrypts too. A root that only decrypts opens the proof
 // of Options.Proofs; without one it asks to open what is not an envelope, which a service that lets it open answers "does not open".
@@ -54,11 +74,11 @@ func (s *Service) sealPurposes(ctx context.Context) (map[string]bool, error) {
 func (s *Service) Check(ctx context.Context) error {
 	served, err := s.sealPurposes(ctx)
 	if err != nil {
-		return fmt.Errorf("service: the key service: %w", err)
+		return fmt.Errorf("service: the key service: capabilities, %s: %w", s.signIn, err)
 	}
 	for _, d := range s.purposes.List() {
-		if !served[s.targets[d.Name].Purpose] {
-			return fmt.Errorf("service: the root %q: the service does not declare its seal purpose", d.Name)
+		if p := s.targets[d.Name].Purpose; !served[p] {
+			return fmt.Errorf("service: the root %q: the service does not declare its seal purpose %q, %s", d.Name, p, s.signIn)
 		}
 		if err := s.checkRoot(ctx, d); err != nil {
 			return fmt.Errorf("service: the root %q: %w", d.Name, err)
@@ -72,8 +92,11 @@ func (s *Service) checkRoot(ctx context.Context, d purpose.Declaration) error {
 	switch {
 	case maySeal(d):
 		envelope, err := s.seal(ctx, t, addr, []byte(checkValue))
-		if err != nil || !d.Allows(purpose.Decrypt) {
-			return err
+		if err != nil {
+			return s.refusedAt("seal", t, err)
+		}
+		if !d.Allows(purpose.Decrypt) {
+			return nil
 		}
 		return s.opensCheck(ctx, t, addr, envelope)
 	case !d.Allows(purpose.Decrypt):
@@ -89,11 +112,11 @@ func (s *Service) checkRoot(ctx context.Context, d purpose.Declaration) error {
 	var ce *callError
 	switch {
 	case err == nil:
-		return errAnswer
+		return s.refusedAt("open", t, errAnswer)
 	case errors.As(err, &ce) && ce.kind == kindOpen:
 		return nil
 	}
-	return err
+	return s.refusedAt("open", t, err)
 }
 
 // opensCheck opens a blob of the check and compares it. A blob that does not open here was made under another data key, scope or name.
@@ -101,9 +124,9 @@ func (s *Service) opensCheck(ctx context.Context, t Target, addr []string, envel
 	got, err := s.unseal(ctx, t, addr, envelope)
 	switch {
 	case err != nil:
-		return err
+		return s.refusedAt("open", t, err)
 	case !bytes.Equal(got, []byte(checkValue)):
-		return errors.New("the proof opens to something else")
+		return s.refusedAt("open", t, errors.New("the proof opens to something else"))
 	}
 	return nil
 }
@@ -117,7 +140,7 @@ func (s *Service) Proof(ctx context.Context, name string) ([]byte, error) {
 	}
 	envelope, err := s.seal(ctx, s.targets[name], checkAddress(name), []byte(checkValue))
 	if err != nil {
-		return nil, fmt.Errorf("service: the proof of %q: %w", name, err)
+		return nil, fmt.Errorf("service: the proof of %q: %w", name, s.refusedAt("seal", s.targets[name], err))
 	}
 	return envelope, nil
 }

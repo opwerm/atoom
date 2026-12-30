@@ -50,6 +50,7 @@ const (
 	reasonDenied    = "denied"
 	reasonLocked    = "locked"
 	reasonBusy      = "busy"
+	reasonSlow      = "slow"
 )
 
 // addressForm is the first part of the address of every blob. The address is a stored form: it never changes (record 0079).
@@ -66,23 +67,25 @@ func keyID(t Target) string { return t.Purpose + "/" + t.Scope }
 
 // refuse logs a refusal, with the method and the reason and no value, and returns it.
 func (s *Service) refuse(ctx context.Context, method string, code connect.Code, reason, field string) *connect.Error {
-	s.log().Warn("refused", "method", method, "code", code.String(), "reason", reason, "field", field, "caller", s.callerOf(ctx))
+	s.log().Warn("refused", s.withCaller(ctx, "method", method, "code", code.String(), "reason", reason, "field", field)...)
 	return refusal.New(code, reason, field)
 }
 
-// callerOf names the caller for the journal, or "" when the host names none.
-func (s *Service) callerOf(ctx context.Context) string {
-	if s.caller == nil {
-		return ""
+// withCaller adds the caller to the attributes of a journal line, when the host names one.
+func (s *Service) withCaller(ctx context.Context, attrs ...any) []any {
+	if s.caller != nil {
+		if name := s.caller(ctx); name != "" {
+			attrs = append(attrs, "caller", name)
+		}
 	}
-	return s.caller(ctx)
+	return attrs
 }
 
 // failed maps the error of a call to the service to its refusal. The journal has the cause and the service's code and reason word.
 func (s *Service) failed(ctx context.Context, method string, err error) *connect.Error {
 	var ce *callError
 	if !errors.As(err, &ce) {
-		s.log().Error("the call failed", "method", method, "caller", s.callerOf(ctx))
+		s.log().Error("the call failed", s.withCaller(ctx, "method", method)...)
 		return refusal.New(connect.CodeInternal, reasonStore, "")
 	}
 	code, reason, field := connect.CodeInternal, reasonStore, ""
@@ -91,13 +94,17 @@ func (s *Service) failed(ctx context.Context, method string, err error) *connect
 		if ce.code == connect.CodeCanceled {
 			return refusal.New(connect.CodeCanceled, "canceled", "")
 		}
-		return refusal.New(connect.CodeDeadlineExceeded, reasonStore, "")
+		return refusal.New(connect.CodeDeadlineExceeded, reasonSlow, "")
 	case kindOpen:
 		return s.refuse(ctx, method, connect.CodeInvalidArgument, reasonBlob, "blob")
 	case kindLocked:
 		code, reason = connect.CodeFailedPrecondition, reasonLocked
 	case kindAway:
 		code = connect.CodeUnavailable
+		// No answer in the time of a try: nothing says that anything behind the service is at fault.
+		if ce.cause == "timeout" {
+			reason = reasonSlow
+		}
 	case kindBusy:
 		code, reason = connect.CodeResourceExhausted, reasonBusy
 	case kindDenied:
@@ -108,8 +115,11 @@ func (s *Service) failed(ctx context.Context, method string, err error) *connect
 			code = connect.CodeUnavailable
 		}
 	}
-	s.log().Error("the key service failed", "method", method, "code", code.String(), "reason", reason, "cause", ce.cause,
-		"serviceCode", ce.code.String(), "serviceReason", ce.reason, "caller", s.callerOf(ctx))
+	attrs := []any{"method", method, "code", code.String(), "reason", reason, "cause", ce.cause, "serviceCode", ce.code.String()}
+	if ce.reason != "" {
+		attrs = append(attrs, "serviceReason", ce.reason)
+	}
+	s.log().Error("the key service failed", s.withCaller(ctx, attrs...)...)
 	refused := refusal.New(code, reason, field)
 	if ce.kind == kindBusy && ce.after > 0 {
 		// When the caller may try again, in whole seconds.
