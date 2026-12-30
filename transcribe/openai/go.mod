@@ -5,12 +5,12 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.41.0
-	atoom.id/model v0.41.0
-	atoom.id/otel v0.41.0
-	atoom.id/socket v0.41.0
-	atoom.id/transcribe v0.41.0
-	atoom.id/transcribe/conformance v0.41.0
+	atoom.id/common v0.42.0
+	atoom.id/model v0.42.0
+	atoom.id/otel v0.42.0
+	atoom.id/socket v0.42.0
+	atoom.id/transcribe v0.42.0
+	atoom.id/transcribe/conformance v0.42.0
 	connectrpc.com/connect v1.21.1
 	google.golang.org/protobuf v1.36.12
 )

@@ -5,7 +5,14 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.42.0 - 2026-12-30
+
+One version for the whole repository: every library is tagged 0.42.0, changed or not.
+
+Libraries that changed since v0.41.0:
+- `blocks/seal`
+- `common`
+- `socket`
 
 ### Security
 
