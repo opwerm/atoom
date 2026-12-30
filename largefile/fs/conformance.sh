@@ -23,7 +23,7 @@ go build -o "$tmp/fs" ./cmd/fs
 mkdir -m 0750 "$tmp/root"
 run() { # the flag of the program, the flag of the kit
     rm -f "$tmp/s"
-    "$tmp/fs" serve --socket "$tmp/s" --root "$tmp/root" $1 &
+    "$tmp/fs" serve --socket "$tmp/s" --root "$tmp/root" ${1:+"$1"} &
     pid=$!
     for _ in $(seq 1 200); do
         [ -S "$tmp/s" ] && break
@@ -31,7 +31,7 @@ run() { # the flag of the program, the flag of the kit
         sleep 0.05
     done
     [ -S "$tmp/s" ] || { echo "conformance: the socket did not appear" >&2; exit 1; }
-    "$kit" --socket "$tmp/s" $2
+    "$kit" --socket "$tmp/s" ${2:+"$2"}
     stop
 }
 run "" ""
