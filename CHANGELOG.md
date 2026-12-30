@@ -5,6 +5,28 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## v0.40.0 - 2026-12-30
+
+One version for the whole repository: every library is tagged 0.40.0, changed or not.
+
+Libraries that changed since v0.39.0:
+- `blob/copies`
+- `blob/s3`
+- `blocks/token`
+- `convert`
+- `convert/scan-blocks`
+- `largefile`
+- `largefile/conformance`
+- `largefile/fs`
+- `largefile/keep`
+- `largefile/postgres`
+- `largefile/s3`
+- `model`
+- `otel`
+- `programs/aws`
+- `transcribe/openai`
+
+
 ## Unreleased
 
 ### Added
