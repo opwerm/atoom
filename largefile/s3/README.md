@@ -21,7 +21,7 @@ There are two ways, and the host chooses: the driver never finds out what the st
 | For | Amazon S3, with versioning on, suspended or never set; a server of its protocol that answers `ListObjectVersions` | a server of S3's protocol that keeps no versions and has no such call, such as Cloudflare R2 by its documents |
 | Calls | `ListObjectVersions`, `DeleteObject` of each version, `ListObjectVersions` | `HeadObject`, `DeleteObject` without a version, `HeadObject` |
 | A lock | retention and legal hold of a version | a rule of the bucket, which the store names |
-| Tried against a real server | no | no |
+| Tried against a real server | Amazon S3 | Amazon S3, a bucket whose versioning was never set |
 
 The rights, in IAM's names:
 

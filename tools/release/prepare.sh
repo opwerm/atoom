@@ -110,7 +110,12 @@ One version for the whole repository: every library is tagged $version, changed 
 
 $note
 "
-awk -v marker="$marker" -v section="$section" '{ print } $0 == marker { print ""; print section }' CHANGELOG.md >CHANGELOG.md.new
+# The notes that pull requests wrote below `## Unreleased` belong to this version: that heading goes, and they follow the list.
+awk -v marker="$marker" -v section="$section" '
+    $0 == marker { print; print ""; print section; first = 1; next }
+    first && /^$/ { next }
+    first && $0 == "## Unreleased" { next }
+    { first = 0; print }' CHANGELOG.md >CHANGELOG.md.new
 mv CHANGELOG.md.new CHANGELOG.md
 
 echo "release-prepare: $version"

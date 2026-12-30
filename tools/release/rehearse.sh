@@ -74,6 +74,10 @@ git_ commit -q -m "fixture libraries"
 # fixture/software changes after the last release; common does not.
 # The isolation check reads every Go file of the copy for its imports, so this file has a package clause.
 printf '// changed\npackage software\n' >"$repo/fixture/software/doc.go"
+# The notes of pull requests stand below `## Unreleased` until a release takes them.
+awk '/^## / && !seen { seen = 1; print "## Unreleased\n\n### Added\n\n- a note of the rehearsal\n"; if ($0 == "## Unreleased") next } { print }' \
+    "$repo/CHANGELOG.md" >"$repo/CHANGELOG.md.new"
+mv "$repo/CHANGELOG.md.new" "$repo/CHANGELOG.md"
 git_ add -A
 git_ commit -q -m "change fixture/software"
 
@@ -110,6 +114,8 @@ contains "the notes of the version are found" "$(run_in_repo tools/release/notes
 expect_fail "release-prepare refuses a version that has its section already" run_in_repo tools/release/prepare.sh --allow-dirty ${rv}
 contains "the changelog names the changed library" "$cl" "- \`fixture/software\`"
 lacks "the changelog leaves the unchanged library out" "$cl" "- \`common\`"
+contains "the section takes the notes that were unreleased" "$cl" "- a note of the rehearsal"
+lacks "no unreleased heading is left" "$(cat "$repo/CHANGELOG.md")" "## Unreleased"
 
 # 3. release-tag as a dry run: a dirty tree is refused, a committed one passes and lists every tag.
 expect_fail "tag dry run on a dirty tree" run_in_repo tools/release/tag.sh --dry-run --allow-off-master ${rv}

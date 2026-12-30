@@ -26,9 +26,6 @@ Libraries that changed since v0.39.0:
 - `programs/aws`
 - `transcribe/openai`
 
-
-## Unreleased
-
 ### Added
 
 - **`convert/scan-blocks`: a scanned page is read block by block** ([record 0098](docs/decisions/0098-a-page-is-cut-into-blocks-before-it-is-read.md)): a new driver of the convert port with its program `atoom-convert-scan-blocks`. A layout server finds the blocks, and a vision model on a server with the OpenAI shape reads one at a time. See [its page](convert/scan-blocks/README.md). `model` has what it needs: `picture.Upright`, `openai.NewServer` and `Attempt.Status`.
