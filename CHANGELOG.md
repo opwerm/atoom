@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Fixed
+
+- `key/software`: two processes that start in the same moment on one state directory both start and use the same keys; before, one of them could fail to start. A temporary file of a write is now removed at a start only when it is more than a minute old, and one that another process removed is written again ([the state directory](key/software/docs/software-store.md#the-state-directory)).
+
 ## v0.43.0 - 2026-12-30
 
 One version for the whole repository: every library is tagged 0.43.0, changed or not.

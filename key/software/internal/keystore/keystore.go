@@ -50,6 +50,23 @@ const (
 	rsaExponent = 65537
 )
 
+// What two processes that start together on one state directory need.
+const (
+	// leftoverAge is how old a temporary file is before Open takes it for the leftover of a write that did not finish. A writer keeps its
+	// file for the time of one write, one sync and one link, which is milliseconds; a disk that holds a sync for a minute is failing. A
+	// short age matters, because the file holds a private key; and if it is ever too short, the writer finds its file gone and writes it
+	// again.
+	leftoverAge = time.Minute
+	// writeAttempts is how often a key is written again when its temporary file is gone before the link.
+	writeAttempts = 3
+	// dirWait and dirPoll: how long Open waits for the maker of a new state directory to give it its mode.
+	dirWait = 2 * time.Second
+	dirPoll = 10 * time.Millisecond
+)
+
+// linkFile is os.Link; a seam of the tests.
+var linkFile = os.Link
+
 // curveOf is the curve of the key of an algorithm.
 func curveOf(algorithm string) elliptic.Curve {
 	if algorithm == ES256 {
@@ -186,9 +203,11 @@ func checkAll(dir string, purposes *purpose.Set) (map[string]crypto.Signer, map[
 	return keys, roots, nil
 }
 
-// Open creates the state directory when it is absent (its parent must exist), removes the leftovers of an
-// unfinished write, and loads the keys. It refuses a directory or a file that Check refuses. The store writes its lines to log, or
-// to slog.Default() read at each line when log is nil. No error it returns names a path: the paths are in the log.
+// Open creates the state directory when it is absent (its parent must exist), loads the keys and removes the leftovers of an
+// unfinished write: the temporary files older than leftoverAge. A younger one may be the file that another process is writing now. It
+// refuses a directory or a file that Check refuses. Processes may open one directory at the same time, also an empty or absent one. The
+// store writes its lines to log, or to slog.Default() read at each line when log is nil. No error it returns names a path: the paths are
+// in the log.
 func Open(dir string, purposes *purpose.Set, log *slog.Logger) (*Store, error) {
 	if err := makeDir(dir, log); err != nil {
 		return nil, err
@@ -202,29 +221,63 @@ func Open(dir string, purposes *purpose.Set, log *slog.Logger) (*Store, error) {
 		}
 		return nil, &ProblemsError{Problems: texts}
 	}
-	if entries, err := os.ReadDir(dir); err == nil {
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), tempMark) {
-				_ = os.Remove(filepath.Join(dir, e.Name()))
-			}
-		}
-	}
+	removeLeftovers(dir)
 	return &Store{dir: dir, purposes: purposes, log: log, keys: keys, roots: roots}, nil
 }
 
-// makeDir creates the state directory, mode 0700, when it is absent (its parent must exist). The error names no path; the log has it.
+// removeLeftovers removes the temporary files of the state directory that are older than leftoverAge by their modification time and the
+// clock of this process. A file dated in the future, which a clock that was set back makes, is kept until the clock has passed its time
+// by leftoverAge: its age is not known.
+func removeLeftovers(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), tempMark) {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > leftoverAge {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// makeDir creates the state directory, mode 0700, when it is absent (its parent must exist). A directory that another process made
+// meanwhile is no error: the caller checks it as any other. The error names no path; the log has it.
 func makeDir(dir string, log *slog.Logger) error {
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		if err := os.Mkdir(dir, dirMode); err != nil {
+		switch err := os.Mkdir(dir, dirMode); {
+		case err == nil:
+			if err := os.Chmod(dir, dirMode); err != nil { // the umask may have narrowed it
+				logTo(log).Error("state directory cannot be given its mode", "path", dir, "error", err.Error())
+				return fmt.Errorf("keystore: the state directory cannot be given its mode: %w", withoutPath(err))
+			}
+			return nil
+		case !errors.Is(err, fs.ErrExist):
 			logTo(log).Error("state directory cannot be created", "path", dir, "error", err.Error())
 			return fmt.Errorf("keystore: the state directory cannot be created: %w", withoutPath(err))
 		}
-		if err := os.Chmod(dir, dirMode); err != nil { // the umask may have narrowed it
-			logTo(log).Error("state directory cannot be given its mode", "path", dir, "error", err.Error())
-			return fmt.Errorf("keystore: the state directory cannot be given its mode: %w", withoutPath(err))
-		}
+	}
+	for end := time.Now().Add(dirWait); beingMade(dir) && time.Now().Before(end); {
+		time.Sleep(dirPoll)
 	}
 	return nil
+}
+
+// beingMade says whether dir looks like a state directory between the Mkdir and the Chmod of another process: a directory of this user,
+// with less than the mode 0700 (a umask that takes bits of the owner; a set-group-ID bit comes from the parent), and empty or not to be
+// listed. Nothing is changed here: a directory that stays so is refused.
+func beingMade(dir string) bool {
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() || !ownedByMe(fi) {
+		return false
+	}
+	if mode := fi.Mode() & modeMask; mode == dirMode || mode&^(dirMode|fs.ModeSetgid) != 0 {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	return err != nil || len(entries) == 0
 }
 
 // Present returns the purposes that have a key, sorted.
@@ -272,7 +325,11 @@ func (s *Store) Ensure(name, algorithm string) (spki []byte, created bool, err e
 		if !errors.Is(err, fs.ErrExist) {
 			return nil, false, err
 		}
-		// Another writer made the key first: take its key, never replace it.
+		// Another writer made the key first: take its key, never replace it. It may not have synced the directory yet, and this process
+		// is about to give the key out.
+		if err := syncDir(s.dir); err != nil {
+			return nil, false, err
+		}
 		path := filepath.Join(s.dir, name+fileExt)
 		theirs, p, wrongKind := readKey(path, decl.Algorithm)
 		if p != "" {
@@ -312,23 +369,30 @@ func (s *Store) CreatedAt(name string) (time.Time, error) {
 }
 
 // write puts the key in a temporary file made with O_EXCL, syncs it, links it to its name (which fails when the
-// name is taken, so a key is never replaced), and syncs the directory.
+// name is taken, so a key is never replaced), and syncs the directory. A temporary file that is gone before the link, because another
+// process took it for a leftover, is written again.
 func (s *Store) write(name string, k crypto.Signer) error {
 	der, err := x509.MarshalPKCS8PrivateKey(k)
 	if err != nil {
 		return fmt.Errorf("keystore: marshal: %w", err)
 	}
 	defer clear(der)
-	tmp, err := writeTemp(s.dir, der)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp) }()
 	final := filepath.Join(s.dir, name+fileExt)
-	if err := os.Link(tmp, final); err != nil {
-		return fmt.Errorf("keystore: place %s: %w", final, err)
+	for attempt := 1; ; attempt++ {
+		tmp, err := writeTemp(s.dir, der)
+		if err != nil {
+			return err
+		}
+		err = linkFile(tmp, final)
+		_ = os.Remove(tmp)
+		switch {
+		case err == nil:
+			return syncDir(s.dir)
+		case errors.Is(err, fs.ErrNotExist) && attempt < writeAttempts:
+		default:
+			return fmt.Errorf("keystore: place %s: %w", final, err)
+		}
 	}
-	return syncDir(s.dir)
 }
 
 // writeTemp writes data to a new temporary file of the state directory, made with O_EXCL and mode 0600, and syncs it. The caller places
