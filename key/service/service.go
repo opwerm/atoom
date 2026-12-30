@@ -126,6 +126,7 @@ type Service struct {
 	tryTimeout time.Duration
 	slots      chan struct{} // one for each call that may be out
 	sleep      func(context.Context, time.Duration) error
+	token      tokenLook
 
 	// mu guards the three below. It is never held across a call.
 	mu      sync.Mutex
@@ -177,7 +178,7 @@ func New(opts Options) (*Service, error) {
 	return &Service{
 		purposes: set, targets: targets, proofs: opts.Proofs, caller: opts.Caller, logger: opts.Logger,
 		backends: backends, maxBatch: opts.MaxBatch, tryTimeout: opts.TryTimeout,
-		slots: make(chan struct{}, opts.MaxCalls), sleep: sleep,
+		slots: make(chan struct{}, opts.MaxCalls), sleep: sleep, token: tokenLook{file: opts.TokenFile},
 	}, nil
 }
 
