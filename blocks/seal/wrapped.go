@@ -20,6 +20,7 @@ import (
 	"connectrpc.com/connect"
 
 	sealv1alpha1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
+	"atoom.id/common/age"
 	"atoom.id/common/refusal"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/purpose"
@@ -111,7 +112,8 @@ type pairEntry struct {
 	mu      sync.RWMutex
 	key     *ecdsa.PrivateKey
 	kid     string
-	expires time.Time
+	made    time.Time // when the pair was put
+	expires time.Time // the end of its time to live, or of its generation's window if that is earlier
 	dead    bool
 	// transient says the cache did not keep the entry (the block is closed): the call that used it wipes it.
 	transient bool
@@ -160,6 +162,12 @@ func newPairCache(ttl time.Duration, now func() time.Time) *pairCache {
 	return &pairCache{m: map[pairRef]*pairEntry{}, ttl: ttl, now: now}
 }
 
+// ended says whether e is past its end, or past its time to live by package age, which counts the time of a frozen process and ends what
+// a clock set back dates.
+func (c *pairCache) ended(e *pairEntry, now time.Time) bool {
+	return !now.Before(e.expires) || age.Of(now, e.made) >= c.ttl
+}
+
 // get returns the live entry of ref, or nil. An expired entry is wiped and dropped.
 func (c *pairCache) get(ref pairRef) *pairEntry {
 	c.mu.Lock()
@@ -168,7 +176,7 @@ func (c *pairCache) get(ref pairRef) *pairEntry {
 	if e == nil {
 		return nil
 	}
-	if !c.now().Before(e.expires) {
+	if c.ended(e, c.now()) {
 		delete(c.m, ref)
 		go e.wipe()
 		return nil
@@ -182,7 +190,7 @@ func (c *pairCache) get(ref pairRef) *pairEntry {
 // either dropped after it is put, or never put. When the cache is full, expired entries go first, and then the one that expires first.
 func (c *pairCache) put(ref pairRef, key *ecdsa.PrivateKey, kid string, notAfter time.Time, stale *atomic.Bool) *pairEntry {
 	now := c.now()
-	e := &pairEntry{key: key, kid: kid, expires: now.Add(c.ttl)}
+	e := &pairEntry{key: key, kid: kid, made: now, expires: now.Add(c.ttl)}
 	if notAfter.Before(e.expires) {
 		e.expires = notAfter
 	}
@@ -204,8 +212,9 @@ func (c *pairCache) put(ref pairRef, key *ecdsa.PrivateKey, kid string, notAfter
 	if len(c.m) >= MaxWrappedCache {
 		var first pairRef
 		var firstEntry *pairEntry
+		now := c.now() // read under the lock, as in sweep
 		for r, x := range c.m {
-			if !now.Before(x.expires) {
+			if c.ended(x, now) {
 				dead = append(dead, x)
 				delete(c.m, r)
 				continue
@@ -264,11 +273,11 @@ func (c *pairCache) dropPair(r revokedRef) {
 // block's sweeper calls it each minute, so a pair whose window has ended, which SignWrapped never looks up again, is still wiped on time.
 // It wipes before it returns.
 func (c *pairCache) sweep() {
-	now := c.now()
 	c.mu.Lock()
+	now := c.now() // read under the lock: see cache.sweep
 	var dead []*pairEntry
 	for ref, e := range c.m {
-		if !now.Before(e.expires) {
+		if c.ended(e, now) {
 			delete(c.m, ref)
 			dead = append(dead, e)
 		}
