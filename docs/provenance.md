@@ -119,6 +119,12 @@ What stayed in sluis: the wrapper `main.go` (socket with peer credentials, regis
 
 New code written for atoom; nothing was copied. Its contract is the key port; the order of the checks and the reasons follow `key/awskms`, the socket code of `cmd/openbao/` follows `key/software/cmd/software/main.go`, and [conformance.sh](../key/openbao/conformance.sh) follows the one of `store/postgres`.
 
+### key/service
+
+<a id="key-service"></a>
+
+New code written for atoom; nothing was copied. Its contracts are the key port and the seal contract; the shape of the module and of `cmd/service/` follows `key/openbao`, and the order of the checks and the reasons follow the other root drivers.
+
 ### key/awskms
 
 <a id="key-awskms"></a>

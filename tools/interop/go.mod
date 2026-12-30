@@ -14,7 +14,9 @@ require (
 	atoom.id/driver v0.40.1
 	atoom.id/key v0.40.1
 	atoom.id/key/awskms v0.40.1
+	atoom.id/key/conformance v0.40.1
 	atoom.id/key/sealed v0.40.1
+	atoom.id/key/service v0.40.1
 	atoom.id/key/software v0.40.1
 	atoom.id/key/yubikey v0.40.1
 	atoom.id/key/yubikeypiv v0.40.1

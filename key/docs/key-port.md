@@ -35,7 +35,7 @@ The store never decides who may ask. The host that serves it decides that (a soc
 
 `Capabilities` is the first call a caller makes and the one the kit makes. It says:
 
-- `store`: the name of the store (`software`, `yubikey-piv`, `aws-kms`, `openbao`);
+- `store`: the name of the store (`software`, `yubikey-piv`, `aws-kms`, `openbao`, `key-service`);
 - `algorithms`: the algorithms the store supports, whether or not a purpose uses them (a card holds all four, so does the software store and KMS; a store that can serve a root, KMS and the software store with its lab root on, lists `ROOT` as well);
 - `purposes`: the purposes the host declared and the store serves, each with its algorithm and operations, and the only names that the other calls accept; a card driver also says `touch`, that every use of the key waits for a person to touch the card, so that a caller can tell the person;
 - `attests`: whether the store can attest where a key lives ([what a store can prove](what-a-store-can-prove.md)).
@@ -87,8 +87,8 @@ A refusal is a Connect error whose detail is `atoom.common.v1alpha1.Refusal`: a 
 | `spec` | `invalid_argument` | the spec of a data key (not `AES-256`) or of a data key pair (not `P-256` or `P-384`) |
 | `absent` | `not_found` | the purpose is known and the key has not been made |
 | `taken` | `already_exists` | `Ensure` lost the race to make the key to another writer, and the key that writer placed cannot be used (the software driver: a key file that its start would refuse); the key is not replaced, and the journal says why |
-| `locked` | `failed_precondition` | the store holds no PIN yet (a card before an administrator unlocked it) |
-| `busy`, `canceled` | `resource_exhausted`, `canceled` | a card is doing the RSA signatures it queues; the caller went while its signature waited |
+| `locked` | `failed_precondition` | the store holds no PIN yet (a card before an administrator unlocked it), or the key service behind the driver says that it is locked or has no keys |
+| `busy`, `canceled` | `resource_exhausted`, `canceled` | a card is doing the RSA signatures it queues, or the key service behind the driver takes no more calls now (the refusal then names a time in `Retry-After` when one is known) or too many opens wait for it; the caller went while its signature or its call waited |
 | `card`, `store` | `unavailable`, `failed_precondition`, `internal` | the card or the store failed; the journal says how, the answer does not |
 | `caller` | `permission_denied` | the [socket guard](../../docs/socket-guard.md) refused the caller |
 | `denied` | `permission_denied` | the key service refused the driver's own identity: a key policy or IAM denied the call (KMS `AccessDeniedException`), on any call. Not the caller's request and not a fault of the store: a permission the deployment did not give, such as a server whose role has no `kms:Encrypt`. The journal has the service's code; the refusal carries the service's request id ([below](#the-store-request-id)) |
@@ -156,6 +156,7 @@ The texts and the sealing are [pinrelease](../pinrelease/README.md). The driver 
 | [key/yubikey](../yubikey/README.md) | a YubiKey 5 (firmware 5.7 or later) over PIV and direct USB, pure Go, Linux; no RSA yet | yes | a host with a card, found by its serial, that declares the PIN and touch policy of each key |
 | [key/awskms](../awskms/README.md) | AWS KMS asymmetric keys, and a symmetric KMS key as a root | no | AWS: Lambda (a key that decrypts or agrees only with a setting: [record 0085](../../docs/decisions/0085-one-program-for-every-installation-shape.md)), Kubernetes, EC2 |
 | [key/openbao](../openbao/README.md) | keys of OpenBao's Transit engine (P-256, P-384, RSA-2048), and an AES-256 key of it as a root; no `ECDH-P384` | no | an installation that runs OpenBao and has no cloud key service |
+| [key/service](../service/README.md) | a root alone, over a service of the seal contract | no | a host whose root is in a key service of the installation |
 
 The stores that could become drivers, and what each can prove, are in [key stores](key-stores.md).
 

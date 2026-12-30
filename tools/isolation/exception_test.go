@@ -15,6 +15,8 @@ func TestTheExceptionIsForOneLibraryAndOneBlock(t *testing.T) {
 		want string // "" for no problem
 	}{
 		{goLib("key/sealed", []string{"key", "blocks/seal"}, nil), ""},
+		{goLib("key/service", []string{"key", "blocks/seal"}, nil), ""},
+		{goLib("key/service", []string{"blocks/token"}, nil), "requires blocks/token"},
 		{goLib("key/sealed", []string{"blocks/token"}, nil), "requires blocks/token"},
 		{goLib("key/software", []string{"key", "blocks/seal"}, nil), "requires blocks/seal"},
 	} {

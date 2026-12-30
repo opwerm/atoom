@@ -13,7 +13,8 @@ import (
 // A library may not require a block. The named exceptions are libraries that are clients of a block's contract (records 0083, section
 // 3, and 0092): each may require the module of one block, and may import of it the generated client alone, never the block's code.
 var clientExceptions = map[string]string{
-	"key/sealed": "blocks/seal",
+	"key/sealed":  "blocks/seal",
+	"key/service": "blocks/seal",
 }
 
 // generatedDir holds the generated code of a library: messages and the Connect client.
