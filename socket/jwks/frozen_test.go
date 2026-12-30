@@ -28,7 +28,7 @@ func frozenEnv(t *testing.T, window time.Duration) (env, string) {
 	e := ready(t, func(o *jwks.Options) { o.KeepLastGood = window })
 	// A token that outlives the steps of the clock.
 	c := e.claims()
-	c["exp"] = e.clock.Now().Add(30 * time.Minute).Unix()
+	c["exp"] = e.clock.Now().Add(45 * time.Minute).Unix()
 	return e, e.iss.mint(t, "rsa-1", nil, c)
 }
 
@@ -48,12 +48,68 @@ func TestTheWindowCountsWhileTheProcessIsFrozen(t *testing.T) {
 	}
 }
 
-// A set that is due, by either clock, is not verified with before it was fetched again: the key that the issuer took away is gone for the
-// first request.
-func TestADueSetIsFetchedBeforeItIsUsed(t *testing.T) {
+// hold makes the issuer answer nothing until the returned function is called.
+func (i *testIssuer) hold(t *testing.T) func() {
+	t.Helper()
+	held := make(chan struct{})
+	i.set(func() { i.held = held })
+	release := sync.OnceFunc(func() {
+		i.set(func() { i.held = nil })
+		close(held)
+	})
+	t.Cleanup(release)
+	return release
+}
+
+// verifyAll verifies tok in n requests at once, each of which must succeed, and says how long they took.
+func verifyAll(t *testing.T, e env, tok string, n int) time.Duration {
+	t.Helper()
+	start := time.Now()
+	var wg sync.WaitGroup
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := e.v.Verify(context.Background(), tok); err != nil {
+				t.Errorf("the set that is held: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	return time.Since(start)
+}
+
+// A server that runs without a pause: a set that is due is refreshed behind the requests, which do not wait.
+func TestADueSetDoesNotMakeARunningServerWait(t *testing.T) {
+	e, tok := frozenEnv(t, 24*time.Hour)
+	before := e.iss.Fetches()
+	release := e.iss.hold(t)
+	e.clock.Add(jwks.RefreshEvery + time.Second)
+	if took := verifyAll(t, e, tok, 16); took > time.Second {
+		t.Errorf("a due set held the requests for %v", took)
+	}
+	e.iss.drop("rsa-1")
+	release()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := e.v.Verify(context.Background(), tok); err != nil {
+			wantErr(t, "after the refresh", err, jwks.ErrKid)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the set was not refreshed")
+		}
+	}
+	if e.iss.Fetches() == before {
+		t.Error("no fetch")
+	}
+}
+
+// A set older than twice its refresh interval, by either clock, is not verified with before it was fetched again: the key that the
+// issuer took away is gone for the first request.
+func TestASetPastTwiceItsIntervalIsFetchedBeforeItIsUsed(t *testing.T) {
 	for name, move := range map[string]func(*clock){
-		"the clock ran":          func(c *clock) { c.Add(jwks.RefreshEvery + time.Second) },
-		"the process was frozen": func(c *clock) { c.step(20 * time.Minute) },
+		"the clock ran":          func(c *clock) { c.Add(2*jwks.RefreshEvery + time.Second) },
+		"the process was frozen": func(c *clock) { c.step(2*jwks.RefreshEvery + time.Second) },
 		"the clock was set back": func(c *clock) { c.step(-time.Hour) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -71,12 +127,36 @@ func TestADueSetIsFetchedBeforeItIsUsed(t *testing.T) {
 				}()
 			}
 			wg.Wait()
-			// One fetch for the due set, and at most one for the kid that is unknown after it.
+			// One fetch for the old set, and at most one for the kid that is unknown after it.
 			if got := e.iss.Fetches() - before; got < 1 || got > 2 {
 				t.Errorf("%d fetches; want one, and at most one more for the unknown kid", got)
 			}
 		})
 	}
+}
+
+// An issuer that does not answer: the requests wait together once in each pause between tries, and use the old set until its window ends.
+func TestAnIssuerThatIsAwayIsWaitedForOnceInEachPause(t *testing.T) {
+	e, tok := frozenEnv(t, time.Hour)
+	release := e.iss.hold(t)
+	e.clock.Add(2*jwks.RefreshEvery + time.Second)
+	waited := func(what string) {
+		t.Helper()
+		if took := verifyAll(t, e, tok, 8); took < 1500*time.Millisecond || took > 4*time.Second {
+			t.Errorf("%s: the requests took %v; want one wait of 2 s", what, took)
+		}
+		if took := verifyAll(t, e, tok, 8); took > time.Second {
+			t.Errorf("%s: the next requests took %v; want no wait", what, took)
+		}
+	}
+	waited("the first requests")
+	e.clock.Add(jwks.RetryEvery + time.Second)
+	waited("after the pause")
+	e.iss.set(func() { e.iss.failing = true })
+	release()
+	e.clock.Add(time.Hour)
+	_, err := e.v.Verify(context.Background(), tok)
+	wantErr(t, "a set past its window", err, jwks.ErrKeys)
 }
 
 // A failed fetch just before the process was frozen does not hold back the next one.
@@ -87,9 +167,9 @@ func TestTheRetryPauseCountsWhileTheProcessIsFrozen(t *testing.T) {
 	if _, err := e.v.Verify(context.Background(), tok); err != nil {
 		t.Fatalf("the last set, inside its window: %v", err)
 	}
-	e.iss.set(func() { e.iss.failing = false })
 	e.iss.drop("rsa-1")
-	e.clock.step(5 * time.Minute)
+	e.iss.set(func() { e.iss.failing = false })
+	e.clock.step(20 * time.Minute)
 	_, err := e.v.Verify(context.Background(), tok)
 	wantErr(t, "a key that the issuer took away", err, jwks.ErrKid)
 }

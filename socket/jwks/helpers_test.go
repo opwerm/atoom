@@ -64,6 +64,7 @@ type testIssuer struct {
 	failing   bool
 	redirect  bool
 	maxAge    time.Duration
+	held      chan struct{} // while set, no request is answered before it is closed
 }
 
 func newTestIssuer(t testing.TB, keys ...string) *testIssuer {
@@ -125,6 +126,15 @@ func (i *testIssuer) Hits() int {
 }
 
 func (i *testIssuer) serve(w http.ResponseWriter, r *http.Request) {
+	i.mu.Lock()
+	held := i.held
+	i.mu.Unlock()
+	if held != nil {
+		select {
+		case <-held:
+		case <-r.Context().Done():
+		}
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.totalHits++
