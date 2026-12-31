@@ -36,12 +36,13 @@ func everyRefusal(t *testing.T, err error) string {
 // The log of a picture refused as cut says how the answer ended, and holds nothing of it. The refusal does not depend on it.
 func TestTheLogSaysHowACutAnswerEnded(t *testing.T) {
 	const word = "zanzibar"
-	var content atomic.Value
+	var content, finish atomic.Value
+	finish.Store("length")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		text, _ := json.Marshal(content.Load())
-		_, _ = fmt.Fprintf(w, `{"choices":[{"finish_reason":"length","message":{"content":%s}}],`+
-			`"usage":{"prompt_tokens":100,"completion_tokens":20}}`, text)
+		_, _ = fmt.Fprintf(w, `{"choices":[{"finish_reason":%q,"message":{"content":%s}}],`+
+			`"usage":{"prompt_tokens":100,"completion_tokens":20}}`, finish.Load(), text)
 	}))
 	t.Cleanup(server.Close)
 
@@ -81,12 +82,24 @@ func TestTheLogSaysHowACutAnswerEnded(t *testing.T) {
 			}
 			line := s.log.String()[before:]
 			t.Log(line)
-			if strings.Count(line, "\n") != 1 || !strings.Contains(line, outcome) || !strings.Contains(line, " end="+tc.end+" ") {
+			if strings.Count(line, "\n") != 1 || !strings.Contains(line, outcome) || !strings.Contains(line, " cut_end="+tc.end+" ") {
 				t.Errorf("%s %s: the line %s", ask, tc.end, line)
 			}
 			if strings.Contains(line, word) || strings.Contains(line, "sign") {
 				t.Errorf("%s %s: the log holds text of the answer: %s", ask, tc.end, line)
 			}
 		}
+
+		// An answer that is not cut has no end to speak of.
+		finish.Store("stop")
+		content.Store(map[string]string{openai.AskText: repeats, openai.AskFields: `{"description":"A sign.","text_seen":""}`}[ask])
+		before := len(s.log.String())
+		if _, err := told(t, c, "ok", ""); err != nil {
+			t.Fatalf("%s: %v", ask, err)
+		}
+		if line := s.log.String()[before:]; !strings.Contains(line, ` cut=false cut_end="" `) {
+			t.Errorf("%s: the line of a whole answer: %s", ask, line)
+		}
+		finish.Store("length")
 	}
 }

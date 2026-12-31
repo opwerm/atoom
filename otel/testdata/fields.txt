@@ -7,10 +7,10 @@ field bytes number
 field call word
 field code code
 field cut number
+field cut_end word
 field depth number
 field dimensions number
 field driver_holds_pin number
-field end word
 field error.type word
 field factory_defaults number
 field failed word
