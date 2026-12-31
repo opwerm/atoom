@@ -8,6 +8,7 @@ The entry point to the documents of atoom. The [root README](../README.md) says 
 - [Packages, images and tarballs](packages.md): every driver in every form it is released in, Lambda included.
 - [Installation shapes](installation-shapes.md): what is tested on one machine, on three boards, in containers and on Lambda, and what is not.
 - [Releasing](release.md): how a release is made, step by step.
+- [Upgrading](upgrading.md): what each release asks of you when you move to it.
 - [Provenance](provenance.md): where the code and the documents came from.
 
 ## Shared rules

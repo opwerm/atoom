@@ -82,6 +82,7 @@ Planned: the block `export`, the rest of the block `state`, the rest of the Yubi
 - [Packages, images and tarballs](docs/packages.md): every driver in every form it is released in, Lambda included.
 - [Installation shapes](docs/installation-shapes.md): what is tested on one machine, on three boards, in containers and on Lambda, and what is not.
 - [Releasing](docs/release.md): how a release is made, step by step.
+- [Upgrading](docs/upgrading.md): what each release asks of you when you move to it.
 - [Provenance](docs/provenance.md): where the code and the documents came from.
 - [Archive](docs/archive/README.md): the extraction plan, as history.
 
