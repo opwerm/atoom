@@ -11,6 +11,8 @@
 | `Stat` | the size, the time, and the hash the store itself has checked, when it keeps one (`fs` keeps none) |
 | `List` | names under a prefix with size and time, in byte order, one page at a time (1,000 by default, at most 10,000) |
 
+A page token of `List` is good only with the same question it came from.
+
 ## A file
 
 - **It is written once.** A file is never replaced; there is no rename and no append, and only the [delete service](#deleting) removes one. Of any number of writers of one name exactly one wins.

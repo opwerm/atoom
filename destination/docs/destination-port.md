@@ -19,7 +19,7 @@ The port has five calls:
 - **A document is the driver's** (listed and removable) only while the driver wrote it: a file that someone else put at the destination is never listed and never removed.
 - **The digest in `List` is of what the destination holds now**, not of what was written, so an edit made at the destination shows.
 - **A document is at most 2 MiB**; the content type and the cache control are printable ASCII of at most 256 characters, because they become header values.
-- **A page** of a listing is at most `page_size` documents (0 is 200; no page is larger than 1000), and the token of the next page is empty on the last page. A prefix is empty or an address prefix that may end inside a segment.
+- **A page** of a listing is at most `page_size` documents (0 is 200; no page is larger than 1000), and the token of the next page is empty on the last page. A page token is good only with the same question it came from. A prefix is empty or an address prefix that may end inside a segment.
 - **A destination with no public address** (a store of record, a directory with none declared) answers `unimplemented` with the reason `unsupported` to `ReadBack`, and `Purge` with `PURGE_RESULT_NONE`. With an edge, `Purge` answers `PURGE_RESULT_PURGED` and the next `ReadBack` fetches the document again. A `Purge` or a `ReadBack` of an address that is not the destination's is `invalid_argument`.
 
 ## Refusals
