@@ -59,8 +59,11 @@ Built since 0.2.0, by release:
 - **0.40.0:** the state of large files in the host's database, with [`largefile/postgres`](../largefile/postgres/README.md), the replacing of a bad copy, and a delete service that is off by default ([record 0093](decisions/0093-large-files-are-a-port-of-their-own.md), step 3); [`convert/scan-blocks`](../convert/scan-blocks/README.md) reads a scanned page block by block ([record 0098](decisions/0098-a-page-is-cut-into-blocks-before-it-is-read.md)).
 
 - **0.41.0:** [`key/service`](../key/service/README.md), the root of an installation without a cloud key service ([record 0083](decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md), way A); uploads of large files in pieces and a cache of checked pieces ([record 0093](decisions/0093-large-files-are-a-port-of-their-own.md), steps 4 and 5); data keys under the root in [`blocks/seal`](../blocks/seal/docs/seal-block.md#data-keys-under-the-root) ([record 0099](decisions/0099-data-keys-under-the-root.md)).
+- **0.42.0:** a security fix in [`blocks/seal`](../blocks/seal/README.md), and the rule of which generation of a data key is the current one ([record 0100](decisions/0100-which-generation-of-a-data-key-is-current.md); changed behaviour).
+- **0.43.0:** [`transcribe`](../transcribe/README.md) says where speech was heard and has no text ([record 0101](decisions/0101-the-transcribe-port-says-where-speech-has-no-text.md)); a software key in a file that only a passphrase opens, `key/software/lockedfile` ([record 0102](decisions/0102-a-key-in-a-file-that-a-passphrase-locks.md)); `ReloadIfDue` of [`policy`](../policy/README.md), and what a process keeps for a time ends after it was frozen too.
+- **0.43.1, 0.43.2:** fixes in the state directory of [`key/software`](../key/software/README.md) (0.43.1) and in [`transcribe/openai`](../transcribe/openai/README.md) (0.43.2).
 
-Open after 0.41.0:
+Open after 0.43.2:
 
 - **Search:** a conformance kit for the vectors, with a second driver, and a query of many word forms joined by OR on PostgreSQL, which reads every place.
 - **`key/openbao`:** a sealing host that routes key agreement to a second driver, and a new signing key without a restart.
