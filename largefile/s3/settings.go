@@ -73,8 +73,8 @@ func (s Settings) options(api API, log *slog.Logger) (Options, error) {
 			continue
 		}
 		v, err := time.ParseDuration(d.value)
-		if err != nil || v <= 0 {
-			return o, errors.Join(ErrOptions, errors.New("s3: "+d.name+" is a positive duration, such as 30s"))
+		if err != nil || v < 0 {
+			return o, errors.Join(ErrOptions, errors.New("s3: "+d.name+" is a duration such as 30s, not negative; 0 is the default"))
 		}
 		*d.into = v
 	}

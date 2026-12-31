@@ -190,7 +190,7 @@ func TestTheTLSFlagsMakeTheConfiguration(t *testing.T) {
 		"no --token-issuer":        {"--listen", ":1", "--tls-cert", cert, "--tls-key", key, "--token-audience", "a"},
 		"no --token-audience":      {"--listen", ":1", "--tls-cert", cert, "--tls-key", key, "--token-issuer", iss.URL},
 		"an http --token-jwks-url": append(base, "--token-jwks-url", "http://issuer.example/keys"),
-		"a zero lifetime":          append(base, "--token-max-lifetime", "0s"),
+		"a negative lifetime":      append(base, "--token-max-lifetime", "-1s"),
 	} {
 		if _, err := parse(args...); err == nil {
 			t.Errorf("%s: taken", what)

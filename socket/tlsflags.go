@@ -52,8 +52,8 @@ func (f *TLSFlags) Register(fs *flag.FlagSet) {
 	f.maxLifetime = satoken.DefaultMaxLifetime
 	fs.Func("token-max-lifetime", "the longest lifetime (exp - iat) of a token accepted (default 24h)", func(v string) error {
 		d, err := time.ParseDuration(v)
-		if err != nil || d <= 0 {
-			return errors.New("a positive duration")
+		if err != nil || d < 0 {
+			return errors.New("a duration such as 24h or 1h30m, not negative; 0 is the default")
 		}
 		f.maxLifetime, f.lifetimeSet = d, true
 		return nil

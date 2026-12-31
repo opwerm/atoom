@@ -162,37 +162,9 @@ pub struct TlsArgs {
     pub token_max_lifetime: Option<Duration>,
 }
 
-/// A positive duration in the units of Go's `time.ParseDuration` that matter here: `h`, `m`, `s` and `ms`, such as `24h` or `1h30m`.
+/// A duration as every setting writes one ([`atoom_common::duration`]); the verifier takes 0 as its default.
 fn parse_duration(s: &str) -> Result<Duration, String> {
-    let bad = || "a positive duration, such as 24h, 90m or 1h30m".to_owned();
-    let mut total = Duration::ZERO;
-    let mut rest = s;
-    if rest.is_empty() {
-        return Err(bad());
-    }
-    while !rest.is_empty() {
-        let digits = rest.find(|c: char| !c.is_ascii_digit()).ok_or_else(bad)?;
-        let n: u64 = rest[..digits].parse().map_err(|_| bad())?;
-        rest = &rest[digits..];
-        let unit_len = rest
-            .find(|c: char| c.is_ascii_digit())
-            .unwrap_or(rest.len());
-        let unit = match &rest[..unit_len] {
-            "h" => Duration::from_secs(3600),
-            "m" => Duration::from_secs(60),
-            "s" => Duration::from_secs(1),
-            "ms" => Duration::from_millis(1),
-            _ => return Err(bad()),
-        };
-        total += unit
-            .checked_mul(u32::try_from(n).map_err(|_| bad())?)
-            .ok_or_else(bad)?;
-        rest = &rest[unit_len..];
-    }
-    if total.is_zero() {
-        return Err(bad());
-    }
-    Ok(total)
+    atoom_common::duration::parse(s).map_err(|e| e.to_string())
 }
 
 impl TlsArgs {
@@ -299,10 +271,17 @@ mod tests {
 
     #[test]
     fn a_duration_is_read_as_go_reads_it() {
-        for (s, secs) in [("24h", 86_400), ("1h30m", 5_400), ("90s", 90), ("10m", 600)] {
+        for (s, secs) in [
+            ("24h", 86_400),
+            ("1h30m", 5_400),
+            ("90s", 90),
+            ("10m", 600),
+            ("1.5h", 5_400),
+            ("0s", 0),
+        ] {
             assert_eq!(parse_duration(s), Ok(Duration::from_secs(secs)), "{s}");
         }
-        for bad in ["", "0s", "1d", "h", "1.5h", "-1h", "1h-"] {
+        for bad in ["", "1d", "h", "-1h", "1h-"] {
             assert!(parse_duration(bad).is_err(), "{bad:?}");
         }
     }
@@ -361,7 +340,9 @@ mod tests {
             &["--token-jwks-url", "http://issuer.example/keys"],
         ]
         .concat();
-        let zero = [&base[..], &["--token-max-lifetime", "0s"]].concat();
+        // 0 is the default, as not giving the flag.
+        parse(&[&base[..], &["--token-max-lifetime", "0s"]].concat()).unwrap();
+        let negative = [&base[..], &["--token-max-lifetime", "-1h"]].concat();
         let cases: Vec<(&str, Vec<&str>)> = vec![
             (
                 "no --listen",
@@ -416,7 +397,7 @@ mod tests {
                 ],
             ),
             ("an http --token-jwks-url", http),
-            ("a zero lifetime", zero),
+            ("a negative lifetime", negative),
         ];
         for (what, args) in cases {
             assert!(parse(&args).is_err(), "{what}: taken");

@@ -17,7 +17,7 @@ func TestSettings(t *testing.T) {
 		"no application":     {Environment: "e"},
 		"a bad duration":     {Application: "a", Environment: "e", PollInterval: "often"},
 		"a short poll":       {Application: "a", Environment: "e", PollInterval: "1s"},
-		"a zero poll":        {Application: "a", Environment: "e", PollInterval: "0s"},
+		"a negative poll":    {Application: "a", Environment: "e", PollInterval: "-1s"},
 		"a bad profile name": {Application: "a", Environment: "e", Profiles: map[string]string{"A B": "p"}},
 	} {
 		if err := s.Check(); err == nil {

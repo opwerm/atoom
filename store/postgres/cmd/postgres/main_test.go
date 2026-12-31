@@ -13,7 +13,7 @@ func TestUsageErrors(t *testing.T) {
 		{"serve"},
 		{"serve", "--socket", "/tmp/x", "extra"},
 		{"serve", "--socket", "/tmp/x", "--changelog-retention", "169h"},
-		{"serve", "--socket", "/tmp/x", "--sweep-interval", "0s"},
+		{"serve", "--socket", "/tmp/x", "--sweep-interval", "-1s"},
 		{"serve", "--socket", "/tmp/x", "--schema", "Bad-Name"},
 		{"serve", "--socket", "/tmp/x", "--port", "70000"},
 		{"check", "--schema", "pg_x"},

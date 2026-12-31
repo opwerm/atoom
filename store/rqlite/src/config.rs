@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 #[cfg(feature = "cli")]
 use clap::{Arg, ArgMatches, Command};
 
@@ -94,9 +94,10 @@ impl Settings {
     ) -> anyhow::Result<Self> {
         Ok(Self {
             driver: Driver::new(Rq::new(url, basic_auth)?, Ns::new(namespace)?),
-            sweep_interval,
+            sweep_interval: or_default(sweep_interval, DEFAULT_SWEEP_INTERVAL),
             // The message names the flag, as it did when this code lived in sluis: the operator reads it at start.
-            retention: check_retention(retention).context("--changelog-retention")?,
+            retention: check_retention(or_default(retention, DEFAULT_RETENTION))
+                .context("--changelog-retention")?,
         })
     }
 
@@ -133,10 +134,19 @@ impl Settings {
         settings.driver = settings
             .driver
             .with_allow_restore(m.get_flag("allow-restore"))
-            .with_export_max_duration(duration("export-max-duration")?);
+            .with_export_max_duration(or_default(
+                duration("export-max-duration")?,
+                crate::export::DEFAULT_MAX_DURATION,
+            ));
         Ok(settings)
     }
 }
+
+/// The time between two sweeps when none is said.
+const DEFAULT_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How long the change log keeps a row when nothing is said.
+const DEFAULT_RETENTION: Duration = Duration::from_secs(3600);
 
 /// The longest the change log is kept (store/docs/store-port.md "The change log").
 pub const MAX_RETENTION: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -147,31 +157,23 @@ pub const MAX_RETENTION: Duration = Duration::from_secs(7 * 24 * 3600);
 ///
 /// For a retention above [`MAX_RETENTION`]: a longer log is storage nobody asked for.
 pub fn check_retention(d: Duration) -> anyhow::Result<Duration> {
-    anyhow::ensure!(d <= MAX_RETENTION, "at most 7d");
+    anyhow::ensure!(d <= MAX_RETENTION, "at most 168h");
     Ok(d)
 }
 
-/// A duration such as `200ms`, `30s`, `5m` or `24h`. Zero is refused: no interval and no
-/// retention of zero makes sense.
+/// A duration as every setting writes one ([`atoom_common::duration`]), such as `200ms`, `30s` or
+/// `1h30m`. `0` is taken: where a setting has a default it means the default.
 ///
 /// # Errors
 ///
 /// For anything else.
 pub fn parse_duration(text: &str) -> anyhow::Result<Duration> {
-    let split = text
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(text.len());
-    let (digits, unit) = text.split_at(split);
-    let n: u64 = digits.parse().context("want a number and a unit: 30s")?;
-    let d = match unit {
-        "ms" => Duration::from_millis(n),
-        "s" => Duration::from_secs(n),
-        "m" => Duration::from_secs(n.saturating_mul(60)),
-        "h" => Duration::from_secs(n.saturating_mul(3600)),
-        _ => bail!("want a number and a unit (ms, s, m, h): 30s"),
-    };
-    anyhow::ensure!(!d.is_zero(), "must not be zero");
-    Ok(d)
+    Ok(atoom_common::duration::parse(text)?)
+}
+
+/// `d`, or `default` when it is zero: a setting that says 0 is one that says nothing.
+fn or_default(d: Duration, default: Duration) -> Duration {
+    if d.is_zero() { default } else { d }
 }
 
 #[cfg(test)]
@@ -203,7 +205,7 @@ mod tests {
         let Err(e) = new("169h") else {
             panic!("169h must be refused")
         };
-        assert_eq!(format!("{e:#}"), "--changelog-retention: at most 7d");
+        assert_eq!(format!("{e:#}"), "--changelog-retention: at most 168h");
     }
 
     #[cfg(feature = "cli")]
@@ -251,8 +253,17 @@ mod tests {
         assert_eq!(parse_duration("30s").unwrap(), Duration::from_secs(30));
         assert_eq!(parse_duration("5m").unwrap(), Duration::from_secs(300));
         assert_eq!(parse_duration("24h").unwrap(), Duration::from_secs(86_400));
-        for bad in ["", "s", "30", "30x", "0s", "-1s", "1.5s", "1 s"] {
+        assert_eq!(parse_duration("1h30m").unwrap(), Duration::from_secs(5400));
+        for bad in ["", "s", "30", "30x", "-1s", "1 s"] {
             assert!(parse_duration(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn zero_is_the_default() {
+        let zero = parse_duration("0s").unwrap();
+        let s = Settings::new("http://127.0.0.1:1", "durable", None, zero, zero).unwrap();
+        assert_eq!(s.sweep_interval, DEFAULT_SWEEP_INTERVAL);
+        assert_eq!(s.retention, DEFAULT_RETENTION);
     }
 }

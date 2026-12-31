@@ -134,6 +134,9 @@ func settings(args []string, accepts *nodump.Options, tel *telemetry, ahead *boo
 	if err := fs.Parse(args); err != nil {
 		return o, atoomsocket.Config{}, err
 	}
+	if *wall == 0 { // 0 is the default, as not giving the flag
+		*wall = time.Duration(l.WallMs) * time.Millisecond //nolint:gosec // the default
+	}
 	switch {
 	case *socket == "" || c.Address == "" || fs.NArg() != 0:
 		return o, atoomsocket.Config{}, fmt.Errorf("--socket and --address are required, and there are no arguments")

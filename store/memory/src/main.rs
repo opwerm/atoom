@@ -2,7 +2,7 @@
 //! [--socket-gid GID] [--socket-mode MODE]`: serves the memory driver of the item port on the UNIX socket P until SIGINT or SIGTERM. What it holds is lost
 //! when it stops. The socket is made with mode 0600 and admits the callers of the process's own uid, unless the flags say otherwise
 //! (docs/socket-guard.md). The sweeper frees expired items and trims the change log every `--sweep-interval`, and the log keeps a row for
-//! `--changelog-retention` (at most 7d): the flags and their durations are those of the rqlite driver. `--allow-restore` turns on
+//! `--changelog-retention` (at most 168h; 0 is the default for both): the flags and their durations are those of the rqlite driver. `--allow-restore` turns on
 //! `Restore`, which is off by default (docs/store-port.md "Restore").
 //!
 //! Started by Lambda as the extension `atoom-store-memory` (no argument, `AWS_LAMBDA_RUNTIME_API` set), it serves with the flags of
@@ -18,7 +18,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use atoom_socket::cli::GuardArgs;
-use atoom_store_memory::{MAX_LOG_RETENTION, MemoryEngine};
+use atoom_store_memory::{
+    DEFAULT_LOG_RETENTION, DEFAULT_SWEEP_INTERVAL, MAX_LOG_RETENTION, MemoryEngine,
+};
 use clap::Parser;
 
 #[derive(Parser)]
@@ -31,10 +33,10 @@ struct Args {
     /// The UNIX socket to serve the item contract on.
     #[arg(long, value_name = "PATH")]
     socket: PathBuf,
-    /// How often the sweeper frees expired items and trims the change log, e.g. 30s
-    #[arg(long, value_name = "DURATION", default_value = "30s", value_parser = parse_duration)]
+    /// How often the sweeper frees expired items and trims the change log, e.g. 30s; 0 is the default
+    #[arg(long, value_name = "DURATION", default_value = "30s", value_parser = parse_interval)]
     sweep_interval: Duration,
-    /// How long change-log rows are kept, e.g. 1h; at most 7d. A watcher that was away longer lists again
+    /// How long change-log rows are kept, e.g. 1h; at most 168h, and 0 is the default. A watcher that was away longer lists again
     #[arg(long, value_name = "DURATION", default_value = "1h", value_parser = parse_retention)]
     changelog_retention: Duration,
     /// Serve Restore, which writes items at the versions they had. Whoever reaches the socket can then name a version: turn it on for a
@@ -47,34 +49,22 @@ struct Args {
     telemetry: atoom_otel::Args,
 }
 
-/// A duration such as `200ms`, `30s`, `5m` or `24h`, as the rqlite driver's flags take it. Zero is refused: no interval and no retention
-/// of zero makes sense.
-fn parse_duration(text: &str) -> Result<Duration, String> {
-    let split = text
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(text.len());
-    let (digits, unit) = text.split_at(split);
-    let n: u64 = digits
-        .parse()
-        .map_err(|_| "want a number and a unit: 30s".to_owned())?;
-    let d = match unit {
-        "ms" => Duration::from_millis(n),
-        "s" => Duration::from_secs(n),
-        "m" => Duration::from_secs(n.saturating_mul(60)),
-        "h" => Duration::from_secs(n.saturating_mul(3600)),
-        _ => return Err("want a number and a unit (ms, s, m, h): 30s".to_owned()),
-    };
-    if d.is_zero() {
-        return Err("must not be zero".to_owned());
-    }
-    Ok(d)
+/// A duration as every setting writes one ([`atoom_common::duration`]); 0 is `default`.
+fn or_default(text: &str, default: Duration) -> Result<Duration, String> {
+    let d = atoom_common::duration::parse(text).map_err(|e| e.to_string())?;
+    Ok(if d.is_zero() { default } else { d })
 }
 
-/// A retention of the change log: a duration of at most 7d, as on the rqlite and postgres drivers.
+/// The time between two sweeps.
+fn parse_interval(text: &str) -> Result<Duration, String> {
+    or_default(text, DEFAULT_SWEEP_INTERVAL)
+}
+
+/// A retention of the change log: a duration of at most 168h, as on the rqlite and postgres drivers.
 fn parse_retention(text: &str) -> Result<Duration, String> {
-    let d = parse_duration(text)?;
+    let d = or_default(text, DEFAULT_LOG_RETENTION)?;
     if d > MAX_LOG_RETENTION {
-        return Err("at most 7d".to_owned());
+        return Err("at most 168h".to_owned());
     }
     Ok(d)
 }
@@ -131,13 +121,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn durations_are_read_as_the_rqlite_driver_reads_them() {
-        assert_eq!(parse_duration("200ms"), Ok(Duration::from_millis(200)));
-        assert_eq!(parse_duration("30s"), Ok(Duration::from_secs(30)));
-        assert_eq!(parse_duration("5m"), Ok(Duration::from_secs(300)));
-        assert_eq!(parse_duration("24h"), Ok(Duration::from_secs(86_400)));
-        for bad in ["", "s", "30", "30x", "0s", "-1s", "1.5s", "1 s"] {
-            assert!(parse_duration(bad).is_err(), "{bad:?}");
+    fn zero_is_the_default() {
+        for zero in ["0", "0s"] {
+            assert_eq!(parse_interval(zero), Ok(DEFAULT_SWEEP_INTERVAL));
+            assert_eq!(parse_retention(zero), Ok(DEFAULT_LOG_RETENTION));
+        }
+        assert_eq!(parse_interval("1h30m"), Ok(Duration::from_secs(5400)));
+        for bad in ["", "s", "30", "30x", "-1s", "1 s"] {
+            assert!(parse_interval(bad).is_err(), "{bad:?}");
         }
     }
 

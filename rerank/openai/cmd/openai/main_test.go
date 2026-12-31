@@ -77,7 +77,7 @@ func TestBadSettings(t *testing.T) {
 	const over = "4294967297"
 	for _, more := range [][]string{
 		{"--server-batch", "0"}, {"--server-batch", "1025"}, {"--candidates", over}, {"--concurrency", over},
-		{"--price-input-micros", "1"}, {"--price-output-micros", "1"}, {"an-argument"}, {"--wall", "0"},
+		{"--price-input-micros", "1"}, {"--price-output-micros", "1"}, {"an-argument"}, {"--wall", "-1s"},
 	} {
 		if _, _, err := settings(append(slices.Clone(base), more...), new(nodump.Options), new(telemetry), new(bool), io.Discard); err == nil {
 			t.Errorf("%v: taken", more)
