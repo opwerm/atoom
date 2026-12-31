@@ -27,8 +27,6 @@ import (
 const (
 	// maxAnswer is above the largest answer of the service that the driver asks for: 64 values of 4096 octets.
 	maxAnswer = 1 << 20
-	// maxToken is far above any token; a larger file is the wrong file.
-	maxToken = 64 << 10
 )
 
 // idleConnTimeout is how long a connection with no call on it is kept: an idle client stops its pings. A test shortens it.
@@ -88,9 +86,8 @@ func (l *tokenLook) renewed(sent [sha256.Size]byte, refused time.Time) bool {
 	defer l.mu.Unlock()
 	if !l.at.After(refused) {
 		l.at, l.sum = time.Now(), none
-		if raw, err := secretfile.Read(l.file, maxToken); err == nil {
-			l.sum = tokenDigest(string(raw))
-			clear(raw)
+		if token, err := secretfile.Secret(l.file); err == nil {
+			l.sum = tokenDigest(token)
 		}
 	}
 	return l.sum != none && l.sum != sent
@@ -201,7 +198,7 @@ type bearer struct {
 }
 
 func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
-	token, err := secretfile.ReadLine(b.file, maxToken)
+	token, err := secretfile.Secret(b.file)
 	if err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()

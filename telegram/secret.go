@@ -1,25 +1,17 @@
 package telegram
 
 import (
-	"errors"
 	"fmt"
-	"strings"
 
 	"atoom.id/common/secretfile"
 )
 
-const maxSecretBytes = 4 << 10
-
-// ReadSecret reads a secret of one line from a file, such as a systemd credential or a mounted Secret. The line feeds at its end are not
-// part of it. Its errors hold neither the path nor a byte of the file (atoom.id/common/secretfile).
+// ReadSecret reads a secret from a file, such as a systemd credential or a mounted Secret, by the one rule of the repository
+// (atoom.id/common/secretfile.Secret). Its errors hold neither the path nor a byte of the file.
 func ReadSecret(path string) (string, error) {
-	b, err := secretfile.Read(path, maxSecretBytes)
-	if err != nil && !errors.Is(err, secretfile.ErrEmpty) {
+	s, err := secretfile.Secret(path)
+	if err != nil {
 		return "", fmt.Errorf("telegram: %w", err)
-	}
-	s := strings.TrimRight(string(b), "\r\n")
-	if s == "" || strings.ContainsAny(s, "\x00\r\n") {
-		return "", errors.New("telegram: the file does not hold a secret of one line, at most 4 KiB")
 	}
 	return s, nil
 }

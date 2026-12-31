@@ -129,9 +129,12 @@ impl Rq {
         if rest.is_empty() || rest.contains('/') || rest.contains('?') || rest.contains('@') {
             bail!("--rqlite-url: want http://HOST:PORT");
         }
+        if basic_auth.is_some_and(|c| c.contains(['\r', '\n', '\0'])) {
+            bail!("--basic-auth-file: not one line");
+        }
         let auth = basic_auth
             .map(|c| {
-                let token = base64::engine::general_purpose::STANDARD.encode(c.trim_end());
+                let token = base64::engine::general_purpose::STANDARD.encode(c);
                 HeaderValue::from_str(&format!("Basic {token}")).map(|mut v| {
                     v.set_sensitive(true);
                     v

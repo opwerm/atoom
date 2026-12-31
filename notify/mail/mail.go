@@ -47,9 +47,8 @@ const (
 	// DefaultTimeout bounds one try, within the caller's deadline.
 	DefaultTimeout = 30 * time.Second
 
-	maxReplyBytes    = 1 << 20 // all a server may send on one connection
-	maxPasswordBytes = 4 << 10
-	maxCABytes       = 1 << 20
+	maxReplyBytes = 1 << 20 // all a server may send on one connection
+	maxCABytes    = 1 << 20
 )
 
 // Settings are the server and the sender. The password is in a file, never in the settings.
@@ -140,13 +139,9 @@ func readFile(path string, limit int64) ([]byte, error) {
 }
 
 func readPassword(path string) (string, error) {
-	b, err := secretfile.Read(path, maxPasswordBytes)
-	if err != nil && !errors.Is(err, secretfile.ErrEmpty) {
+	p, err := secretfile.Secret(path)
+	if err != nil {
 		return "", fmt.Errorf("mail: passwordFile: %w", err)
-	}
-	p := strings.TrimRight(string(b), "\r\n")
-	if p == "" || strings.ContainsAny(p, "\x00\r\n") {
-		return "", errors.New("mail: passwordFile holds no password of one line")
 	}
 	return p, nil
 }

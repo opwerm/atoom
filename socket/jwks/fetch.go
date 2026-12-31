@@ -21,9 +21,6 @@ import (
 	"atoom.id/common/secretfile"
 )
 
-// maxTokenBytes is far above any token; a larger file is the wrong file.
-const maxTokenBytes = 64 << 10
-
 // errBlocked marks a refusal of the egress policy.
 var errBlocked = errors.New("the address is refused")
 
@@ -96,15 +93,11 @@ func rootsOf(path string) (*x509.CertPool, error) {
 
 // readSecretFile reads a small file whose content is a token.
 func readSecretFile(path string) (string, error) {
-	b, err := secretfile.Read(path, maxTokenBytes)
-	if err != nil && !errors.Is(err, secretfile.ErrEmpty) {
-		return "", err
-	}
-	s := strings.TrimSpace(string(b))
-	if s == "" {
+	s, err := secretfile.Secret(path)
+	if errors.Is(err, secretfile.ErrEmpty) {
 		return "", errors.New("the bearer token file is empty")
 	}
-	return s, nil
+	return s, err
 }
 
 // fetch reads the key set of an issuer: through its discovery document, or at the configured URL. It returns the usable keys by kid and

@@ -9,3 +9,4 @@ connectrpc::include_generated!();
 pub mod age;
 pub mod place;
 pub mod refusal;
+pub mod secretfile;

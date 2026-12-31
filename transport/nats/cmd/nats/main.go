@@ -37,7 +37,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
-	"strings"
 	"syscall"
 
 	natsgo "github.com/nats-io/nats.go"
@@ -149,11 +148,12 @@ func serve(args []string, stderr io.Writer) int {
 		// Read at every connect, so that a token the deployment renews (a projected workload token) is the current one.
 		path := *tokenFile
 		copts = append(copts, natsgo.TokenHandler(func() string {
-			b, err := secretfile.Read(path, 64<<10)
+			token, err := secretfile.Secret(path)
 			if err != nil {
-				return ""
+				// The handler cannot fail a connect: the server refuses the empty token, and this says why. The error holds no path.
+				_, _ = fmt.Fprintln(stderr, "nats: the token file:", err)
 			}
-			return strings.TrimSpace(string(b))
+			return token
 		}))
 	}
 	if *tlsCA != "" {

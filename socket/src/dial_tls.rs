@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use atoom_common::age::Moment;
+use atoom_common::secretfile;
 use connectrpc::ConnectError;
 use connectrpc::client::{Http2Connection, SharedHttp2Connection};
 use connectrpc::error::ErrorCode;
@@ -127,25 +128,15 @@ pub(crate) struct TlsDial {
 impl TlsDial {
     /// The bearer token of the token file, read now.
     pub(crate) fn bearer(&self) -> Result<HeaderValue, ConnectError> {
-        let raw = std::fs::read_to_string(&self.token_file).map_err(|e| {
-            ConnectError::new(
-                ErrorCode::Unavailable,
-                format!("socket: the token file: {e}"),
-            )
+        let unavailable = |m: String| ConnectError::new(ErrorCode::Unavailable, m);
+        let token = secretfile::read(&self.token_file).map_err(|e| match e {
+            secretfile::Error::Empty => unavailable("socket: the token file is empty".to_owned()),
+            e => unavailable(format!("socket: the token file: {e}")),
         })?;
-        let token = raw.trim();
-        if token.is_empty() {
-            return Err(ConnectError::new(
-                ErrorCode::Unavailable,
-                "socket: the token file is empty",
-            ));
-        }
-        HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| {
-            ConnectError::new(
-                ErrorCode::Unavailable,
-                "socket: the token file holds no header value",
-            )
-        })
+        std::str::from_utf8(&token)
+            .ok()
+            .and_then(|t| HeaderValue::from_str(&format!("Bearer {t}")).ok())
+            .ok_or_else(|| unavailable("socket: the token file holds no header value".to_owned()))
     }
 
     /// The connection, made at the first call inside the runtime.
