@@ -5,7 +5,16 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.43.1 - 2026-12-31
+
+One version for the whole repository: every library is tagged 0.43.1, changed or not.
+
+Libraries that changed since v0.43.0:
+- `key/openbao`
+- `key/software`
+- `largefile/fs`
+- `largefile/keep`
+- `largefile/s3`
 
 ### Fixed
 
