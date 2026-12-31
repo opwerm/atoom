@@ -79,7 +79,7 @@ pub struct Settings {
 
 impl Settings {
     /// The settings for the rqlite node at `url` (`http://HOST:PORT`) and the namespace `namespace` (`durable` or `temp`), with the
-    /// credentials `basic_auth` (`user:password`, trailing whitespace dropped) when rqlite asks for authentication.
+    /// credentials `basic_auth` (`user:password`, one line, taken as it is) when rqlite asks for authentication.
     ///
     /// # Errors
     ///
@@ -112,9 +112,12 @@ impl Settings {
         let url = get("rqlite-url").context("--rqlite-url is required")?;
         let ns = get("namespace").context("--namespace is required")?;
         let auth = match get("basic-auth-file") {
-            Some(path) => {
-                Some(std::fs::read_to_string(&path).context("--basic-auth-file: cannot be read")?)
-            }
+            Some(path) => Some(
+                atoom_common::secretfile::read(&path)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|s| String::from_utf8(s).map_err(|_| anyhow::anyhow!("not text")))
+                    .context("--basic-auth-file")?,
+            ),
             None => None,
         };
         let duration = |name: &str| -> anyhow::Result<Duration> {

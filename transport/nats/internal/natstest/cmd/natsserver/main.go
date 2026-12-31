@@ -13,9 +13,9 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
+	"atoom.id/common/secretfile"
 	"atoom.id/transport/nats/internal/natstest"
 )
 
@@ -30,12 +30,11 @@ func main() {
 	}
 	var token string
 	if *tokenFile != "" {
-		b, err := os.ReadFile(*tokenFile)
-		if err != nil {
+		var err error
+		if token, err = secretfile.Secret(*tokenFile); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, "natsserver:", err)
 			os.Exit(1)
 		}
-		token = strings.TrimSpace(string(b))
 	}
 	url, stop, err := natstest.Start(natstest.Options{Dir: *dir, Token: token})
 	if err != nil {

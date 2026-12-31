@@ -1,6 +1,16 @@
 // Package secretfile reads a secret that lies in a file, such as a systemd credential or a mounted Secret, so that a secret is never a
 // flag or an environment variable: those show up in process lists, manifests and crash reports.
 //
+// # The one rule of a secret
+//
+// A password, a token, a PIN or a passphrase that a setting names by its file is read with [Secret], by every driver and program. The
+// file has at most [MaxSecret] bytes. Exactly one line end ("\n" or "\r\n") is cut from its end, if there is one. What is left is
+// the secret: it is not empty and it holds no other line end and no zero byte. Nothing else is changed: spaces are part of it. A
+// caller that knows more about its secret (a token that goes into a header) may refuse more, and never changes the bytes. The Rust
+// twin is atoom_common::secretfile, and both are held to common/testdata/secretfile.json.
+//
+// [Read] and [ReadLine] are for what is not such a secret.
+//
 // No error holds the path or a byte of the content. A person may give the secret itself where the path of its file belongs, so the
 // caller says which setting it was, never what was given. errors.Is still sees the cause, such as fs.ErrNotExist.
 //
@@ -53,7 +63,13 @@ func Read(path string, limit int) ([]byte, error) {
 	return b, nil
 }
 
-// ReadLine returns a secret of one line: the content of the file without the one line end ("\n" or "\r\n") that it may have. A file
+// MaxSecret is the most bytes of the file of a secret, its line end among them.
+const MaxSecret = 64 << 10
+
+// Secret reads a secret by the one rule of the package: [ReadLine] with [MaxSecret].
+func Secret(path string) (string, error) { return ReadLine(path, MaxSecret) }
+
+// ReadLine returns a secret of one line:the content of the file without the one line end ("\n" or "\r\n") that it may have. A file
 // with another line end, or with a zero byte, is refused. Spaces are part of the secret. limit counts the bytes of the file, the line
 // end among them.
 func ReadLine(path string, limit int) (string, error) {

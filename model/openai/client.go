@@ -163,17 +163,15 @@ func (d *Client) GateConfig() model.GateConfig {
 }
 
 func readToken(path string) (string, error) {
-	// The file may hold space around the token: its bound is wider than the token's.
-	b, err := secretfile.Read(path, 8*maxTokenBytes)
-	if err != nil && !errors.Is(err, secretfile.ErrEmpty) {
+	s, err := secretfile.Secret(path)
+	if err != nil {
 		return "", fmt.Errorf("openai: the token file: %w", err)
 	}
-	return checkToken(string(b))
+	return checkToken(s)
 }
 
-// checkToken takes the space around a token and refuses what is none. Its error holds nothing of the token.
+// checkToken refuses what is no token. Its error holds nothing of the token.
 func checkToken(s string) (string, error) {
-	s = strings.TrimSpace(s)
 	if s == "" || len(s) > maxTokenBytes || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
 		return "", errors.New("openai: the token is empty, too long or not one word of ASCII")
 	}
@@ -189,7 +187,8 @@ func (d *Client) token(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return checkToken(s)
+		// A token of a source in code is not a file: the space around it is taken off, as before.
+		return checkToken(strings.TrimSpace(s))
 	}
 	return "", nil
 }

@@ -15,6 +15,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Changed
 
 - **Breaking in Rust, `policy`:** the error of a first load names the document once, by its name in the source: `no valid policy set at start: the document "policy-bundle": …` in Rust, and in Go for a refused document (a failed read named it already). `Loader::start` returns the new `LoadError::Start { document, why }`, and the reason that it returned before is in `why`; a `match` over all of `LoadError` needs an arm for `Start`. A schema of the program that is refused is `LoadError::Schema` as before. In Go `errors.Is` and `errors.As` work as before.
+- **Everyone who gives a program a password, token, PIN or passphrase in a file: one rule reads it** ([`common`](common/README.md)): one line end (`\n` or `\r\n`) is cut, and what is left is not empty, is one line with no zero byte, and the file is at most 64 KiB. Spaces and tabs belong to the secret. A file that was accepted may now be refused, or give another secret: check it for blank lines and for spaces or tabs at its ends.
+  - `store/postgres` and `search/postgres`, password file: an empty file was an empty password, and several line ends were cut.
+  - `notify/mail` and `telegram`: several line ends were cut. The bound was 4 KiB.
+  - `key/openbao`, token and JWT files: several line ends were cut. The bound was 16 KiB.
+  - `socket` (`DialTLS` and the bearer file of `jwks`, Go; the dial and the service account verifier, Rust), `model/openai` and the AI drivers that use it, and `transport/nats`, token files: all white space around the token was cut. The Rust readers had no size bound. `transport/nats` now writes why a token file was refused to stderr.
+  - `store/rqlite`, `--basic-auth-file` and `basic_auth` in `Settings` or `Rq::new`: all white space at the end was cut, with no size bound. `Settings` and `Rq::new` take the value as it is now and refuse a line end.
 
 ### Removed
 

@@ -7,21 +7,19 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"atoom.id/common/age"
+	"atoom.id/common/secretfile"
 )
 
 // The bounds of what the client reads.
 const (
 	// maxAnswer is the largest answer of OpenBao that is read: a key with many versions is the largest there is.
 	maxAnswer = 1 << 20
-	// maxSecretFile is the largest token or JWT file.
-	maxSecretFile = 16 << 10
 )
 
 // client calls OpenBao's HTTP API. It holds no key and no value: a token of a login is all it keeps.
@@ -85,19 +83,9 @@ var (
 
 // readSecret reads a token of one line from a file. Its errors name neither the path nor a byte of the file.
 func readSecret(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // a configured file
-	if err != nil {
-		return "", errSecret
-	}
-	defer func() { _ = f.Close() }()
-	b, err := io.ReadAll(io.LimitReader(f, maxSecretFile+1))
-	defer clear(b)
-	if err != nil || len(b) > maxSecretFile {
-		return "", errSecret
-	}
-	s := strings.TrimRight(string(b), "\r\n")
+	s, err := secretfile.Secret(path)
 	// Visible ASCII: it goes into a header.
-	if s == "" || strings.ContainsFunc(s, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
+	if err != nil || strings.ContainsFunc(s, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
 		return "", errSecret
 	}
 	return s, nil

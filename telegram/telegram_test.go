@@ -47,7 +47,7 @@ func TestLengthAndSecrets(t *testing.T) {
 		t.Error(got)
 	}
 	file := filepath.Join(t.TempDir(), "s")
-	for content, want := range map[string]string{"x\n": "x", "x\r\n": "x", "": "", "\n": "", "a\nb": "", strings.Repeat("a", 5000): ""} {
+	for content, want := range map[string]string{"x\n": "x", "x\r\n": "x", "": "", "\n": "", "a\nb": "", strings.Repeat("a", 64<<10+1): ""} {
 		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}

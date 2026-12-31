@@ -473,7 +473,7 @@ func TestTheClientSendsTheTokenFileAsItIsAtEachCall(t *testing.T) {
 		t.Fatalf("after the rotation: %v %v", got, err)
 	}
 	// A token file that is empty or missing fails the call on the client: nothing reaches the server.
-	sockettest.WriteFile(t, file, []byte(" \n"))
+	sockettest.WriteFile(t, file, []byte("\n"))
 	if _, err := askWith(hc); err == nil || !strings.Contains(err.Error(), "token file is empty") {
 		t.Fatalf("an empty token file: %v", err)
 	}

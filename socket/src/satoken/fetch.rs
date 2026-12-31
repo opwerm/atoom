@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
+use atoom_common::secretfile;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bytes::Bytes;
@@ -114,12 +115,13 @@ fn system_roots() -> anyhow::Result<Arc<rustls::RootCertStore>> {
 
 /// Reads a small file whose content is a token.
 fn read_secret_file(path: &Path) -> anyhow::Result<String> {
-    let s = std::fs::read_to_string(path)?;
-    let s = s.trim();
-    if s.is_empty() {
-        bail!("the bearer token file is empty");
+    match secretfile::read(path) {
+        Ok(s) => {
+            Ok(String::from_utf8(s).map_err(|_| anyhow!("the bearer token file is not text"))?)
+        }
+        Err(secretfile::Error::Empty) => bail!("the bearer token file is empty"),
+        Err(e) => Err(e.into()),
     }
-    Ok(s.to_owned())
 }
 
 /// Fetches the key set and returns its usable keys by kid and the `max-age` of its answer.

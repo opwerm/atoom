@@ -814,7 +814,7 @@ async fn the_client_sends_the_token_file_as_it_is_at_each_call() {
     write_file(&file, b"ns/second");
     assert_eq!(ask(&c).await.unwrap().reason, "sa:ns/second");
     // A token file that is empty or missing fails the call on the client: nothing reaches the server.
-    write_file(&file, b" \n");
+    write_file(&file, b"\n");
     let err = ask(&c).await.unwrap_err();
     assert!(err.to_string().contains("token file is empty"), "{err}");
     std::fs::remove_file(&file).unwrap();
