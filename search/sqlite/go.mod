@@ -5,18 +5,18 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.43.1
-	atoom.id/otel v0.43.1
-	atoom.id/search v0.43.1
-	atoom.id/search/conformance v0.43.1
-	atoom.id/search/engine v0.43.1
-	atoom.id/socket v0.43.1
+	atoom.id/common v0.43.2
+	atoom.id/otel v0.43.2
+	atoom.id/search v0.43.2
+	atoom.id/search/conformance v0.43.2
+	atoom.id/search/engine v0.43.2
+	atoom.id/socket v0.43.2
 	connectrpc.com/connect v1.21.1
 	modernc.org/sqlite v1.64.0
 )
 
 require (
-	atoom.id/search/words v0.43.1 // indirect
+	atoom.id/search/words v0.43.2 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
