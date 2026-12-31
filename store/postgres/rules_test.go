@@ -2,12 +2,10 @@ package postgres
 
 import (
 	"errors"
-	"math"
 	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	commonv1alpha1 "atoom.id/common/gen/atoom/common/v1alpha1"
 	"atoom.id/common/refusal"
@@ -26,27 +24,6 @@ func refusedAs(t *testing.T, err error, code connect.Code, reason, field string)
 	if f, _ := refusal.FieldPath(err); f != field {
 		t.Fatalf("field %q, want %q", f, field)
 	}
-}
-
-func TestAKeyIsPrintableASCIIWithoutASpace(t *testing.T) {
-	for _, k := range []string{"a", "a/b:c", strings.Repeat("x", maxKey)} {
-		if err := checkKey([]byte(k), "key"); err != nil {
-			t.Errorf("%q: %v", k, err)
-		}
-	}
-	for _, k := range []string{"", "a b", "a\x00", "é", strings.Repeat("x", maxKey+1)} {
-		refusedAs(t, checkKey([]byte(k), "key"), connect.CodeInvalidArgument, "address", "key")
-	}
-}
-
-func TestThePageSize(t *testing.T) {
-	for in, want := range map[int32]int{0: 100, 1: 1, 500: 500, 501: 500} {
-		if got, err := pageSize(in); err != nil || got != want {
-			t.Errorf("%d: %d, %v", in, got, err)
-		}
-	}
-	_, err := pageSize(-1)
-	refusedAs(t, err, connect.CodeInvalidArgument, "argument", "page_size")
 }
 
 func TestAPrefixIsARange(t *testing.T) {
@@ -82,6 +59,8 @@ func TestABadTransactIsRefusedBeforeAnythingIsRead(t *testing.T) {
 			connect.CodeInvalidArgument, "index", "puts[0].indexes[0].name"},
 		{"an entry name with a NUL", &storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: k, Indexes: []*commonv1alpha1.IndexEntry{{Name: "a\x00"}}}}},
 			connect.CodeInvalidArgument, "index", "puts[0].indexes[0].name"},
+		{"an entry name too long", &storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: k, Indexes: []*commonv1alpha1.IndexEntry{{Name: strings.Repeat("n", maxIndexName+1)}}}}},
+			connect.CodeInvalidArgument, "index", "puts[0].indexes[0].name"},
 		{"an entry value too long", &storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: k, Indexes: []*commonv1alpha1.IndexEntry{{Name: "a", Value: make([]byte, maxIndexValue+1)}}}}},
 			connect.CodeInvalidArgument, "index", "puts[0].indexes[0].value"},
 		{"a bad key", &storev1alpha1.TransactRequest{Deletes: []*storev1alpha1.Delete{{Key: []byte("a b")}}},
@@ -96,7 +75,7 @@ func TestABadTransactIsRefusedBeforeAnythingIsRead(t *testing.T) {
 		refusedAs(t, err, c.code, c.reason, c.field)
 	}
 	many := &storev1alpha1.TransactRequest{}
-	for range maxOps + 1 {
+	for range 257 {
 		many.Deletes = append(many.Deletes, &storev1alpha1.Delete{Key: k})
 	}
 	_, err := checkTransact(many)
@@ -156,87 +135,5 @@ func TestTheSweepOptions(t *testing.T) {
 		if err := bad.check(); err == nil {
 			t.Errorf("%+v: accepted", bad)
 		}
-	}
-}
-
-func TestAnAddIsBoundedBeforeTheDataIsTouched(t *testing.T) {
-	add := func(key string, delta, ceiling int64) *storev1alpha1.AddRequest {
-		return &storev1alpha1.AddRequest{Key: []byte(key), Delta: delta, Ceiling: ceiling}
-	}
-	for _, c := range []struct {
-		req  *storev1alpha1.AddRequest
-		most int64
-	}{
-		{add("k", 1, 10), 9},
-		{add("k", 3, 0), -3},
-		{add("k", math.MaxInt64, 0), -math.MaxInt64},
-		{add("k", 1, math.MaxInt64), math.MaxInt64 - 1},
-	} {
-		most, err := checkAdd(c.req)
-		if err != nil || most != c.most {
-			t.Fatalf("checkAdd(%v) = %d, %v; want %d", c.req, most, err, c.most)
-		}
-	}
-	for _, c := range []struct {
-		req    *storev1alpha1.AddRequest
-		reason string
-		field  string
-	}{
-		{add("a b", 1, 1), "address", "key"},
-		{add("k", 0, 1), "counter", "delta"},
-		{add("k", -1, 1), "counter", "delta"},
-		{add("k", 1, -1), "counter", "ceiling"},
-	} {
-		_, err := checkAdd(c.req)
-		if connect.CodeOf(err) != connect.CodeInvalidArgument {
-			t.Fatalf("checkAdd(%v): %v, want invalid_argument", c.req, err)
-		}
-		if r, _ := refusal.Reason(err); r != c.reason {
-			t.Fatalf("checkAdd(%v): reason %q, want %q", c.req, r, c.reason)
-		}
-		if p, _ := refusal.FieldPath(err); p != c.field {
-			t.Fatalf("checkAdd(%v): field %q, want %q", c.req, p, c.field)
-		}
-	}
-	if r, _ := refusal.Reason(ceilingRefused()); r != "ceiling" || connect.CodeOf(ceilingRefused()) != connect.CodeResourceExhausted {
-		t.Fatal("the ceiling refusal is not resource_exhausted/ceiling")
-	}
-}
-
-// tsToMs is rules::ts_to_ms of the Rust engines: saturating, and the nanoseconds rounded down. The wrapping form stored a far-future expiry
-// in the past (an item absent at once, a counter that started again at every add) and rounded a negative fraction of a millisecond
-// towards zero.
-func TestTimestampsSaturateAndRoundDownAsTheRustEnginesDo(t *testing.T) {
-	for _, tc := range []struct {
-		seconds int64
-		nanos   int32
-		want    int64
-	}{
-		{math.MaxInt64 / 1000, 807_000_000, math.MaxInt64},
-		{math.MaxInt64 / 1000, 807_999_999, math.MaxInt64},
-		{math.MaxInt64 / 1000, 808_000_000, math.MaxInt64},
-		{math.MaxInt64/1000 + 1, 0, math.MaxInt64},
-		{math.MaxInt64, math.MaxInt32, math.MaxInt64},
-		{math.MinInt64 / 1000, -808_000_000, math.MinInt64},
-		{math.MinInt64 / 1000, -809_000_000, math.MinInt64},
-		{math.MinInt64/1000 - 1, 0, math.MinInt64},
-		{math.MinInt64, math.MinInt32, math.MinInt64},
-		{0, -1, -1},
-		{0, -1_000_000, -1},
-		{0, -1_000_001, -2},
-		{-1, 500_000_000, -500},
-		{0, 1_999_999, 1},
-		{1_700_000_000, 123_456_789, 1_700_000_000_123},
-	} {
-		if got := tsToMs(&timestamppb.Timestamp{Seconds: tc.seconds, Nanos: tc.nanos}); got != tc.want {
-			t.Errorf("(%d s, %d ns) is %d ms, want %d", tc.seconds, tc.nanos, got, tc.want)
-		}
-	}
-	// The stored value comes back as rules::ms_to_ts gives it.
-	if got := msToTs(math.MaxInt64); got.GetSeconds() != math.MaxInt64/1000 || got.GetNanos() != 807_000_000 {
-		t.Errorf("msToTs(MaxInt64) = %d s %d ns", got.GetSeconds(), got.GetNanos())
-	}
-	if got := msToTs(math.MinInt64); got.GetSeconds() != math.MinInt64/1000-1 || got.GetNanos() != 192_000_000 {
-		t.Errorf("msToTs(MinInt64) = %d s %d ns", got.GetSeconds(), got.GetNanos())
 	}
 }

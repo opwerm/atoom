@@ -1,6 +1,6 @@
 // Package rules holds what every engine of the item port applies in the same way: the checks of a request before anything is read, and the
-// form of an expiry. The Rust twin is store/conformance/src/rules.rs. An engine with limits of its own (a value, an index entry) checks
-// them besides.
+// form of an expiry. The Rust twin is store/conformance/src/rules.rs. An engine with limits of its own (a value, an index entry) gives
+// them to the checks as an Engine.
 package rules
 
 import (
@@ -97,8 +97,66 @@ func (e Expectation) Held(live bool, version uint64) bool {
 	return live && version == e.Version
 }
 
+// Engine is what one engine checks besides the contract. Each function is called after the contract's checks of the same operation or
+// entry, so that the fault that is refused is the first one in the order of the request. A nil function checks nothing.
+type Engine struct {
+	// Put is called for each put of a Transact, after its key and before its index entries.
+	Put func(i int, p *storev1alpha1.Put) error
+	// Delete is called for each delete of a Transact, after its key.
+	Delete func(i int, d *storev1alpha1.Delete) error
+	// Entry is called for each index entry, of a put or of a restored item, that has a name. The path is that of the entry.
+	Entry func(e *commonv1alpha1.IndexEntry, path string) error
+	// Item is called for each item of a Restore, after its key, version and counter and before its index entries.
+	Item func(i int, it *storev1alpha1.StoredItem) error
+	// Restored is called for each item of a Restore that passed every other check, as CheckRestoreFor returns it.
+	Restored func(i int, r Restored) error
+}
+
+// entries holds the index entries of one put or restored item to the contract, and to what the engine adds. The path is that of the
+// put or the item.
+func (en Engine) entries(in []*commonv1alpha1.IndexEntry, path string) error {
+	for j, e := range in {
+		p := fmt.Sprintf("%s.indexes[%d]", path, j)
+		if e.GetName() == "" {
+			return Refuse(connect.CodeInvalidArgument, "index", p+".name")
+		}
+		if en.Entry != nil {
+			if err := en.Entry(e, p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// EntryFits says whether an index entry is within the bounds of an engine that has them: a name of at most maxName bytes with no NUL, and
+// a value of at most maxValue bytes. The contract sets no bound.
+func EntryFits(name string, value []byte, maxName, maxValue int) bool {
+	return nameFits(name, maxName) && len(value) <= maxValue
+}
+
+func nameFits(name string, maxName int) bool {
+	return len(name) <= maxName && !strings.ContainsRune(name, 0)
+}
+
+// CheckEntry refuses an index entry that EntryFits does not take, with the path of its name or of its value.
+func CheckEntry(e *commonv1alpha1.IndexEntry, path string, maxName, maxValue int) error {
+	switch {
+	case !nameFits(e.GetName(), maxName):
+		return Refuse(connect.CodeInvalidArgument, "index", path+".name")
+	case len(e.GetValue()) > maxValue:
+		return Refuse(connect.CodeInvalidArgument, "index", path+".value")
+	}
+	return nil
+}
+
 // CheckTransact checks a Transact request before anything is read and returns what each condition expects, in order.
 func CheckTransact(req *storev1alpha1.TransactRequest) ([]Expectation, error) {
+	return CheckTransactFor(req, Engine{})
+}
+
+// CheckTransactFor is CheckTransact with what an engine checks besides.
+func CheckTransactFor(req *storev1alpha1.TransactRequest, en Engine) ([]Expectation, error) {
 	if len(req.GetConditions())+len(req.GetPuts())+len(req.GetDeletes()) > maxOps {
 		return nil, batch("conditions")
 	}
@@ -129,11 +187,13 @@ func CheckTransact(req *storev1alpha1.TransactRequest) ([]Expectation, error) {
 			return nil, batch(fmt.Sprintf("puts[%d].key", i))
 		}
 		written[string(p.GetKey())] = true
-		for j, e := range p.GetIndexes() {
-			path := fmt.Sprintf("puts[%d].indexes[%d]", i, j)
-			if e.GetName() == "" {
-				return nil, Refuse(connect.CodeInvalidArgument, "index", path+".name")
+		if en.Put != nil {
+			if err := en.Put(i, p); err != nil {
+				return nil, err
 			}
+		}
+		if err := en.entries(p.GetIndexes(), fmt.Sprintf("puts[%d]", i)); err != nil {
+			return nil, err
 		}
 	}
 	for i, d := range req.GetDeletes() {
@@ -144,6 +204,11 @@ func CheckTransact(req *storev1alpha1.TransactRequest) ([]Expectation, error) {
 			return nil, batch(fmt.Sprintf("deletes[%d].key", i))
 		}
 		written[string(d.GetKey())] = true
+		if en.Delete != nil {
+			if err := en.Delete(i, d); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return expected, nil
 }
@@ -199,6 +264,11 @@ type Restored struct {
 
 // CheckRestore checks a Restore request whole, before anything is read, and returns its items in order.
 func CheckRestore(req *storev1alpha1.RestoreRequest) ([]Restored, error) {
+	return CheckRestoreFor(req, Engine{})
+}
+
+// CheckRestoreFor is CheckRestore with what an engine checks besides.
+func CheckRestoreFor(req *storev1alpha1.RestoreRequest, en Engine) ([]Restored, error) {
 	if len(req.GetItems()) > maxRestore {
 		return nil, batch("items")
 	}
@@ -220,11 +290,22 @@ func CheckRestore(req *storev1alpha1.RestoreRequest) ([]Restored, error) {
 		if it.GetCounter() < 0 {
 			return nil, Refuse(connect.CodeInvalidArgument, "counter", path+".counter")
 		}
-		if j := slices.IndexFunc(it.GetIndexes(), func(e *commonv1alpha1.IndexEntry) bool { return e.GetName() == "" }); j >= 0 {
-			return nil, Refuse(connect.CodeInvalidArgument, "index", fmt.Sprintf("%s.indexes[%d].name", path, j))
+		if en.Item != nil {
+			if err := en.Item(i, stored); err != nil {
+				return nil, err
+			}
 		}
-		items = append(items, Restored{Key: string(it.GetKey()), Version: it.GetVersion(), Value: it.GetValue(), Expires: Expiry(it.GetExpiresAt()),
-			Counter: it.GetCounter(), Logged: stored.GetLogged(), Indexes: Entries(it.GetIndexes())})
+		if err := en.entries(it.GetIndexes(), path); err != nil {
+			return nil, err
+		}
+		r := Restored{Key: string(it.GetKey()), Version: it.GetVersion(), Value: it.GetValue(), Expires: Expiry(it.GetExpiresAt()),
+			Counter: it.GetCounter(), Logged: stored.GetLogged(), Indexes: Entries(it.GetIndexes())}
+		if en.Restored != nil {
+			if err := en.Restored(i, r); err != nil {
+				return nil, err
+			}
+		}
+		items = append(items, r)
 	}
 	return items, nil
 }

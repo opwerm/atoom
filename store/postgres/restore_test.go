@@ -12,6 +12,12 @@ import (
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
 )
 
+// The bounds of a Restore that the contract sets (store/rules).
+const (
+	maxRestore        = 100
+	maxRestoreVersion = 1 << 62
+)
+
 // restoreOf is a Restore of the items, each changed by its function.
 func restoreOf(changes ...func(*storev1alpha1.StoredItem)) *storev1alpha1.RestoreRequest {
 	req := &storev1alpha1.RestoreRequest{}

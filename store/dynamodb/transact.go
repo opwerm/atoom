@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 
 	"connectrpc.com/connect"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -13,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
+	"atoom.id/store/rules"
 )
 
 // maxAttempts is how many times a Transact reads, decides and writes again after it loses a race: each loss means another writer changed
@@ -50,13 +50,13 @@ func (s *Service) Transact(ctx context.Context, req *connect.Request[storev1alph
 		for i, c := range req.Msg.GetConditions() {
 			it := current[string(c.GetKey())]
 			held := false
-			if expected[i].absent {
+			if expected[i].Absent {
 				held = !it.live(now)
 			} else {
-				held = it.live(now) && it.version == expected[i].version
+				held = it.live(now) && it.version == expected[i].Version
 			}
 			if !held {
-				return nil, s.refused(ctx, "Transact", refuse(connect.CodeAborted, "version", fmt.Sprintf("conditions[%d]", i)))
+				return nil, s.refused(ctx, "Transact", rules.Unmet(i))
 			}
 		}
 		plan, written, err := plan(req.Msg, current)
@@ -155,7 +155,7 @@ func plan(req *storev1alpha1.TransactRequest, current map[string]*stored) ([]act
 			next.version = old.version + 1
 		}
 		if p.GetExpiresAt() != nil {
-			next.expMs, next.hasExp = tsToMs(p.GetExpiresAt()), true
+			next.expMs, next.hasExp = rules.Millis(p.GetExpiresAt()), true
 		}
 		written = append(written, next)
 		cond, names, values := guard(old)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -14,70 +13,46 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
+	"atoom.id/store/rules"
 )
 
-const (
-	// maxRestore is the most items one Restore carries, by the contract (rules::MAX_RESTORE of the Rust engines).
-	maxRestore = 100
-	// maxRestoreVersion is the highest version a Restore takes, by the contract (rules::MAX_RESTORE_VERSION): the other engines keep a
-	// version in a signed 64-bit integer.
-	maxRestoreVersion = 1 << 62
-	// maxItemSize is DynamoDB's limit of one item, attribute names included.
-	maxItemSize = 400 * 1024
-)
+// maxItemSize is DynamoDB's limit of one item, attribute names included.
+const maxItemSize = 400 * 1024
 
-// checkRestore checks a Restore request whole, before anything is read (rules::check_restore of the Rust engines, with the bounds of this
-// engine), and returns its items in order. An item is written with its index entries in one transaction, so it has at most maxActions - 1 of
-// them. An item too large for DynamoDB is refused here, because a write that DynamoDB refuses would leave the items before it written.
+// checkRestore checks a Restore request whole, before anything is read (store/rules, with the bounds of this engine), and returns its
+// items in order. An item is written with its index entries in one transaction, so it has at most maxActions - 1 of them. An item too
+// large for DynamoDB is refused here, because a write that DynamoDB refuses would leave the items before it written.
 func checkRestore(req *storev1alpha1.RestoreRequest) ([]*stored, error) {
-	invalid := func(reason, path string) error { return refuse(connect.CodeInvalidArgument, reason, path) }
-	if len(req.GetItems()) > maxRestore {
-		return nil, batch("items")
-	}
-	seen := make(map[string]bool, len(req.GetItems()))
-	items := make([]*stored, 0, len(req.GetItems()))
-	for i, st := range req.GetItems() {
-		it := st.GetItem()
-		path := fmt.Sprintf("items[%d].item", i)
-		if err := checkKey(it.GetKey(), path+".key"); err != nil {
-			return nil, err
-		}
-		if seen[string(it.GetKey())] {
-			return nil, batch(path + ".key")
-		}
-		seen[string(it.GetKey())] = true
-		if it.GetVersion() == 0 || it.GetVersion() > maxRestoreVersion {
-			return nil, invalid("version", path+".version")
-		}
-		if it.GetCounter() < 0 {
-			return nil, invalid("counter", path+".counter")
-		}
-		if st.GetLogged() {
-			// The driver keeps no change log, so the item would lose the mark without a word.
-			return nil, refuse(connect.CodeUnimplemented, "log", fmt.Sprintf("items[%d].logged", i))
-		}
-		if len(it.GetValue()) > maxValue {
-			return nil, batch(path + ".value")
-		}
-		for j, e := range it.GetIndexes() {
-			switch {
-			case e.GetName() == "" || len(e.GetName()) > maxIndexName || strings.ContainsRune(e.GetName(), 0):
-				return nil, invalid("index", fmt.Sprintf("%s.indexes[%d].name", path, j))
-			case len(e.GetValue()) > maxIndexValue:
-				return nil, invalid("index", fmt.Sprintf("%s.indexes[%d].value", path, j))
+	var items []*stored
+	_, err := rules.CheckRestoreFor(req, rules.Engine{
+		Item: func(i int, st *storev1alpha1.StoredItem) error {
+			if st.GetLogged() {
+				// The driver keeps no change log, so the item would lose the mark without a word.
+				return noLog(fmt.Sprintf("items[%d].logged", i))
 			}
-		}
-		s := &stored{key: bytes.Clone(it.GetKey()), version: it.GetVersion(), value: it.GetValue(), indexes: entriesOf(it.GetIndexes()), counter: it.GetCounter()}
-		if it.GetExpiresAt() != nil {
-			s.expMs, s.hasExp = tsToMs(it.GetExpiresAt()), true
-		}
-		if len(s.indexes) > maxActions-1 {
-			return nil, batch(path + ".indexes")
-		}
-		if itemSize(s.attributes()) > maxItemSize {
-			return nil, batch(path + ".value")
-		}
-		items = append(items, s)
+			if len(st.GetItem().GetValue()) > maxValue {
+				return batch(fmt.Sprintf("items[%d].item.value", i))
+			}
+			return nil
+		},
+		Entry: checkEntry,
+		Restored: func(i int, r rules.Restored) error {
+			s := &stored{key: []byte(r.Key), version: r.Version, value: r.Value, indexes: entriesOf(r.Indexes), counter: r.Counter}
+			if r.Expires != nil {
+				s.expMs, s.hasExp = *r.Expires, true
+			}
+			if len(s.indexes) > maxActions-1 {
+				return batch(fmt.Sprintf("items[%d].item.indexes", i))
+			}
+			if itemSize(s.attributes()) > maxItemSize {
+				return batch(fmt.Sprintf("items[%d].item.value", i))
+			}
+			items = append(items, s)
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, err
 	}
 	return items, nil
 }

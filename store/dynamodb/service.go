@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"math"
 	"net"
 	"time"
 
@@ -13,41 +12,13 @@ import (
 	awsdynamodb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/smithy-go"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
+	"atoom.id/store/rules"
 )
 
-// msToTime is the time of a number of milliseconds since the epoch; tsToMs is the other way (the engines keep expiry in milliseconds).
+// msToTime is the time of a number of milliseconds since the epoch (the engines keep expiry in milliseconds).
 func msToTime(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
-
-// tsToMs is rules::ts_to_ms of the Rust engines, to the bit: the seconds times 1000 plus the nanoseconds divided by 1,000,000 rounded
-// down (towards minus infinity), each step saturating at the bounds of int64 instead of wrapping. A timestamp beyond what milliseconds in
-// 64 bits hold is the bound, never a value on the other side of zero.
-func tsToMs(t *timestamppb.Timestamp) int64 {
-	s := t.GetSeconds()
-	var ms int64
-	switch {
-	case s > math.MaxInt64/1000:
-		ms = math.MaxInt64
-	case s < math.MinInt64/1000:
-		ms = math.MinInt64
-	default:
-		ms = s * 1000
-	}
-	n := int64(t.GetNanos())
-	sub := n / 1_000_000
-	if n%1_000_000 < 0 {
-		sub-- // floor, as div_euclid by a positive divisor
-	}
-	switch {
-	case sub > 0 && ms > math.MaxInt64-sub:
-		return math.MaxInt64
-	case sub < 0 && ms < math.MinInt64-sub:
-		return math.MinInt64
-	}
-	return ms + sub
-}
 
 func (s *Service) nowMs() int64 { return s.now().UnixMilli() }
 
@@ -66,7 +37,7 @@ func (s *Service) Capabilities(context.Context, *connect.Request[storev1alpha1.C
 // Get reads one item. A strongly consistent read is DynamoDB's ConsistentRead, which is what linearizable asks for.
 func (s *Service) Get(ctx context.Context, req *connect.Request[storev1alpha1.ItemGetRequest]) (*connect.Response[storev1alpha1.ItemGetResponse], error) {
 	key := req.Msg.GetKey()
-	if err := checkKey(key, "key"); err != nil {
+	if err := rules.CheckKey(key, "key"); err != nil {
 		return nil, s.refused(ctx, "Get", err)
 	}
 	out, err := s.api.GetItem(ctx, &awsdynamodb.GetItemInput{
@@ -95,15 +66,15 @@ func (s *Service) Get(ctx context.Context, req *connect.Request[storev1alpha1.It
 func (s *Service) Query(ctx context.Context, req *connect.Request[storev1alpha1.QueryRequest]) (*connect.Response[storev1alpha1.QueryResponse], error) {
 	m := req.Msg
 	if len(m.GetPrefix()) > 0 {
-		if err := checkKey(m.GetPrefix(), "prefix"); err != nil {
+		if err := rules.CheckKey(m.GetPrefix(), "prefix"); err != nil {
 			return nil, s.refused(ctx, "Query", err)
 		}
 	}
-	size, err := pageSize(m.GetPageSize())
+	size, err := rules.PageSize(m.GetPageSize())
 	if err != nil {
 		return nil, s.refused(ctx, "Query", err)
 	}
-	if err := checkToken(m.GetPageToken(), m.GetPrefix()); err != nil {
+	if err := rules.CheckToken(m.GetPageToken(), m.GetPrefix()); err != nil {
 		return nil, s.refused(ctx, "Query", err)
 	}
 	if m.GetIndex() == "" && len(m.GetIndexValue()) > 0 {
@@ -190,7 +161,7 @@ func (s *Service) listByPrefix(ctx context.Context, m *storev1alpha1.QueryReques
 // declare the entry (an entry that outlived its item, or that a rewrite removed and a weaker read still shows, names nothing).
 func (s *Service) listByIndex(ctx context.Context, m *storev1alpha1.QueryRequest, want int) ([]*stored, error) {
 	e := entry{name: m.GetIndex(), value: m.GetIndexValue()}
-	if len(e.name) > maxIndexName || len(e.value) > maxIndexValue || bytes.IndexByte([]byte(e.name), 0) >= 0 {
+	if !rules.EntryFits(e.name, e.value, maxIndexName, maxIndexValue) {
 		// No item can carry such an entry (a put with one is refused): nothing matches.
 		return nil, nil
 	}
