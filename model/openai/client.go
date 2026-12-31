@@ -220,6 +220,7 @@ type outcome struct {
 	reason     string // "" is an answer
 	text       string
 	cut        bool
+	end        string // for the log: how a cut answer ends, see [cutEnd]
 	looped     bool
 	usage      *model.Usage
 	retryAfter time.Duration
@@ -286,8 +287,8 @@ func (d *Client) log(ctx context.Context, q *model.Question, o outcome, sent int
 		reason = "ok"
 	}
 	d.o.Logger.LogAttrs(ctx, slog.LevelInfo, "model: a call",
-		slog.String("outcome", reason), slog.Bool("cut", o.cut), slog.Bool("looped", o.looped), slog.Bool("sent", o.sent),
-		slog.Int("status", o.status),
+		slog.String("outcome", reason), slog.Bool("cut", o.cut), slog.String("end", o.end),
+		slog.Bool("looped", o.looped), slog.Bool("sent", o.sent), slog.Int("status", o.status),
 		slog.String("failed_at", o.cause), slog.Int("pictures", pictures), slog.Int("request_bytes", sent),
 		slog.Uint64("input_tokens", count(o.usage.InputTokens)), slog.Uint64("output_tokens", count(o.usage.OutputTokens)),
 		slog.Int64("ms", took.Milliseconds()))
@@ -535,6 +536,9 @@ func (d *Client) end(o *outcome, finish, content string, q *model.Question) {
 		if content, o.looped = unlooped([]byte(content)); o.looped {
 			o.cut = false
 		}
+	}
+	if o.cut {
+		o.end = cutEnd(content, q.Schema != nil)
 	}
 	o.cause = ""
 	o.text, o.reason = model.Answer(q.Schema, content, o.cut || o.looped, d.o.Limits.AnswerBytes)

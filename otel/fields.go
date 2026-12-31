@@ -54,6 +54,7 @@ var fields = map[string]shape{
 	"depth":                   shapeNone,
 	"dimensions":              shapeNone,
 	"driver_holds_pin":        shapeNone,
+	"end":                     shapeWord,
 	errorTypeKey:              shapeWord,
 	"factory_defaults":        shapeNone,
 	"failed":                  shapeWord,
@@ -112,6 +113,8 @@ var words = []string{
 	"killed", "quota", "reach", "schema", "slow", "template", "unfit",
 	// Where a request to a model failed.
 	"body", "connection", "finish_reason", "read", "request", "size", "status",
+	// How a cut answer of a model ends; also "unknown".
+	"goes_on", "repeats",
 	// What a driver asked of its store, queue or index when that failed.
 	"Ack", "Add", "Consumer", "Create", "CreateStream", "DeleteMessageBatch", "Erase", "Export", "Fetch", "Get", "GetCursor",
 	"GetObject", "List", "ListObjectsV2", "Publish", "PutObject", "Query", "Read", "ReceiveMessage", "Restore", "SendMessage",

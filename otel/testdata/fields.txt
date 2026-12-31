@@ -10,6 +10,7 @@ field cut number
 field depth number
 field dimensions number
 field driver_holds_pin number
+field end word
 field error.type word
 field factory_defaults number
 field failed word
@@ -116,6 +117,7 @@ word error
 word expired
 word failed_precondition
 word finish_reason
+word goes_on
 word gone
 word held
 word internal
@@ -133,6 +135,7 @@ word quota
 word reach
 word read
 word refused
+word repeats
 word request
 word resource_exhausted
 word schema
