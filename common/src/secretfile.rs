@@ -30,7 +30,9 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Empty => f.write_str("secret file: empty"),
-            Self::NotOneLine => f.write_str("secret file: not one line"),
+            Self::NotOneLine => f.write_str(
+                "secret file: more than one line end, a carriage return alone, or a zero byte",
+            ),
             Self::Large => write!(f, "secret file: larger than {MAX_SECRET} bytes"),
             Self::Io(kind) => write!(f, "secret file: {kind}"),
         }

@@ -44,7 +44,7 @@ pub fn flags(cmd: Command) -> Command {
             .long("changelog-retention")
             .value_name("DURATION")
             .default_value("1h")
-            .help("How long change-log rows are kept, e.g. 1h; at most 7d. A watcher that was away longer lists again"),
+            .help("How long change-log rows are kept, e.g. 1h; at most 168h. A watcher that was away longer lists again"),
     ))
     .arg(global(
         Arg::new("allow-restore")

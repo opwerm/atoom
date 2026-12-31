@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -84,8 +85,11 @@ var (
 // readSecret reads a token of one line from a file. Its errors name neither the path nor a byte of the file.
 func readSecret(path string) (string, error) {
 	s, err := secretfile.Secret(path)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errSecret, err) // the reason of secretfile holds no path and no byte of the file
+	}
 	// Visible ASCII: it goes into a header.
-	if err != nil || strings.ContainsFunc(s, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
+	if strings.ContainsFunc(s, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
 		return "", errSecret
 	}
 	return s, nil
