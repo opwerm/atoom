@@ -21,6 +21,7 @@ import (
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/yubikeypiv/internal/card"
+	"atoom.id/socket"
 )
 
 // AdminConfig is the local admin socket of the driver. It is not part of the actor call graph: the caller is a
@@ -211,6 +212,7 @@ func ServeAdmin(ctx context.Context, cfg AdminConfig, s *Service) error {
 			return context.WithValue(c, uidKey{}, adminPeer{uid: uid, ok: ok})
 		},
 	}
+	socket.LimitServer(srv)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	defer func() { _ = os.Remove(cfg.Socket) }()
@@ -245,6 +247,7 @@ func guardAdmin(log func() *slog.Logger, allow func(uint32) bool, next http.Hand
 		if !p.ok || !allow(p.uid) {
 			log().Info("admin call refused", "reason", reasonCaller, "uid", p.uid, "path", r.URL.Path)
 			// 403 is permission_denied in the Connect protocol; the body is not read.
+			socket.LimitRefusal(w, r)
 			http.Error(w, "", http.StatusForbidden)
 			return
 		}

@@ -402,6 +402,17 @@ pub(crate) struct Refuse {
     pub(crate) reason: &'static str,
 }
 
+impl Refuse {
+    /// The answer to a call that is not examined because its connection is at its end: no reason, [`NOT_EXAMINED`] as message.
+    pub(crate) const NOT_EXAMINED: Self = Self {
+        code: ErrorCode::Unavailable,
+        reason: "",
+    };
+}
+
+/// The message of the answer to a call that is not examined.
+const NOT_EXAMINED: &str = "not examined: try again on a new connection";
+
 /// The request that answers a refusal: the same path, headers and extensions with the [`Refuse`] in them, and no byte of the body
 /// the caller sent. The body is replaced by the smallest one the protocol takes (nothing for a Connect unary call, one empty envelope
 /// for the enveloped shapes), the compression headers are dropped and a Connect `GET` becomes a `POST` of its codec, so that the Connect
@@ -486,6 +497,7 @@ pub(crate) struct Refuser;
 impl Refuser {
     fn check(ctx: &RequestContext) -> Result<(), ConnectError> {
         match ctx.extensions().get::<Refuse>() {
+            Some(r) if r.reason.is_empty() => Err(ConnectError::new(r.code, NOT_EXAMINED)),
             Some(r) => Err(refusal(r.code, r.reason, "")),
             None => Ok(()),
         }

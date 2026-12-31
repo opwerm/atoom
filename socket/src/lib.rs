@@ -38,6 +38,7 @@
 //! Nothing here knows who a uid or a workload is: a host that names its callers maps the [`Peer`] or the [`Workload`] it is handed to a
 //! name of its own.
 
+mod accept;
 pub mod call;
 mod check;
 #[cfg(feature = "cli")]
@@ -45,9 +46,11 @@ pub mod cli;
 mod client;
 mod der;
 mod dial_tls;
+mod gate;
 mod guard;
 #[cfg(feature = "cli")]
 pub mod lambda;
+mod limits;
 #[cfg(feature = "cli")]
 pub mod metrics;
 mod net;
@@ -65,9 +68,14 @@ pub use client::{
     Client, InProcessConfig, ResponseBody, Transport, dial, in_process, in_process_with,
 };
 pub use dial_tls::{DialConfig, dial_tls};
+pub use gate::{DEFAULT_ACCEPT_TIMEOUT, DEFAULT_MAX_UNACCEPTED};
 pub use guard::{
     Admit, AdmitCaller, Allow, Caller, OnRefused, Peer, REASON_CALLER, Refused, Workload, caller,
     peer, remote,
+};
+pub use limits::{
+    DEFAULT_ANSWER_TIMEOUT, DEFAULT_MAX_CONCURRENT_STREAMS, DEFAULT_MAX_FRAME_SIZE,
+    DEFAULT_RECEIVE_WINDOW, DEFAULT_TLS_MAX_CONCURRENT_STREAMS,
 };
 pub use net::{
     Authenticator, DETAIL_KEYS, REASON_KEYS, REASON_TOKEN, TlsConfig, TlsState, TokenAuthenticator,
@@ -97,3 +105,7 @@ mod body_tests;
 
 #[cfg(test)]
 mod net_tests;
+
+// The list names what only Linux and Android set.
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
+mod table_tests;

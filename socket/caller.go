@@ -91,7 +91,10 @@ func AllowCaller(admit func(c Caller, procedure string) (refuse string)) Allow {
 }
 
 // Authenticator is the hook of the network listener: for every request, after the TLS handshake and before the message is decoded,
-// [ServeTLS] asks it who the caller is.
+// [ServeTLS] asks it who the caller is. It is asked before the body of the request, and must not read it: a connection that no
+// call was admitted on yet is read no further than 256 KiB. On such a connection at most 16 calls are asked about at once, the
+// refused ones included; the others wait. A call that its client gave up, and that came to no verdict, makes room. The 16th
+// refused call ends the connection, and a call not asked about by then is answered unavailable.
 type Authenticator interface {
 	// Authenticate reads what the request carries before its body (headers, TLS state). It returns the workload, or an error whose
 	// text is a fixed word for the log ("missing", "malformed", "expired", "audience", "signature", "kid", ...), never the token. The

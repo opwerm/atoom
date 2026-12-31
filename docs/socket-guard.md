@@ -10,7 +10,111 @@ The guard knows no names. It knows a **uid**, which the kernel reports for each 
 2. **Gives the socket its group and mode.** `--socket-gid` sets the group and `--socket-mode` the mode. The socket is made under a temporary name, given its group and then its mode, and renamed, so it is never reachable at its final name with a wider mode or another group than asked for. A failure leaves no socket behind. The process must be a member of the group; a gid of 0 is refused.
 3. **Stamps the version.** Every main with subcommands answers `version`, and every main `--version`, with the version of the build: `<name> <version>` (`store-memory` and `destination-memory`, which have no subcommands, answer `--version` only). The Rust mains take it from `ATOOM_VERSION` at build time, and the version of the workspace without it; the Go mains take it from `-ldflags "-X main.version=..."`, and the module version without it. It is not put on the wire: no call carries it.
 4. **Hands the peer to the handler.** A handler that needs the caller reads the peer the guard found: Rust `atoom_socket::peer(ctx.extensions())` (`Peer { uid, gid, pid }`), Go `socket.PeerFromContext(ctx)`. The pid is not known on macOS (`None`, `0`). Only the spool uses it today: its `Emit` names the emitter from the peer (below).
-5. **Reads at most 4 MiB of a message.** An admitted call reads at most 4 MiB of one request message, on the wire and again once it is decompressed (gzip), in every shape (Connect unary, Connect GET, Connect stream, gRPC, gRPC-Web); a larger one is answered `resource_exhausted`: a unary call before its handler runs, and in a stream the receive of that message fails, the handler being already running. A message is read as its bytes arrive, so a length announced alone holds no memory. A message announced as gzip that does not inflate is `invalid_argument`; the name of the encoding is matched exactly, as the Connect library matches it, and a gzip Connect GET whose message does not decode is refused, never handed on compressed. The limit is the same in both languages and on both listeners. A host raises or lowers it per block: Rust `ServerConfig::with_read_max_bytes(n)` and `TlsConfig::with_read_max_bytes(n)` (`DEFAULT_READ_MAX_BYTES`), Go `Config.ReadMaxBytes` and `TLSConfig.ReadMaxBytes` (`socket.DefaultReadMaxBytes`; 0 is the default, a negative value is an error at the start).
+5. **Reads at most 4 MiB of a message.** An admitted call reads at most 4 MiB of one request message, on the wire and again once it is decompressed (gzip), in every shape (Connect unary, Connect GET, Connect stream, gRPC, gRPC-Web); a larger one is answered `resource_exhausted`: a unary call before its handler runs, and in a stream the receive of that message fails, the handler being already running. A message is read as its bytes arrive, so a length announced alone holds no memory. A message announced as gzip that does not inflate is `invalid_argument`; the name of the encoding is matched exactly, as the Connect library matches it, and a gzip Connect GET whose message does not decode is refused, never handed on compressed. The limit is the same in both languages and on both listeners. A host raises or lowers it per block: Rust `ServerConfig::with_read_max_bytes(n)` and `TlsConfig::with_read_max_bytes(n)` (`DEFAULT_READ_MAX_BYTES`), Go `Config.ReadMaxBytes` and `TLSConfig.ReadMaxBytes` (`socket.DefaultReadMaxBytes`). In both languages 0 is the default; in Go a negative value is an error at the start.
+6. **Limits each connection.** See [the limits of a connection](#the-limits-of-a-connection).
+
+## The limits of a connection
+
+The same in both languages. A value of 0 is the default; a value out of range is an error at the start.
+
+| setting (Go, `Config` and `TLSConfig`) | Rust (`ServerConfig` and `TlsConfig`) | network listener | UNIX socket | range |
+| --- | --- | --- | --- | --- |
+| `MaxConcurrentStreams` | `max_concurrent_streams` | 100 | 250, as one connection often carries the calls of many people | 1 to 10000 |
+| `MaxReadFrameSize` | `max_frame_size` | 16 KiB | 16 KiB | 16 KiB to 16 MiB - 1 |
+| `AnswerTimeout` | `answer_timeout` | 2 minutes | 2 minutes | not negative; Rust: `Duration::MAX`: no limit |
+| `ReceiveWindow` | `receive_window` | 1 MiB | not a setting | 65535 bytes to 16 MiB |
+| `MaxUnaccepted` | `max_unaccepted` | 64 | no limit | negative: no limit |
+| `AcceptTimeout` | `accept_timeout` | 10 s | no limit | Go: negative, Rust: `Duration::MAX`: no limit |
+
+In Rust, `with_connection_limits(streams, frame, answer)` sets the first three and `with_acceptance_limits(places, time)` the last two.
+
+### Connections not accepted yet (network listener)
+
+A connection is **accepted** once a first call on it has passed the authenticator and the host's rule. From then on it is never counted again, and nothing below applies to it. An authenticator that lets an anonymous caller pass makes that caller's connection accepted.
+
+Until then, counted from the moment the connection has its place, its TLS handshake included:
+
+- it is closed after `AcceptTimeout`, whatever it does. The time in which the authenticator and the rule have one of its calls is not counted, up to 30 s of it, so a first check that waits some seconds for a key set succeeds;
+- at most 16 of its calls are examined at once, the refused ones included. A further call waits until one is admitted, or until a call that its client gave up, and that came to no verdict (`keys`, or the check ended by the give-up), makes room. So a cold connection with more than 16 callers waits for two rounds of a slow check, not one;
+- it ends at its 16th refused call (the answer says to leave, and it is closed a second later);
+- at most 256 KiB of it are read, its handshake included; reading then pauses until it is accepted or closed. This is not a setting. A client's first calls may be large uploads or carry long tokens: the first one admitted lets the rest be read;
+- at most `MaxUnaccepted` of them have a place at once. When all places are taken, further connections wait in a line, nothing read of them; one not accepted for a while may be closed to make room.
+
+The line, when `MaxUnaccepted` is a limit:
+
+- at most this many connections wait in it: 8 for each place (512 with the default 64), but no more than a quarter of the soft limit of open files of the process, and never fewer than 16. The limit is read once, when the listener starts, and not changed; if it cannot be read (Go), the line holds 8 for each place and at most 256. A Go program raises its soft limit to about the hard limit when it starts, so there the hard limit is what counts;
+- `AcceptTimeout` bounds the wait in it: then the connection is closed. Its time for a place starts when it gets the place;
+- a burst larger than the places and the line together is partly closed (before, those connections waited in the system). To let more of it in, raise `MaxUnaccepted`, and the limit of open files where that is what bounds the line;
+- it is closed with the listener, at a shutdown before the grace period;
+- an accept that fails for the moment (`EMFILE`, `ENFILE`, `ENOBUFS`, `ENOMEM`, `ECONNABORTED`, `ECONNRESET`, `EPROTO`, `ENETDOWN`, `ENOPROTOOPT`, `EHOSTDOWN`, `ENONET` (Linux), `EHOSTUNREACH`, `EOPNOTSUPP` or `ENETUNREACH`; in Go also any error that says it is `Temporary()`, as `net/http` asks, so that a host's own listener can say so) is logged at most every 10 s and tried again after 5 ms, doubling to 1 s; any other error ends the server. Both languages do this on the network listener and the UNIX socket. The listener of the metrics differs: in Go it does what `net/http` does, in Rust it tries again after every error.
+
+A program that is open to a wide network needs a limit in front of it as well. Size the places by [the formula below](#memory-and-how-to-size-a-server). In Rust the calls of a connection that is closed are dropped with it.
+
+A client that gives a connection less time than its turn takes (the default `DialTimeout` is 10 s) fails that attempt; raise `MaxUnaccepted` if many clients come at once.
+
+With the default of 64 places, up to 576 new connections at once (64 with a place and 512 in the line) are not closed for their number, where the limit of open files is at least 2048; with a limit of 1024 the line holds 256, so 320. To choose `MaxUnaccepted` for a steady flow, take about the new clients per second times the seconds that a check of the first call may take (at most 10 s, because clients give up then). For a burst, take more than the clients that come at once times the seconds of a check divided by 10 s: 1000 clients with a check of 2 s all succeed with 256 places; the line has room for at most 8 times the places, so clients beyond 9 times the places at once (fewer where the limit of open files is low) do not all get in at the first attempt.
+
+The authenticator is asked before the body of a call, and must not read it.
+
+The log says so at most every 10 s, with how many were closed and the address with the most. A host's own `TLSConfig.Listener` works as before.
+
+Accepted connections have no limit of their number ([memory](#memory-and-how-to-size-a-server)).
+
+### Memory, and how to size a server
+
+The limits bound what **one connection** holds. To size a server, also set a deadline for calls (`DefaultDeadline`; Go has none unless it is set) and limit the number of accepted connections, which these libraries do not do, on the network listener or on a UNIX socket, in either language.
+
+For the request and answer bodies of accepted connections, count about
+
+> connections × streams × (2 × read limit + answer)
+
+(a message is held as it arrives and again once it is decompressed or decoded; "answer" is the largest answer the service writes). The read limit and the number of streams are the settings to lower where this is more than the host has.
+
+For the connections not accepted yet, size `MaxUnaccepted` by about 2 × places × 3 MiB in Go and places × 0.5 MiB in Rust (measured). At the default of 64 places that is about 384 MiB in Go and 32 MiB in Rust.
+
+An example for a machine with 1 GiB and a service whose messages and answers are at most 1 MiB, in Go:
+
+| setting | value | what it bounds |
+| --- | --- | --- |
+| `ReadMaxBytes` | 1 MiB | one message |
+| `MaxConcurrentStreams` | 8 | one accepted connection: 8 × (2 + 1) MiB = 24 MiB |
+| `MaxUnaccepted` | 16 | not accepted: 2 × 16 × 3 MiB = 96 MiB |
+| `DefaultDeadline` | 30 s | how long a call that stops half way is held |
+| connections in all, limited by the host | 16 | accepted: 16 × 24 MiB = 384 MiB |
+
+Together at most about 480 MiB, which leaves the rest for the program and the system. No more connections than the host admits can wait to be accepted, so the places are not set above that number; the default of 64 is for a host that admits more. A host limits the number of connections outside these libraries: in a proxy or load balancer in front of the program, or in the rules of the machine; a Go host can also wrap `TLSConfig.Listener` in a listener of its own that limits them and gives its connections a `NetConn() net.Conn` method (see [the time of an answer](#what-a-client-sees)), and closes what is over the limit, as a connection counts there before it is accepted too. On a UNIX socket only the allowed uids connect.
+
+Two things a host and its handlers do:
+
+- **A handler heeds its context.** A handler that goes on after its client gave the call up keeps its place among the streams of the connection. In Go over HTTP/2, when as many of them run as the connection has streams, the next call waits and is reset after 10 s without reaching its handler.
+- **The time of an answer counts for a stream that waits, too.** Over HTTP/2 in Go, a client that sets priorities (RFC 9218) and takes a slow connection's streams one after another can leave the others without progress for `AnswerTimeout`, and they are ended. A host with such clients sets it longer.
+
+### What a client sees
+
+| limit | what the client sees |
+| --- | --- |
+| streams at once | it is told the number (HTTP/2 `SETTINGS`) and waits; a stream over it, sent before the client knew, is reset |
+| receive window | its upload waits until the handler reads |
+| header over 32 KiB (network listener); over HTTP/1.1 about 32 KiB in Go (`net/http` allows 4 KiB more) and 64 KiB in Rust (the size of a buffer: a head somewhat over it, below about 128 KiB, can pass) | HTTP status 431 |
+| message over the read limit | `resource_exhausted` |
+| time of an answer, of a refusal | the stream is reset or the connection closed |
+| 16th refused call, accept time, no place left | the connection is closed |
+| a call not examined because its connection had its 16th refused call | `unavailable`, "not examined: try again on a new connection", with no reason |
+| head of a request, or preface of an HTTP/2 connection, not complete in time ([below](#what-a-client-sees)) | the connection is closed |
+| more than 16 calls, or 256 KiB, before one is admitted | the rest waits |
+| idle for 2 minutes (network listener) | `GOAWAY` (HTTP/2), then the connection is closed |
+
+- **The time of a head.** Go gives every request head over HTTP/1.1 10 s. Rust gives 10 s to the first head of a connection, or its HTTP/2 preface, on both listeners. A later head has no time of its own: on the network listener it ends with the idle time, 2 minutes after the last call (or with the accept time, while the connection is not accepted); on the UNIX socket it has no limit.
+- **The time of an answer.** It is not a limit of the whole answer. An answer is written in pieces of at most 256 KiB (Go, HTTP/2), 128 KiB (Go, HTTP/1.1) or 16 KiB (Rust), and each piece has `AnswerTimeout` to be taken. So a long stream that is being taken goes on, and so does a call whose handler has nothing to say yet. At the default, readers of 5 KiB and 2.5 KiB a second take a whole answer over HTTP/1.1 and HTTP/2, in Go and Rust. Over HTTP/2 each stream needs about 2.2 KB a second (Go) or 140 bytes a second (Rust), and a connection that takes 100 such streams at once needs 100 times that. Over HTTP/1.1 it also counts in which steps the reader's system takes bytes off the line (about 128 KiB on a loopback address), so keep `AnswerTimeout` well above the time one step takes. For this the network listener sets `TCP_NOTSENT_LOWAT` to 64 KiB (Go: Linux, Android, macOS and iOS; Rust: Linux and Android), which also bounds what the system holds unsent for one connection. What is said here about slow HTTP/1.1 readers holds for the systems where it is set: elsewhere (FreeBSD, Windows, and in Rust macOS) the system's own rule decides when a write goes on, and a reader of a few KB a second may be cut over HTTP/1.1. A listener of the host's own (`TLSConfig.Listener`, Go) has to give connections on which it can be set: the TCP connections themselves, or wrappers with a `NetConn() net.Conn` method that leads to them; a wrapper without it (`netutil.LimitListener`, for one) is logged once and is served without it, so bound the connections below the TLS listener in another way, or pass the TCP connection through; on the UNIX socket (Rust) the HTTP/1.1 buffer is 64 KiB, as on the network listener, so the head of a request is bounded by about 64 KiB there.
+- **One answer.** The time is for a piece, not for the whole answer: an answer of 4 MiB that is taken slowly is held for as long as all its pieces take, each up to `AnswerTimeout`.
+- **A message that stops half way.** With a deadline (the call's own, or `DefaultDeadline`; `default_deadline` in Rust, 30 s), the server stops reading the request at it and the call ends with `deadline_exceeded`. In Go this ends the reading of a stream too; in Rust the deadline runs until the handler has begun its answer. With no deadline at all (the default in Go), an admitted call is not ended by the server: a host that wants an end sets `DefaultDeadline`.
+- **A refused call** (no token, a wrong token, not admitted, a message over the read limit) has 10 seconds in all, from the refusal to the last byte. This is not a setting. What is left of the request's body is given up within the same time.
+- **How it ends.** Go ends the stream (HTTP/2) or the connection (HTTP/1.1). Rust ends the **connection**, with the other calls on it: hyper gives no way to end one stream that waits for its client. A connection that takes no byte at all for `AnswerTimeout` is closed in both.
+- **Receive window.** The network listener holds at most `ReceiveWindow` of request bodies of one connection before the handler reads them. A host with little memory sets less; an upload over a line with a long round trip then takes longer.
+- **What Go answers by itself (Go).** Some requests are answered by `net/http` and never reach the guard (a header too large, a header HTTP/2 does not allow). Such an answer has 10 seconds in all.
+- **Idle connections.** The server closes them itself.
+- **In process and admin sockets (Go).** `socket.InProcess` has the same limits. A server that a host makes itself gets them with `socket.LimitServer(srv)`, and its own refusals call `socket.LimitRefusal(w, r)` first. The admin socket of `key/yubikeypiv` does.
+- **Sizing.** See [memory](#memory-and-how-to-size-a-server).
 
 ## A host's own rule, and the observer of refusals
 
@@ -63,7 +167,7 @@ The file mode and the group are the first wall: a process that cannot open the s
 [Record 0027](decisions/0027-a-network-listener-with-tls-and-workload-identity.md) adds a second listener to the Go module, for a host whose callers run on other machines (a pod of its own on Kubernetes): `socket.ServeTLS(ctx, cfg, path, handler)` beside `socket.Serve`, and `socket.DialTLS(cfg)` beside `socket.Client`. The handler, the deny handlers, the default deadline, the correlation id and `OnRefused` are the ones of the UNIX socket; what changes is who the caller is.
 
 - **TLS 1.3 only**, ALPN `h2` and `http/1.1` (Connect unary, Connect streaming and gRPC). The server certificate and key are PEM files (`TLSConfig.CertFile`, `KeyFile`), read at the start, again every 30 seconds and after a failed handshake; a new pair is taken only when the two match and the certificate is valid now, otherwise the old pair is kept and the failure logged. A rotation needs no restart and drops no connection.
-- **The port.** `TLSConfig.Listen` is an address to bind, or `TLSConfig.Listener` a listener that the host already has: a port that systemd opened and handed over (`net.FileListener`), so that the program needs no right to open one, or a listener that the host wraps. The network listener has no bound on open connections of its own; a host that wants one wraps the listener, and does better to count for each source address and to close what is over the bound than to stop accepting, since one peer could then keep all others out.
+- **The port.** `TLSConfig.Listen` is an address to bind, or `TLSConfig.Listener` a listener that the host already has: a port that systemd opened and handed over (`net.FileListener`), so that the program needs no right to open one, or a listener that the host wraps. The network listener has no bound on the connections it has accepted; a host that wants one wraps the listener, and does better to count for each source address and to close what is over the bound than to stop accepting, since one peer could then keep all others out.
 - **Idle connections.** A connection with no request in flight for 2 minutes is closed (an HTTP/1.1 connection between two requests, an HTTP/2 connection with no open stream): a peer that completes the handshake and goes silent, or stays after a refusal, holds no connection longer. A client dials again at its next call. The read limit of a message is the one of the UNIX socket (4 MiB, `TLSConfig.ReadMaxBytes`).
 - **The authenticator.** For every request, after the handshake and before any byte of the body is read, `TLSConfig.Authenticator` (the interface `socket.Authenticator`) reads the headers and the TLS state and returns a `socket.Workload` or an error whose text is a fixed word (`missing`, `malformed`, `signature`, `expired`, ...). An error is answered `unauthenticated` with the reason **`token`**; the word `keys` (no key set to verify with) is answered `unavailable` with the reason **`keys`**, so that the client retries.
 - **The caller.** A verified caller is a `socket.Caller` of kind `CallerWorkload` (the workload and the remote address); on the UNIX socket a `Caller` is of kind `CallerUnix` around the `Peer`. `socket.CallerFromContext` reads it in a handler on both listeners. `Peer`, `PeerFromContext` and `AllowFunc` do not change, and `PeerFromContext` is false on the network listener, so a rule written for uids never reads a workload as uid 0. `Workload.String()` is `sa:<namespace>/<name>`, the name a host keys its rules by.

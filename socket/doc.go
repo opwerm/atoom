@@ -20,6 +20,9 @@
 //     guard behind an [Authenticator] that says, for every request before its message is decoded, which workload called. A refusal of
 //     it is unauthenticated with the reason "token" (unavailable, "keys", while it cannot verify). [AllowCaller] is the host's rule on
 //     both listeners and [CallerFromContext] the caller of a call on either; [PeerFromContext] is false on the network listener.
+//   - The limits of a connection are settings of Config and TLSConfig, and each has a default: MaxConcurrentStreams,
+//     MaxReadFrameSize and AnswerTimeout on both; ReceiveWindow, MaxUnaccepted and AcceptTimeout on the network listener. A host
+//     that makes its own server calls [LimitServer], and [LimitRefusal] where it refuses.
 //   - [DialTLS] is the client of the network listener: a CA file, a server name apart from the dialled address, and a token file read at
 //     each call or a client certificate.
 //   - The package atoom.id/socket/satoken verifies projected Kubernetes ServiceAccount tokens against the issuer's key

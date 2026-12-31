@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"atoom.id/socket"
 	"atoom.id/strictjson"
@@ -51,6 +52,9 @@ type instance struct {
 	load loaded        // what the driver's settings give
 	key  bool
 	aws  awsService
+	// The limits of a listener's connections that are not accepted; 0 is the library's default.
+	maxUnaccepted int
+	acceptTimeout time.Duration
 }
 
 // listen is the network listener of an instance: the flags of socket.TLSFlags, and who may call.
@@ -68,6 +72,9 @@ type listen struct {
 	SPIFFECluster       string   `json:"spiffeCluster"`
 	SPIFFEBundle        string   `json:"spiffeBundle"`
 	Allow               []string `json:"allow"`
+	// TLSConfig.MaxUnaccepted and TLSConfig.AcceptTimeout; left out, the library's defaults.
+	MaxUnaccepted *int    `json:"maxUnaccepted"`
+	AcceptTimeout *string `json:"acceptTimeout"`
 }
 
 var (
@@ -306,6 +313,20 @@ func (in *instance) checkListen() error {
 			return fmt.Errorf("allow: %q is not sa:<namespace>/<name>", a)
 		}
 	}
+	in.maxUnaccepted, in.acceptTimeout = 0, 0
+	if l.MaxUnaccepted != nil {
+		if *l.MaxUnaccepted <= 0 {
+			return errors.New("maxUnaccepted is a positive number")
+		}
+		in.maxUnaccepted = *l.MaxUnaccepted
+	}
+	if l.AcceptTimeout != nil {
+		d, err := time.ParseDuration(*l.AcceptTimeout)
+		if err != nil || d <= 0 {
+			return errors.New("acceptTimeout is a positive duration, as 10s")
+		}
+		in.acceptTimeout = d
+	}
 	in.tls = nil
 	for _, f := range []struct{ flag, value string }{
 		{"listen", l.Address}, {"tls-cert", l.TLSCert}, {"tls-key", l.TLSKey},
@@ -335,7 +356,9 @@ func (in *instance) tlsConfig(ctx context.Context) (socket.TLSConfig, error) {
 	if err := fs.Parse(in.tls); err != nil {
 		return socket.TLSConfig{}, err
 	}
-	return flags.Config(ctx)
+	cfg, err := flags.Config(ctx)
+	cfg.MaxUnaccepted, cfg.AcceptTimeout = in.maxUnaccepted, in.acceptTimeout
+	return cfg, err
 }
 
 // exactMembers refuses a member of obj that t does not name under exactly that spelling, and a null, at every depth that t describes.

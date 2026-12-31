@@ -3,7 +3,10 @@
 use std::future::Future;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{self, Poll};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -12,15 +15,22 @@ use connectrpc::{ConnectRpcService, DeadlinePolicy, Limits, Router};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as AutoBuilder;
 use hyper_util::server::graceful::GracefulShutdown;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{UnixListener, UnixStream};
 use tower::Service;
 
+use crate::accept::{self, Retry};
 use crate::call::Inherit;
 use crate::guard::{Allow, Guard, OnRefused, Peer, Refuse, Refuser, refused_request};
+use crate::limits::{
+    DEFAULT_ANSWER_TIMEOUT, DEFAULT_MAX_CONCURRENT_STREAMS, DEFAULT_MAX_FRAME_SIZE,
+    Limits as Connections, Mark, REFUSAL_TIMEOUT, Stalled, Watch, answered,
+};
+use crate::net::HANDSHAKE_TIMEOUT;
 use crate::noecho::NoEcho;
 
 /// How long a graceful shutdown waits for calls in flight.
-const GRACE: Duration = Duration::from_secs(5);
+pub(crate) const GRACE: Duration = Duration::from_secs(5);
 
 /// The deadline of a call that carries none: a server's default, and the default of a router called in process.
 pub(crate) const DEFAULT_DEADLINE: Duration = Duration::from_secs(30);
@@ -46,9 +56,25 @@ pub struct ServerConfig {
     /// refusals sets it ([`OnRefused`]).
     pub on_refused: Option<OnRefused>,
     /// The most bytes the server reads of one request message, before and after decompression, and of the body of a unary or
-    /// server-streaming call: a call over it is `resource_exhausted`. [`DEFAULT_READ_MAX_BYTES`] (4 MiB) by default, as the Go
-    /// `socket.Serve`; a block whose messages are larger raises it ([`ServerConfig::with_read_max_bytes`]).
+    /// server-streaming call: a call over it is `resource_exhausted`. [`DEFAULT_READ_MAX_BYTES`] (4 MiB) by default and for 0, as
+    /// the Go `socket.Serve`; a block whose messages are larger raises it ([`ServerConfig::with_read_max_bytes`]).
     pub read_max_bytes: usize,
+    /// How many streams one HTTP/2 connection has open at once: [`DEFAULT_MAX_CONCURRENT_STREAMS`] (250) by default and for 0, as
+    /// one connection often carries the calls of many people; at most 10000. The Go `Config.MaxConcurrentStreams`.
+    pub max_concurrent_streams: u32,
+    /// The largest HTTP/2 frame the server reads: [`DEFAULT_MAX_FRAME_SIZE`] (16 KiB, the smallest there is) by default and for 0;
+    /// at most 16 MiB - 1. The Go `Config.MaxReadFrameSize`.
+    pub max_frame_size: u32,
+    /// How long an answer may make no progress before it is ended: [`DEFAULT_ANSWER_TIMEOUT`] (2 minutes) by default and for zero;
+    /// [`Duration::MAX`] is no limit.
+    /// It is not a limit of the whole answer: a long one that is being taken goes on, and so does one whose handler has nothing to
+    /// say yet. HTTP/2 here ends it by closing its connection. The answer to a refused call has 10 seconds in all.
+    pub answer_timeout: Duration,
+    /// The whole time of an answer to a refused call; shorter in a test.
+    pub(crate) refusal_timeout: Duration,
+    /// How long a new connection may take to send the head of its first request, or its HTTP/2 preface:
+    /// [`HANDSHAKE_TIMEOUT`]; shorter in a test.
+    pub(crate) head_timeout: Duration,
     /// The host's interceptors, run after the guard admitted a call ([`ServerConfig::with_interceptor`]).
     interceptors: Vec<Arc<dyn Interceptor>>,
 }
@@ -57,8 +83,9 @@ pub struct ServerConfig {
 /// listener, in Rust and in Go (`socket.DefaultReadMaxBytes`).
 pub const DEFAULT_READ_MAX_BYTES: usize = 4 << 20;
 
-/// The limits of the Connect service of a server that reads at most `n` bytes of a message.
+/// The limits of the Connect service of a server that reads at most `n` bytes of a message; 0 is [`DEFAULT_READ_MAX_BYTES`].
 pub(crate) fn limits(n: usize) -> Limits {
+    let n = if n == 0 { DEFAULT_READ_MAX_BYTES } else { n };
     Limits::default()
         .with_max_request_body_size(n)
         .with_max_message_size(n)
@@ -92,6 +119,9 @@ impl std::fmt::Debug for ServerConfig {
             .field("default_deadline", &self.default_deadline)
             .field("on_refused", &self.on_refused)
             .field("read_max_bytes", &self.read_max_bytes)
+            .field("max_concurrent_streams", &self.max_concurrent_streams)
+            .field("max_frame_size", &self.max_frame_size)
+            .field("answer_timeout", &self.answer_timeout)
             .field("interceptors", &self.interceptors.len())
             .finish()
     }
@@ -110,8 +140,24 @@ impl ServerConfig {
             default_deadline: DEFAULT_DEADLINE,
             on_refused: None,
             read_max_bytes: DEFAULT_READ_MAX_BYTES,
+            max_concurrent_streams: DEFAULT_MAX_CONCURRENT_STREAMS,
+            max_frame_size: DEFAULT_MAX_FRAME_SIZE,
+            answer_timeout: DEFAULT_ANSWER_TIMEOUT,
+            refusal_timeout: REFUSAL_TIMEOUT,
+            head_timeout: HANDSHAKE_TIMEOUT,
             interceptors: Vec::new(),
         }
+    }
+
+    /// The same configuration with other limits of a connection: its streams at once, the largest frame read, and the time an answer
+    /// may make no progress ([`ServerConfig::max_concurrent_streams`], [`ServerConfig::max_frame_size`],
+    /// [`ServerConfig::answer_timeout`]). 0 is the default.
+    #[must_use]
+    pub fn with_connection_limits(mut self, streams: u32, frame: u32, answer: Duration) -> Self {
+        self.max_concurrent_streams = streams;
+        self.max_frame_size = frame;
+        self.answer_timeout = answer;
+        self
     }
 
     /// The same configuration with another limit of the bytes read of one request message ([`ServerConfig::read_max_bytes`]).
@@ -157,12 +203,21 @@ impl ServerConfig {
 ///
 /// # Errors
 ///
-/// When the socket cannot be made, or the listener fails.
+/// When a limit of the connections is out of range, the socket cannot be made, or the listener fails. An `accept` that fails for
+/// a passing reason (no file, buffer or memory left, or a fault of the one connection) does not end it: it is tried again after
+/// a short pause.
 pub async fn serve(
     cfg: ServerConfig,
     router: Router,
     shutdown: impl Future<Output = ()> + Send,
 ) -> anyhow::Result<()> {
+    let connections = Connections::new(
+        cfg.max_concurrent_streams,
+        cfg.max_frame_size,
+        cfg.answer_timeout,
+        cfg.refusal_timeout,
+        DEFAULT_MAX_CONCURRENT_STREAMS,
+    )?;
     let listener = listen(&cfg.socket, cfg.mode, cfg.socket_gid)?;
     let mut service = ConnectRpcService::new(router)
         .with_limits(limits(cfg.read_max_bytes))
@@ -172,7 +227,11 @@ pub async fn serve(
     let any = matches!(cfg.allow, Allow::Any);
     let guard = (!any).then(|| Arc::new(Guard::new(cfg.allow.clone(), cfg.on_refused.clone())));
     // NoEcho is first and last: the outermost cleans what goes to the caller, the innermost what the host's own interceptors see.
-    service = service.with_interceptor(NoEcho).with_interceptor(Refuser);
+    // Mark is before the host's own: a call they answer was admitted, and its answer is not that of a refusal.
+    service = service
+        .with_interceptor(NoEcho)
+        .with_interceptor(Refuser)
+        .with_interceptor(Mark);
     // The host's own, after the guard: they see only the calls it admitted.
     for i in cfg.interceptors {
         service = service.with_interceptor_arc(i);
@@ -182,12 +241,15 @@ pub async fn serve(
     tracing::info!(socket = %cfg.socket.display(), "listening");
 
     let graceful = GracefulShutdown::new();
+    let mut retry = Retry::default();
     tokio::pin!(shutdown);
     let result = loop {
         tokio::select! {
             () = &mut shutdown => break Ok(()),
-            accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => accept(stream, &service, &graceful, guard.clone()),
+            accepted = accept::next(&listener, &mut retry) => match accepted {
+                Ok((stream, _)) => {
+                    accept(stream, &service, &graceful, guard.clone(), connections, cfg.head_timeout);
+                }
                 Err(e) => break Err(e).context("accept"),
             },
         }
@@ -204,11 +266,16 @@ pub async fn serve(
     result
 }
 
+/// The HTTP/1.1 buffer of a connection of the UNIX socket.
+pub(crate) const WRITE_BUFFER_BYTES: usize = 64 << 10;
+
 fn accept(
     stream: UnixStream,
     service: &ConnectRpcService,
     graceful: &GracefulShutdown,
     guard: Option<Arc<Guard>>,
+    connections: Connections,
+    head_timeout: Duration,
 ) {
     let peer = match Peer::read(&stream) {
         Ok(p) => Some(p),
@@ -223,24 +290,137 @@ fn accept(
         }
     };
     let service = service.clone();
+    let watch = Arc::new(Watch::default());
+    let answers = watch.clone();
+    // Set once the head of a first request, or the HTTP/2 preface, is whole.
+    let begun = Arc::new(AtomicBool::new(false));
+    let called = begun.clone();
     let svc = hyper::service::service_fn(move |mut req: http::Request<hyper::body::Incoming>| {
+        called.store(true, Ordering::SeqCst);
         if let Some(p) = peer {
             req.extensions_mut().insert(p);
         }
         let verdict = guard
             .as_ref()
             .map_or(Ok(()), |g| g.check(peer, req.uri().path()));
-        checked(service.clone(), req, verdict)
+        answered(service.clone(), req, verdict, answers.clone(), connections)
     });
-    let conn = AutoBuilder::new(TokioExecutor::new())
-        .serve_connection(TokioIo::new(stream), svc)
+    let mut builder = AutoBuilder::new(TokioExecutor::new());
+    // HTTP/1.1: the next piece of an answer is asked for when all of this buffer is written, so it is small enough for a slow reader
+    // to take it in the time of a piece. It bounds the head of a request too.
+    builder.http1().max_buf_size(WRITE_BUFFER_BYTES);
+    connections.apply(&mut builder);
+    let conn = builder
+        .serve_connection(
+            TokioIo::new(Stalled::new(
+                Preface::new(stream, begun.clone()),
+                connections.answer,
+                watch.clone(),
+            )),
+            svc,
+        )
         .into_owned();
     let conn = graceful.watch(conn);
+    // Only the start of a connection has a time: one that is quiet after it, between requests of HTTP/1.1 too, is kept. hyper's
+    // own time for a head is not used, as it runs while a connection waits for its next request.
+    let silent = async move {
+        tokio::time::sleep(head_timeout).await;
+        if begun.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+    };
     tokio::spawn(async move {
-        if let Err(e) = conn.await {
-            tracing::debug!(error = %e, "connection ended with an error");
+        tokio::select! {
+            done = conn => if let Err(e) = done {
+                tracing::debug!(error = %e, "connection ended with an error");
+            },
+            () = watch.late() => tracing::debug!("connection dropped: an answer was not taken in time"),
+            () = silent => tracing::debug!("connection dropped: no request head or preface in time"),
         }
     });
+}
+
+/// What an HTTP/2 client sends first.
+const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+/// The stream of a connection, which says when it began with the whole HTTP/2 preface.
+pub(crate) struct Preface<S> {
+    inner: S,
+    begun: Arc<AtomicBool>,
+    /// How much of the preface came; `None` once it is whole, or the connection began with something else.
+    seen: Option<usize>,
+}
+
+impl<S> Preface<S> {
+    pub(crate) fn new(inner: S, begun: Arc<AtomicBool>) -> Self {
+        Self {
+            inner,
+            begun,
+            seen: Some(0),
+        }
+    }
+
+    fn read(&mut self, bytes: &[u8]) {
+        let Some(seen) = self.seen else { return };
+        let n = bytes.len().min(H2_PREFACE.len() - seen);
+        if bytes[..n] != H2_PREFACE[seen..seen + n] {
+            self.seen = None;
+        } else if seen + n == H2_PREFACE.len() {
+            self.begun.store(true, Ordering::SeqCst);
+            self.seen = None;
+        } else {
+            self.seen = Some(seen + n);
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Preface<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut task::Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = Pin::new(&mut self.inner).poll_read(cx, buf);
+        self.read(&buf.filled()[before..]);
+        polled
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Preface<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut task::Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut task::Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        cx: &mut task::Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        cx: &mut task::Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
 }
 
 /// Makes the listening socket: a stale file is replaced, a symlink or a non-socket refused, and the group and the mode are set before

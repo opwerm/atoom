@@ -6,11 +6,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
+	"strconv"
+	"sync"
 	"time"
 
 	"atoom.id/common/call"
@@ -44,6 +48,14 @@ type Config struct {
 	// is answered resource_exhausted. 0 means [DefaultReadMaxBytes] (4 MiB, as the Rust server); a block whose messages are larger
 	// raises it. A negative value is refused at the start. A handler built with connect.WithReadMaxBytes keeps its own lower limit.
 	ReadMaxBytes int64
+	// MaxConcurrentStreams is how many streams one HTTP/2 connection has open at once: 0 means [DefaultMaxConcurrentStreams]
+	// (250), as one connection often carries the calls of many people; at most 10000.
+	MaxConcurrentStreams int
+	// MaxReadFrameSize is the largest HTTP/2 frame the server reads: 0 means [DefaultMaxReadFrameSize] (16 KiB); at most 16 MiB - 1.
+	MaxReadFrameSize int
+	// AnswerTimeout is how long an answer may make no progress before its stream is ended: 0 means [DefaultAnswerTimeout]
+	// (2 minutes). It is not a limit of the whole answer. The answer to a refused call has 10 seconds in all.
+	AnswerTimeout time.Duration
 	// Logger is where the guard logs a refusal; nil is slog.Default(). A program that serves several sockets gives each one a logger
 	// that names it (slog.Default().With("instance", name)), so that a refusal says whose it is.
 	Logger *slog.Logger
@@ -65,7 +77,7 @@ func logger(l *slog.Logger) *slog.Logger {
 // a handler the correlation id of the request (call.CorrelationID), and the Connect handler gives it the deadline of the caller
 // (Connect-Timeout-Ms), so that a handler that calls on with its own context hands both down (docs/call-context.md).
 //
-// It returns an error at once when cfg.ReadMaxBytes is negative or the socket cannot be made. Its signature is the Serve of the Host
+// It returns an error at once when cfg.ReadMaxBytes or a limit of the connections is out of range, or the socket cannot be made. Its signature is the Serve of the Host
 // of the key and store drivers: pass a closure around it.
 func Serve(ctx context.Context, cfg Config, path string, h http.Handler) error {
 	b, err := Listen(cfg)
@@ -76,13 +88,17 @@ func Serve(ctx context.Context, cfg Config, path string, h http.Handler) error {
 }
 
 // Listen makes the socket of cfg, with its group and mode, and does not serve it yet: [Bound.Serve] does, as [Serve] would. It returns
-// an error when cfg.ReadMaxBytes is negative or the socket cannot be made.
+// an error when cfg.ReadMaxBytes or a limit of the connections is out of range, or the socket cannot be made.
 func Listen(cfg Config) (*Bound, error) {
 	mode := cfg.Mode
 	if mode == 0 {
 		mode = 0o600
 	}
 	limit, err := readMaxBytes(cfg.ReadMaxBytes)
+	if err != nil {
+		return nil, err
+	}
+	lim, err := newLimits(cfg.MaxConcurrentStreams, cfg.MaxReadFrameSize, cfg.AnswerTimeout, DefaultMaxConcurrentStreams)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +109,7 @@ func Listen(cfg Config) (*Bound, error) {
 	return &Bound{
 		addr: ln.Addr(),
 		serve: func(ctx context.Context, path string, h http.Handler) error {
-			return serveUnix(ctx, cfg, ln, limit, path, h)
+			return serveUnix(ctx, cfg, ln, limit, lim, path, h)
 		},
 		close: func() error {
 			err := ln.Close()
@@ -103,7 +119,7 @@ func Listen(cfg Config) (*Bound, error) {
 	}, nil
 }
 
-func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, path string, h http.Handler) error {
+func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, lim limits, path string, h http.Handler) error {
 	mux := http.NewServeMux()
 	mux.Handle(path, h)
 	var protocols http.Protocols
@@ -113,13 +129,14 @@ func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, pa
 	srv := &http.Server{
 		Handler:           g.middleware(newDenyHandlers(), limitBody(limit, defaultDeadline(cfg.DefaultDeadline, call.Inherit(mux)))),
 		Protocols:         &protocols,
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: headerTimeout,
 		ConnContext: func(c context.Context, conn net.Conn) context.Context {
 			return context.WithValue(c, peerKey{}, peerOf(conn))
 		},
 	}
+	lim.apply(srv)
 	errc := make(chan error, 1)
-	go func() { errc <- srv.Serve(ln) }()
+	go func() { errc <- srv.Serve(newSteady(ln, logger(cfg.Logger))) }()
 	defer func() { _ = os.Remove(cfg.Socket) }()
 	select {
 	case err := <-errc:
@@ -139,18 +156,90 @@ func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, pa
 
 // defaultDeadline gives a call that carries no deadline the deadline d (none when d is 0). The Connect handler narrows the context to
 // the deadline the caller sent, so a call that carries one is left as it is: a default never cuts a caller's own deadline.
+//
+// Reading the request of a call that has a deadline, its own or d, stops at that deadline: a message that stops half way does
+// not keep the call.
 func defaultDeadline(d time.Duration, next http.Handler) http.Handler {
-	if d <= 0 {
-		return next
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Connect-Timeout-Ms") == "" && r.Header.Get("Grpc-Timeout") == "" {
+		var left time.Duration // 0: no deadline
+		if connectTimeout, grpcTimeout := r.Header.Get("Connect-Timeout-Ms"), r.Header.Get("Grpc-Timeout"); connectTimeout != "" || grpcTimeout != "" {
+			left = callTimeout(connectTimeout, grpcTimeout)
+		} else if d > 0 {
 			ctx, cancel := context.WithTimeout(r.Context(), d)
 			defer cancel()
-			r = r.WithContext(ctx)
+			r, left = r.WithContext(ctx), d
+		}
+		if left > 0 && r.Body != nil && r.Body != http.NoBody {
+			body := stopReading(http.NewResponseController(w), r.Body, left+readGrace)
+			defer body.stop()
+			// A copy: net/http keeps its own request and body.
+			r = r.WithContext(r.Context())
+			r.Body = body
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// readGrace is how long after the deadline of a call reading its request stops: the call's context has ended by then, so the call
+// is answered with deadline_exceeded.
+const readGrace = 100 * time.Millisecond
+
+// callTimeout is the time the headers of a call give it, or 0 when they give none that can be read: the Connect header, and
+// without one the gRPC header.
+func callTimeout(connectTimeout, grpcTimeout string) time.Duration {
+	value, unit := connectTimeout, time.Millisecond
+	if value == "" {
+		units := map[byte]time.Duration{'H': time.Hour, 'M': time.Minute, 'S': time.Second, 'm': time.Millisecond, 'u': time.Microsecond, 'n': time.Nanosecond}
+		last := len(grpcTimeout) - 1
+		if last < 1 {
+			return 0
+		}
+		value, unit = grpcTimeout[:last], units[grpcTimeout[last]]
+	}
+	n, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || n < 0 || unit == 0 || n > int64(math.MaxInt64/2/unit) {
+		return 0
+	}
+	return max(time.Duration(n)*unit, time.Nanosecond)
+}
+
+// stoppedBody is a request body whose reading stops at a time. The time is kept by a timer of its own: a deadline on an HTTP/2
+// stream is a message to the connection's serve loop, which most calls do not need.
+type stoppedBody struct {
+	io.ReadCloser
+
+	mu    sync.Mutex
+	over  bool // the body is read, or the request is over: the writer is not to be touched again
+	timer *time.Timer
+}
+
+func stopReading(rc *http.ResponseController, body io.ReadCloser, after time.Duration) *stoppedBody {
+	b := &stoppedBody{ReadCloser: body}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.timer = time.AfterFunc(after, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if !b.over {
+			_ = rc.SetReadDeadline(time.Unix(1, 0))
+		}
+	})
+	return b
+}
+
+func (b *stoppedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		b.stop()
+	}
+	return n, err
+}
+
+func (b *stoppedBody) stop() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.over = true
+	b.timer.Stop()
 }
 
 // listen makes the socket. A stale socket file is replaced; a symlink, another kind of file, or a socket that a live server holds is

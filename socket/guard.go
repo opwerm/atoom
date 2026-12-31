@@ -187,6 +187,7 @@ func newDenyHandlers() denyHandlers {
 // serve answers r with the refusal err. A Connect unary request is the only shape that needs the unary handler; the streaming and
 // gRPC shapes are answered by the stream handler, which never reads the body.
 func (d denyHandlers) serve(w http.ResponseWriter, r *http.Request, err *connect.Error) {
+	LimitRefusal(w, r)
 	r = r.WithContext(context.WithValue(r.Context(), denyKey{}, err))
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 	if strings.HasPrefix(ct, "application/connect+") || strings.HasPrefix(ct, "application/grpc") {

@@ -1,0 +1,39 @@
+{
+  "about": "The limits of the servers of atoom.id/socket and atoom-socket. A test in each language reads this list and compares it with the code. Times are in milliseconds, sizes in bytes. Where the two languages differ on purpose, an entry holds both values and says why.",
+  "settings": [
+    {"name": "streams_network", "go": "TLSConfig.MaxConcurrentStreams", "rust": "TlsConfig::max_concurrent_streams", "default": 100, "least": 1, "greatest": 10000},
+    {"name": "streams_unix", "go": "Config.MaxConcurrentStreams", "rust": "ServerConfig::max_concurrent_streams", "default": 250, "least": 1, "greatest": 10000},
+    {"name": "frame", "go": "Config.MaxReadFrameSize, TLSConfig.MaxReadFrameSize", "rust": "ServerConfig::max_frame_size, TlsConfig::max_frame_size", "default": 16384, "least": 16384, "greatest": 16777215},
+    {"name": "answer_time", "go": "Config.AnswerTimeout, TLSConfig.AnswerTimeout", "rust": "ServerConfig::answer_timeout, TlsConfig::answer_timeout", "default": 120000},
+    {"name": "receive_window", "go": "TLSConfig.ReceiveWindow", "rust": "TlsConfig::receive_window", "default": 1048576, "least": 65535, "greatest": 16777216},
+    {"name": "max_unaccepted", "go": "TLSConfig.MaxUnaccepted", "rust": "TlsConfig::max_unaccepted", "default": 64, "least": 1, "off_go": "a negative value", "off_rust": "a negative value"},
+    {"name": "accept_time", "go": "TLSConfig.AcceptTimeout", "rust": "TlsConfig::accept_timeout", "default": 10000, "off_go": "a negative value", "off_rust": "Duration::MAX", "why": "a duration in Rust has no negative value"},
+    {"name": "read_message", "go": "Config.ReadMaxBytes, TLSConfig.ReadMaxBytes", "rust": "ServerConfig::read_max_bytes, TlsConfig::read_max_bytes", "default": 4194304, "refusal": "resource_exhausted"},
+    {"name": "default_deadline", "go": "Config.DefaultDeadline, TLSConfig.DefaultDeadline", "rust": "ServerConfig::default_deadline, TlsConfig::default_deadline", "default_go": 0, "default_rust": 30000, "refusal": "deadline_exceeded", "why": "in Go a host sets it and none is set by default; the Rust server has had 30 s before these limits, and keeps it"}
+  ],
+  "fixed": [
+    {"name": "refused_call_time", "value": 10000},
+    {"name": "idle_time", "value": 120000},
+    {"name": "handshake_and_head_time", "value": 10000, "why": "the value is the same, what it bounds is not: Go gives every request head over HTTP/1.1 10 s. Rust gives 10 s to the first head of a connection, or its HTTP/2 preface, on both listeners. A later head has no time of its own: on the network listener it ends with the idle time, 2 minutes after the last call (or with the accept time, while the connection is not accepted); on the UNIX socket it has no limit."},
+    {"name": "header_block_network", "value": 32768, "refusal": "HTTP status 431"},
+    {"name": "http1_head_network", "go": 32768, "rust": 65536, "refusal": "HTTP status 431", "why": "each keeps the shape of its HTTP library; net/http allows 4096 bytes above its bound, and in Rust the bound is the size of a buffer, so that a head somewhat over it, below about 128 KiB, can pass"},
+    {"name": "http1_head_unix", "go": 1048576, "rust": 65536, "refusal": "HTTP status 431", "why": "Go keeps the default of net/http; in Rust the bound is that of the buffer of the connection, so that a head somewhat over it, below about 128 KiB, can pass"},
+    {"name": "answer_piece_http2", "go": 262144, "rust": 16384, "why": "each fits the writes of its HTTP library"},
+    {"name": "answer_piece_http1", "go": 131072, "rust": 16384, "why": "each fits the writes of its HTTP library"},
+    {"name": "unsent_bytes", "value": 65536},
+    {"name": "calls_of_one_unaccepted", "value": 16},
+    {"name": "bytes_of_one_unaccepted", "value": 262144},
+    {"name": "checking_allowance", "value": 30000},
+    {"name": "place_kept", "value": 2000},
+    {"name": "line_per_place", "value": 8},
+    {"name": "line_share_of_files", "value": 4},
+    {"name": "line_at_least", "value": 16},
+    {"name": "line_without_a_file_limit", "go": 256, "rust": null, "why": "Go may fail to read the limit of open files; Rust reads it with a call that cannot fail"},
+    {"name": "listen_queue", "go": null, "rust": 4096, "why": "the net package of Go asks for the bound of the system by itself"},
+    {"name": "accept_pause_first", "value": 5},
+    {"name": "accept_pause_longest", "value": 1000},
+    {"name": "log_interval", "value": 10000},
+    {"name": "leave_time", "value": 1000},
+    {"name": "shutdown_grace", "value": 5000}
+  ]
+}
