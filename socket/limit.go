@@ -54,6 +54,7 @@ func limitBody(limit int64, next http.Handler) http.Handler {
 		switch {
 		case r.Method == http.MethodGet:
 			if err := inflateQuery(r, limit); err != nil {
+				fixAnswer(w)
 				refuseQuery(w, err)
 				return
 			}
@@ -64,7 +65,12 @@ func limitBody(limit int64, next http.Handler) http.Handler {
 			}
 			r.Body = &envelopes{src: r.Body, max: limit, gzip: enc == compressionGzip}
 		default:
-			body := http.MaxBytesReader(w, r.Body, limit)
+			// The server's own writer, which MaxBytesReader tells to close an HTTP/1.1 connection after a body over the limit.
+			under := w
+			if a := answerOf(w); a != nil {
+				under = a.ResponseWriter
+			}
+			body := http.MaxBytesReader(under, r.Body, limit)
 			if r.Header.Get("Content-Encoding") == compressionGzip {
 				r.Header.Del("Content-Encoding")
 				r.Header.Del("Content-Length")
@@ -73,8 +79,28 @@ func limitBody(limit int64, next http.Handler) http.Handler {
 			}
 			r.Body = body
 		}
+		if r.Method != http.MethodGet {
+			r.Body = &overLimit{ReadCloser: r.Body, w: w}
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// overLimit gives the answer of a call whose message is over the limit the fixed time of a refusal ([LimitRefusal]).
+type overLimit struct {
+	io.ReadCloser
+	w http.ResponseWriter
+}
+
+func (o *overLimit) Read(p []byte) (int, error) {
+	n, err := o.ReadCloser.Read(p)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			fixAnswer(o.w)
+		}
+	}
+	return n, err
 }
 
 // inflateQuery inflates the message of a Connect GET compressed with gzip into the query, uncompressed. It fails closed: a message it

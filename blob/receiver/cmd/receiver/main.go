@@ -2,7 +2,7 @@
 // (record 0089), and does nothing else.
 //
 //	receiver [serve] --root DIR --listen ADDR --tls-cert FILE --tls-key FILE --spiffe-trust-domain NAME --spiffe-bundle FILE
-//	                 [--max-bytes N] [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
+//	                 [--max-bytes N] [--max-unaccepted N] [--accept-timeout DURATION] [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
 //	receiver version  (also --version)
 //
 // A machine is known by its certificate, spiffe://<trust-domain>/host/<name>, and writes below DIR/<name>. The server's certificate
@@ -23,6 +23,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall"
+	"time"
 
 	"atoom.id/blob/gen/atoom/blob/v1alpha1/blobv1alpha1connect"
 	"atoom.id/blob/receiver"
@@ -75,6 +76,16 @@ func versionString() string {
 type flags struct {
 	root, listen, cert, key, trustDomain, bundle string
 	maxBytes                                     int64
+	maxUnaccepted                                int
+	acceptTimeout                                time.Duration
+}
+
+// listener is the configuration of the network listener of the flags; the authenticator and the rule are the caller's.
+func (f flags) listener() atoomsocket.TLSConfig {
+	return atoomsocket.TLSConfig{
+		Listen: f.listen, CertFile: f.cert, KeyFile: f.key, ReadMaxBytes: f.maxBytes,
+		MaxUnaccepted: f.maxUnaccepted, AcceptTimeout: f.acceptTimeout,
+	}
 }
 
 // telemetry is what the program says about itself to atoom.id/otel, and what its flags say about it.
@@ -96,6 +107,8 @@ func settings(args []string, tel *telemetry, stderr io.Writer) (flags, error) {
 	fs.StringVar(&f.trustDomain, "spiffe-trust-domain", "", "the trust domain of the machines (required)")
 	fs.StringVar(&f.bundle, "spiffe-bundle", "", "the PEM file of that trust domain's CA certificates (required)")
 	fs.Int64Var(&f.maxBytes, "max-bytes", atoomsocket.DefaultReadMaxBytes, "the most bytes of one message, a file with its path")
+	fs.IntVar(&f.maxUnaccepted, "max-unaccepted", atoomsocket.DefaultMaxUnaccepted, "how many connections with no accepted call there are at once")
+	fs.DurationVar(&f.acceptTimeout, "accept-timeout", atoomsocket.DefaultAcceptTimeout, "how long a connection may stay with no accepted call")
 	if err := fs.Parse(args); err != nil {
 		return f, err
 	}
@@ -104,6 +117,10 @@ func settings(args []string, tel *telemetry, stderr io.Writer) (flags, error) {
 		return f, errors.New("--root, --listen, --tls-cert, --tls-key, --spiffe-trust-domain and --spiffe-bundle are required, and there are no arguments")
 	case f.maxBytes <= 0:
 		return f, errors.New("--max-bytes is not a positive number")
+	case f.maxUnaccepted <= 0:
+		return f, errors.New("--max-unaccepted is not a positive number")
+	case f.acceptTimeout <= 0:
+		return f, errors.New("--accept-timeout is not a positive duration")
 	}
 	return f, nil
 }
@@ -137,10 +154,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		}
 		defer func() { _ = s.Close() }()
 		path, h := s.Handler()
-		cfg := atoomsocket.TLSConfig{
-			Listen: f.listen, CertFile: f.cert, KeyFile: f.key,
-			Authenticator: atoomsocket.SPIFFEAuthenticator(v), Allow: s.Allow(), ReadMaxBytes: f.maxBytes,
-		}
+		cfg := f.listener()
+		cfg.Authenticator, cfg.Allow = atoomsocket.SPIFFEAuthenticator(v), s.Allow()
 		if err := atoomsocket.ServeTLS(ctx, cfg, path, h); err != nil {
 			return fail(err)
 		}

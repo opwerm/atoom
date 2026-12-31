@@ -23,6 +23,9 @@ import (
 // maxHeaderBytes bounds the header of a request on the network listener: a token of at most 16 KiB, with room.
 const maxHeaderBytes = 32 << 10
 
+// headerTimeout is the time the head of a request over HTTP/1.1 and the preface of an HTTP/2 connection may take, on both listeners.
+const headerTimeout = 10 * time.Second
+
 // reloadEvery is how often the server reads its certificate and key again, and a client its CA file. A variable for the tests.
 var reloadEvery = 30 * time.Second
 
@@ -38,6 +41,11 @@ type TLSConfig struct {
 	// Listener, when set, is a listener that the host already has, in place of Listen: a port that a supervisor opened and handed over
 	// (the socket activation of systemd), or one that the host wraps, to bound its connections for example. It gives plain connections:
 	// TLS is made here. An error of ListenTLS leaves it open, and from then on it is the server's, which closes it.
+	//
+	// Its connections have to lead to their TCP socket, where the server limits the unsent bytes (Linux, macOS): TCP connections,
+	// or wrappers with a NetConn() net.Conn method. Without that, as with netutil.LimitListener, an HTTP/1.1 client that reads
+	// slowly may be cut off, and the listener logs that once. So wrap below the listener in another way, or pass the TCP
+	// connection through.
 	Listener net.Listener
 	// CertFile and KeyFile are the PEM files of the server certificate (with its chain) and its key, typically a Secret volume that
 	// cert-manager writes. They are read at the start and again every 30 seconds and after a failed handshake; a new pair is taken only
@@ -59,6 +67,31 @@ type TLSConfig struct {
 	// ReadMaxBytes is the most bytes the server reads of one request message, on the wire and once it is decompressed, as
 	// Config.ReadMaxBytes is: 0 means [DefaultReadMaxBytes] (4 MiB).
 	ReadMaxBytes int64
+	// MaxConcurrentStreams is how many streams one HTTP/2 connection has open at once: 0 means
+	// [DefaultTLSMaxConcurrentStreams] (100); at most 10000.
+	MaxConcurrentStreams int
+	// MaxReadFrameSize is the largest HTTP/2 frame the server reads: 0 means [DefaultMaxReadFrameSize] (16 KiB, the smallest there
+	// is); at most 16 MiB - 1.
+	MaxReadFrameSize int
+	// AnswerTimeout is how long an answer may make no progress before its stream is ended: 0 means [DefaultAnswerTimeout]
+	// (2 minutes). It is not a limit of the whole answer: a long one that is being taken goes on, and so does one whose handler has
+	// nothing to say yet. The answer to a refused call has 10 seconds in all.
+	AnswerTimeout time.Duration
+	// ReceiveWindow is what the server holds of request bodies before the handler reads them, for one connection and for one
+	// stream: the flow control window of HTTP/2. 0 means [DefaultReceiveWindow] (1 MiB); from 65535 bytes to 16 MiB. A smaller one
+	// holds less memory and makes an upload over a line with a long round trip slower.
+	ReceiveWindow int
+	// MaxUnaccepted is how many connections may be open that are not accepted: a connection is accepted once a first call on it
+	// has passed the Authenticator and Allow, and is then never counted again. A connection counts from the moment it has its
+	// place, its handshake included. When all places are taken, further connections wait in a line of at most 8 for each place and
+	// no more than a quarter of the soft limit of open files (at least 16), none longer than AcceptTimeout; one not accepted for a
+	// while may be closed to make room. 0 means [DefaultMaxUnaccepted] (64), a negative value no limit.
+	// An Authenticator that lets an anonymous caller pass makes that caller's connection accepted.
+	MaxUnaccepted int
+	// AcceptTimeout is how long a connection may stay not accepted, from the moment it has its place: 0 means
+	// [DefaultAcceptTimeout] (10 seconds), a negative value no limit. The time its calls are being checked is not counted, up to
+	// 30 seconds of it.
+	AcceptTimeout time.Duration
 	// Logger is where the listener logs a refusal and a reloaded certificate, as Config.Logger is; nil is slog.Default().
 	Logger *slog.Logger
 }
@@ -73,8 +106,15 @@ type TLSConfig struct {
 // reaches h with its [Caller] in the context ([CallerFromContext]; [PeerFromContext] is false here), the correlation id of the request
 // and the caller's deadline, or cfg.DefaultDeadline. A connection with no request in flight for 2 minutes is closed.
 //
-// It returns an error at once when the configuration is incomplete, when cfg.Allow decides by uid, when cfg.ReadMaxBytes is negative,
-// or when the certificate cannot be read.
+// A connection on which no call was admitted yet is closed cfg.AcceptTimeout (10 seconds) after it got its place, not counting
+// the time its calls were being checked, and at most cfg.MaxUnaccepted (64) of them have a place at once: further ones wait for
+// one in a line. Its 16th refused call ends it too. Admitted connections have no limit of their number.
+//
+// One connection has at most cfg.MaxConcurrentStreams streams (100), and the server reads frames of at most cfg.MaxReadFrameSize
+// (16 KiB). An answer that makes no progress for cfg.AnswerTimeout (2 minutes) is ended.
+//
+// It returns an error at once when the configuration is incomplete, when cfg.Allow decides by uid, when cfg.ReadMaxBytes or a limit of
+// the connections is out of range, or when the certificate cannot be read.
 func ServeTLS(ctx context.Context, cfg TLSConfig, path string, h http.Handler) error {
 	b, err := ListenTLS(cfg)
 	if err != nil {
@@ -102,6 +142,13 @@ func ListenTLS(cfg TLSConfig) (*Bound, error) {
 	if err != nil {
 		return nil, err
 	}
+	lim, err := newLimits(cfg.MaxConcurrentStreams, cfg.MaxReadFrameSize, cfg.AnswerTimeout, DefaultTLSMaxConcurrentStreams)
+	if err != nil {
+		return nil, err
+	}
+	if w := cfg.ReceiveWindow; w != 0 && (w < minReceiveWindow || w > maxReceiveWindow) {
+		return nil, fmt.Errorf("socket: ReceiveWindow %d is not within %d and %d", w, minReceiveWindow, maxReceiveWindow)
+	}
 	certs := &certReloader{certFile: cfg.CertFile, keyFile: cfg.KeyFile, log: logger(cfg.Logger), kick: make(chan struct{}, 1)}
 	if err := certs.load(); err != nil {
 		return nil, fmt.Errorf("socket: the server certificate: %w", err)
@@ -115,13 +162,13 @@ func ListenTLS(cfg TLSConfig) (*Bound, error) {
 	return &Bound{
 		addr: ln.Addr(),
 		serve: func(ctx context.Context, path string, h http.Handler) error {
-			return serveTLS(ctx, cfg, ln, certs, limit, path, h)
+			return serveTLS(ctx, cfg, ln, certs, limit, lim, path, h)
 		},
 		close: ln.Close,
 	}, nil
 }
 
-func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certReloader, limit int64, path string, h http.Handler) error {
+func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certReloader, limit int64, lim limits, path string, h http.Handler) error {
 	tc := &tls.Config{
 		MinVersion:     tls.VersionTLS13,
 		GetCertificate: certs.get,
@@ -138,20 +185,28 @@ func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certRe
 	protocols.SetHTTP1(true)
 	protocols.SetHTTP2(true)
 	g := netGuard{auth: cfg.Authenticator, admit: cfg.Allow.admitCaller, onRefused: cfg.OnRefused, log: logger(cfg.Logger)}
+	window := cfg.ReceiveWindow
+	if window == 0 {
+		window = DefaultReceiveWindow
+	}
 	srv := &http.Server{
 		Handler:           g.middleware(newDenyHandlers(), limitBody(limit, defaultDeadline(cfg.DefaultDeadline, call.Inherit(mux)))),
 		Protocols:         &protocols,
 		TLSConfig:         tc,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       idleTimeout,
+		ReadHeaderTimeout: headerTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
 		ErrorLog:          log.New(handshakeWatch{kick: certs.kick}, "", log.LstdFlags),
+		HTTP2:             &http.HTTP2Config{MaxReceiveBufferPerConnection: window, MaxReceiveBufferPerStream: window},
+		ConnContext:       gatedContext,
 	}
+	lim.apply(srv)
+	limitIdle(srv, idleTimeout)
 	rctx, stopReload := context.WithCancel(ctx)
 	defer stopReload()
 	go certs.run(rctx, reloadEvery)
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ServeTLS(ln, "", "") }()
+	gated := newGate(ln, cfg.MaxUnaccepted, cfg.AcceptTimeout, logger(cfg.Logger))
+	go func() { errc <- srv.ServeTLS(gated, "", "") }()
 	select {
 	case err := <-errc:
 		if errors.Is(err, http.ErrServerClosed) {
@@ -179,25 +234,62 @@ type netGuard struct {
 
 func (g netGuard) middleware(d denyHandlers, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n, ok := r.Context().Value(gatedKey{}).(*gated); ok && !n.accepted.Load() {
+			defer n.begin()()
+			if !n.examine(r.Context()) {
+				if r.Context().Err() != nil {
+					panic(http.ErrAbortHandler) // its client is gone
+				}
+				// The connection had its last refused call, or is closed: the authenticator is not asked, nothing is logged or told.
+				d.serve(w, r, connect.NewError(connect.CodeUnavailable, errors.New(notExamined)))
+				return
+			}
+		}
 		c := Caller{Kind: CallerWorkload, Remote: r.RemoteAddr}
-		wl, err := g.auth.Authenticate(r.Context(), r.Header, r.TLS)
+		reason, err := g.check(r, &c)
 		if err != nil {
 			code, reason, detail := connect.CodeUnauthenticated, ReasonToken, err.Error()
 			if detail == DetailKeys {
 				code, reason = connect.CodeUnavailable, ReasonKeys
 			}
 			g.refuse(Refused{Reason: reason, Procedure: r.URL.Path, Caller: c, Detail: detail})
+			noVerdict := detail == DetailKeys || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+			refusedCall(w, r, !noVerdict)
 			d.serve(w, r, refusal.New(code, reason, ""))
 			return
 		}
-		c.Workload = wl
-		if reason := g.admit(c, r.URL.Path); reason != "" {
+		if reason != "" {
 			g.refuse(Refused{Reason: reason, Known: true, Procedure: r.URL.Path, Caller: c})
+			refusedCall(w, r, true)
 			d.serve(w, r, refusal.New(connect.CodePermissionDenied, reason, ""))
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
 	})
+}
+
+// check asks the authenticator and then the rule, sets the workload of c, and accepts the connection of a call that passes both.
+func (g netGuard) check(r *http.Request, c *Caller) (reason string, err error) {
+	n, ok := r.Context().Value(gatedKey{}).(*gated)
+	if ok {
+		defer n.check()()
+	}
+	returned := false
+	defer func() {
+		if ok && !returned && !n.accepted.Load() {
+			n.giveBack() // the authenticator panicked: its call keeps no turn
+		}
+	}()
+	wl, err := g.auth.Authenticate(r.Context(), r.Header, r.TLS)
+	returned = true
+	if err != nil {
+		return "", err
+	}
+	c.Workload = wl
+	if reason = g.admit(*c, r.URL.Path); reason == "" {
+		acceptCall(r.Context())
+	}
+	return reason, nil
 }
 
 // refuse logs a refusal and tells the observer. The path is what the caller sent, so it is not logged, and neither is a claim that did

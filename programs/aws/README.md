@@ -83,6 +83,10 @@ admits the workloads it names:
            "tokenIssuer": "https://issuer.example", "tokenAudience": "atoom-keys", "allow": ["sa:example-ns/example-app"]}
 ```
 
+A listener may also set `maxUnaccepted` (a positive number, 64) and `acceptTimeout` (a positive duration, `10s`): how many
+connections with no accepted call it has at once, and how long each may stay so ([how to choose them](../../docs/socket-guard.md#the-limits-of-a-connection)).
+They are members of one listener, because the program has no flags for a listener.
+
 Also `tokenJwksUrl`, `tokenJwksCa`, `tokenJwksBearerFile`, `tokenMaxLifetime`; or `spiffeTrustDomain`, `spiffeCluster` and
 `spiffeBundle` in place of the token members. The caller uses `socket.DialTLS` (Go) or `dial_tls` (Rust). `check` reads the CA and
 bundle files that the listener names, and not the certificate and its key, which `serve` reads.

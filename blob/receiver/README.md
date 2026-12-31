@@ -43,6 +43,8 @@ The program sends nothing unless an address is set in the standard variables of 
 
 | Flag | Default | What it is |
 | --- | --- | --- |
+| `--max-unaccepted` | 64 | how many connections with no accepted call there are at once, a positive number ([how to choose it](../../docs/socket-guard.md#the-limits-of-a-connection)) |
+| `--accept-timeout` | `10s` | how long a connection may stay with no accepted call, a positive duration |
 | `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller |
 | `--otel-allow-plain-http` | off | send over `http` without TLS to a collector that is not loopback |
 

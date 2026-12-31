@@ -227,11 +227,39 @@ func TestEveryRefusalOfTheConfiguration(t *testing.T) {
 		"no certificate":           {of(`"name":"a","driver":"source-ssm","listen":{"address":":8443","allow":["sa:n/a"]}`), "tls-cert"},
 		"two authenticators":       {listener(`,"spiffeCluster":"c"`), "exclude each other"},
 		"a bad lifetime":           {listener(`,"tokenMaxLifetime":"x"`), "token-max-lifetime"},
+		"no places":                {listener(`,"maxUnaccepted":0`), "maxUnaccepted is a positive number"},
+		"fewer than no places":     {listener(`,"maxUnaccepted":-1`), "maxUnaccepted is a positive number"},
+		"places as a string":       {listener(`,"maxUnaccepted":"64"`), "wrong type"},
+		"no time to be accepted":   {listener(`,"acceptTimeout":"0s"`), "acceptTimeout is a positive duration"},
+		"a time with no unit":      {listener(`,"acceptTimeout":"10"`), "acceptTimeout is a positive duration"},
+		"an empty time":            {listener(`,"acceptTimeout":""`), "acceptTimeout is a positive duration"},
 		"keys beside others":       {`{"drivers":[{"name":"k","driver":"key-awskms","socket":"/s/k","settings":{"purposes":"` + signing + `"}},{"name":"a","driver":"source-ssm","socket":"/s/a"}]}`, "keysWithOtherDrivers"},
 	} {
 		_, err := parseConfig([]byte(tc.file))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v; want %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestTheLimitsOfAListenerReachItsConfiguration(t *testing.T) {
+	for members, want := range map[string]socket.TLSConfig{
+		"": {},
+		`,"maxUnaccepted":512,"acceptTimeout":"3s"`: {MaxUnaccepted: 512, AcceptTimeout: 3 * time.Second},
+	} {
+		c, err := parseConfig([]byte(`{"drivers":[{"name":"a","driver":"source-ssm","listen":{"address":":8443","tlsCert":"/c","tlsKey":"/k",` +
+			`"tokenIssuer":"https://i.example","tokenAudience":"x","allow":["sa:n/a"]` + members + `}}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		got, err := c.Drivers[0].tlsConfig(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.MaxUnaccepted != want.MaxUnaccepted || got.AcceptTimeout != want.AcceptTimeout {
+			t.Errorf("%q: %d places for %v; want %d for %v", members, got.MaxUnaccepted, got.AcceptTimeout, want.MaxUnaccepted, want.AcceptTimeout)
 		}
 	}
 }

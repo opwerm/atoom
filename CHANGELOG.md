@@ -7,11 +7,38 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Security
+
+- **`socket`, `key/yubikeypiv`: security fix, please update.** Read what changed below before you do.
+
 ### Added
 
+- **`socket`** (Go and Rust): settings for the limits of a server's connections: `MaxConcurrentStreams` / `max_concurrent_streams` (100 on the network listener, 250 on a UNIX socket), `MaxReadFrameSize` / `max_frame_size` (16 KiB), `AnswerTimeout` / `answer_timeout` (2 minutes), and on the network listener only `ReceiveWindow` / `receive_window` (1 MiB), `MaxUnaccepted` / `max_unaccepted` (64) and `AcceptTimeout` / `accept_timeout` (10 s) ([the limits of a connection, and how to choose them](docs/socket-guard.md#the-limits-of-a-connection)); in Go, `socket.LimitServer` and `socket.LimitRefusal` for a host's own server.
+- atoom-aws and `blob/receiver` can set two of them: the members `maxUnaccepted` and `acceptTimeout` of a listener in atoom-aws, and the flags `--max-unaccepted` and `--accept-timeout` of the receiver.
 - `model/openai`: the log line `model: a call` has a field `cut_end` for an answer that reached the token limit: `repeats` (its end is one piece again and again, usually a repetition of the model, which a higher limit does not help; a page with three equal blocks can look the same), `goes_on` (it is not, so a higher limit can help) or `unknown` (too short to tell). It is empty for any other answer. It holds nothing of the text, and no answer, refusal or request changes. So a host can tell why [`describe/openai`](describe/openai/README.md#a-picture-refused-as-cut) refused a picture as `cut`; the other drivers that ask a chat model through `model/openai` have the field in the same line.
 - `otel`: the field `cut_end` and the words `goes_on` and `repeats` may be sent to the collector, in Go and Rust.
 - `embed`, `rerank`: `Service.Renew` renews a passed check in the background before it runs out: a question does not wait while a pass is good. Calls still wait at the start, after a failed check and for pictures. The programs `embed/openai` and `rerank/openai` run it with `--check-ahead`, off by default: it sends requests while nobody calls, which a hosted server may bill, and a process frozen between calls cannot rely on it. The picture check is not renewed ([embed](embed/docs/embed-port.md#checking-ahead), [rerank](rerank/docs/rerank-port.md#checking-ahead)).
+
+### Changed
+
+`socket` changes behaviour that a client or a host can notice. Old values are those of 0.43.2.
+
+- **Streams of one HTTP/2 connection of the network listener:** at most 100 at once (`MaxConcurrentStreams`); before, 250 in Go and 200 in Rust. A client that holds more than 100 long streams on one connection now waits. A UNIX socket has 250 (before: 250 in Go, 200 in Rust).
+- **Connections of the network listener that have no accepted call yet** are now limited; before, they were not. Such a connection has 10 s to have a call accepted (the time its calls are being checked is not counted, up to 30 s). Until then at most 16 of its calls are examined at once and at most 256 KiB of it are read, so an `Authenticator` must not read the body. Its 16th refused call ends it; a call on it that was not examined by then is answered `unavailable` ("not examined: try again on a new connection", with no reason), where before every call got the reason of its own check. At most 64 of them have a place at once (`MaxUnaccepted`); further ones wait in a line of at most 8 for each place and no more than a quarter of the limit of open files (at least 16), for no longer than the accept timeout. Of more new connections at once than places and line together (more than 9 times the places, fewer where the limit of open files is low) some are closed; before, they waited in the system.
+- **An answer that makes no progress for 2 minutes is ended** (`AnswerTimeout`), on the network listener and on a UNIX socket. The time is for each piece of an answer, not for the whole. Go ends the stream (over HTTP/1.1 the connection); Rust ends the connection.
+- **The answer to a refused call has 10 s in all**, on the network listener and on a UNIX socket.
+- Go: a call's deadline (its own, or `DefaultDeadline`) now also ends the reading of its request, a stream included. In Rust it runs until the handler has begun its answer.
+- Rust, UNIX socket: a new connection has 10 s to send the whole head of its first request or its HTTP/2 preface (before: no limit), and the head of a request is bounded by about 64 KiB. A later request head has no time of its own.
+- The Rust network listener no longer closes an HTTP/1.1 connection that is quiet for 10 s between two calls; it is kept for the idle time, 2 minutes, as in Go. A later request head that is not finished now ends with that time, not after 10 s.
+- Rust: a `read_max_bytes` of 0 now means the default of 4 MiB, as in Go.
+- The server reads HTTP/2 frames of at most 16 KiB (`MaxReadFrameSize`); before, 1 MiB in Go.
+- Go: the same limits of streams, frames and answers hold for `socket.InProcess`, and for the admin socket of `key/yubikeypiv`, whose refusals have 10 s too.
+- Go: `OPTIONS *` is no longer answered by `net/http` itself; it goes to the guard, as any other request.
+- An accept that fails for the moment (no file, buffer or memory left, or a fault of the network or of the one connection) does not end the network listener or a UNIX socket; [the errors](docs/socket-guard.md#connections-not-accepted-yet-network-listener) are the same in Go and Rust, and Go also tries again what a host's own listener calls `Temporary()`. The listener of the metrics is unchanged.
+- Go: the network listener limits the unsent bytes of its connections; a `TLSConfig.Listener` whose connections do not allow it is logged once.
+- Rust: the new dependency `socket2`; the network listener asks the system to queue up to 4096 connections.
+- Very large answers are somewhat slower than in 0.43.0, on our test machine by about 7 to 18 % in Go and 2 to 6 % in Rust; small calls were not measured.
+- The number of accepted connections is not limited; [how much memory a server can need, and how to size it](docs/socket-guard.md#memory-and-how-to-size-a-server).
 
 ### Fixed
 

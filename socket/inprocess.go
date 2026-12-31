@@ -17,7 +17,7 @@ import (
 // bidirectional stream works. call.Inherit puts the correlation id of the request in the context of the handler, and the Connect handler
 // reads the deadline of the caller on its own, as on a socket. There is no peer and no guard: who may call is the host's rule (an
 // interceptor of the handler). The context of the server is marked with observe.Silence, so a call is observed once, on the side of
-// the client.
+// the client. The limits of [LimitServer] hold here too: an answer whose reader takes nothing for 2 minutes is ended.
 //
 // A generated client takes it with any base URL: sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...).
 func InProcess(path string, h http.Handler) (client *http.Client, stop func()) {
@@ -33,6 +33,7 @@ func InProcess(path string, h http.Handler) (client *http.Client, stop func()) {
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return observe.Silence(context.Background()) },
 	}
+	LimitServer(srv)
 	go func() { _ = srv.Serve(l) }()
 	var h2 http.Protocols
 	h2.SetUnencryptedHTTP2(true)
