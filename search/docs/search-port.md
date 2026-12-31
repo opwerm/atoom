@@ -29,6 +29,8 @@ Two services, which a host puts on two sockets, so that a driver serves the read
 
 **A query holds for one text together with all the names of its document.** It also holds for the names alone, so a document with no text is found by its names.
 
+A document may also have no part at all. No word finds it; a query without words finds it by its scope and tenant, its filters and its time.
+
 - **Words of two texts do not meet.** `total invoice` does not find a mail that has `invoice` in its subject and `total` only in its attachment.
 - **A long text is one text:** a word on its first page and one on its last are found together.
 - **A phrase holds inside one place:** never from a name into a text or into another name, and never across a cut. A phrase that holds joins with words elsewhere, as a word does.

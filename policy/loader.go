@@ -122,8 +122,8 @@ type behind struct {
 }
 
 // New reads and compiles the bundle once: the cold start. It returns an error, and no loader, when there is no valid set: a host does
-// not start without one. The error names the document that was read, by its name in the source, and nothing of its content beyond what
-// the refusal itself says.
+// not start without one. The error names the document once, by its name in the source, for a failed read as for a refused document,
+// and says nothing of its content beyond what the refusal itself says.
 func New(ctx context.Context, opts Options) (*Loader, error) {
 	if opts.Source == nil {
 		return nil, errors.New("policy: Options.Source is required")
@@ -143,11 +143,15 @@ func New(ctx context.Context, opts Options) (*Loader, error) {
 		}
 	}
 	l := &Loader{opts: opts, now: time.Now}
-	out := l.Reload(ctx)
-	if out.Result != Applied {
+	switch out := l.Reload(ctx); out.Result {
+	case Applied:
+		return l, nil
+	case Rejected:
 		return nil, fmt.Errorf("policy: no valid policy set at start: the document %q: %w", opts.Name, out.Err)
+	default:
+		// The error of a read names the document itself.
+		return nil, fmt.Errorf("policy: no valid policy set at start: %w", out.Err)
 	}
-	return l, nil
 }
 
 // Current is the set in force. It is never nil after New.
@@ -266,7 +270,7 @@ func (l *Loader) pass(ctx context.Context, quiet bool) (out Outcome, repeat bool
 		return Outcome{Result: Unchanged}, false
 	}
 	if m.GetUnchanged() {
-		return Outcome{Result: Unavailable, Err: errors.New("policy: the source answered unchanged with nothing in force")}, false
+		return Outcome{Result: Unavailable, Err: fmt.Errorf("policy: read %q: the source answered unchanged with nothing in force", l.opts.Name)}, false
 	}
 	doc := m.GetData()
 	sum := sha512.Sum384(doc)

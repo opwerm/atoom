@@ -277,6 +277,9 @@ async fn a_cold_start_without_a_valid_set_is_refused() {
                     ),
                     "{name}: {e}"
                 );
+                // Once, for a read that failed ("no document") as for a refused document.
+                assert_eq!(e.to_string().matches("policy-bundle").count(), 1, "{e}");
+                assert!(std::error::Error::source(&e).is_none(), "{name}: {e}");
                 let LoadError::Start { why, .. } = e else {
                     panic!("{name}: {e:?}");
                 };
