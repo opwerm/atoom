@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -91,11 +92,26 @@ func (b *Block) take(ctx context.Context, ref keyRef) error {
 	if bu.left == 0 {
 		n, err := b.reserve(bounded, ref)
 		if err != nil {
+			if own := ownEnd(ctx); own != nil {
+				return own // the caller's context ended first: that is its answer, not the store's silence
+			}
 			return err
 		}
 		bu.left = n
 	}
 	bu.left--
+	return nil
+}
+
+// ownEnd is how ctx ended, or nil while it has not. A store may answer the end of a deadline before this side's timer has fired: it is
+// told the time left in whole milliseconds, so it may be done up to one of them early.
+func ownEnd(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); ok && time.Until(d) <= time.Millisecond {
+		return context.DeadlineExceeded
+	}
 	return nil
 }
 
