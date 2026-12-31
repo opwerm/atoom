@@ -49,6 +49,7 @@ var cases = []testCase{
 	{"a_word_that_is_there_a_thousand_times", manyTimes},
 	{"word_forms_and_languages", languages},
 	{"an_exact_part_is_found_as_written", exactParts},
+	{"a_document_with_no_text_is_found_by_its_fields", noText},
 	{"filters_on_fields", filtersOnFields},
 	{"filters_on_groups", filtersOnGroups},
 	{"the_largest_filters_beside_any_grant", largestFilters},
@@ -1050,6 +1051,55 @@ func languages(r *run) {
 				r.findsQuery(q, "b a")
 			}
 		}
+	}
+}
+
+// The contract allows a document with no part at all: a query with no text finds it by its grant, its fields and its time.
+func noText(r *run) {
+	r.apply("s", put(doc("a", 30, fields{"kind": texts("photo"), "size": ints(5), "label": texts("new", "home"), "membership": elements(members{"folder": text("inbox")})})),
+		put(doc("b", 20, fields{"kind": texts("photo"), "size": ints(50), "label": texts("home")})),
+		put(doc("c", 40, fields{"kind": texts("event"), "size": ints(500), "membership": elements(members{"folder": text("work")})})),
+		put(doc("d", 10, nil)))
+
+	// The newest comes first, in the order of the best match too: without words no match is better.
+	r.finds("", "c a b d")
+	q := r.query("", []string{"*"}, "s")
+	r.bestFirst(q, "c a b d")
+	for _, h := range r.same(q, 1) {
+		if h.GetFirst() != nil || h.GetPlaces() != 0 || h.GetPartlySearchable() {
+			r.errorf("a document with no text has the hit %v", h)
+		}
+	}
+	r.finds("photo", "") // a value of a field is no word of the document
+
+	r.finds("", "a b", anyOf("kind", text("photo")))
+	r.finds("", "c d", none(anyOf("kind", text("photo"))))
+	r.finds("", "a b", anyOf("label", text("home")))
+	r.finds("", "a b", between("size", integer(5), integer(500)))
+	r.finds("", "c d", none(between("size", nil, integer(500))))
+	r.finds("", "a", element("membership", memberIs("folder", text("inbox"))))
+	r.finds("", "c b d", none(element("membership", memberIs("folder", text("inbox")))))
+	q.TimeMs = &searchv1alpha1.Range{AtLeast: integer(20), Below: integer(40)}
+	r.findsQuery(q, "a b")
+
+	facets := &searchv1alpha1.FacetsRequest{Query: r.query("", []string{"*"}, "s"), Fields: []*searchv1alpha1.FacetField{
+		{Field: "kind"}, {Field: "size"}, {Field: "label"}, {Field: "membership", Member: "folder"}}}
+	if f := r.sameFacets(facets); f.GetDocuments() != 4 {
+		r.errorf("Facets counts %d documents, want 4", f.GetDocuments())
+	}
+	facets.Query.Filters = []*searchv1alpha1.Filter{anyOf("kind", text("photo"))}
+	r.sameFacets(facets)
+
+	// A set of fields of such a document, and its removal.
+	r.apply("s", set("d", fields{"kind": texts("photo")}))
+	r.finds("", "a b d", anyOf("kind", text("photo")))
+	r.apply("s", remove("a"))
+	r.finds("", "c b d")
+	r.finds("", "b d", anyOf("kind", text("photo")))
+	r.finds("", "", anyOf("label", text("new")))
+	facets.Query.Filters = nil
+	if f := r.sameFacets(facets); f.GetDocuments() != 3 {
+		r.errorf("Facets after a removal counts %d documents, want 3", f.GetDocuments())
 	}
 }
 
