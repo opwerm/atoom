@@ -266,7 +266,9 @@ jobs:
       - name: Log in to ghcr.io
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+        run: |
+          login() { printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin; }
+          login || { sleep 30; login; }
       # Every image as a multi-architecture manifest (linux/amd64 and linux/arm64) with a BuildKit provenance attestation. An image that a
       # run of this release already pushed from this commit is kept, and one under the same tag from another commit is refused: a tag is
       # never moved.

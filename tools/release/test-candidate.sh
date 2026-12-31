@@ -278,5 +278,8 @@ done
 "$here/evidence.sh" merge "$files" 0.2.0 "$commit" true "$tmp/rec-amd64.json" "$tmp/rec-arm64.json" >"$tmp/evidence.json"
 if out=$("$here/candidate-mutants.sh" "$files" "$tmp/evidence.json" 0.2.0 "$commit" 2>&1); then ok "every mutant of the evidence is refused"; else no "the mutants of the evidence"; echo "$out" >&2; fi
 
+# images.sh against a registry that fails for a moment
+if "$here/test-images.sh"; then ok "images.sh waits out a registry that fails for a moment"; else no "the tests of images.sh"; fi
+
 [ "$fails" -eq 0 ] || exit 1
 echo "test-candidate: all passed"

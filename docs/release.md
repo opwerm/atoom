@@ -48,6 +48,8 @@ While there is no release bot, which is the case in opwerm, and as the break-gla
 
 If it fails again, stop and fix forward: a patch version with the cause repaired (step 1 of "A release"), not a third try.
 
+`tools/release/images.sh` tries a push, a read and the check without a credential again by itself (the last for about five minutes), so a step of it that fails has failed at every try. "not public" there means that the registry refused to the end (the package is private or missing), and "did not answer properly" means a fault of the registry: run the failed job again when it has passed.
+
 v0.16.0 has no GitHub release for this reason: its release run was refused by the secondary rate limit twice while it uploaded the assets. Its tags, Go modules and images are published and are not touched. v0.16.1 is the same code plus the batched upload.
 
 ## What the release holds
