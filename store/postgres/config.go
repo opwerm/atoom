@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"atoom.id/common/secretfile"
@@ -25,7 +24,9 @@ type Settings struct {
 	// DSN is a libpq connection string, keyword/value or URL. Empty reads the libpq environment variables (PGHOST, PGSSLMODE, ...), with
 	// pgx's defaults for what they leave out. Its sslmode, sslrootcert, sslcert and sslkey work as in libpq.
 	DSN string
-	// Host, Port, Database and User replace what the DSN says when they are set.
+	// Host, Port, Database and User replace what the DSN says when they are set, before the TLS decisions: sslmode holds for Host, and
+	// verify-full checks its name. With Host, prefer (the default) is TLS only. Host is one host; without Port it keeps the port of the
+	// DSN's first host.
 	Host     string
 	Port     uint16
 	Database string
@@ -41,7 +42,7 @@ type Settings struct {
 	TLSCA   string
 	TLSCert string
 	TLSKey  string
-	// TLSServerName is the name the server's certificate must hold; empty is the host.
+	// TLSServerName is the name the server's certificate must hold; empty is the host. It works only together with TLSCA.
 	TLSServerName string
 	// MaxConns is the size of the connection pool; 0 is pgx's default.
 	MaxConns int32
@@ -50,33 +51,11 @@ type Settings struct {
 // PoolConfig is the pgx pool configuration of the settings. Every session sets synchronous_commit to on, whatever the server's default,
 // so that a commit is acknowledged only once it is durable as the server is configured (record 0029).
 func (s Settings) PoolConfig() (*pgxpool.Config, error) {
-	cfg, err := pgxpool.ParseConfig(s.DSN)
+	cfg, err := s.parse() // Host, Port, Database and User are in it: nothing here or later replaces them
 	if err != nil {
-		// pgx's message may quote the connection string, password included: say only that it did not parse.
-		var pe *pgconn.ParseConfigError
-		if errors.As(err, &pe) {
-			return nil, errors.New("postgres: the connection string does not parse")
-		}
-		return nil, fmt.Errorf("postgres: the connection settings: %w", err)
+		return nil, err
 	}
 	cc := cfg.ConnConfig
-	if s.Host != "" {
-		cc.Host = s.Host
-		// One host: the fallbacks of the DSN name others.
-		cc.Fallbacks = nil
-	}
-	if s.Port != 0 {
-		cc.Port = s.Port
-		for _, fb := range cc.Fallbacks {
-			fb.Port = s.Port
-		}
-	}
-	if s.Database != "" {
-		cc.Database = s.Database
-	}
-	if s.User != "" {
-		cc.User = s.User
-	}
 	if s.MaxConns > 0 {
 		cfg.MaxConns = s.MaxConns
 	}

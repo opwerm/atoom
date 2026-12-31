@@ -10,6 +10,11 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Security
 
 - **`socket`, `key/yubikeypiv`: security fix, please update.** Read what changed below before you do.
+- **`store/postgres`, `search/postgres`: security fix, please update.** If you set `Host` (`--host`), with or without a connection string or `PG*` variables ([README](store/postgres/README.md#connecting)):
+  - `sslmode` and the name that `verify-full` checks now always belong to that host; a connection that the server or its certificate does not allow is refused;
+  - with `prefer`, the default, the driver then uses TLS only; a server without TLS needs `sslmode=disable`;
+  - a password file (passfile) is searched with the host, port, database and user of the settings;
+  - use `verify-full`, or the TLS files of the settings, to check the server.
 
 ### Added
 
