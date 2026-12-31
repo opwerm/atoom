@@ -53,6 +53,62 @@ func TestLoops(t *testing.T) {
 	}
 }
 
+func TestTheEndOfACutAnswer(t *testing.T) {
+	const open = `{"description":"`
+	var emoji strings.Builder // different characters, each written as a surrogate pair
+	for i := range 1000 {
+		fmt.Fprintf(&emoji, `\ud83d\u%04x`, 0xde00+i%64+i/64)
+	}
+	// An empty row of a form as JSON writes it: decoded it has no letter, so 20 of them are no loop.
+	row := "| " + strings.Repeat("     | ", 12) + `\n`
+	// A long part of a list, with quotes: far longer than a unit of a loop that is ended.
+	var part, similar strings.Builder
+	for i := range 12 {
+		fmt.Fprintf(&part, "- a \"sign\" on shelf %d, with the word \"open\" in red letters\n", i)
+	}
+	for i := range 80 {
+		fmt.Fprintf(&similar, "- a \"sign\" on shelf %d, with the word \"open\" in red letters\n", i)
+	}
+	asJSON := strings.NewReplacer(`"`, `\"`, "\n", `\n`).Replace
+	three := "The list:\n" + strings.Repeat(part.String(), 3) + part.String()[:333]
+	for name, c := range map[string]struct {
+		text string
+		json bool
+		want string
+	}{
+		"a long part of a list":       {three, false, endRepeats},
+		"a long part, JSON":           {open + asJSON(three), true, endRepeats},
+		"a long part, cut in a quote": {open + asJSON("The list:\n"+strings.Repeat(part.String(), 3)) + `- a \`, true, endRepeats},
+		"a long part, twice":          {"The list:\n" + strings.Repeat(part.String(), 2), false, endGoesOn},
+		"similar items":               {similar.String(), false, endGoesOn},
+		"similar items, JSON":         {open + asJSON(similar.String()), true, endGoesOn},
+		"a line, some times":          {rows(10) + strings.Repeat("a \"sign\" with the word \"open\" in red\n", 12), false, endRepeats},
+		"a few alike at the end":      {rows(10) + strings.Repeat("- an empty box\n", 5), false, endGoesOn},
+		"a repeated line":             {strings.Repeat("the same line\n", 80), false, endRepeats},
+		"a broken last character":     {strings.Repeat("я ", 600) + "\xd1", false, endRepeats},
+		"a replaced last character":   {strings.Repeat("ja ", 400) + "\ufffd", false, endRepeats},
+		"a page":                      {rows(60), false, endGoesOn},
+		"short":                       {"half a descr", false, endUnknown},
+		"a short repetition":          {strings.Repeat("ja ", 100), false, endUnknown},
+		"nothing":                     {"", false, endUnknown},
+		"nothing of JSON":             {"", true, endUnknown},
+		"JSON, lines":                 {open + strings.Repeat(`the same line\n`, 80) + `the sa`, true, endRepeats},
+		"JSON, cut after a backslash": {open + strings.Repeat(`a \"sign\"\t\\ `, 100) + `a \`, true, endRepeats},
+		"JSON, cut in a \\u escape":   {open + strings.Repeat(`\u044f `, 900) + `\u04`, true, endRepeats},
+		"JSON, cut in a pair":         {open + strings.Repeat(`\ud83d\ude00`, 900) + `\ud83d`, true, endRepeats},
+		"JSON, pairs that differ":     {open + emoji.String(), true, endGoesOn},
+		"JSON, only newlines":         {open + strings.Repeat(`\n`, 900), true, endRepeats},
+		"JSON, twenty empty rows":     {open + rows(10) + strings.Repeat(row, 20), true, endGoesOn},
+		"JSON, the same elements":     {`{"items":[` + strings.Repeat(`{"name":""},`, 100), true, endRepeats},
+		"JSON, goes on":               {open + strings.ReplaceAll(rows(60), "\n", `\n`), true, endGoesOn},
+		"JSON, short once decoded":    {open + strings.Repeat(`\u044f`, 200), true, endUnknown},
+	} {
+		if got := cutEnd(c.text, c.json); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+}
+
 // Whatever the text is, what is kept is a start of it and whole characters.
 func FuzzLoops(f *testing.F) {
 	f.Add("Straat 1\n", "абв ", uint16(300))

@@ -58,6 +58,7 @@ const FIELDS: &[(&str, Shape)] = &[
     ("depth", Shape::Number),
     ("dimensions", Shape::Number),
     ("driver_holds_pin", Shape::Number),
+    ("end", Shape::Word),
     (ERROR_TYPE, Shape::Word),
     ("factory_defaults", Shape::Number),
     ("failed", Shape::Word),
@@ -168,6 +169,9 @@ const WORDS: &[&str] = &[
     "request",
     "size",
     "status",
+    // How a cut answer of a model ends; also "unknown".
+    "goes_on",
+    "repeats",
     // What a driver asked of its store, queue or index when that failed.
     "Ack",
     "Add",

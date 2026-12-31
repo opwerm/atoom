@@ -2,7 +2,10 @@ package openai
 
 import (
 	"bytes"
+	"slices"
+	"strconv"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -24,11 +27,7 @@ const (
 // loopStart says whether the text ends in a loop, and how many bytes come before what is to be left out: the whole loop, or all of
 // it but the first unit when that holds a letter or a digit. A look takes time in line with loopTail, not with the text.
 func loopStart(text []byte) (int, bool) {
-	back := make([]rune, 0, loopTail) // the end of the text, from its last character
-	for rest := text; len(rest) > 0 && len(back) < loopTail; {
-		r, n := utf8.DecodeLastRune(rest)
-		back, rest = append(back, r), rest[:len(rest)-n]
-	}
+	back := lastRunes(text, loopTail)
 	unit := loopUnitOf(back)
 	if unit == 0 {
 		return 0, false
@@ -82,6 +81,127 @@ func loopUnitOf(back []rune) int {
 		}
 	}
 	return 0
+}
+
+// How a cut answer ends, in the words of the log.
+const (
+	endRepeats = "repeats" // the end is one piece again and again
+	endGoesOn  = "goes_on" // it is not
+	endUnknown = "unknown" // too short to hold such an end
+)
+
+// What the log calls a repetition is looser than the loop that the client ends ([loopStart]): it changes no answer, so a wrong
+// word costs no more than a wrong advice. A piece of any length counts when it is there endTimes times at the end, character for
+// character, the first of them perhaps in part and the last perhaps cut, and fills at least endRunes characters. Items of a list
+// that differ in anything are no repetition. A piece with no letter and no digit counts only as it does for a loop.
+const (
+	endTimes = 3
+	endRunes = 400
+	// endTail is the most characters at the end that are looked at.
+	endTail = 1 << 16
+)
+
+// cutEnd says how a cut answer ends. It only reads the text. An answer with a schema is JSON that is cut anywhere, mostly inside a
+// string: its escapes are decoded first, so that an empty row in it counts as one, with no letter of a \n.
+func cutEnd(content string, isJSON bool) string {
+	text := []byte(content)
+	if isJSON {
+		text = unescaped(text)
+	}
+	text = bytes.TrimRight(text, string(utf8.RuneError)) // the cut may have broken the last character
+	back := lastRunes(text, endTail)
+	switch {
+	case repeatsAtEnd(back):
+		return endRepeats
+	case len(back) < endRunes:
+		return endUnknown
+	}
+	return endGoesOn
+}
+
+// repeatsAtEnd says whether back, a text from its last character, starts with a repetition. It takes time in line with the length
+// of back: z is the Z function of [loopUnitOf], here for a unit of every length.
+func repeatsAtEnd(back []rune) bool {
+	word := slices.IndexFunc(back, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) })
+	z := make([]int, len(back))
+	for p, left, right := 1, 0, 0; p < len(back); p++ {
+		if p < right {
+			z[p] = min(right-p, z[p-left])
+		}
+		for p+z[p] < len(back) && back[z[p]] == back[p+z[p]] {
+			z[p]++
+		}
+		if p+z[p] > right {
+			left, right = p, p+z[p]
+		}
+		enough := max(endRunes, endTimes*p)
+		if word < 0 || word >= p { // the unit has no letter and no digit
+			enough = max(loopRunes, (loopBlankTimes+1)*p)
+		}
+		if p+z[p] >= enough {
+			return true
+		}
+	}
+	return false
+}
+
+// lastRunes are the last characters of a text, at most n, from the last one.
+func lastRunes(text []byte, n int) []rune {
+	back := make([]rune, 0, min(n, len(text)))
+	for rest := text; len(rest) > 0 && len(back) < n; {
+		r, size := utf8.DecodeLastRune(rest)
+		back, rest = append(back, r), rest[:len(rest)-size]
+	}
+	return back
+}
+
+// unescaped is a copy of JSON text with its escapes decoded. An escape that the cut broke is left out.
+func unescaped(text []byte) []byte {
+	out := make([]byte, 0, len(text))
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c != '\\' {
+			out = append(out, c)
+			continue
+		}
+		if i++; i == len(text) {
+			break
+		}
+		switch c = text[i]; c {
+		case 'n':
+			c = '\n'
+		case 't':
+			c = '\t'
+		case 'r':
+			c = '\r'
+		case 'b', 'f':
+			c = ' '
+		case 'u':
+			r, ok := hexRune(text[i+1:])
+			if !ok {
+				return out
+			}
+			i += 4
+			if utf16.IsSurrogate(r) && bytes.HasPrefix(text[i+1:], []byte(`\u`)) {
+				if low, ok := hexRune(text[i+3:]); ok {
+					r, i = utf16.DecodeRune(r, low), i+6
+				}
+			}
+			out = utf8.AppendRune(out, r)
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// hexRune reads the four digits of a \u escape.
+func hexRune(text []byte) (rune, bool) {
+	if len(text) < 4 {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(string(text[:4]), 16, 16)
+	return rune(n), err == nil
 }
 
 // unlooped is the text without the loop at its end, and whether there was one.
