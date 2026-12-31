@@ -5,10 +5,10 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.43.0
-	atoom.id/socket v0.43.0
-	atoom.id/source v0.43.0
-	atoom.id/strictjson v0.43.0
+	atoom.id/common v0.43.1
+	atoom.id/socket v0.43.1
+	atoom.id/source v0.43.1
+	atoom.id/strictjson v0.43.1
 	connectrpc.com/connect v1.21.1
 	github.com/cedar-policy/cedar-go v1.9.5
 	google.golang.org/protobuf v1.36.12

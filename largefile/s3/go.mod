@@ -5,9 +5,9 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.43.0
-	atoom.id/largefile v0.43.0
-	atoom.id/largefile/conformance v0.43.0
+	atoom.id/common v0.43.1
+	atoom.id/largefile v0.43.1
+	atoom.id/largefile/conformance v0.43.1
 	connectrpc.com/connect v1.21.1
 	github.com/aws/aws-sdk-go-v2 v1.48.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.116.0
@@ -15,7 +15,7 @@ require (
 )
 
 require (
-	atoom.id/socket v0.43.0 // indirect
+	atoom.id/socket v0.43.1 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.27 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.12 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.12 // indirect
