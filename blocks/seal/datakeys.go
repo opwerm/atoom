@@ -12,7 +12,6 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -54,10 +53,6 @@ var errEraseBusy = fmt.Errorf("%w: the wraps of a line kept coming back while it
 
 // errWrapBusy says the wraps of a key kept changing under the writes of a Rewrap pass.
 var errWrapBusy = fmt.Errorf("%w: the wraps of a key kept changing while they were written", errStore)
-
-// openTimeout bounds one open of a key, and one make of a key: the calls of the store and of the key port. A stuck driver ends the work
-// with this, and not the callers one by one.
-const openTimeout = 20 * time.Second
 
 // errOwnTimeout is the cause of a context that the block's own bound ended, not the caller's.
 var errOwnTimeout = errors.New("seal: the key store did not answer in time")
@@ -213,7 +208,7 @@ func (b *Block) withEntry(ctx context.Context, ref keyRef, create bool, fn func(
 
 // openShared opens the key of ref from this instance's wrap, once for all the callers that ask for it at the same time. The work runs in
 // a goroutine of its own, on the first caller's context without its cancellation (its values, the correlation id among them, stay) and
-// under openTimeout, so a caller that goes away does not fail the others. Every caller waits for the open or for its own context. The
+// under Options.OpenTimeout, so a caller that goes away does not fail the others. Every caller waits for the open or for its own context. The
 // flight is registered before it reads the store, so a drop that lands while it runs marks it (staleKeys).
 func (b *Block) openShared(ctx context.Context, ref keyRef) (*entry, error) {
 	b.flightMu.Lock()

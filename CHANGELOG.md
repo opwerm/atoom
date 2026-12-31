@@ -12,6 +12,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - `search/conformance`: a new case, `a_document_with_no_part_is_found_by_its_fields`. The contract always allowed a document with no part, and [the port's page](search/docs/search-port.md) now states the rule; the kit holds a driver to finding such a document by its fields, its time and its grant.
 - `store/memory` (Go): `Options.Clock`, a clock that the caller sets, for the tests of a host: an item ends and the change log is trimmed by it. nil is the real clock, as before. The Rust store has no such setting.
 - **Authors of store drivers: `store/rules` takes what an engine checks besides the contract** (`Engine`, `CheckTransactFor`, `CheckRestoreFor`, `CheckEntry`, `EntryFits`). `store/postgres` and `store/dynamodb` use these rules in place of copies of their own; a caller sees no change.
+- **Hosts of the seal block: `Options.OpenTimeout`** bounds each wait for the key store or the key port that was fixed at 20 seconds. 0 is 20 seconds, as before; a value outside 1 to 60 seconds is refused at start.
 - **The TLS configuration of a client from PEM files is a package of its own, `common/tlsfiles`**, which `store/postgres` and `search/postgres` use in place of two copies of the code. A host of either sees no change.
 
 ### Changed

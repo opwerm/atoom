@@ -53,6 +53,7 @@ type setup struct {
 
 	underRoot    bool   // DataKeysUnderRoot, with no wrap option
 	installation string // "test" when empty
+	openTimeout  time.Duration
 }
 
 func start(t *testing.T, s setup) *env {
@@ -98,6 +99,7 @@ func start(t *testing.T, s setup) *env {
 		Recipients:         s.recipients,
 		CacheTTL:           s.ttl,
 		WrappedKeyTTL:      s.wrappedTTL,
+		OpenTimeout:        s.openTimeout,
 		RootKeyID:          s.rootKeyID,
 		Now:                s.now,
 		Observe:            s.observe,

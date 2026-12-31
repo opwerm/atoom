@@ -332,6 +332,9 @@ type Options struct {
 	// entry also ends where its generation's window ends (the generation, the purpose's Interval and Overlap), whichever is first, so a
 	// pair is never in memory past its generation (docs/seal-block.md, "Signing with a wrapped pair").
 	WrappedKeyTTL time.Duration
+	// OpenTimeout bounds one open of a key or of a signing pair, and one make of a key: the calls of the store and of the key port, so
+	// that a driver that does not answer holds no request longer. DefaultOpenTimeout when zero, MinOpenTimeout to MaxOpenTimeout.
+	OpenTimeout time.Duration
 	// Observe receives the block's facts; none when nil. It is called on the path of the call, so it must be quick.
 	Observe func(context.Context, Event)
 	// SealsPerGeneration is the most seals one generation of a seal key makes before the block rotates to the next:
@@ -364,6 +367,10 @@ const (
 	DefaultKeyPrefix        = "seal/"
 	DefaultCacheTTL         = 15 * time.Minute
 	MaxCacheTTL             = time.Hour
+	// DefaultOpenTimeout, MinOpenTimeout and MaxOpenTimeout are the default and the bounds of Options.OpenTimeout.
+	DefaultOpenTimeout = 20 * time.Second
+	MinOpenTimeout     = time.Second
+	MaxOpenTimeout     = time.Minute
 	// MaxSealsPerGeneration is the limit of NIST SP 800-38D (section 8.3) for AES-GCM with random 96-bit nonces: 2^32 invocations
 	// of one key.
 	MaxSealsPerGeneration uint64 = 1 << 32
@@ -415,6 +422,9 @@ func (o Options) withDefaults() (Options, map[string]Purpose, error) {
 	}
 	if o.WrappedKeyTTL == 0 {
 		o.WrappedKeyTTL = DefaultCacheTTL
+	}
+	if o.OpenTimeout == 0 {
+		o.OpenTimeout = DefaultOpenTimeout
 	}
 	if o.RootPurpose == "" {
 		o.RootPurpose = DefaultRootPurpose
@@ -495,6 +505,9 @@ func (o Options) withDefaults() (Options, map[string]Purpose, error) {
 	}
 	if o.WrappedKeyTTL < 0 || o.WrappedKeyTTL > MaxCacheTTL {
 		add("WrappedKeyTTL: 0 to %s", MaxCacheTTL)
+	}
+	if o.OpenTimeout < MinOpenTimeout || o.OpenTimeout > MaxOpenTimeout {
+		add("OpenTimeout: 0, or %s to %s", MinOpenTimeout, MaxOpenTimeout)
 	}
 	if !underRoot && (!namePattern.MatchString(o.WrappingPurpose) || len(o.WrappingPurpose) > purpose.MaxName) {
 		add("WrappingPurpose: not a purpose name")
