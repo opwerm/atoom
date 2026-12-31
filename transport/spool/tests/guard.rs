@@ -48,7 +48,9 @@ fn start(extra: &[&str]) -> Running {
     cmd.arg("--socket-dir")
         .arg(dir.path())
         .arg("--root")
-        .arg(&root);
+        .arg(&root)
+        .arg("--emitter")
+        .arg("local");
     cmd.args(extra)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -218,9 +220,35 @@ fn a_bad_guard_flag_is_a_usage_error() {
         cmd.arg("--socket-dir")
             .arg(dir.path())
             .arg("--root")
-            .arg(&root);
+            .arg(&root)
+            .args(["--emitter", "local"]);
         let out = cmd.args(bad).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{bad:?}: {out:?}");
+    }
+}
+
+/// The emitter has no default, with `--emitter-name` too; a missing and an empty one are usage errors that name the flag. That
+/// `local` is taken when it is written out is what every test that serves shows.
+#[test]
+fn a_missing_or_empty_emitter_is_a_usage_error() {
+    for bad in [
+        &[][..],
+        &["--emitter", ""],
+        &["--emitter-name", "1000=writer"],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let out = Command::new(BIN)
+            .arg("serve")
+            .arg("--socket-dir")
+            .arg(dir.path())
+            .arg("--root")
+            .arg(dir.path())
+            .args(bad)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{bad:?}: {out:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("--emitter <NAME>"), "{bad:?}: {said}");
     }
 }
 

@@ -6,7 +6,7 @@ The Amazon SQS driver of the [transport port](../docs/transport-port.md): the tr
 | --- | --- |
 | Go module | `atoom.id/transport/sqs` (requires the port, the common types, [`socket`](../../socket/README.md) and the AWS SDK for Go v2; no other driver) |
 | Library | package `sqs`: `New(Options)` takes an SQS client (`API`; `*sqs.Client` is one), the URL of a FIFO queue and the emitter (`Emitter`, or `Identify`), and returns a `Service`; `Service.Handler()` is the Connect handler to mount in-process or on a server; `Run(ctx, opts, host)` serves it on a server the host provides |
-| Program | [`atoom-aws`](../../programs/aws/README.md), an instance with `"driver": "transport-sqs"`; settings `queueUrl` (required), `emitter`, `messageGroup`, `waitTime`, `visibilityTimeout` |
+| Program | [`atoom-aws`](../../programs/aws/README.md), an instance with `"driver": "transport-sqs"`; settings `queueUrl` (required), `emitter` (required, no default), `messageGroup`, `waitTime`, `visibilityTimeout` |
 | Who may call | the instance members `allowUids` (without it only the uid of the process may call), `allowAnyUid`, `socketGid`, `socketMode`: the [socket guard](../../docs/socket-guard.md), or `listen` for the network listener |
 | Documentation | [docs/sqs.md](docs/sqs.md): how the contract maps to SQS, the window of a FIFO queue, the redelivery and the consumer's dedup, the IAM actions |
 | Where it came from | [provenance](../../docs/provenance.md#transport-sqs) |

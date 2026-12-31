@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,7 +23,7 @@ import (
 )
 
 func TestUsage(t *testing.T) {
-	base := []string{"serve", "--socket", "/x", "--url", "nats://127.0.0.1:1", "--stream", "S", "--subject", "s", "--consumer", "c"}
+	base := []string{"serve", "--socket", "/x", "--url", "nats://127.0.0.1:1", "--stream", "S", "--subject", "s", "--consumer", "c", "--emitter", "local"}
 	with := func(extra ...string) []string { return append(append([]string(nil), base...), extra...) }
 	for _, args := range [][]string{
 		nil, {"nope"}, {"serve"}, {"serve", "--socket", "/x"}, base[:9], with("extra"), with("--socket-mode", "zz"),
@@ -33,6 +34,17 @@ func TestUsage(t *testing.T) {
 		var out, errb bytes.Buffer
 		if code := run(args, &out, &errb); code != 2 {
 			t.Errorf("run(%v) = %d, want 2 (%s)", args, code, errb.String())
+		}
+	}
+}
+
+// The emitter has no default: a main that emits refuses to start without one, or with an empty one, and says what to give.
+func TestTheEmitterHasNoDefault(t *testing.T) {
+	base := []string{"serve", "--socket", "/x", "--url", "nats://127.0.0.1:1", "--stream", "S", "--subject", "s", "--consumer", "c"}
+	for name, extra := range map[string][]string{"missing": nil, "empty": {"--emitter", ""}, "missing, role both": {"--role", "both"}} {
+		var errb bytes.Buffer
+		if code := run(append(append([]string(nil), base...), extra...), &bytes.Buffer{}, &errb); code != 2 || !strings.Contains(errb.String(), "--emitter NAME is required") {
+			t.Errorf("%s: %d %q", name, code, errb.String())
 		}
 	}
 }
@@ -59,7 +71,7 @@ func TestVersion(t *testing.T) {
 func TestAServerThatIsNotThereIsAFailure(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "s")
 	var errb bytes.Buffer
-	if code := run([]string{"serve", "--socket", socket, "--url", "nats://127.0.0.1:1", "--stream", "S", "--subject", "s", "--consumer", "c"}, &bytes.Buffer{}, &errb); code != 1 {
+	if code := run([]string{"serve", "--socket", socket, "--url", "nats://127.0.0.1:1", "--stream", "S", "--subject", "s", "--consumer", "c", "--emitter", "local"}, &bytes.Buffer{}, &errb); code != 1 {
 		t.Fatalf("serve = %d, want 1 (%s)", code, errb.String())
 	}
 	if _, err := os.Lstat(socket); err == nil {
@@ -88,6 +100,9 @@ func serveWith(t *testing.T, extra ...string) (socket string, stop func() int) {
 	socket = filepath.Join(dir, "s")
 	args := append([]string{"serve", "--socket", socket, "--url", url, "--token-file", token, "--stream", "LOG", "--subject", "log.records",
 		"--consumer", "writer", "--create", "--wait-time", "200ms"}, extra...)
+	if !slices.Contains(extra, "receive") { // a receive-only main takes no emitter
+		args = append(args, "--emitter", "local")
+	}
 	done := make(chan int, 1)
 	go func() { done <- run(args, &bytes.Buffer{}, &bytes.Buffer{}) }()
 	deadline := time.Now().Add(10 * time.Second)

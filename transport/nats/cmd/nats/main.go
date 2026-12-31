@@ -3,8 +3,8 @@
 // (atoom.id/transport/nats) is the driver; a program that needs the driver inside its own process links the library instead
 // and needs no socket.
 //
-//	nats serve --socket PATH --url URL --stream NAME --subject SUBJECT --consumer NAME [--create] [--ack-wait D]
-//	           [--creds FILE | --token-file FILE] [--tls-ca FILE] [--emitter NAME] [--wait-time D]
+//	nats serve --socket PATH --url URL --stream NAME --subject SUBJECT --consumer NAME --emitter NAME [--create] [--ack-wait D]
+//	           [--creds FILE | --token-file FILE] [--tls-ca FILE] [--wait-time D]
 //	nats serve --role receive --socket PATH --url URL --stream NAME --consumer NAME [--create [--subject SUBJECT]] [--ack-wait D]
 //	           [--creds FILE | --token-file FILE] [--tls-ca FILE] [--wait-time D]
 //	           [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
@@ -13,7 +13,7 @@
 //
 // The connection is the deployment's: --creds names a NATS credentials file (a user JWT and its seed), --token-file a file that holds a
 // token (one the broker maps to a NATS user, a workload's identity token for one); the driver reads them and knows nothing of how they were
-// made. Every message emitted through the socket carries the --emitter name (default local). --role receive serves Receive and Ack only,
+// made. Every message emitted through the socket carries the --emitter name, which has no default. --role receive serves Receive and Ack only,
 // for a host that only consumes: it takes no --emitter, needs --subject only for --create to make the stream, and refuses Emit with
 // unimplemented and the reason unsupported. The socket is guarded
 // (atoom.id/socket, docs/socket-guard.md): mode 0600 and the uid of the process by default; --allow-uid names the callers,
@@ -99,7 +99,7 @@ func serve(args []string, stderr io.Writer) int {
 	creds := fs.String("creds", "", "a NATS credentials file (user JWT and seed)")
 	tokenFile := fs.String("token-file", "", "a file holding the token to present")
 	tlsCA := fs.String("tls-ca", "", "a PEM file of the CAs that sign the server's certificate")
-	emitter := fs.String("emitter", "local", "the emitter name every message emitted through the socket carries (not with --role receive)")
+	emitter := fs.String("emitter", "", "the emitter name every message emitted through the socket carries (required, except with --role receive, which takes none)")
 	wait := fs.Duration("wait-time", nats.DefaultWaitTime, "how long one pull waits for a message")
 	tel := otel.Options{
 		Service: "atoom-transport-nats",
@@ -129,6 +129,9 @@ func serve(args []string, stderr io.Writer) int {
 		*emitter = ""
 	} else if *socket == "" || *url == "" || *stream == "" || *subject == "" || *consumer == "" || fs.NArg() != 0 {
 		_, _ = fmt.Fprintln(stderr, "nats serve: --socket, --url, --stream, --subject and --consumer are required")
+		return 2
+	} else if *emitter == "" {
+		_, _ = fmt.Fprintln(stderr, "nats serve: --emitter NAME is required: give the name that every message emitted through the socket carries, as the consumer knows this sender")
 		return 2
 	}
 	if *creds != "" && *tokenFile != "" {

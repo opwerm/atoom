@@ -12,7 +12,7 @@ The suite emits messages of its own (their id starts with `conformance-<run>-`),
 ```sh
 cargo build -p atoom-transport-spool -p atoom-transport-conformance
 mkdir -m 0700 /tmp/spool /tmp/socks
-target/debug/transport-spool serve --socket-dir /tmp/socks --root /tmp/spool &
+target/debug/transport-spool serve --socket-dir /tmp/socks --root /tmp/spool --emitter conformance &
 target/debug/transport-conformance --emit-socket /tmp/socks/emit.sock --receive-socket /tmp/socks/receive.sock
 ```
 

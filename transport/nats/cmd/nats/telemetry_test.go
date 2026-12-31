@@ -27,7 +27,7 @@ func TestTheTelemetryOfTheProgram(t *testing.T) {
 			socket := filepath.Join(dir, "s")
 			return oteltest.Run{
 				Args: []string{"serve", "--socket", socket, "--url", url, "--stream", "LOG", "--subject", "log.records", "--consumer",
-					"writer", "--create"},
+					"writer", "--emitter", "local", "--create"},
 				Sockets: []string{socket},
 				Call: func(ctx context.Context) error {
 					client := oteltest.Client(socket)
