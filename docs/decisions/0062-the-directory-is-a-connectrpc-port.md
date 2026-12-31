@@ -1,6 +1,6 @@
 # 0062. The company directory is a read-only ConnectRPC port with drivers
 
-Status: proposed, 2026-12-24
+Status: accepted (to be confirmed by the owner); proposed 2026-12-24. Built, and released from v0.26.0: the contract `atoom.directory.v1alpha1`, the handler of the port, the drivers `google`, `entra` and `memory`, and the conformance kit. Still open: whether a driver gets a program of its own with a row in the release table, and how a served driver takes its credential. The contract stays `v1alpha1`.
 
 ## Context
 
