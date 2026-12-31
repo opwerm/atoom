@@ -332,8 +332,12 @@ type Options struct {
 	// entry also ends where its generation's window ends (the generation, the purpose's Interval and Overlap), whichever is first, so a
 	// pair is never in memory past its generation (docs/seal-block.md, "Signing with a wrapped pair").
 	WrappedKeyTTL time.Duration
-	// OpenTimeout bounds one open of a key or of a signing pair, and one make of a key: the calls of the store and of the key port, so
-	// that a driver that does not answer holds no request longer. DefaultOpenTimeout when zero, MinOpenTimeout to MaxOpenTimeout.
+	// OpenTimeout is the block's own time limit on each of these, as one span over its calls of the store, of the key port and of
+	// Recipients: an open of a data key; a make of one (a rotation's too); the replacement of an untrusted key; a second read of a cached
+	// key's mark; a reservation of the seal counter, with the wait for it; an open of a signing pair. The block's other calls run on the
+	// caller's context alone, among them the reading of a line that finds its current generation (its listing, and Recipients where it
+	// asks), a Rewrap pass, the question whether this instance is the only recipient before an untrusted key is replaced, Erase and
+	// MarkCompromised. DefaultOpenTimeout when zero, MinOpenTimeout to MaxOpenTimeout.
 	OpenTimeout time.Duration
 	// Observe receives the block's facts; none when nil. It is called on the path of the call, so it must be quick.
 	Observe func(context.Context, Event)
