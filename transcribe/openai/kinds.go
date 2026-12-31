@@ -55,8 +55,8 @@ func MediaTypes() []string {
 	return out
 }
 
-// kindOf is the kind of the file and the bytes of it that are sent; false when the file is of no kind, or when the bytes to send
-// hold the word of a playlist, whatever their kind.
+// kindOf is the kind of the file and the bytes of it that are sent; false when the file is of no kind (the zero kind), or when
+// the bytes to send hold the word of a playlist, whatever their kind.
 func kindOf(data []byte) (kind, []byte, bool) {
 	for _, k := range kinds {
 		if sent, ok := k.take(data); ok {

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"slices"
@@ -95,6 +96,8 @@ type Driver struct {
 	longest  uint64
 	build    string
 	limits   *transcribev1alpha1.Limits
+	// log is the logger of the client's settings.
+	log *slog.Logger
 }
 
 var _ transcribev1alpha1connect.TranscribeServiceHandler = (*Driver)(nil)
@@ -138,7 +141,11 @@ func New(o Options) (*Driver, error) {
 		return nil, err
 	}
 	info := speech.Info()
-	d := &Driver{speech: speech, language: o.Language, asks: o.LanguageConfidence, wall: o.Wall, longest: o.MaxDurationMs, limits: &transcribev1alpha1.Limits{
+	log := o.Client.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	d := &Driver{speech: speech, log: log, language: o.Language, asks: o.LanguageConfidence, wall: o.Wall, longest: o.MaxDurationMs, limits: &transcribev1alpha1.Limits{
 		InputBytes: o.InputBytes, DurationMs: o.DurationMs, TextBytes: o.TextBytes,
 		WallMs: uint64(o.Wall / time.Millisecond), Concurrency: o.Concurrency,
 	}}
@@ -195,9 +202,19 @@ func (j *job) Close() error {
 // Transcribe sends the recording to the server.
 func (j *job) Transcribe(ctx context.Context) (*transcribev1alpha1.TranscribeResponse, error) {
 	d, data := j.d, j.Bytes()
+	// The kind the bytes have is the kind that is sent: what the host named is what it believes.
+	declared := j.src.GetMediaType()
 	k, data, ok := kindOf(data)
-	if !ok || k.mediaType != j.src.GetMediaType() {
+	if !ok {
+		seen := "none"
+		if k.mediaType != "" {
+			seen = "playlist"
+		}
+		d.logKind(ctx, "transcribe-openai: a recording is refused for its kind", declared, seen)
 		return nil, transcribe.Refuse(transcribe.ReasonKind)
+	}
+	if k.mediaType != declared {
+		d.logKind(ctx, "transcribe-openai: a recording is sent as another kind than declared", declared, k.mediaType)
 	}
 	ms, timed := duration(k.mediaType, data)
 	if timed && ms > d.longest {
@@ -234,6 +251,16 @@ func (j *job) Transcribe(ctx context.Context) (*transcribev1alpha1.TranscribeRes
 		return nil, transcribe.RefuseSent(reason, attempt)
 	}
 	return d.response(heard.Transcript, ask), nil
+}
+
+// logKind writes one line about the kind of a recording. It holds closed words only: the declared type is the caller's text, so
+// one the driver does not take is written as "other".
+func (d *Driver) logKind(ctx context.Context, message, declared, seen string) {
+	if !slices.Contains(MediaTypes(), declared) {
+		declared = "other"
+	}
+	d.log.LogAttrs(ctx, slog.LevelInfo, message, //nolint:sloglint // every caller gives a constant sentence of this package
+		slog.String("declared", declared), slog.String("seen", seen))
 }
 
 // refusedFile says that a status may be about the file: 400 and 415 are the server's word that it cannot read it, and 500 is

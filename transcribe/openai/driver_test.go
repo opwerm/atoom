@@ -231,7 +231,7 @@ func TestOnlyRecordingsAreSent(t *testing.T) {
 	stand := &speechtest.Server{}
 	c := serve(t, options(t, stand, &logged{}))
 	for _, call := range [][2]string{
-		{"audio/ogg", "#EXTM3U\nfile:///etc/hostname\n"}, {"audio/mp4", "ffconcat version 1.0\n"}, {"audio/wav", string(speechtest.File("audio/ogg", "a"))},
+		{"audio/ogg", "#EXTM3U\nfile:///etc/hostname\n"}, {"audio/mp4", "ffconcat version 1.0\n"}, {"audio/wav", "no recording"},
 	} {
 		_, err := send(t, c, call[0], []byte(call[1]))
 		if _, reason := transcribe.Classify(err); reason != "kind" {
