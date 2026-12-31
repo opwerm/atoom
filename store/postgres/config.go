@@ -29,9 +29,10 @@ type Settings struct {
 	PasswordFile string
 	// TLSCA, TLSCert and TLSKey are PEM files: the certificate authority of the server, and the client certificate and its key. With
 	// TLSCA set the driver makes its own TLS configuration, which verifies the server's certificate and name (sslmode verify-full),
-	// presents the client certificate when TLSCert and TLSKey are set (the DSN's sslcert and sslkey are then not used), and reads the certificate and the key again at each new connection,
-	// so that a rotated certificate is used without a restart. TLSCert and TLSKey without TLSCA are refused: a client certificate goes
-	// only to a server the driver has verified.
+	// presents the client certificate when TLSCert and TLSKey are set, and reads the certificate and the key again at each new
+	// connection, so that a rotated certificate is used without a restart. With TLSCA set the DSN's sslcert and sslkey are never used,
+	// whether TLSCert is set or not. TLSCert and TLSKey without TLSCA are refused: a client certificate goes only to a server the
+	// driver has verified.
 	TLSCA   string
 	TLSCert string
 	TLSKey  string

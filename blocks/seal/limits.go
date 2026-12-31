@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"sync"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -34,7 +33,9 @@ const reserveAttempts = 16
 
 // budget is what an instance has reserved of a generation and not used yet.
 type budget struct {
-	mu   sync.Mutex
+	// held has room for one: who has put into it may read and write left. It is a channel, so that a wait for it ends with the
+	// waiter's context.
+	held chan struct{}
 	left uint64
 }
 
@@ -50,7 +51,7 @@ func (b *Block) budgetOf(ref keyRef) *budget {
 	defer b.budgetMu.Unlock()
 	bu := b.budgets[ref]
 	if bu == nil {
-		bu = &budget{}
+		bu = &budget{held: make(chan struct{}, 1)}
 		b.budgets[ref] = bu
 	}
 	return bu
@@ -70,12 +71,25 @@ func (b *Block) dropBudgets(l line) {
 // take takes one seal from this instance's budget of ref, reserving N more in the durable counter when the budget is empty. errLimit
 // when the generation has made SealsPerGeneration seals, counted over every instance: what an instance reserved is counted whether it
 // was used or not, so the counter is an upper bound of the seals, and a generation never makes more than the limit.
+//
+// The wait for the budget and the reservation are one span under the block's time limit, so a store that does not answer holds no call
+// longer, however many wait. A reservation that the limit ends adds nothing to the budget, also when its write reaches the store later:
+// those seals are counted and not made.
 func (b *Block) take(ctx context.Context, ref keyRef) error {
 	bu := b.budgetOf(ref)
-	bu.mu.Lock()
-	defer bu.mu.Unlock()
+	bounded, cancel := context.WithTimeoutCause(ctx, b.bound, errOwnTimeout)
+	defer cancel()
+	select {
+	case bu.held <- struct{}{}:
+	case <-bounded.Done():
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errStore
+	}
+	defer func() { <-bu.held }()
 	if bu.left == 0 {
-		n, err := b.reserve(ctx, ref)
+		n, err := b.reserve(bounded, ref)
 		if err != nil {
 			return err
 		}

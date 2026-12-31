@@ -207,6 +207,10 @@ type fakeItems struct {
 	// loseGet, when set, loses one Get whose key holds it: that call gets no answer until its context ends, and lostGet is closed.
 	loseGet atomic.Pointer[string]
 	lostGet chan struct{}
+	// loseTransact, when set, loses the answer of one Transact whose first put holds it: the write is held until the call's context ends,
+	// then applied, as one that reaches the store late, and lateWrite is closed. The call is answered with the context's error.
+	loseTransact atomic.Pointer[string]
+	lateWrite    chan struct{}
 }
 
 func newFakeItems() *fakeItems { return &fakeItems{items: map[string]*storev1alpha1.DriverItem{}} }
@@ -268,7 +272,15 @@ func (f *fakeItems) Query(_ context.Context, req *connect.Request[storev1alpha1.
 	return connect.NewResponse(out), nil
 }
 
-func (f *fakeItems) Transact(_ context.Context, req *connect.Request[storev1alpha1.TransactRequest]) (*connect.Response[storev1alpha1.TransactResponse], error) {
+func (f *fakeItems) Transact(ctx context.Context, req *connect.Request[storev1alpha1.TransactRequest]) (*connect.Response[storev1alpha1.TransactResponse], error) {
+	if p := f.loseTransact.Load(); p != nil && len(req.Msg.GetPuts()) > 0 && strings.Contains(string(req.Msg.GetPuts()[0].GetKey()), *p) && f.loseTransact.CompareAndSwap(p, nil) {
+		<-ctx.Done()
+		defer close(f.lateWrite)
+		if _, err := f.Transact(context.WithoutCancel(ctx), req); err != nil {
+			return nil, err
+		}
+		return nil, ctx.Err()
+	}
 	if f.fail.Load() {
 		return nil, f.down()
 	}

@@ -1,5 +1,7 @@
 // Package tlsfiles makes the TLS configuration of a client from PEM files: the certificate authority of the server, and the client
 // certificate and its key. It uses the standard library only.
+//
+// An error of a file that cannot be read names the file's path. No error holds the content of a file.
 package tlsfiles
 
 import (
