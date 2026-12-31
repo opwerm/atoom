@@ -101,6 +101,7 @@ type Service struct {
 	gate     *model.Gate
 	state    scoreState
 	checking chan struct{} // lets one call at a time run the check
+	yield    yield         // stops a renewal that a call would wait for
 }
 
 var _ rerankv1alpha1connect.RerankServiceHandler = (*Service)(nil)
@@ -362,6 +363,7 @@ func (s *Service) check(ctx context.Context, call *tally) string {
 	if len(s.c.Checks) == 0 || s.state.good() {
 		return ""
 	}
+	defer s.yield.call()() // a renewal at work makes way
 	select {
 	case s.checking <- struct{}{}:
 		defer func() { <-s.checking }()
@@ -371,12 +373,12 @@ func (s *Service) check(ctx context.Context, call *tally) string {
 	if s.state.good() { // another call ran it while this one waited
 		return ""
 	}
-	return s.run(ctx, call, nil)
+	return s.run(ctx, call)
 }
 
-// run runs the check, for a caller that holds its turn. It returns "" for a pass, or the reason a call gets. stopped, when set, says
-// that the check is being stopped with the program: then a check that could not run is not logged.
-func (s *Service) run(ctx context.Context, call *tally, stopped func() error) string {
+// run runs the check, for a caller that holds its turn. It returns "" for a pass, or the reason a call gets. A check that was dropped and
+// so could not run is not logged: it says nothing of the server.
+func (s *Service) run(ctx context.Context, call *tally) string {
 	start := s.state.start()
 	why, reason := s.plain(ctx, call)
 	switch {
@@ -385,7 +387,7 @@ func (s *Service) run(ctx context.Context, call *tally, stopped func() error) st
 		s.say(ctx, slog.LevelError, "rerank: the server does not order plain texts right: calls are denied", slog.String("failed", why))
 		return ReasonDenied
 	case reason != "": // the check could not run
-		if stopped == nil || stopped() == nil {
+		if !call.isDropped() {
 			s.say(ctx, slog.LevelWarn, "rerank: the score check could not run", slog.String("reason", reason))
 		}
 		if s.state.isFailed() {
@@ -465,7 +467,12 @@ type tally struct {
 	counted                 bool
 	lacksInput, lacksOutput bool
 	retryAfter              time.Duration
+	// dropped, when set, says by an error that the program or a call gave this check up: a request that fails then says nothing
+	// of the server.
+	dropped func() error
 }
+
+func (t *tally) isDropped() bool { return t.dropped != nil && t.dropped() != nil }
 
 func (t *tally) add(u model.Usage) {
 	t.counted = true
@@ -508,7 +515,7 @@ func (t *tally) rerank(ctx context.Context, question string, candidates []string
 func (t *tally) failed(ctx context.Context, err error) string {
 	reason := t.sort(ctx, err)
 	// Down, broken or hung: whatever answers next may be another server.
-	if reason == ReasonEngine || reason == ReasonKilled || reason == ReasonSlow {
+	if (reason == ReasonEngine || reason == ReasonKilled || reason == ReasonSlow) && !t.isDropped() {
 		t.s.state.lost()
 	}
 	return reason

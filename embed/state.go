@@ -25,16 +25,19 @@ type spaceState struct {
 	said     string // the last line of the log, so that a call does not repeat it
 }
 
-// due is how long until the pass is renewed ahead of time, which is at three quarters of the time it is good for; 0 is now, as it
-// is with no pass that is good.
-func (p *spaceState) due() time.Duration {
+// left is how long the pass is still good; 0 with no pass that is good.
+func (p *spaceState) left() time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.failed || !p.passed || p.passAway != p.away {
 		return 0
 	}
-	return max(0, p.every-p.every/4-age.Of(p.now(), p.passAt))
+	return max(0, p.every-age.Of(p.now(), p.passAt))
 }
+
+// due is how long until the pass is renewed ahead of time, which is at three quarters of the time it is good for; 0 is now, as it
+// is with no pass that is good.
+func (p *spaceState) due() time.Duration { return max(0, p.left()-p.every/4) }
 
 // started is the state as a check found it, before anything was sent.
 type started struct {

@@ -122,6 +122,7 @@ type Service struct {
 type checked struct {
 	state      spaceState
 	turn       chan struct{} // lets one call at a time run the check
+	yield      yield         // stops a renewal that a call would wait for
 	want       [][]float32   // the reference vectors, of length 1
 	similarity float64
 	// ask sends the reference inputs, in the order of want.
@@ -468,6 +469,7 @@ func (s *Service) check(ctx context.Context, call *tally, of *checked) string {
 	if len(of.want) == 0 || of.state.good() {
 		return ""
 	}
+	defer of.yield.call()() // a renewal at work makes way
 	select {
 	case of.turn <- struct{}{}:
 		defer func() { <-of.turn }()
@@ -477,12 +479,12 @@ func (s *Service) check(ctx context.Context, call *tally, of *checked) string {
 	if of.state.good() { // another call ran it while this one waited
 		return ""
 	}
-	return s.run(ctx, call, of, nil)
+	return s.run(ctx, call, of)
 }
 
-// run runs a check, for a caller that holds its turn. It returns "" for a pass, or the reason a call gets. stopped, when set, says
-// that the check is being stopped with the program: then a check that could not run is not logged.
-func (s *Service) run(ctx context.Context, call *tally, of *checked, stopped func() error) string {
+// run runs a check, for a caller that holds its turn. It returns "" for a pass, or the reason a call gets. A check that was dropped and
+// so could not run is not logged: it says nothing of the server.
+func (s *Service) run(ctx context.Context, call *tally, of *checked) string {
 	start := of.state.start()
 	var why string
 	out, reason := of.ask(ctx, call)
@@ -500,7 +502,7 @@ func (s *Service) run(ctx context.Context, call *tally, of *checked, stopped fun
 		s.wrongModel(ctx, of, why)
 		return ReasonDenied
 	case reason != "": // the check could not run
-		if stopped == nil || stopped() == nil {
+		if !call.isDropped() {
 			s.say(ctx, of, slog.LevelWarn, of.cannot, slog.String("reason", reason))
 		}
 		if of.state.isFailed() {
@@ -579,7 +581,12 @@ type tally struct {
 	counted                 bool
 	lacksInput, lacksOutput bool
 	retryAfter              time.Duration
+	// dropped, when set, says by an error that the program or a call gave this check up: a request that fails then says nothing
+	// of the server.
+	dropped func() error
 }
+
+func (t *tally) isDropped() bool { return t.dropped != nil && t.dropped() != nil }
 
 func (t *tally) add(u model.Usage) {
 	t.counted = true
@@ -630,7 +637,7 @@ func (t *tally) answered(out Output) {
 func (t *tally) failed(ctx context.Context, err error) string {
 	reason := t.sort(ctx, err)
 	// Down, broken or hung: whatever answers next may be another server.
-	if reason == ReasonEngine || reason == ReasonKilled || reason == ReasonSlow {
+	if (reason == ReasonEngine || reason == ReasonKilled || reason == ReasonSlow) && !t.isDropped() {
 		t.s.lost()
 	}
 	return reason

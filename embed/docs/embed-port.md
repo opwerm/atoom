@@ -91,11 +91,12 @@ It is **off unless the host asks for it**: `New` starts nothing, a host runs `Re
 
 What holds of a check holds of a renewal:
 
-- A call goes through on a pass that is still good, without waiting, also while a renewal is at work.
+- No call waits for a renewal. It goes through on a pass that is still good, also while a renewal is at work. One that needs a check of its own, at the start, after a failed check or a lost pass, stops the renewal and checks for itself, as with no renewal.
+- A renewal never outlasts the pass it renews: it has until that pass ends, and never more than `wall_ms`. A renewal cut there could not run: it says nothing against the server's model.
 - A renewal that finds a wrong server makes **every call `denied` at once**, one at work too, until a check passes.
 - A renewal does not give back a pass that a failed call lost while it ran, nor undo a failure found while it ran.
 - A renewal that cannot run never makes a pass last longer than `CheckEvery`.
-- It takes none of the places of the calls, so the server can have one request more than they allow. One check runs at a time, bounded by `wall_ms`.
+- It takes none of the places of the calls, so the server can have one request more than they allow. One check runs at a time.
 
 Only the check of the texts is renewed. **The picture check is not**: it runs in front of a call with a picture, as without `--check-ahead`, since it is long on a server with no GPU and serves document work.
 
