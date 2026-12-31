@@ -160,7 +160,7 @@ The file mode and the group are the first wall: a process that cannot open the s
 
 ## The emitter of the spool
 
-`transport-spool` needs to know who emits (`<name>@<emitter>`). The thin main by default gives every message the one `--emitter` name. With `--emitter-name UID=NAME` (repeatable) it names its callers from the peer: a message from the uid carries `NAME@EMITTER`, and one from another admitted uid carries `uid<N>@EMITTER`. The emitter is the peer's, never a field of the message; a call with no peer is refused as `caller`. The mapping from a uid to a name is the deployment's, which is why it is a flag and not a registry.
+`transport-spool` needs to know who emits (`<name>@<emitter>`). The thin main gives every message the one `--emitter` name, which it requires. With `--emitter-name UID=NAME` (repeatable) it names its callers from the peer: a message from the uid carries `NAME@EMITTER`, and one from another admitted uid carries `uid<N>@EMITTER`. The emitter is the peer's, never a field of the message; a call with no peer is refused as `caller`. The mapping from a uid to a name is the deployment's, which is why it is a flag and not a registry.
 
 ## The network listener (Go)
 

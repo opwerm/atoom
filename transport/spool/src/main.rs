@@ -1,7 +1,7 @@
 //! `transport-spool`: the thin main of the spool driver of the transport port.
 //!
 //! ```text
-//! transport-spool serve --socket-dir DIR --root DIR [--emitter NAME] [--emitter-name UID=NAME]... [--limit-bytes N] [--segment-bytes N]
+//! transport-spool serve --socket-dir DIR --root DIR --emitter NAME [--emitter-name UID=NAME]... [--limit-bytes N] [--segment-bytes N]
 //! transport-spool check --root DIR
 //! transport-spool version                          # and --version
 //! ```
@@ -12,7 +12,7 @@
 //!
 //! `serve` recovers the spool in `--root`, then listens on `DIR/emit.sock` (the emitters: `Emit`) and `DIR/receive.sock` (the consumer:
 //! `Receive` and `Ack`), both mode 0600, until SIGINT or SIGTERM. Every message carries the one
-//! `--emitter` name (default `local`), or, with `--emitter-name`, `NAME@EMITTER` for the uid of the caller. A host that tells its
+//! `--emitter` name (required, no default), or, with `--emitter-name`, `NAME@EMITTER` for the uid of the caller. A host that tells its
 //! emitters apart in another way serves the routers of the library behind a guard of its own. `check` looks at the spool directory by the rules of `serve` without recovering it (recovery cuts a torn tail, and a check
 //! changes nothing) and exits 3 when it cannot be served.
 //!
@@ -64,7 +64,8 @@ fn command() -> Command {
                     Arg::new("emitter")
                         .long("emitter")
                         .value_name("NAME")
-                        .default_value("local")
+                        .required(true)
+                        .value_parser(clap::builder::NonEmptyStringValueParser::new())
                         .help("The emitter name every message carries; with --emitter-name, the part after the @"),
                 )
                 .arg(
@@ -175,7 +176,7 @@ async fn serve(m: &clap::ArgMatches) -> anyhow::Result<()> {
     let emitter = m
         .get_one::<String>("emitter")
         .cloned()
-        .context("--emitter has a default")?;
+        .context("--emitter is required")?;
     // The guard hands the peer to the handler: with `--emitter-name` the emitter is who the caller is, from the kernel's word and
     // never from a field of the message.
     let names: HashMap<u32, String> = m

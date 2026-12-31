@@ -1,6 +1,8 @@
 package sqs_test
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -10,7 +12,18 @@ import (
 
 func TestSettings(t *testing.T) {
 	const queue = "https://sqs.example/1/q.fifo"
-	for _, s := range []sqs.Settings{{QueueURL: queue}, {QueueURL: queue, Emitter: "e", MessageGroup: "g", WaitTime: "0s", VisibilityTimeout: "30s"}} {
+	// The emitter has no default: without one, or with an empty one (the same value here), nothing is made. "local" is a name like
+	// another when it is written out.
+	for name, s := range map[string]sqs.Settings{"none": {QueueURL: queue}, "empty": {QueueURL: queue, Emitter: ""}} {
+		err := s.Check()
+		_, openErr := sqs.Open(aws.Config{Region: "eu-west-1"}, s, nil)
+		for _, err := range []error{err, openErr} {
+			if !errors.Is(err, sqs.ErrOptions) || !strings.Contains(err.Error(), "emitter") {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	}
+	for _, s := range []sqs.Settings{{QueueURL: queue, Emitter: "local"}, {QueueURL: queue, Emitter: "e", MessageGroup: "g", WaitTime: "0s", VisibilityTimeout: "30s"}} {
 		if err := s.Check(); err != nil {
 			t.Fatal(err)
 		}
@@ -27,7 +40,7 @@ func TestSettings(t *testing.T) {
 			t.Errorf("%s: passed", name)
 		}
 	}
-	if _, err := sqs.Open(aws.Config{Region: "eu-west-1"}, sqs.Settings{QueueURL: queue}, nil); err != nil {
+	if _, err := sqs.Open(aws.Config{Region: "eu-west-1"}, sqs.Settings{QueueURL: queue, Emitter: "local"}, nil); err != nil {
 		t.Fatal(err)
 	}
 }

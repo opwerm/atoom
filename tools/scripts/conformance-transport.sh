@@ -38,7 +38,7 @@ wait_for() { # description command...
 
 # The spool driver: a directory that only its owner can use, and a directory for its two sockets.
 mkdir -m 0700 "$tmp/spool" "$tmp/socks"
-"$bin/transport-spool" serve --socket-dir "$tmp/socks" --root "$tmp/spool" &
+"$bin/transport-spool" serve --socket-dir "$tmp/socks" --root "$tmp/spool" --emitter conformance &
 pids+=($!)
 wait_for "the spool driver" test -S "$tmp/socks/receive.sock"
 wait_for "the spool driver" test -S "$tmp/socks/emit.sock"
@@ -53,7 +53,7 @@ printf 'conformance-token\n' >"$tmp/nats.token"
 pids+=($!)
 wait_for "the NATS server" test -s "$tmp/nats.url"
 "$tmp/transport-nats" serve --socket "$tmp/nats.sock" --url "$(cat "$tmp/nats.url")" --token-file "$tmp/nats.token" \
-    --stream CONFORMANCE --subject conformance.records --consumer writer --create --wait-time 1s &
+    --stream CONFORMANCE --subject conformance.records --consumer writer --emitter conformance --create --wait-time 1s &
 pids+=($!)
 wait_for "the NATS driver" test -S "$tmp/nats.sock"
 echo "conformance-transport: transport-conformance against transport/nats (cmd/nats, over a NATS server with JetStream)"
@@ -62,7 +62,7 @@ echo "conformance-transport: transport-conformance against transport/nats (cmd/n
 # The same driver split by role, on a stream of its own: one thin main emits, and a receive-only one (--role receive, no --emitter) is the
 # consumer. The receive-only main is given the subject only so that --create can make the stream, since the kit opens its stream first.
 "$tmp/transport-nats" serve --socket "$tmp/nats-emit.sock" --url "$(cat "$tmp/nats.url")" --token-file "$tmp/nats.token" \
-    --stream SPLIT --subject conformance.split --consumer unused --create &
+    --stream SPLIT --subject conformance.split --consumer unused --emitter conformance --create &
 pids+=($!)
 "$tmp/transport-nats" serve --role receive --socket "$tmp/nats-receive.sock" --url "$(cat "$tmp/nats.url")" --token-file "$tmp/nats.token" \
     --stream SPLIT --subject conformance.split --consumer writer --create --wait-time 1s &
@@ -86,7 +86,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emq_queue() { curl --silent --fail "$ATOOM_SQS_ENDPOINT/?Action=CreateQueue&QueueName=conformance.fifo&Attribute.1.Name=FifoQueue&Attribute.1.Value=true&Attribute.2.Name=VisibilityTimeout&Attribute.2.Value=30" >/dev/null; }
     wait_for "ElasticMQ" emq_queue
     (cd programs/aws && CGO_ENABLED=0 go build -o "$tmp/atoom-aws" ./cmd/aws)
-    printf '{"drivers":[{"name":"kit","driver":"transport-sqs","socket":"%s","endpoint":"%s","settings":{"queueUrl":"%s","waitTime":"0s"}}]}\n' \
+    printf '{"drivers":[{"name":"kit","driver":"transport-sqs","socket":"%s","endpoint":"%s","settings":{"queueUrl":"%s","emitter":"conformance","waitTime":"0s"}}]}\n' \
         "$tmp/sqs.sock" "$ATOOM_SQS_ENDPOINT" "$ATOOM_SQS_ENDPOINT/000000000000/conformance.fifo" >"$tmp/sqs.json"
     AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=us-east-1 \
         "$tmp/atoom-aws" serve --config "$tmp/sqs.json" &

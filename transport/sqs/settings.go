@@ -9,15 +9,12 @@ import (
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
 )
 
-// DefaultEmitter is the emitter name of the settings that give none.
-const DefaultEmitter = "local"
-
 // Settings are the settings of the driver as a configuration file holds them, for a program that runs it from one (atoom-aws): the
 // json tags are the keys.
 type Settings struct {
 	// QueueURL is Options.QueueURL.
 	QueueURL string `json:"queueUrl"`
-	// Emitter is the name every message emitted through the server carries; empty is DefaultEmitter.
+	// Emitter is the name every message emitted through the server carries. Required: it has no default.
 	Emitter string `json:"emitter"`
 	// MessageGroup is Options.MessageGroupID.
 	MessageGroup string `json:"messageGroup"`
@@ -53,11 +50,10 @@ func (s Settings) open(api API, log *slog.Logger) (*Service, error) {
 		}
 		visibility = d
 	}
-	emitter := s.Emitter
-	if emitter == "" {
-		emitter = DefaultEmitter
+	if s.Emitter == "" {
+		return nil, errors.Join(ErrOptions, errors.New("sqs: the setting emitter is required: the name that every message carries, as the consumer knows this sender"))
 	}
-	return New(Options{SQS: api, QueueURL: s.QueueURL, Emitter: emitter, MessageGroupID: s.MessageGroup, WaitTime: wait, ShortPoll: short,
+	return New(Options{SQS: api, QueueURL: s.QueueURL, Emitter: s.Emitter, MessageGroupID: s.MessageGroup, WaitTime: wait, ShortPoll: short,
 		VisibilityTimeout: visibility, Logger: log})
 }
 
