@@ -206,6 +206,43 @@ func TestAnAnswerSharesNoMemoryWithTheStore(t *testing.T) {
 	}
 }
 
+// A host's test sets the time in Options, and an item ends by it: the real clock never passes the expiry of an hour here.
+func TestAnItemEndsByTheClockOfTheOptions(t *testing.T) {
+	var mu sync.Mutex
+	at := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
+	s, err := New(Options{Clock: func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return at
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		at = at.Add(d)
+	}
+	ctx := context.Background()
+	if _, err := s.Transact(ctx, connect.NewRequest(&storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{
+		{Key: []byte("a"), Value: []byte("v"), ExpiresAt: timestamppb.New(at.Add(time.Hour))},
+	}})); err != nil {
+		t.Fatal(err)
+	}
+	get := func() error {
+		_, err := s.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: []byte("a")}))
+		return err
+	}
+	pass(time.Hour - time.Millisecond)
+	if err := get(); err != nil {
+		t.Fatalf("before its expiry: %v", err)
+	}
+	pass(time.Millisecond)
+	if err := get(); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("at its expiry: %v, want not_found", err)
+	}
+}
+
 func TestOptions(t *testing.T) {
 	for _, o := range []Options{{Retention: MaxRetention + 1}, {Retention: -1}, {SweepInterval: -1}} {
 		if _, err := New(o); err == nil {

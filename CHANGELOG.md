@@ -10,6 +10,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Added
 
 - `search/conformance`: a new case, `a_document_with_no_text_is_found_by_its_fields`. The contract always allowed a document with no part; the kit now holds a driver to finding it by its fields, its time and its grant.
+- `store/memory` (Go): `Options.Clock`, a clock that the caller sets, for the tests of a host: an item ends and the change log is trimmed by it. nil is the real clock, as before. The Rust store has no such setting.
 
 ### Removed
 

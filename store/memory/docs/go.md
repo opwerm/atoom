@@ -15,6 +15,7 @@ items := storev1alpha1connect.NewItemServiceClient(client, "http://store", call.
 - **It is `lossy`.** A host that requires `strict` is refused at start. On AWS Lambda every instance of a function has a store of its own, and loses it when the instance ends. Two instances never see the same items, so nothing that must be shared or kept may live in it there.
 - **The sweeper.** A read never shows an expired item, with or without `RunSweeper`. Without it nothing frees the memory of expired items and the change log grows without end. On AWS Lambda a function stands still between two calls, and so does its timer: the memory is freed at the next call that lasts long enough for a tick, or when the host calls `Sweep()`.
 - **Memory.** Everything is in the memory of the host, and nothing bounds how much: `Export` copies the items before it sends them.
+- **The clock.** `Options.Clock` is the time by which an item ends and the change log is trimmed; nil is the real clock. A test of a host sets it to move time on without waiting. The store calls it with its lock held, so it must not call the store, and `RunSweeper` still ticks by the real clock. The Rust crate has no such setting.
 - **What a test can use.** `Reset()` makes an empty store whose log has a new epoch, so a saved position is refused. `Sweep()` writes the delete rows of expired items at a moment that the test chooses.
 
 `cmd/memory` serves the driver on a socket for the conformance kit. It is not released: the program `atoom-store-memory` is the Rust one.
