@@ -26,6 +26,15 @@ store-postgres serve --socket /run/store/item.sock \
 
 With `--tls-ca` the driver builds its own TLS configuration: it verifies the server's certificate and name (`verify-full`), never falls back to a connection in the clear, and reads the client certificate and key again at each new connection, so that a rotated certificate is used without a restart. A connection string's `sslmode=verify-full sslrootcert=… sslcert=… sslkey=…` works too.
 
+With a host from the settings (`--host`, `Settings.Host`):
+
+- `sslmode` and the name that `verify-full` checks belong to that host; a connection that the server or its certificate does not allow is refused.
+- With `prefer`, the default, the driver uses TLS only; a server without TLS needs `sslmode=disable`.
+- A password file (passfile) is searched with the host, port, database and user of the settings.
+- To check the server, use `verify-full`, or the TLS files of the settings (`--tls-ca`).
+
+`--tls-server-name` (`Settings.TLSServerName`) works only together with `--tls-ca`.
+
 pgx is pinned below 5.13.0. From 5.13.0 pgx keeps a client certificate that a connection string names by file outside `TLSConfig`, and a caller that replaces `TLSConfig` drops it without an error; the driver puts the certificate into the configuration it builds, and `tls_test.go` holds the certificate to the handshake in each case (explicit files, the connection string, both, and a rotation).
 
 A Go host links the library and mounts the handler in process:
