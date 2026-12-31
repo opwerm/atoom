@@ -81,13 +81,22 @@ func TestTheDeclaredKindAndTheSeenKind(t *testing.T) {
 
 // The length and the sample are those of the kind the bytes have.
 func TestTheLengthAndTheSampleFollowTheSeenKind(t *testing.T) {
-	stand := &speechtest.Server{}
-	o := options(t, stand, &logged{})
+	stand, logs := &speechtest.Server{}, &logged{}
+	o := options(t, stand, logs)
 	o.DurationMs, o.MaxDurationMs = 1000, 2000
 	c := serve(t, o)
 	_, err := send(t, c, "audio/ogg", speechtest.File("audio/wav", strings.Repeat("a", 3*32000)))
 	if _, reason := transcribe.Classify(err); reason != transcribe.ReasonBound || len(stand.Seen()) != 0 {
 		t.Fatalf("%v, %d requests", err, len(stand.Seen()))
+	}
+	// A recording that is not sent is not said to be sent: here the server is not there.
+	o.Client.Address = "http://127.0.0.1:1"
+	_, err = send(t, serve(t, o), "audio/ogg", speechtest.File("audio/wav", "a"))
+	if _, reason := transcribe.Classify(err); reason != transcribe.ReasonEngine {
+		t.Fatal(err)
+	}
+	if lines := kindLines(logs); len(lines) != 0 {
+		t.Errorf("%q", lines)
 	}
 	_, err = send(t, c, "audio/ogg", speechtest.File("audio/mp4", "!400 x"))
 	seen := stand.Seen()
