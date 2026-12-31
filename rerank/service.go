@@ -376,20 +376,21 @@ func (s *Service) check(ctx context.Context, call *tally) string {
 	return s.run(ctx, call)
 }
 
-// run runs the check, for a caller that holds its turn. It returns "" for a pass, or the reason a call gets. A check that was dropped and
-// so could not run is not logged: it says nothing of the server.
+// run runs the check, for a caller that holds its turn. It returns "" for a pass, or the reason a call gets. A check that was given up is
+// not judged and not logged: it says nothing of the server.
 func (s *Service) run(ctx context.Context, call *tally) string {
 	start := s.state.start()
 	why, reason := s.plain(ctx, call)
+	if call.isDropped() {
+		return ReasonEngine
+	}
 	switch {
 	case why != "":
 		s.state.fail()
 		s.say(ctx, slog.LevelError, "rerank: the server does not order plain texts right: calls are denied", slog.String("failed", why))
 		return ReasonDenied
 	case reason != "": // the check could not run
-		if !call.isDropped() {
-			s.say(ctx, slog.LevelWarn, "rerank: the score check could not run", slog.String("reason", reason))
-		}
+		s.say(ctx, slog.LevelWarn, "rerank: the score check could not run", slog.String("reason", reason))
 		if s.state.isFailed() {
 			return ReasonDenied
 		}
@@ -405,6 +406,9 @@ func (s *Service) run(ctx context.Context, call *tally) string {
 func (s *Service) plain(ctx context.Context, call *tally) (why, reason string) {
 	for _, c := range s.c.Checks {
 		out, failed := call.rerank(ctx, c.Question, c.Candidates)
+		if call.isDropped() {
+			return "", ReasonEngine // whatever the backend gave, it is not judged
+		}
 		switch failed {
 		case "":
 		case ReasonBound, ReasonDeclined, ReasonUnfit:

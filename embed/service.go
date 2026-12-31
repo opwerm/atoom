@@ -482,12 +482,15 @@ func (s *Service) check(ctx context.Context, call *tally, of *checked) string {
 	return s.run(ctx, call, of)
 }
 
-// run runs a check, for a caller that holds its turn. It returns "" for a pass, or the reason a call gets. A check that was dropped and
-// so could not run is not logged: it says nothing of the server.
+// run runs a check, for a caller that holds its turn. It returns "" for a pass, or the reason a call gets. A check that was given up is
+// not judged and not logged: it says nothing of the server.
 func (s *Service) run(ctx context.Context, call *tally, of *checked) string {
 	start := of.state.start()
 	var why string
 	out, reason := of.ask(ctx, call)
+	if call.isDropped() {
+		return ReasonEngine // whatever the backend gave
+	}
 	switch reason {
 	case "":
 		why, reason = s.compare(of, out.Items)
@@ -502,9 +505,7 @@ func (s *Service) run(ctx context.Context, call *tally, of *checked) string {
 		s.wrongModel(ctx, of, why)
 		return ReasonDenied
 	case reason != "": // the check could not run
-		if !call.isDropped() {
-			s.say(ctx, of, slog.LevelWarn, of.cannot, slog.String("reason", reason))
-		}
+		s.say(ctx, of, slog.LevelWarn, of.cannot, slog.String("reason", reason))
 		if of.state.isFailed() {
 			return ReasonDenied
 		}
@@ -628,7 +629,7 @@ func (t *tally) embed(ctx context.Context, texts []string) (Output, string) {
 func (t *tally) answered(out Output) {
 	t.sent = true
 	t.add(out.Usage)
-	if out.Restarted {
+	if out.Restarted && !t.isDropped() {
 		t.s.lost()
 	}
 }

@@ -19,25 +19,30 @@ type spaceState struct {
 	failures uint64 // counts them, so that a check sees one that came while it ran
 	// away counts what may have put another server in place of the one that passed.
 	away     uint64
+	passes   uint64
 	passed   bool
 	passAway uint64 // away as it was before the reference texts of the last pass were sent
 	passAt   time.Time
 	said     string // the last line of the log, so that a call does not repeat it
 }
 
-// left is how long the pass is still good; 0 with no pass that is good.
-func (p *spaceState) left() time.Duration {
+// due is how long until the pass is renewed ahead of time, which is at three quarters of the time it is good for; 0 is now, as it
+// is with no pass that is good.
+func (p *spaceState) due() time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.failed || !p.passed || p.passAway != p.away {
 		return 0
 	}
-	return max(0, p.every-age.Of(p.now(), p.passAt))
+	return max(0, p.every-p.every/4-age.Of(p.now(), p.passAt))
 }
 
-// due is how long until the pass is renewed ahead of time, which is at three quarters of the time it is good for; 0 is now, as it
-// is with no pass that is good.
-func (p *spaceState) due() time.Duration { return max(0, p.left()-p.every/4) }
+// passCount counts the passes, so that a renewal sees one that a call made.
+func (p *spaceState) passCount() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.passes
+}
 
 // started is the state as a check found it, before anything was sent.
 type started struct {
@@ -107,6 +112,7 @@ func (p *spaceState) pass(s started) bool {
 		return false
 	}
 	p.failed, p.passed, p.passAway, p.passAt, p.said = false, true, s.away, s.at, ""
+	p.passes++
 	return true
 }
 
