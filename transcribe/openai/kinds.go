@@ -167,17 +167,29 @@ func silentMP3() []byte {
 	return b
 }
 
-// silent is a sample of silence in the container of the media type, the extension of its name; false when the driver has none.
-func silent(mediaType string) ([]byte, string, bool) {
+// silent is a sample of silence in the container of the media type, one of [MediaTypes].
+func silent(mediaType string) []byte {
 	switch mediaType {
 	case "audio/wav":
-		return silentWAV(), "wav", true
+		return silentWAV()
 	case "audio/ogg":
-		return silentOpus(), "ogg", true
+		return silentOpus()
 	case "audio/mpeg":
-		return silentMP3(), "mp3", true
+		return silentMP3()
+	case "audio/flac":
+		return silentFLAC()
+	case "audio/mp4":
+		return silentMP4()
+	case "audio/webm":
+		return silentWebM()
 	}
-	return nil, "", false
+	return nil
+}
+
+// oftenUnsupported says that many servers cannot read the container at all, so that a refused sample of it says nothing
+// against the server.
+func oftenUnsupported(mediaType string) bool {
+	return mediaType == "audio/mp4" || mediaType == "audio/webm"
 }
 
 // silentOpus is half a second of silence as Opus in Ogg, the form of a voice message (RFC 7845): the two header pages and one

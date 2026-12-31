@@ -85,7 +85,7 @@ The `times` come in the order of the recording, without overlap, within it, at m
 
 A refusal holds no text, name or byte of the recording. Only the reason blames it: the code alone does not. An error with no reason (a cut connection, the caller's own deadline) blames nobody; a host still limits how often one recording may end so. `transcribe.Classify` sorts an error so.
 
-`broken` is said only when the engine says that it cannot read the recording; a driver that asks a server says it only when the server has just read a known sample of the same container, and `Attempt.sample_read` says whether it took the sample.
+`broken` is said only when the engine says that it cannot read the recording; a driver that asks a server says it only when the server has just read a known sample of the same container, and `Attempt.sample_read` says whether it took the sample. [`transcribe/openai`](../openai/README.md#the-file-and-the-sample) makes one exception, for MP4 and WebM, which many servers cannot read at all: when the server refuses the recording and the sample alike (400, 415), it says `broken`.
 
 ### `engine` and `killed`
 

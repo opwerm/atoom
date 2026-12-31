@@ -35,7 +35,7 @@ import (
 
 // rules is the version of what the driver itself does to a request and to an answer. A change that can change an answer changes
 // it, and with it the build.
-const rules = "2"
+const rules = "3"
 
 // LanguageAuto is what the whisper.cpp server takes as "find the language yourself"; its own default is English.
 const LanguageAuto = "auto"
@@ -218,7 +218,7 @@ func (j *job) Transcribe(ctx context.Context) (*transcribev1alpha1.TranscribeRes
 		_, reason := model.Classify(err)
 		var read *bool
 		if refusedFile(heard.Status) {
-			reason, read = d.fault(ctx, k.mediaType, language, heard.Status)
+			reason, read = d.fault(ctx, k, language, heard.Status)
 		}
 		if !heard.Sent {
 			return nil, transcribe.Refuse(reason)
@@ -243,18 +243,16 @@ func refusedFile(status int) bool {
 }
 
 // fault is the reason for a status that may be about the file, and whether the server took a sample of silence of the same
-// container, sent with the same language; nil when the driver has no sample of that container.
+// container, sent with the same language; nil when the sample was not sent. The README of the driver has the whole table.
 //
 //   - The wall time is over before the sample is read: "slow". The recording was sent and used the time, so it is a try to count.
-//   - The sample fails too: the server cannot work ("engine"), which counts against no file.
+//   - MP4 and WebM, which many servers cannot read at all, and a sample that is refused (400, 415) or fails (500): never the
+//     server's fault. A file that was refused is "broken" when the sample was refused too, else "killed".
+//   - Another sample that is not read: the server cannot work ("engine"), which counts against no file.
 //   - The sample is read and the status is 400 or 415: it is this file ("broken").
 //   - Else nothing tells the file from the server ("killed"): a limited number of tries.
-func (d *Driver) fault(ctx context.Context, mediaType, language string, status int) (string, *bool) {
-	data, extension, ok := silent(mediaType)
-	if !ok {
-		return transcribe.ReasonKilled, nil
-	}
-	heard, err := d.speech.Transcribe(ctx, client.Audio{Data: data, Name: "audio." + extension, Language: language})
+func (d *Driver) fault(ctx context.Context, k kind, language string, status int) (string, *bool) {
+	heard, err := d.speech.Transcribe(ctx, client.Audio{Data: silent(k.mediaType), Name: "audio." + k.extension, Language: language})
 	read := err == nil
 	switch {
 	case !read && errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -262,6 +260,11 @@ func (d *Driver) fault(ctx context.Context, mediaType, language string, status i
 			return transcribe.ReasonSlow, nil
 		}
 		return transcribe.ReasonSlow, &read
+	case !read && oftenUnsupported(k.mediaType) && refusedFile(heard.Status):
+		if status != http.StatusInternalServerError && heard.Status != http.StatusInternalServerError {
+			return transcribe.ReasonBroken, &read
+		}
+		return transcribe.ReasonKilled, &read
 	case !read:
 		return transcribe.ReasonEngine, &read
 	case status == http.StatusInternalServerError:
