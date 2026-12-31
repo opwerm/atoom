@@ -67,7 +67,7 @@ The sample is half a second of silence in the same container as the file, sent w
 | 400, 415 or 500 | any other failure: not reached, another status, a broken connection, an answer that is no transcript, a token that cannot be read | `engine` | `engine` |
 | 400, 415 or 500 | the wall time is over first | `slow` | `slow` |
 
-`killed` is a limited number of tries; the whisper.cpp server with `--convert` answers 500 for a damaged file. `engine` counts against no file, such as for a voice message on a server without `--convert`, and `slow` is a try to count, since the recording was sent. **MP4 and WebM are the exception**, because many servers cannot read them at all: a refused sample never blames the server, and a file that was refused stays `broken` for this `build`. A server that later learns to read them needs a new `--engine-version` ([the server](#the-server)) for those recordings to be tried again.
+`killed` is a limited number of tries; the whisper.cpp server with `--convert` answers 500 for a damaged file. `engine` counts against no file, such as for a voice message on a server without `--convert`, and `slow` is a try to count, since the recording was sent. **MP4 and WebM are the exception**, because many servers cannot read them at all: a refused sample never blames the server, and a file that was refused stays `broken` for this `build`. A server that later learns to read them needs a new `--engine-version` ([the server](#the-server)) for those recordings to be tried again. A wrongly set up server or proxy that answers 400 or 415 to everything does the same to good MP4 and WebM files: after you repair it, change `--engine-version`, so that they are tried again.
 
 ## Settings
 

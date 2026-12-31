@@ -213,9 +213,6 @@ func (j *job) Transcribe(ctx context.Context) (*transcribev1alpha1.TranscribeRes
 		d.logKind(ctx, "transcribe-openai: a recording is refused for its kind", declared, seen)
 		return nil, transcribe.Refuse(transcribe.ReasonKind)
 	}
-	if k.mediaType != declared {
-		d.logKind(ctx, "transcribe-openai: a recording is sent as another kind than declared", declared, k.mediaType)
-	}
 	ms, timed := duration(k.mediaType, data)
 	if timed && ms > d.longest {
 		return nil, transcribe.Refuse(transcribe.ReasonBound)
@@ -231,6 +228,9 @@ func (j *job) Transcribe(ctx context.Context) (*transcribev1alpha1.TranscribeRes
 	ctx, cancel := context.WithTimeout(ctx, d.wall)
 	defer cancel()
 	heard, err := d.speech.Transcribe(ctx, client.Audio{Data: data, Name: "audio." + k.extension, Language: language, LanguageProbability: ask})
+	if heard.Sent && k.mediaType != declared {
+		d.logKind(ctx, "transcribe-openai: a recording is sent as another kind than declared", declared, k.mediaType)
+	}
 	if err != nil {
 		_, reason := model.Classify(err)
 		var read *bool
@@ -270,7 +270,8 @@ func refusedFile(status int) bool {
 }
 
 // fault is the reason for a status that may be about the file, and whether the server took a sample of silence of the same
-// container, sent with the same language; nil when the sample was not sent. The README of the driver has the whole table.
+// container, sent with the same language; nil when the sample never left, as with a refused connection or a token that cannot
+// be read, whatever the reason. The README of the driver has the whole table.
 //
 //   - The wall time is over before the sample is read: "slow". The recording was sent and used the time, so it is a try to count.
 //   - MP4 and WebM, which many servers cannot read at all, and a sample that is refused (400, 415) or fails (500): never the
@@ -281,23 +282,24 @@ func refusedFile(status int) bool {
 func (d *Driver) fault(ctx context.Context, k kind, language string, status int) (string, *bool) {
 	heard, err := d.speech.Transcribe(ctx, client.Audio{Data: silent(k.mediaType), Name: "audio." + k.extension, Language: language})
 	read := err == nil
+	var told *bool
+	if heard.Sent {
+		told = &read
+	}
 	switch {
 	case !read && errors.Is(ctx.Err(), context.DeadlineExceeded):
-		if !heard.Sent {
-			return transcribe.ReasonSlow, nil
-		}
-		return transcribe.ReasonSlow, &read
+		return transcribe.ReasonSlow, told
 	case !read && oftenUnsupported(k.mediaType) && refusedFile(heard.Status):
 		if status != http.StatusInternalServerError && heard.Status != http.StatusInternalServerError {
-			return transcribe.ReasonBroken, &read
+			return transcribe.ReasonBroken, told
 		}
-		return transcribe.ReasonKilled, &read
+		return transcribe.ReasonKilled, told
 	case !read:
-		return transcribe.ReasonEngine, &read
+		return transcribe.ReasonEngine, told
 	case status == http.StatusInternalServerError:
-		return transcribe.ReasonKilled, &read
+		return transcribe.ReasonKilled, told
 	}
-	return transcribe.ReasonBroken, &read
+	return transcribe.ReasonBroken, told
 }
 
 // millis is a time of the server, in seconds, as milliseconds. The client holds it to 0 and above and below any recording.
