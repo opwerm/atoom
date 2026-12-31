@@ -62,6 +62,17 @@ The one earlier case is Valkey. [Record 0034](0034-step-b10-store-valkey-is-drop
 - **The candidates** (`source/ssm`, `socket/spiffe`, the Rust `policy` crate, `Count`) are read at the next two releases, 0.21.0 and 0.22.0. A candidate with no consumer at both is marked with 0.22.0, and its row, if it has one, leaves with that release.
 - **No removal is decided here,** except the Lambda zip of `store/memory`: its zip leaves the release table, and the `lambda` column of its row becomes `-`.
 
+**A written, named need counts as a user** (the owner's decision of 2026-12-31; it amends what "no consumer" means in section 3). A piece that no product runs today, and that a planned user is written down to need, stays published: it is not marked, and it keeps its row where it has one. The need names the piece and the kind of program that will use it. These stay published on that ground:
+
+| Pieces with no user today | The planned user |
+| --- | --- |
+| `notify`, `ask`, `sentence`, `telegram`, `directory` | a sign-in service: confirmation by chat, groups from a company directory |
+| `sealedfile`, `blob/copies`, `blob/receiver` | an archive, and backups |
+| `source/ssm` | services on AWS |
+| the Rust `policy` and `token` crates | hosts in Rust |
+
+`search` and `largefile` are held for a planned user as well.
+
 ## Consequences
 
 - **One copy of a block, not two.** The block's origin carries atoom's copy after a bounded time, or its reason is written down.
