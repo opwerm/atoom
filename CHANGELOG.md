@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Removed
+
+- The Lambda extension zip of `store/memory` is no longer built ([record 0053](docs/decisions/0053-a-block-moves-in-at-its-second-consumer-its-origin-adopts-it-and-an-unused-piece-leaves-the-release-table.md)). The driver's tarball, packages and image stay; a Go function links the library.
+
 ## v0.44.0 - 2027-01-01
 
 One version for the whole repository: every library is tagged 0.44.0, changed or not.
