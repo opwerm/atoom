@@ -2,7 +2,7 @@
 # Starts every program that is released as a Lambda extension zip (the column `lambda` of tools/release/drivers.tsv) the way Lambda does,
 # without Lambda: by its name, with no argument, beside a stand-in of the Extensions API and under a filter that refuses the one step of the
 # hardening that Lambda refuses (tools/shapes, record 0085). The programs are built for this machine, Go without cgo and Rust as cargo
-# builds it. Linux only: Lambda is.
+# builds it. store/memory is started too, though it has no zip. Linux only: Lambda is.
 #
 #   tools/scripts/conformance-lambda.sh
 set -euo pipefail
@@ -26,6 +26,9 @@ while IFS=$'\t' read -r id lang dir target _ _ lambda _; do
         rust) crates+=("$id $target") ;;
     esac
 done <tools/release/drivers.tsv
+# store/memory has no zip (record 0053), but its program keeps the extension mode, so it is built and started all the same.
+mkdir "$tmp/store-memory"
+crates+=("store-memory atoom-store-memory:store-memory")
 for c in "${crates[@]}"; do
     id=${c%% *} target=${c#* }
     cargo build --locked -p "${target%%:*}" --bin "${target##*:}"

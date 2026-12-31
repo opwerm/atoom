@@ -315,6 +315,8 @@ func TestEveryReleasedExtensionStartsAsLambdaStartsIt(t *testing.T) {
 		{name: "aws", id: "aws", args: aws("t", table), env: login},
 		// With the setting the memory lock decides, and that depends on the machine: common/harden has the tests of it.
 		{name: "aws with a key that decrypts", id: "aws", args: aws("k", key), env: login, refused: allow},
+		// Not released as a zip (record 0053), but the program keeps its extension mode: the script builds it all the same.
+		{name: "store-memory", id: "store-memory", args: []string{"--socket", socket("m")}},
 		{name: "source-file", id: "source-file", args: []string{"--socket", socket("f"), "--dir", t.TempDir()}},
 		{name: "notify-mail", id: "notify-mail", args: append(notify(`"mail": {"host": "127.0.0.1", "tls": "starttls", "from": "a@example.com", "username": "a@example.com", "passwordFile": "`+password+`"}`), "--socket", socket("nm"))},
 		{name: "notify-telegram", id: "notify-telegram", args: append(notify(`"telegram": {"tokenFile": "`+bot+`", "url": "http://127.0.0.1:1"}`), "--socket", socket("nt"))},
