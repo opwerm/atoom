@@ -2,16 +2,13 @@ package postgres
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
-	"errors"
 	"fmt"
-	"os"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"atoom.id/common/secretfile"
+	"atoom.id/common/tlsfiles"
 )
 
 // Settings say how the driver reaches PostgreSQL. The host gives a connection string, explicit values, or both (an explicit value wins
@@ -97,44 +94,9 @@ func readPassword(file string) (string, error) {
 // TLSConfig, so a configuration that replaces TLSConfig drops it with no error; here the certificate is in the configuration the driver
 // builds (GetClientCertificate), so it reaches the handshake whichever pgx is linked. The test tls_test.go holds it to that.
 func (s Settings) applyTLS(cc *pgx.ConnConfig) error {
-	if s.TLSCA == "" {
-		if s.TLSCert != "" || s.TLSKey != "" {
-			return errors.New("postgres: a client certificate needs the server's certificate authority (TLSCA, --tls-ca)")
-		}
-		return nil
-	}
-	if (s.TLSCert == "") != (s.TLSKey == "") {
-		return errors.New("postgres: a client certificate needs both the certificate and its key (TLSCert and TLSKey)")
-	}
-	pem, err := os.ReadFile(s.TLSCA)
-	if err != nil {
-		return fmt.Errorf("postgres: read the certificate authority: %w", err)
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(pem) {
-		return errors.New("postgres: the certificate authority file holds no PEM certificate")
-	}
-	base := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
-	if s.TLSCert != "" {
-		cert, key := s.TLSCert, s.TLSKey
-		if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
-			return fmt.Errorf("postgres: the client certificate: %w", err)
-		}
-		base.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-			c, err := tls.LoadX509KeyPair(cert, key)
-			if err != nil {
-				return nil, fmt.Errorf("postgres: the client certificate: %w", err)
-			}
-			return &c, nil
-		}
-	}
-	forHost := func(host string) *tls.Config {
-		c := base.Clone()
-		c.ServerName = s.TLSServerName
-		if c.ServerName == "" {
-			c.ServerName = host
-		}
-		return c
+	forHost, err := tlsfiles.Client("postgres", s.TLSCA, s.TLSCert, s.TLSKey, s.TLSServerName)
+	if err != nil || forHost == nil {
+		return err
 	}
 	cc.TLSConfig = forHost(cc.Host)
 	kept := cc.Fallbacks[:0]
