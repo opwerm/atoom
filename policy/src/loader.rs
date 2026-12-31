@@ -98,7 +98,8 @@ pub enum LoadError {
     /// [`Options::schema`], the program's own, is not a schema.
     Schema(Fault),
     /// The first load found no valid set: the document that was read, by its name in the source, and why. Only [`Loader::start`]
-    /// returns it; a later pass gives the reason alone.
+    /// returns it; a later pass gives the reason alone. The reason is part of the text, so `source` gives none: a chain of errors
+    /// would print it twice.
     Start {
         document: String,
         why: Box<LoadError>,
@@ -123,14 +124,7 @@ impl fmt::Display for LoadError {
     }
 }
 
-impl std::error::Error for LoadError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Start { why, .. } => Some(&**why),
-            _ => None,
-        }
-    }
-}
+impl std::error::Error for LoadError {}
 
 /// The result of one pass, the digest of the set in force after it, and the error of a rejected or unavailable pass.
 #[derive(Clone, Debug, PartialEq, Eq)]

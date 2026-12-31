@@ -33,6 +33,7 @@ type fakeSource struct {
 	doc     []byte
 	version int
 	down    bool
+	stuck   bool // answer unchanged, whatever version is asked about
 	reads   int
 	changed chan struct{}
 }
@@ -76,7 +77,7 @@ func (f *fakeSource) Read(_ context.Context, req *connect.Request[sourcev1alpha1
 	if f.pollAfter > 0 {
 		resp.PollAfter = durationpb.New(f.pollAfter)
 	}
-	if req.Msg.GetIfNoneMatch() == label {
+	if f.stuck || req.Msg.GetIfNoneMatch() == label {
 		resp.Unchanged = true
 	} else {
 		resp.Data = f.doc
@@ -243,9 +244,30 @@ func TestASignedDocumentIsNotPlain(t *testing.T) {
 	if _, err := New(t.Context(), Options{Source: src.client(t)}); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("a document over the bound: %v", err)
 	}
-	// Another name than the default: the source has no such document, and the error names the one that was asked for.
-	if _, err := New(t.Context(), Options{Source: src.client(t), Name: "rules"}); err == nil || !strings.Contains(err.Error(), `the document "rules": `) {
-		t.Fatalf("no such document: %v", err)
+}
+
+// The error of a first load names the document once, whether it was refused or could not be read.
+func TestAFirstLoadNamesTheDocumentOnce(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*fakeSource)
+		asked string
+		want  string
+	}{
+		{"refused", func(f *fakeSource) { f.set([]byte("not json")) }, DefaultName, `at start: the document "policy-bundle": `},
+		{"no such name", func(*fakeSource) {}, "rules", `at start: policy: read "rules": `},
+		{"the source is down", func(f *fakeSource) { f.setDown(true) }, DefaultName, `at start: policy: read "policy-bundle": `},
+		{"unchanged with nothing in force", func(f *fakeSource) { f.set(bundleOf(t, permitAll)); f.stuck = true }, DefaultName, `at start: policy: read "policy-bundle": `},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := newFakeSource(sourcev1alpha1.Watch_NONE)
+			c.setup(src)
+			_, err := New(t.Context(), Options{Source: src.client(t), Name: c.asked})
+			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Count(err.Error(), `"`+c.asked+`"`) != 1 {
+				t.Fatalf("%v, want %q and the name once", err, c.want)
+			}
+		})
 	}
 }
 

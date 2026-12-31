@@ -49,7 +49,7 @@ var cases = []testCase{
 	{"a_word_that_is_there_a_thousand_times", manyTimes},
 	{"word_forms_and_languages", languages},
 	{"an_exact_part_is_found_as_written", exactParts},
-	{"a_document_with_no_text_is_found_by_its_fields", noText},
+	{"a_document_with_no_part_is_found_by_its_fields", noText},
 	{"filters_on_fields", filtersOnFields},
 	{"filters_on_groups", filtersOnGroups},
 	{"the_largest_filters_beside_any_grant", largestFilters},

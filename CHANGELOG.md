@@ -9,12 +9,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Added
 
-- `search/conformance`: a new case, `a_document_with_no_text_is_found_by_its_fields`. The contract always allowed a document with no part; the kit now holds a driver to finding it by its fields, its time and its grant.
+- `search/conformance`: a new case, `a_document_with_no_part_is_found_by_its_fields`. The contract always allowed a document with no part, and [the port's page](search/docs/search-port.md) now states the rule; the kit holds a driver to finding such a document by its fields, its time and its grant.
 - `store/memory` (Go): `Options.Clock`, a clock that the caller sets, for the tests of a host: an item ends and the change log is trimmed by it. nil is the real clock, as before. The Rust store has no such setting.
 
 ### Changed
 
-- `policy`: the error of a first load names the document, by its name in the source: `no valid policy set at start: the document "policy-bundle": …`. **In Rust this is breaking:** `Loader::start` returns the new `LoadError::Start { document, why }`, and the reason that it returned before is in `why`. A schema of the program that is refused is `LoadError::Schema` as before. In Go `errors.Is` and `errors.As` work as before.
+- **Breaking in Rust, `policy`:** the error of a first load names the document once, by its name in the source: `no valid policy set at start: the document "policy-bundle": …` in Rust, and in Go for a refused document (a failed read named it already). `Loader::start` returns the new `LoadError::Start { document, why }`, and the reason that it returned before is in `why`; a `match` over all of `LoadError` needs an arm for `Start`. A schema of the program that is refused is `LoadError::Schema` as before. In Go `errors.Is` and `errors.As` work as before.
 
 ### Removed
 

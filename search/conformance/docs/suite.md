@@ -35,7 +35,7 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 | `a_word_that_is_there_a_thousand_times` | 1,201 times in one part: phrases near its end, no phrase that is not there, counts of documents |
 | `word_forms_and_languages` | a hint, no hint and a hint of another language; the languages of a query; pairs of forms both ways |
 | `an_exact_part_is_found_as_written` | names and addresses: no other form finds or hides them, a beginning and a phrase do; marks in such a part |
-| `a_document_with_no_text_is_found_by_its_fields` | documents with fields and no part: a query with no text finds them newest first, under filters, ranges, `none` and a time, with facets; a `set` and a removal of one |
+| `a_document_with_no_part_is_found_by_its_fields` | documents with fields and no part: a query with no text finds them newest first, under filters, ranges, `none` and a time, with facets; a `set` and a removal of one |
 | `filters_on_fields` | one value and many, ranges, time, `none`, documents without the field |
 | `filters_on_groups` | all conditions hold for one element; `none` of a group |
 | `the_largest_filters_beside_any_grant` | one filter of 2,000 values, as it is and turned round with `none`; 25,600 values in 16 filters, and in 16 conditions of 16 filters on a group; each beside 1 to 100 scopes and tenants, with and without words; one value more in a filter, or in all of them together, is refused |
