@@ -19,6 +19,10 @@ Libraries that changed since v0.43.1:
 - `transcribe/openai`: the version of its rules is 3, so its `build` changes. A host that keeps texts and refusals by `build` may make everything again; texts come out as before, only refusals of FLAC, MP4 and WebM can differ. Put the revision of the server's image into `--engine-version` ([the server](transcribe/openai/README.md#the-server)).
 - `transcribe/openai`: a good recording that the host named as another kind the driver takes, such as a WAV file named `audio/ogg`, is sent as what its bytes are; before, it was refused as `kind`. A host that keeps such refusals by `build` can send those recordings again. An Ogg or FLAC file with an ID3v2 tag in front, also refused as `kind` before, is now sent without the tag.
 
+### Documentation
+
+- [Upgrading](docs/upgrading.md): one table of what each release since v0.24.0 asks of a user.
+
 ## v0.43.1 - 2026-12-31
 
 One version for the whole repository: every library is tagged 0.43.1, changed or not.
