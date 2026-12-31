@@ -47,6 +47,9 @@ type Options struct {
 	SweepInterval time.Duration // of RunSweeper; 0 is DefaultSweepInterval
 	Retention     time.Duration // of the change log; 0 is DefaultRetention, at most MaxRetention
 	AllowRestore  bool          // serves Restore: whoever can call it can name the version of an item
+	// Clock says what time it is, for the tests of a host: by it an item ends and the change log is trimmed. nil is the real clock. The
+	// store calls it with its lock held, so it must not call the store. RunSweeper still ticks by the real clock.
+	Clock func() time.Time
 }
 
 // Store is the engine. It is an ItemServiceHandler.
@@ -75,7 +78,10 @@ func New(o Options) (*Store, error) {
 	if o.Retention < 0 || o.Retention > MaxRetention {
 		return nil, errors.New("memory: the retention of the change log is 0 to 7 days")
 	}
-	s := &Store{options: o, now: time.Now}
+	s := &Store{options: o, now: o.Clock}
+	if s.now == nil {
+		s.now = time.Now
+	}
 	s.Reset()
 	return s, nil
 }
