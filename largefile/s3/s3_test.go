@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"slices"
 	"strings"
 	"sync"
@@ -365,50 +366,111 @@ func (s *syncBuffer) String() string {
 // store is another process).
 func TestOneChunkInMemory(t *testing.T) {
 	const size = 32 * largefile.ReadMaxBytes // 128 MiB
-	const most = 64 << 20
+	const most = 32 << 20                    // what the live heap may grow by: a few chunks of the driver and its caller
 	r := start(t)
 	_, c := driver(t, s3.Options{S3: r.client, Bucket: bucket})
 	h := sha256.New()
 	_, _ = io.Copy(h, &zeros{size})
 	f := largefile.File{Path: "big", Size: size, SHA256: [32]byte(h.Sum(nil))}
 
-	runtime.GC()
-	var start, now runtime.MemStats
-	runtime.ReadMemStats(&start)
-	var peak uint64
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for {
-			runtime.ReadMemStats(&now)
-			peak = max(peak, now.HeapAlloc)
-			select {
-			case <-done:
-				return
-			case <-time.After(5 * time.Millisecond):
-			}
-		}
-	})
+	mem := watchHeap()
 	ctx := context.Background()
-	if err := largefile.Put(ctx, c, f, &zeros{size}); err != nil {
+	if err := largefile.Put(ctx, c, f, mem.reader(&zeros{size})); err != nil {
 		t.Fatal(err)
 	}
 	rd, _, err := largefile.Open(ctx, c, "big", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := io.Copy(io.Discard, rd)
+	n, err := io.Copy(mem.writer(io.Discard), rd)
 	_ = rd.Close()
-	close(done)
-	wg.Wait()
+	grown := mem.grown()
 	if err != nil || n != size {
 		t.Fatalf("read %d: %v", n, err)
 	}
-	grown := int64(peak) - int64(start.HeapAlloc) //nolint:gosec // heap sizes
-	t.Logf("a file of %d MiB: the heap grew by at most %d MiB", size>>20, grown>>20)
+	t.Logf("a file of %d MiB: the live heap grew by at most %d MiB", size>>20, grown>>20)
 	if grown > most {
-		t.Errorf("the heap grew by %d bytes; want at most %d", grown, most)
+		t.Errorf("the live heap grew by %d bytes; want at most %d", grown, most)
 	}
+}
+
+// liveHeap watches the heap of a run: what is LIVE, which the last collection marked ("/gc/heap/live:bytes"), and not what is
+// allocated, which also counts the garbage that is not swept yet and so depends on when the collector gets to run. It makes the
+// collections itself: at every heapStep of the bytes that pass through its reader or writer, and on a clock for the parts of a
+// run where none pass.
+type liveHeap struct {
+	mu          sync.Mutex
+	start, peak uint64
+	done        chan struct{}
+	wg          sync.WaitGroup
+}
+
+const heapStep = 8 << 20
+
+func watchHeap() *liveHeap {
+	h := &liveHeap{done: make(chan struct{})}
+	h.start = h.look()
+	h.wg.Go(func() {
+		for {
+			select {
+			case <-h.done:
+				return
+			case <-time.After(100 * time.Millisecond):
+				h.look()
+			}
+		}
+	})
+	return h
+}
+
+// look collects, and reads what that collection marked.
+func (h *liveHeap) look() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	runtime.GC()
+	s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(s)
+	h.peak = max(h.peak, s[0].Value.Uint64())
+	return s[0].Value.Uint64()
+}
+
+// grown stops the watch and says by how much the live heap grew at most.
+func (h *liveHeap) grown() int64 {
+	close(h.done)
+	h.wg.Wait()
+	return int64(h.peak) - int64(h.start) //nolint:gosec // heap sizes
+}
+
+func (h *liveHeap) reader(r io.Reader) io.Reader { return &stepped{h: h, r: r} }
+
+func (h *liveHeap) writer(w io.Writer) io.Writer { return &stepped{h: h, w: w} }
+
+// stepped makes the heap be looked at as the bytes pass.
+type stepped struct {
+	h *liveHeap
+	r io.Reader
+	w io.Writer
+	n int
+}
+
+// pass counts n bytes, and looks at the first of them, at every heapStep and at the end.
+func (s *stepped) pass(n int, end bool) {
+	before := s.n
+	s.n += n
+	if end || before == 0 || before/heapStep != s.n/heapStep {
+		s.h.look()
+	}
+}
+
+func (s *stepped) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	s.pass(n, err != nil) // at the end, whoever collects all before it sends holds all of it
+	return n, err
+}
+
+func (s *stepped) Write(p []byte) (int, error) {
+	s.pass(len(p), false) // while the writer's source still holds p, and whatever p is a part of
+	return s.w.Write(p)
 }
 
 type zeros struct{ left int }

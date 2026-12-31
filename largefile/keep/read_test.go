@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"slices"
 	"strings"
 	"sync"
@@ -849,7 +850,7 @@ func TestOverTheFsDriver(t *testing.T) {
 // TestOnePieceInMemory reads a file 32 pieces long, and watches the heap of both ends.
 func TestOnePieceInMemory(t *testing.T) {
 	const size = 32 * largefile.PieceBytes // 256 MiB
-	const most = 64 << 20                  // what the heap may grow by: one piece, a few chunks of both ends and their garbage
+	const most = 40 << 20                  // what the live heap may grow by: one piece and a few chunks of both ends
 	s, c := newStore(t, "one", nil)
 	out, err := os.Create(filepath.Join(s.root, path))
 	if err != nil {
@@ -870,40 +871,91 @@ func TestOnePieceInMemory(t *testing.T) {
 	f := keep.File{Path: path, Sums: h.Sum()}
 
 	for way, open := range both(keep.Reader{Stores: []keep.Copy{c}}) {
-		runtime.GC()
-		var start runtime.MemStats
-		runtime.ReadMemStats(&start)
-		var peak uint64
-		done := make(chan struct{})
-		var wg sync.WaitGroup
-		wg.Go(func() {
-			for {
-				var m runtime.MemStats
-				runtime.ReadMemStats(&m)
-				peak = max(peak, m.HeapAlloc)
-				select {
-				case <-done:
-					return
-				case <-time.After(5 * time.Millisecond):
-				}
-			}
-		})
+		mem := watchHeap()
 		rc, err := open(context.Background(), f, 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		got := sha256.New()
-		n, err := io.Copy(got, rc)
+		n, err := io.Copy(mem.writer(got), rc)
 		_ = rc.Close()
-		close(done)
-		wg.Wait()
+		grown := mem.grown()
 		if err != nil || n != size || [32]byte(got.Sum(nil)) != f.SHA256 {
 			t.Fatalf("%s: read %d: %v", way, n, err)
 		}
-		grown := int64(peak) - int64(start.HeapAlloc) //nolint:gosec // heap sizes
-		t.Logf("%s, a file of %d MiB: the heap grew by at most %d MiB", way, size>>20, grown>>20)
+		t.Logf("%s, a file of %d MiB: the live heap grew by at most %d MiB", way, size>>20, grown>>20)
 		if grown > most {
-			t.Errorf("%s: the heap grew by %d bytes; want at most %d", way, grown, most)
+			t.Errorf("%s: the live heap grew by %d bytes; want at most %d", way, grown, most)
 		}
 	}
+}
+
+// liveHeap watches the heap of a run: what is LIVE, which the last collection marked ("/gc/heap/live:bytes"), and not what is
+// allocated, which also counts the garbage that is not swept yet and so depends on when the collector gets to run. It makes the
+// collections itself: at every heapStep of the bytes that pass through its reader or writer, and on a clock for the parts of a
+// run where none pass.
+type liveHeap struct {
+	mu          sync.Mutex
+	start, peak uint64
+	done        chan struct{}
+	wg          sync.WaitGroup
+}
+
+const heapStep = 8 << 20
+
+func watchHeap() *liveHeap {
+	h := &liveHeap{done: make(chan struct{})}
+	h.start = h.look()
+	h.wg.Go(func() {
+		for {
+			select {
+			case <-h.done:
+				return
+			case <-time.After(100 * time.Millisecond):
+				h.look()
+			}
+		}
+	})
+	return h
+}
+
+// look collects, and reads what that collection marked.
+func (h *liveHeap) look() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	runtime.GC()
+	s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(s)
+	h.peak = max(h.peak, s[0].Value.Uint64())
+	return s[0].Value.Uint64()
+}
+
+// grown stops the watch and says by how much the live heap grew at most.
+func (h *liveHeap) grown() int64 {
+	close(h.done)
+	h.wg.Wait()
+	return int64(h.peak) - int64(h.start) //nolint:gosec // heap sizes
+}
+
+func (h *liveHeap) writer(w io.Writer) io.Writer { return &stepped{h: h, w: w} }
+
+// stepped makes the heap be looked at as the bytes pass.
+type stepped struct {
+	h *liveHeap
+	w io.Writer
+	n int
+}
+
+// pass counts n bytes, and looks at the first of them, at every heapStep and at the end.
+func (s *stepped) pass(n int, end bool) {
+	before := s.n
+	s.n += n
+	if end || before == 0 || before/heapStep != s.n/heapStep {
+		s.h.look()
+	}
+}
+
+func (s *stepped) Write(p []byte) (int, error) {
+	s.pass(len(p), false) // while the writer's source still holds p, and whatever p is a part of
+	return s.w.Write(p)
 }
