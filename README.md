@@ -31,8 +31,8 @@ Each product keeps its own repository and pins the atoom version it uses. What e
 | [session](https://github.com/truvity/session) | The `seal` and `token` blocks, the key, store, source and transport ports with their drivers, [policy](policy/README.md) and [socket](socket/README.md). It runs a `seal` block, mints tokens and hardens its process. | In use. |
 | [audit](https://github.com/truvity/audit) | The `seal` block, with its key and store drivers, in its seal service; blob, store and transport drivers in its writer; the source driver in its config reader; the transport port in its emitter. | In use, in Go and in Rust. |
 | [quota](https://github.com/truvity/quota) | The store port, [common](common/README.md), [socket](socket/README.md) and the transport port. quota is a block that lives in its own repository and moves here at its second consumer. | In use. |
-| [url-shortener](https://github.com/truvity/url-shortener) | quota, and from atoom the store port with its postgres driver, the transport port with its NATS driver, [common](common/README.md) and [socket](socket/README.md). It is quota's first consumer. | In use, on older pins (0.17 and 0.18). |
-| [ritueel](https://github.com/opwerm/ritueel) | The key port and its [software](key/software/README.md) driver, in process, for the keys of a test root. | In use, pinned at 0.10.0 on purpose. |
+| [url-shortener](https://github.com/truvity/url-shortener) | quota, and from atoom the store port with its postgres driver, the transport port with its NATS driver, [common](common/README.md) and [socket](socket/README.md). It is quota's first consumer. | In use. |
+| [ritueel](https://github.com/opwerm/ritueel) | The key port and its [software](key/software/README.md) driver, in process, for the keys of a test root. | In use. |
 | [sluis](https://github.com/opwerm/sluis) | v1 does not use atoom. v2 uses the store, key, source, blob, transport, index and destination ports with drivers, and its store actor hosts the `state` block. | In development. |
 
 ## Status
@@ -41,7 +41,7 @@ The current version is the latest tag on the [releases page](https://github.com/
 
 | Port | What it abstracts | Drivers built |
 | --- | --- | --- |
-| [key](key/README.md) | private keys: sign, agree, attest | [software](key/software/README.md), [yubikeypiv](key/yubikeypiv/README.md), [awskms](key/awskms/README.md), [openbao](key/openbao/README.md), [yubikey](key/yubikey/README.md) (a library, first slice) |
+| [key](key/README.md) | private keys: sign, agree, attest | [software](key/software/README.md), [yubikeypiv](key/yubikeypiv/README.md), [awskms](key/awskms/README.md), [openbao](key/openbao/README.md), [service](key/service/README.md) (the root layer over a service of the `seal` contract, [record 0083](docs/decisions/0083-the-root-of-an-installation-without-a-cloud-key-service.md)), [yubikey](key/yubikey/README.md) (a library, first slice) |
 | [store](store/README.md) | items with versions, expiry, indexes and a change log | [rqlite](store/rqlite/README.md), [memory](store/memory/README.md), [dynamodb](store/dynamodb/README.md), [postgres](store/postgres/README.md) |
 | [source](source/README.md) | named values and their bytes | [file](source/file/README.md), [credential](source/credential/README.md), [appconfig](source/appconfig/README.md), [ssm](source/ssm/README.md) |
 | [blob](blob/README.md) | write-once objects and conditional pointers | [fs](blob/fs/README.md), [fsreadonly](blob/fsreadonly/README.md), [s3](blob/s3/README.md); beside the drivers, the [receiver](blob/receiver/README.md) that lets other machines only add and the library [copies](blob/copies/README.md) ([record 0089](docs/decisions/0089-a-log-of-files-that-never-change-is-copied-in-order.md)) |
@@ -75,7 +75,7 @@ Planned: the block `export`, the rest of the block `state`, the rest of the Yubi
 
 - [Documentation index](docs/README.md): every document, the port, block and driver pages included.
 - [Architecture](docs/architecture.md): the layout of the repository, the kinds of thing in it and the dependency rules.
-- [Decision records](docs/decisions/README.md): what was decided and why; the two newest are what atoom proves and versioning and consumption.
+- [Decision records](docs/decisions/README.md): what was decided and why.
 - [The plan](docs/plan.md): what is built, and the steps that come next; [session as a consumer](docs/plan.md#session-as-a-consumer) lists what truvity/session asks of atoom.
 - [The call context](docs/call-context.md): the deadline and the correlation id that every client of a port sends and every thin main hands down.
 - [The socket guard](docs/socket-guard.md): how every thin main guards its UNIX socket.
