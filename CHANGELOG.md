@@ -7,6 +7,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Added
+
+- `search/conformance`: a new case, `a_document_with_no_text_is_found_by_its_fields`. The contract always allowed a document with no part; the kit now holds a driver to finding it by its fields, its time and its grant.
+
 ### Removed
 
 - The Lambda extension zip of `store/memory` is no longer built ([record 0053](docs/decisions/0053-a-block-moves-in-at-its-second-consumer-its-origin-adopts-it-and-an-unused-piece-leaves-the-release-table.md)). The driver's tarball, packages and image stay; a Go function links the library.
