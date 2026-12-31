@@ -109,7 +109,7 @@ When the texts of the check are the ones refused `bound`, the check fails and th
 | `--wall` | 5 min | the longest one call may take |
 | `--concurrency`, `--question-concurrency` | 1, 2 | calls with documents and with questions at once |
 | `--check-every` | 10 min | how long a passed check is good |
-| `--check-ahead` | off | renew a passed check of the texts before it runs out, so that no call waits for it; it sends requests while nobody calls ([checking ahead](../docs/embed-port.md#checking-ahead)) |
+| `--check-ahead` | off | renew a passed check of the texts before it runs out, so that a call does not wait for it while a pass is good; it sends requests while nobody calls ([checking ahead](../docs/embed-port.md#checking-ahead)) |
 | `--pictures` | none | take pictures too; the only value is `llama.cpp` |
 | `--picture-tokens` | none | required with `--pictures`: the tokens the server gives a picture |
 | `--picture-bytes` | 32 MiB | bytes of one picture |

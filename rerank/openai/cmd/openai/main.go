@@ -187,19 +187,25 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 			return 2
 		}
 		path, h := d.Handler()
-		// The renewal ends with the server, also with one that could not serve, and is waited for.
-		ctx, cancel := context.WithCancel(ctx)
-		var renewal sync.WaitGroup
-		if ahead {
-			renewal.Go(func() { d.Renew(ctx) })
-		}
-		err = atoomsocket.Serve(ctx, cfg, path, h)
-		cancel()
-		renewal.Wait()
+		err = serveBeside(ctx, ahead, d.Renew, func(ctx context.Context) error { return atoomsocket.Serve(ctx, cfg, path, h) })
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "openai:", err)
 			return 1
 		}
 		return 0
 	})
+}
+
+// serveBeside serves, with renew beside it when the settings ask for that, and returns when both have ended. The renewal ends with
+// the server, also with one that could not serve.
+func serveBeside(ctx context.Context, ahead bool, renew func(context.Context), serve func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var renewal sync.WaitGroup
+	if ahead {
+		renewal.Go(func() { renew(ctx) })
+	}
+	err := serve(ctx)
+	cancel()
+	renewal.Wait()
+	return err
 }

@@ -3,12 +3,16 @@ package rerank_test
 import (
 	"bytes"
 	"context"
+	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"atoom.id/model"
 	"atoom.id/rerank"
 )
 
@@ -238,10 +242,10 @@ func TestARenewalThatCannotRunDoesNotMakeAPassLastLonger(t *testing.T) {
 				after(time.Second + time.Nanosecond)
 				_, err = ask(t.Context(), s, "q", "one")
 				want(t, "after the end", err, reason, true)
-				// Tried again once a minute, with one line for the reason.
+				// Tried again with a growing pause, with one line for the reason.
 				tries := checksOf(b)
 				after(10 * time.Minute)
-				if got := checksOf(b) - tries; got != 10 {
+				if got := checksOf(b) - tries; got < 1 || got > 3 {
 					t.Errorf("%d tries in ten minutes", got)
 				}
 				if got := strings.Count(logs.String(), "could not run"); got != 1 {
@@ -280,17 +284,31 @@ func TestARenewalIsHeldToTheWallTimeAndToTheStop(t *testing.T) {
 			t.Errorf("after %v: %s", time.Since(start), logs.String())
 		}
 	})
-	// A renewal that is stopped leaves the pass as it was: a host may serve on.
-	synctest.Test(t, func(t *testing.T) {
-		s, b := passed(t, nil)
-		b.set(hangs, nil)
-		stop := renewing(s)
-		after(rerank.DefaultCheckEvery * 3 / 4)
-		stop()
-		if state(s) != checked {
-			t.Errorf("%v", state(s))
-		}
-	})
+	// A renewal that is given up leaves the pass as it was, whatever the backend gives then: a host may serve on.
+	for name, then := range map[string]does{
+		"an error":       fails(rerank.ReasonEngine),
+		"another order":  values(0, 1),
+		"a refused text": gives(rerank.Score{Refused: rerank.ReasonDeclined}, rerank.Score{}),
+		"a killed text":  gives(rerank.Score{Refused: rerank.ReasonKilled}, rerank.Score{}),
+		"no scores":      gives(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				s, b := passed(t, func(c *rerank.Config) { c.Logger = slog.New(slog.NewTextHandler(&logs, nil)) })
+				b.set(func(ctx context.Context, q string, c []string) (rerank.Output, error) {
+					<-ctx.Done()
+					return then(ctx, q, c)
+				}, nil)
+				stop := renewing(s)
+				after(rerank.DefaultCheckEvery * 3 / 4)
+				stop()
+				if state(s) != checked || logs.Len() != 0 {
+					t.Errorf("%v: %s", state(s), logs.String())
+				}
+			})
+		})
+	}
 	// With nothing to check with it waits for the stop.
 	synctest.Test(t, func(t *testing.T) {
 		b := newServer()
@@ -303,44 +321,6 @@ func TestARenewalIsHeldToTheWallTimeAndToTheStop(t *testing.T) {
 			t.Errorf("%q", b.calls())
 		}
 	})
-}
-
-// The renewal of a pass that is still good is cut where the pass ends, or at the wall time when that is sooner.
-func TestARenewalEndsWithItsPass(t *testing.T) {
-	every := rerank.DefaultCheckEvery
-	for name, tc := range map[string]struct {
-		wallMs uint64
-		lasts  time.Duration
-		checks int // of the call that comes after the pass
-	}{"the end of the pass": {300_000, every / 4, 1}, "the wall time": {1000, time.Second, 0}} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				s, b := passed(t, func(c *rerank.Config) {
-					c.Limits = rerank.DefaultLimits()
-					c.Limits.WallMs = tc.wallMs
-				})
-				f, ended := hangsOnce(down)
-				b.set(f, nil)
-				defer renewing(s)()
-				after(every*3/4 + tc.lasts - time.Nanosecond)
-				if over(ended) || state(s) != checked {
-					t.Fatalf("cut too soon: %v", state(s))
-				}
-				after(time.Nanosecond)
-				// It could not run, which is not a wrong server.
-				if !over(ended) || state(s) != unchecked {
-					t.Fatalf("not cut after %v: %v", tc.lasts, state(s))
-				}
-				// What comes after the pass does not wait: it checks for itself, or a later renewal, tried after a pause, has done it.
-				after(every/4 - min(tc.lasts, every/4) + time.Nanosecond)
-				before := checksOf(b)
-				atOnce(t, s, "ok")
-				if checksOf(b) != before+tc.checks {
-					t.Errorf("%d checks", checksOf(b)-before)
-				}
-			})
-		})
-	}
 }
 
 // With no pass that is good, a call stops the renewal that hangs and checks for itself, as it does with no Renew.
@@ -409,4 +389,120 @@ func hangsOnce(then does) (f does, ended chan struct{}) {
 		}
 		return then(ctx, q, c)
 	}, ended
+}
+
+// A healthy server whose check is slow next to CheckEvery: a call pays nothing for the renewal and nothing is lost.
+func TestASlowCheckCostsACallNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const slow = 20 * time.Second
+		takes := func(ctx context.Context, q string, c []string) (rerank.Output, error) {
+			select {
+			case <-time.After(slow):
+				return down(ctx, q, c)
+			case <-ctx.Done():
+				return fails(rerank.ReasonEngine)(ctx, q, c)
+			}
+		}
+		b := newServer()
+		b.set(takes, takes)
+		c := config(b, &bytes.Buffer{})
+		c.CheckEvery = time.Minute
+		s := service(t, c)
+		defer renewing(s)()
+		after(50 * time.Second)
+		before := checksOf(b) // the second renewal is at work
+		start := time.Now()
+		_, err := ask(t.Context(), s, "q", "one")
+		want(t, "a long call", err, "ok", false)
+		if got := time.Since(start); got != slow || before != 2 || checksOf(b) != before || state(s) != checked {
+			t.Errorf("%v, %d and %d checks, %v", got, before, checksOf(b)-before, state(s))
+		}
+	})
+}
+
+// The pause grows after each check that does not pass, up to CheckEvery, keeps to what the server asks for, and goes back at a
+// pass, also one of a call.
+func TestThePauseOfARenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		// What the server did and does, held for the race detector: the test changes it while the renewal pauses.
+		var mu sync.Mutex
+		var at []time.Duration
+		var wait time.Duration
+		var good bool
+		set := func(f func()) {
+			mu.Lock()
+			defer mu.Unlock()
+			f()
+		}
+		tried := func() (got []time.Duration) {
+			set(func() { got = slices.Clone(at) })
+			return got
+		}
+		b := newServer()
+		b.set(func(ctx context.Context, q string, c []string) (rerank.Output, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			at = append(at, time.Since(start))
+			if good {
+				return down(ctx, q, c)
+			}
+			return rerank.Output{}, model.Refuse(rerank.ReasonQuota, &model.Attempt{RetryAfter: wait})
+		}, nil)
+		s := service(t, config(b, &bytes.Buffer{}))
+		defer renewing(s)()
+		synctest.Wait()
+		after(35 * time.Minute)
+		m := time.Minute
+		if want := []time.Duration{0, m, 3 * m, 7 * m, 15 * m, 25 * m, 35 * m}; !slices.Equal(tried(), want) {
+			t.Fatalf("tries at %v", tried())
+		}
+		set(func() { at = nil })
+		after(24 * time.Hour)
+		if len(tried()) != 144 {
+			t.Errorf("%d tries in a day", len(tried()))
+		}
+		// What the server asks for is kept to.
+		set(func() { wait = 30 * m })
+		after(10 * m)
+		set(func() { at = nil })
+		after(29 * m)
+		if len(tried()) != 0 {
+			t.Errorf("before what the server asked for: %v", tried())
+		}
+		after(11 * m)
+		if len(tried()) != 1 {
+			t.Errorf("after it: %v", tried())
+		}
+		// A call passes while the renewal pauses, and a failed call loses that pass: tried soon again, after a short pause.
+		set(func() { wait, good = 0, true })
+		_, err := ask(t.Context(), s, "q", "one")
+		want(t, "a call that checks", err, "ok", false)
+		after(m)
+		set(func() { good = false })
+		b.set(nil, fails(rerank.ReasonEngine))
+		_, err = ask(t.Context(), s, "q", "away")
+		want(t, "away", err, rerank.ReasonEngine, true)
+		set(func() { at = nil })
+		from := time.Since(start)
+		after(4*m + 30*time.Second)
+		if at := tried(); len(at) != 3 || at[0]-from > m || at[1]-at[0] != m || at[2]-at[1] != 2*m {
+			t.Errorf("after a pass, from %v: %v", from, at)
+		}
+	})
+}
+
+// A CheckEvery under a second does not make the renewal run without rest.
+func TestARenewalRestsASecondAtLeast(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newServer()
+		c := config(b, &bytes.Buffer{})
+		c.CheckEvery = time.Millisecond
+		s := service(t, c)
+		defer renewing(s)()
+		after(10 * time.Second)
+		if got := checksOf(b); got != 11 {
+			t.Errorf("%d checks in ten seconds", got)
+		}
+	})
 }

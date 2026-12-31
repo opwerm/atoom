@@ -68,7 +68,9 @@ The log has one line when a check fails or cannot run, and no more while the rea
 
 ### Checking ahead
 
-A call that comes after the pass is older than `CheckEvery` runs the check in front of itself and waits for it. A host whose calls are further apart than that pays it nearly every time. `Service.Renew(ctx)` renews the pass before it runs out, so that no call waits: it checks once at the start, then when three quarters of `CheckEvery` have passed since the last pass, and runs until its context ends. It looks at the pass once a minute (or once a `CheckEvery`, when that is shorter), so a pass lost by a failed call is renewed within that time, and a check that failed or could not run is tried again after that pause.
+A call that comes after the pass is older than `CheckEvery` runs the check in front of itself and waits for it. A host whose calls are further apart than that pays it nearly every time. `Service.Renew(ctx)` renews the pass before it runs out, so that a call does not wait for the check while a pass is good. **Calls still wait** at the start, after a failed check. It checks once at the start, then when three quarters of `CheckEvery` have passed since the last pass, and runs until its context ends. It looks at the pass once a minute (or once a `CheckEvery`, when that is shorter, and never more often than once a second), so a pass lost by a failed call is renewed within that time.
+
+After a check that failed or could not run, the pause to the next try starts there and doubles up to `CheckEvery`, and it is not shorter than a `Retry-After` of the server. The first pass, also one of a call, brings it back.
 
 It is **off unless the host asks for it**: `New` starts nothing, a host runs `Renew` beside its server and waits for it at stop, and the program of the driver does so with `--check-ahead`. Two reasons:
 
@@ -78,13 +80,19 @@ It is **off unless the host asks for it**: `New` starts nothing, a host runs `Re
 What holds of a check holds of a renewal:
 
 - No call waits for a renewal. It goes through on a pass that is still good, also while a renewal is at work. One that needs a check of its own, at the start, after a failed check or a lost pass, stops the renewal and checks for itself, as with no renewal.
-- A renewal never outlasts the pass it renews: it has until that pass ends, and never more than `wall_ms`. A renewal cut there could not run: it says nothing against the server's model.
 - A renewal that finds a wrong server makes **every call `denied` at once**, one at work too, until a check passes.
 - A renewal does not give back a pass that a failed call lost while it ran, nor undo a failure found while it ran.
 - A renewal that cannot run never makes a pass last longer than `CheckEvery`.
-- It takes none of the places of the calls, so the server can have one request more than they allow. One check runs at a time.
+- It takes none of the places of the calls, so the server can have one request more than they allow. One check runs at a time, bounded by `wall_ms`. A server with a limit of its own that is as tight as the places can then answer `quota` to a call.
 
-Each renewal that passes has a line in the log, `rerank: the score check passed ahead of time`. A check that could not run or failed has one line for each reason, as in front of a call.
+With the default `CheckEvery` of 10 minutes and nobody calling:
+
+| The server | A day |
+| --- | --- |
+| healthy | 192 checks a day, each of four requests with the default `--server-batch`, 768 requests |
+| away or wrong | about 150 tries, after pauses of 1, 2, 4, 8 and then 10 minutes. A try at a server that is away is one request, at a wrong one at most a whole check |
+
+Each renewal that passes has a line in the log, `rerank: the score check passed ahead of time`. A check that could not run or failed has one line for each reason, as in front of a call. The client of the model server writes its own line for each try, `model: a re-ranking`.
 
 ## Outcomes of a call
 

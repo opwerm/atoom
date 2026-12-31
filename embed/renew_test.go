@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"atoom.id/embed"
+	"atoom.id/model"
 )
 
 // renewing runs Renew beside the test; stop ends it and waits for its end.
@@ -197,10 +200,10 @@ func TestARenewalThatCannotRunDoesNotMakeAPassLastLonger(t *testing.T) {
 				after(time.Second + time.Nanosecond)
 				_, err = documents(t, s, "d")
 				want(t, "after the end", err, reason, true)
-				// Tried again once a minute, with one line for the reason.
+				// Tried again with a growing pause, with one line for the reason.
 				tries := b.checked()
 				after(10 * time.Minute)
-				if got := b.checked() - tries; got != 10 {
+				if got := b.checked() - tries; got < 1 || got > 3 {
 					t.Errorf("%d tries in ten minutes", got)
 				}
 				if got := strings.Count(logs.String(), "could not run"); got != 1 {
@@ -239,17 +242,32 @@ func TestARenewalIsHeldToTheWallTimeAndToTheStop(t *testing.T) {
 			t.Errorf("after %v: %s", time.Since(start), logs.String())
 		}
 	})
-	// A renewal that is stopped leaves the pass as it was: a host may serve on.
-	synctest.Test(t, func(t *testing.T) {
-		s, b := passed(t, nil)
-		b.setReference(hangs)
-		stop := renewing(s)
-		after(embed.DefaultCheckEvery * 3 / 4)
-		stop()
-		if check(s) != checked {
-			t.Errorf("%v", check(s))
-		}
-	})
+	// A renewal that is given up leaves the pass as it was, whatever the backend gives then: a host may serve on.
+	for name, then := range map[string]does{
+		"an error":       fails(embed.ReasonEngine),
+		"another vector": wrongServer,
+		"a refused text": items(embed.Embedding{Refused: embed.ReasonDeclined}),
+		"a killed text":  items(embed.Embedding{Refused: embed.ReasonKilled}),
+		"no items":       items(),
+		"a restart":      func(context.Context, []string) (embed.Output, error) { return embed.Output{Restarted: true}, nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				s, b := passed(t, func(c *embed.Config) { c.Logger = slog.New(slog.NewTextHandler(&logs, nil)) })
+				b.setReference(func(ctx context.Context, texts []string) (embed.Output, error) {
+					<-ctx.Done()
+					return then(ctx, texts)
+				})
+				stop := renewing(s)
+				after(embed.DefaultCheckEvery * 3 / 4)
+				stop()
+				if check(s) != checked || logs.Len() != 0 {
+					t.Errorf("%v: %s", check(s), logs.String())
+				}
+			})
+		})
+	}
 	// With nothing to check with it waits for the stop.
 	synctest.Test(t, func(t *testing.T) {
 		b := script()
@@ -277,41 +295,6 @@ func TestThePictureCheckIsNotRenewed(t *testing.T) {
 			t.Errorf("%d pictures, %v", len(b.pictures), check(s))
 		}
 	})
-}
-
-// The renewal of a pass that is still good is cut where the pass ends, or at the wall time when that is sooner.
-func TestARenewalEndsWithItsPass(t *testing.T) {
-	every := embed.DefaultCheckEvery
-	for name, tc := range map[string]struct {
-		wallMs uint64
-		lasts  time.Duration
-		checks int // of the call that comes after the pass
-	}{"the end of the pass": {300_000, every / 4, 1}, "the wall time": {1000, time.Second, 0}} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				s, b := passed(t, func(c *embed.Config) { c.Limits.WallMs = tc.wallMs })
-				f, ended := hangsOnce(gives(1, 0))
-				b.setReference(f)
-				defer renewing(s)()
-				after(every*3/4 + tc.lasts - time.Nanosecond)
-				if over(ended) || check(s) != checked {
-					t.Fatalf("cut too soon: %v", check(s))
-				}
-				after(time.Nanosecond)
-				// It could not run, which is not a wrong server.
-				if !over(ended) || check(s) != unchecked {
-					t.Fatalf("not cut after %v: %v", tc.lasts, check(s))
-				}
-				// What comes after the pass does not wait: it checks for itself, or a later renewal, tried after a pause, has done it.
-				after(every/4 - min(tc.lasts, every/4) + time.Nanosecond)
-				before := b.checked()
-				atOnce(t, s, "ok")
-				if b.checked() != before+tc.checks {
-					t.Errorf("%d checks", b.checked()-before)
-				}
-			})
-		})
-	}
 }
 
 // With no pass that is good, a call stops the renewal that hangs and checks for itself, as it does with no Renew.
@@ -380,4 +363,121 @@ func hangsOnce(then does) (f does, ended chan struct{}) {
 		}
 		return then(ctx, texts)
 	}, ended
+}
+
+// A healthy server whose check is slow next to CheckEvery: a call pays nothing for the renewal and nothing is lost.
+func TestASlowCheckCostsACallNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const slow = 20 * time.Second
+		takes := func(ctx context.Context, texts []string) (embed.Output, error) {
+			select {
+			case <-time.After(slow):
+				return gives(1, 0)(ctx, texts)
+			case <-ctx.Done():
+				return fails(embed.ReasonEngine)(ctx, texts)
+			}
+		}
+		b := script()
+		b.setReference(takes)
+		b.set("d: long", takes)
+		c := config(b, &bytes.Buffer{})
+		c.CheckEvery = time.Minute
+		s := service(t, c)
+		defer renewing(s)()
+		after(50 * time.Second)
+		before := b.checked() // the second renewal is at work
+		start := time.Now()
+		_, err := documents(t, s, "long")
+		want(t, "a long call", err, "ok", false)
+		if got := time.Since(start); got != slow || before != 2 || b.checked() != before || check(s) != checked {
+			t.Errorf("%v, %d and %d checks, %v", got, before, b.checked()-before, check(s))
+		}
+	})
+}
+
+// The pause grows after each check that does not pass, up to CheckEvery, keeps to what the server asks for, and goes back at a
+// pass, also one of a call.
+func TestThePauseOfARenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		// What the server did and does, held for the race detector: the test changes it while the renewal pauses.
+		var mu sync.Mutex
+		var at []time.Duration
+		var wait time.Duration
+		var good bool
+		set := func(f func()) {
+			mu.Lock()
+			defer mu.Unlock()
+			f()
+		}
+		tried := func() (got []time.Duration) {
+			set(func() { got = slices.Clone(at) })
+			return got
+		}
+		b := script()
+		b.setReference(func(ctx context.Context, texts []string) (embed.Output, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			at = append(at, time.Since(start))
+			if good {
+				return gives(1, 0)(ctx, texts)
+			}
+			return embed.Output{}, model.Refuse(embed.ReasonQuota, &model.Attempt{RetryAfter: wait})
+		})
+		s := service(t, config(b, &bytes.Buffer{}))
+		defer renewing(s)()
+		synctest.Wait()
+		after(35 * time.Minute)
+		m := time.Minute
+		if want := []time.Duration{0, m, 3 * m, 7 * m, 15 * m, 25 * m, 35 * m}; !slices.Equal(tried(), want) {
+			t.Fatalf("tries at %v", tried())
+		}
+		set(func() { at = nil })
+		after(24 * time.Hour)
+		if len(tried()) != 144 {
+			t.Errorf("%d tries in a day", len(tried()))
+		}
+		// What the server asks for is kept to.
+		set(func() { wait = 30 * m })
+		after(10 * m)
+		set(func() { at = nil })
+		after(29 * m)
+		if len(tried()) != 0 {
+			t.Errorf("before what the server asked for: %v", tried())
+		}
+		after(11 * m)
+		if len(tried()) != 1 {
+			t.Errorf("after it: %v", tried())
+		}
+		// A call passes while the renewal pauses, and a failed call loses that pass: tried soon again, after a short pause.
+		set(func() { wait, good = 0, true })
+		_, err := documents(t, s, "one")
+		want(t, "a call that checks", err, "ok", false)
+		after(m)
+		set(func() { good = false })
+		b.set("q: away", fails(embed.ReasonEngine))
+		_, err = ask(t.Context(), s, question, "away")
+		want(t, "away", err, embed.ReasonEngine, true)
+		set(func() { at = nil })
+		from := time.Since(start)
+		after(4*m + 30*time.Second)
+		if at := tried(); len(at) != 3 || at[0]-from > m || at[1]-at[0] != m || at[2]-at[1] != 2*m {
+			t.Errorf("after a pass, from %v: %v", from, at)
+		}
+	})
+}
+
+// A CheckEvery under a second does not make the renewal run without rest.
+func TestARenewalRestsASecondAtLeast(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := script()
+		c := config(b, &bytes.Buffer{})
+		c.CheckEvery = time.Millisecond
+		s := service(t, c)
+		defer renewing(s)()
+		after(10 * time.Second)
+		if got := b.checked(); got != 11 {
+			t.Errorf("%d checks in ten seconds", got)
+		}
+	})
 }

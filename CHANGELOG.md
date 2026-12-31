@@ -9,7 +9,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Added
 
-- `embed`, `rerank`: `Service.Renew` renews a passed check in the background before it runs out, so that no call waits for the check. The programs `embed/openai` and `rerank/openai` run it with `--check-ahead`, off by default: it sends requests while nobody calls, which a hosted server may bill, and a process frozen between calls cannot rely on it. The picture check is not renewed ([embed](embed/docs/embed-port.md#checking-ahead), [rerank](rerank/docs/rerank-port.md#checking-ahead)).
+- `embed`, `rerank`: `Service.Renew` renews a passed check in the background before it runs out: a question does not wait while a pass is good. Calls still wait at the start, after a failed check and for pictures. The programs `embed/openai` and `rerank/openai` run it with `--check-ahead`, off by default: it sends requests while nobody calls, which a hosted server may bill, and a process frozen between calls cannot rely on it. The picture check is not renewed ([embed](embed/docs/embed-port.md#checking-ahead), [rerank](rerank/docs/rerank-port.md#checking-ahead)).
 
 ### Fixed
 
