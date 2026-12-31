@@ -1,6 +1,6 @@
 # 0078. Embed and rerank are two ports
 
-Status: proposed, 2026-12-26. Built: the two reasons of section 7, the port `embed` and its driver [`embed/openai`](../../embed/openai/README.md), the port `rerank` and its driver [`rerank/openai`](../../rerank/openai/README.md); what is left for later is design. It adds to [0071](0071-ai-is-a-port-for-each-task.md) and, in [section 7](#7-reasons-of-refusal-in-every-ai-port), changes the outcomes of the AI ports of 0071 and [0074](0074-voice-is-a-port-of-its-own.md).
+Status: accepted (to be confirmed by the owner); proposed 2026-12-26. Built: the two reasons of section 7, the port `embed` and its driver [`embed/openai`](../../embed/openai/README.md), released from v0.33.0, and the port `rerank` and its driver [`rerank/openai`](../../rerank/openai/README.md), released from v0.36.0; pictures as input came with [0088](0088-a-picture-is-an-input-of-embed.md). Still open: word weights beside the vectors and a second shape of rerank server, both design only, and what the section "To be tried" lists. It adds to [0071](0071-ai-is-a-port-for-each-task.md) and, in [section 7](#7-reasons-of-refusal-in-every-ai-port), changes the outcomes of the AI ports of 0071 and [0074](0074-voice-is-a-port-of-its-own.md).
 
 ## Context
 
