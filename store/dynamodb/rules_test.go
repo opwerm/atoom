@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	commonv1alpha1 "atoom.id/common/gen/atoom/common/v1alpha1"
 	"atoom.id/common/refusal"
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
+	"atoom.id/store/rules"
 )
 
 func wantRefusal(t *testing.T, err error, code connect.Code, reason, field string) {
@@ -31,38 +31,6 @@ func wantRefusal(t *testing.T, err error, code connect.Code, reason, field strin
 	}
 }
 
-func TestKeysArePrintableASCIIWithoutASpace(t *testing.T) {
-	for _, ok := range []string{"a", "prod/-/lease/a.b_c-d", strings.Repeat("a", 512)} {
-		if err := checkKey([]byte(ok), "key"); err != nil {
-			t.Errorf("%q: %v", ok, err)
-		}
-	}
-	for _, bad := range [][]byte{nil, []byte("a b"), []byte("a\x00b"), []byte("é"), bytes.Repeat([]byte("a"), 513)} {
-		wantRefusal(t, checkKey(bad, "key"), connect.CodeInvalidArgument, "address", "key")
-	}
-}
-
-func TestPageSizes(t *testing.T) {
-	for in, want := range map[int32]int{0: defaultPage, 7: 7, 500: 500, 100000: maxPage} {
-		if got, err := pageSize(in); err != nil || got != want {
-			t.Errorf("pageSize(%d) = %d, %v; want %d", in, got, err, want)
-		}
-	}
-	_, err := pageSize(-1)
-	wantRefusal(t, err, connect.CodeInvalidArgument, "argument", "page_size")
-}
-
-func TestPageTokenIsAKeyUnderThePrefix(t *testing.T) {
-	if err := checkToken(nil, []byte("a/")); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkToken([]byte("a/b"), []byte("a/")); err != nil {
-		t.Fatal(err)
-	}
-	wantRefusal(t, checkToken([]byte("b/x"), []byte("a/")), connect.CodeInvalidArgument, "address", "page_token")
-	wantRefusal(t, checkToken([]byte("a /x"), nil), connect.CodeInvalidArgument, "address", "page_token")
-}
-
 func put(key string) *storev1alpha1.Put {
 	return &storev1alpha1.Put{Key: []byte(key), Value: []byte("v")}
 }
@@ -78,11 +46,11 @@ func TestCheckTransact(t *testing.T) {
 		Deletes:    []*storev1alpha1.Delete{{Key: []byte("a/3")}},
 	}
 	exp, err := checkTransact(good)
-	if err != nil || len(exp) != 2 || !exp[0].absent || exp[1].version != 3 {
+	if err != nil || len(exp) != 2 || !exp[0].Absent || exp[1].Version != 3 {
 		t.Fatalf("a good request: %v %v", exp, err)
 	}
 	tooMany := &storev1alpha1.TransactRequest{}
-	for i := range maxOps + 1 {
+	for i := range 257 {
 		tooMany.Deletes = append(tooMany.Deletes, &storev1alpha1.Delete{Key: []byte(fmt.Sprintf("k/%04d", i))})
 	}
 	_, err = checkTransact(tooMany)
@@ -101,10 +69,14 @@ func TestCheckTransact(t *testing.T) {
 		"a key put and deleted":            {&storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{put("a")}, Deletes: []*storev1alpha1.Delete{{Key: []byte("a")}}}, connect.CodeInvalidArgument, "batch", "deletes[0].key"},
 		"an index with no name":            {&storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: []byte("a"), Indexes: []*commonv1alpha1.IndexEntry{{Value: []byte("x")}}}}}, connect.CodeInvalidArgument, "index", "puts[0].indexes[0].name"},
 		"an index name with a NUL":         {&storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: []byte("a"), Indexes: []*commonv1alpha1.IndexEntry{{Name: "a\x00b"}}}}}, connect.CodeInvalidArgument, "index", "puts[0].indexes[0].name"},
+		"an index name too long":           {&storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: []byte("a"), Indexes: []*commonv1alpha1.IndexEntry{{Name: strings.Repeat("n", maxIndexName+1)}}}}}, connect.CodeInvalidArgument, "index", "puts[0].indexes[0].name"},
 		"an index value too long":          {&storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: []byte("a"), Indexes: []*commonv1alpha1.IndexEntry{{Name: "n", Value: make([]byte, maxIndexValue+1)}}}}}, connect.CodeInvalidArgument, "index", "puts[0].indexes[0].value"},
 		"a value too long":                 {&storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: []byte("a"), Value: make([]byte, maxValue+1)}}}, connect.CodeInvalidArgument, "batch", "puts[0].value"},
 		"a put that asks for a log row":    {&storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: []byte("a"), Log: true}}}, connect.CodeUnimplemented, "log", "puts[0].log"},
 		"a delete that asks for a log row": {&storev1alpha1.TransactRequest{Deletes: []*storev1alpha1.Delete{{Key: []byte("a"), Log: true}}}, connect.CodeUnimplemented, "log", "deletes[0].log"},
+		"a log row before a long value":    {&storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: []byte("a"), Log: true, Value: make([]byte, maxValue+1)}}}, connect.CodeUnimplemented, "log", "puts[0].log"},
+		"a long value before a later bad key": {&storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: []byte("a"), Value: make([]byte, maxValue+1)}, put("a b")}},
+			connect.CodeInvalidArgument, "batch", "puts[0].value"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := checkTransact(tc.req)
@@ -137,6 +109,12 @@ func TestAnItemRoundTripsThroughItsAttributes(t *testing.T) {
 	if err != nil || bare.hasExp || len(bare.value) != 0 || bare.driverItem().GetExpiresAt() != nil {
 		t.Fatalf("bare item: %+v %v", bare, err)
 	}
+	// The time an item shows is the milliseconds it holds.
+	for _, ms := range []int64{0, 1, 999, 1000, 1_700_000_123_456} {
+		if got := rules.Millis((&stored{key: []byte("k"), version: 1, hasExp: true, expMs: ms}).driverItem().GetExpiresAt()); got != ms {
+			t.Errorf("%d came back as %d", ms, got)
+		}
+	}
 }
 
 func TestTheTimeToLiveNeverComesBeforeTheExpiry(t *testing.T) {
@@ -155,44 +133,6 @@ func TestTheTimeToLiveNeverComesBeforeTheExpiry(t *testing.T) {
 	}
 }
 
-func TestTimestampsKeepAMillisecond(t *testing.T) {
-	for _, ms := range []int64{0, 1, 999, 1000, 1_700_000_123_456} {
-		if got := tsToMs(timestamppb.New(msToTime(ms))); got != ms {
-			t.Errorf("%d came back as %d", ms, got)
-		}
-	}
-}
-
-// tsToMs is rules::ts_to_ms of the Rust engines: saturating, and the nanoseconds rounded down. The wrapping form answered the far future as
-// the far past and the other way round, and rounded a negative fraction of a millisecond towards zero.
-func TestTimestampsSaturateAndRoundDownAsTheRustEnginesDo(t *testing.T) {
-	for _, tc := range []struct {
-		seconds int64
-		nanos   int32
-		want    int64
-	}{
-		{math.MaxInt64 / 1000, 807_000_000, math.MaxInt64},
-		{math.MaxInt64 / 1000, 807_999_999, math.MaxInt64},
-		{math.MaxInt64 / 1000, 808_000_000, math.MaxInt64},
-		{math.MaxInt64/1000 + 1, 0, math.MaxInt64},
-		{math.MaxInt64, math.MaxInt32, math.MaxInt64},
-		{math.MinInt64 / 1000, -808_000_000, math.MinInt64},
-		{math.MinInt64 / 1000, -809_000_000, math.MinInt64},
-		{math.MinInt64/1000 - 1, 0, math.MinInt64},
-		{math.MinInt64, math.MinInt32, math.MinInt64},
-		{0, -1, -1},
-		{0, -1_000_000, -1},
-		{0, -1_000_001, -2},
-		{-1, 500_000_000, -500},
-		{0, 1_999_999, 1},
-		{1_700_000_000, 123_456_789, 1_700_000_000_123},
-	} {
-		if got := tsToMs(&timestamppb.Timestamp{Seconds: tc.seconds, Nanos: tc.nanos}); got != tc.want {
-			t.Errorf("(%d s, %d ns) is %d ms, want %d", tc.seconds, tc.nanos, got, tc.want)
-		}
-	}
-}
-
 func TestTheTimeToLiveOfTheLargestExpiryDoesNotOverflow(t *testing.T) {
 	if got, want := ttlSeconds(math.MaxInt64), int64(math.MaxInt64/1000+1); got != want {
 		t.Fatalf("ttlSeconds(MaxInt64) = %d, want %d", got, want)
@@ -205,49 +145,5 @@ func TestIndexEntriesOfAnItemAndOfAValueAreInDifferentPartitions(t *testing.T) {
 	c := entryPKBytes(entry{"nv", nil})
 	if bytes.Equal(a, b) || bytes.Equal(a, c) || a[0] != partEntry {
 		t.Fatal("two entries share a partition")
-	}
-}
-
-func TestAnAddIsBoundedBeforeTheDataIsTouched(t *testing.T) {
-	add := func(key string, delta, ceiling int64) *storev1alpha1.AddRequest {
-		return &storev1alpha1.AddRequest{Key: []byte(key), Delta: delta, Ceiling: ceiling}
-	}
-	for _, c := range []struct {
-		req  *storev1alpha1.AddRequest
-		most int64
-	}{
-		{add("k", 1, 10), 9},
-		{add("k", 3, 0), -3},
-		{add("k", math.MaxInt64, 0), -math.MaxInt64},
-		{add("k", 1, math.MaxInt64), math.MaxInt64 - 1},
-	} {
-		most, err := checkAdd(c.req)
-		if err != nil || most != c.most {
-			t.Fatalf("checkAdd(%v) = %d, %v; want %d", c.req, most, err, c.most)
-		}
-	}
-	for _, c := range []struct {
-		req    *storev1alpha1.AddRequest
-		reason string
-		field  string
-	}{
-		{add("a b", 1, 1), "address", "key"},
-		{add("k", 0, 1), "counter", "delta"},
-		{add("k", -1, 1), "counter", "delta"},
-		{add("k", 1, -1), "counter", "ceiling"},
-	} {
-		_, err := checkAdd(c.req)
-		if connect.CodeOf(err) != connect.CodeInvalidArgument {
-			t.Fatalf("checkAdd(%v): %v, want invalid_argument", c.req, err)
-		}
-		if r, _ := refusal.Reason(err); r != c.reason {
-			t.Fatalf("checkAdd(%v): reason %q, want %q", c.req, r, c.reason)
-		}
-		if p, _ := refusal.FieldPath(err); p != c.field {
-			t.Fatalf("checkAdd(%v): field %q, want %q", c.req, p, c.field)
-		}
-	}
-	if r, _ := refusal.Reason(ceilingRefused()); r != "ceiling" || connect.CodeOf(ceilingRefused()) != connect.CodeResourceExhausted {
-		t.Fatal("the ceiling refusal is not resource_exhausted/ceiling")
 	}
 }

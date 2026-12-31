@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
+	"atoom.id/store/rules"
 )
 
 // Add adds to the counter of a key (store/docs/store-port.md "Counters"; docs/layout.md "Counters").
@@ -36,13 +37,13 @@ import (
 // caller that sends it again without an idempotency key may count it twice; one with a key is answered the first answer.
 func (s *Service) Add(ctx context.Context, req *connect.Request[storev1alpha1.AddRequest]) (*connect.Response[storev1alpha1.AddResponse], error) {
 	m := req.Msg
-	most, err := checkAdd(m)
+	most, err := rules.CheckAdd(m)
 	if err != nil {
 		return nil, s.refused(ctx, "Add", err)
 	}
 	if most < 0 {
 		// Even an absent item starts from 0: no add fits under a bound below 0.
-		return nil, s.refused(ctx, "Add", ceilingRefused())
+		return nil, s.refused(ctx, "Add", rules.CeilingRefused())
 	}
 	key := m.GetKey()
 	for attempt := range maxAttempts {
@@ -63,7 +64,7 @@ func (s *Service) Add(ctx context.Context, req *connect.Request[storev1alpha1.Ad
 				return connect.NewResponse(&storev1alpha1.AddResponse{Counter: a.counter, Version: uint64(a.version), Replayed: true}), nil //nolint:gosec // a version is never negative
 			}
 			if old.item.counter > most {
-				return nil, s.refused(ctx, "Add", ceilingRefused())
+				return nil, s.refused(ctx, "Add", rules.CeilingRefused())
 			}
 			if m.GetIdempotencyKey() != "" && len(old.item.keysNew) >= s.idemKeys {
 				lost, err := s.addRoll(ctx, key, old.item, m, now)
@@ -172,7 +173,7 @@ func (s *Service) addCreate(ctx context.Context, key []byte, old *stored, m *sto
 		next.keysNew = []string{idem}
 	}
 	if m.GetExpiresAt() != nil {
-		next.expMs, next.hasExp = tsToMs(m.GetExpiresAt()), true
+		next.expMs, next.hasExp = rules.Millis(m.GetExpiresAt()), true
 	}
 	cond, names, values := guard(old)
 	actions := []action{{kind: kindPut, item: types.TransactWriteItem{Put: &types.Put{

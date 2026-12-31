@@ -28,7 +28,7 @@ func TestAKeyIsPrintableASCIIWithoutASpace(t *testing.T) {
 			t.Errorf("%q: %v", k, err)
 		}
 	}
-	for _, k := range []string{"", "a b", "a\x00", "é", strings.Repeat("x", maxKey+1)} {
+	for _, k := range []string{"", "a b", "a\x00", "a\x00b", "é", strings.Repeat("x", maxKey+1)} {
 		refusedAs(t, k, CheckKey([]byte(k), "key"), connect.CodeInvalidArgument, "address", "key")
 	}
 }
@@ -49,6 +49,7 @@ func TestAPage(t *testing.T) {
 	for _, token := range []string{"b/1", "a b"} {
 		refusedAs(t, token, CheckToken([]byte(token), []byte("a/")), connect.CodeInvalidArgument, "address", "page_token")
 	}
+	refusedAs(t, "a bad token of no prefix", CheckToken([]byte("a /x"), nil), connect.CodeInvalidArgument, "address", "page_token")
 }
 
 func TestATransactIsCheckedWhole(t *testing.T) {
@@ -87,6 +88,43 @@ func TestATransactIsCheckedWhole(t *testing.T) {
 		t.Errorf("%v, %v", got, err)
 	}
 	refusedAs(t, "unmet", Unmet(1), connect.CodeAborted, "version", "conditions[1]")
+}
+
+// What an engine adds is checked where the operation or the entry is: the first fault in the order of the request is the one refused.
+func TestWhatAnEngineAddsKeepsTheOrderOfTheRequest(t *testing.T) {
+	k, j := []byte("k"), []byte("j")
+	no := func(field string) error { return Refuse(connect.CodeInvalidArgument, "batch", field) }
+	en := Engine{
+		Put: func(_ int, p *storev1alpha1.Put) error {
+			if len(p.GetValue()) > 0 {
+				return no("put")
+			}
+			return nil
+		},
+		Delete:   func(int, *storev1alpha1.Delete) error { return no("delete") },
+		Entry:    func(e *commonv1alpha1.IndexEntry, path string) error { return CheckEntry(e, path, 2, 2) },
+		Item:     func(int, *storev1alpha1.StoredItem) error { return nil },
+		Restored: func(int, Restored) error { return no("restored") },
+	}
+	entry := func(name, value string) *commonv1alpha1.IndexEntry {
+		return &commonv1alpha1.IndexEntry{Name: name, Value: []byte(value)}
+	}
+	for _, c := range []struct {
+		name          string
+		req           *storev1alpha1.TransactRequest
+		reason, field string
+	}{
+		{"the engine's before a later put's", &storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: k, Value: k}, {}}}, "batch", "put"},
+		{"a later put's before the engine's", &storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: k}, {Value: k}}}, "address", "puts[1].key"},
+		{"a long value of an entry before a later entry with no name", &storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: k, Indexes: []*commonv1alpha1.IndexEntry{entry("a", "abc"), entry("", "")}}}}, "index", "puts[0].indexes[0].value"},
+		{"a long name", &storev1alpha1.TransactRequest{Puts: []*storev1alpha1.Put{{Key: k, Indexes: []*commonv1alpha1.IndexEntry{entry("abc", "abc")}}}}, "index", "puts[0].indexes[0].name"},
+		{"a delete", &storev1alpha1.TransactRequest{Deletes: []*storev1alpha1.Delete{{Key: j}}}, "batch", "delete"},
+	} {
+		_, err := CheckTransactFor(c.req, en)
+		refusedAs(t, c.name, err, connect.CodeInvalidArgument, c.reason, c.field)
+	}
+	_, err := CheckRestoreFor(&storev1alpha1.RestoreRequest{Items: []*storev1alpha1.StoredItem{{Item: &storev1alpha1.DriverItem{Key: k, Version: 1}}, {}}}, en)
+	refusedAs(t, "an item the engine refuses before a later bad one", err, connect.CodeInvalidArgument, "batch", "restored")
 }
 
 func TestAConditionHolds(t *testing.T) {
@@ -201,6 +239,7 @@ func TestTimestampsSaturateAndRoundDown(t *testing.T) {
 		want    int64
 	}{
 		{math.MaxInt64 / 1000, 807_000_000, math.MaxInt64},
+		{math.MaxInt64 / 1000, 807_999_999, math.MaxInt64},
 		{math.MaxInt64 / 1000, 808_000_000, math.MaxInt64},
 		{math.MaxInt64/1000 + 1, 0, math.MaxInt64},
 		{math.MaxInt64, math.MaxInt32, math.MaxInt64},
@@ -209,6 +248,7 @@ func TestTimestampsSaturateAndRoundDown(t *testing.T) {
 		{math.MinInt64/1000 - 1, 0, math.MinInt64},
 		{math.MinInt64, math.MinInt32, math.MinInt64},
 		{0, -1, -1},
+		{0, -1_000_000, -1},
 		{0, -1_000_001, -2},
 		{-1, 500_000_000, -500},
 		{0, 1_999_999, 1},
@@ -221,7 +261,10 @@ func TestTimestampsSaturateAndRoundDown(t *testing.T) {
 	if got := Timestamp(math.MinInt64); got.GetSeconds() != math.MinInt64/1000-1 || got.GetNanos() != 192_000_000 {
 		t.Errorf("the least time is %d s %d ns", got.GetSeconds(), got.GetNanos())
 	}
-	for _, ms := range []int64{-1, 0, 1_700_000_000_123, math.MaxInt64} {
+	if got := Timestamp(math.MaxInt64); got.GetSeconds() != math.MaxInt64/1000 || got.GetNanos() != 807_000_000 {
+		t.Errorf("the greatest time is %d s %d ns", got.GetSeconds(), got.GetNanos())
+	}
+	for _, ms := range []int64{-1, 0, 1, 999, 1000, 1_700_000_000_123, math.MaxInt64} {
 		if got := Millis(Timestamp(ms)); got != ms {
 			t.Errorf("%d comes back as %d", ms, got)
 		}

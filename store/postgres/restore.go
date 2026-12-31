@@ -3,20 +3,12 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
-)
-
-const (
-	// maxRestore is the most items one Restore carries, by the contract (rules::MAX_RESTORE of the Rust engines).
-	maxRestore = 100
-	// maxRestoreVersion is the highest version a Restore takes: a version is a bigint that each change adds one to, so an item restored at
-	// the end of its range could never be changed again (rules::MAX_RESTORE_VERSION).
-	maxRestoreVersion = 1 << 62
+	"atoom.id/store/rules"
 )
 
 // restoreItem is an item of a Restore, checked: the fields as the tables keep them, the index entries sorted and without repeats.
@@ -31,45 +23,17 @@ type restoreItem struct {
 	values  [][]byte
 }
 
-// checkRestore checks a Restore request whole, before anything is read (rules::check_restore of the Rust engines, with the bounds this
-// engine has for an index entry), and returns its items in order.
+// checkRestore checks a Restore request whole, before anything is read (store/rules, with the bounds this engine has for an index
+// entry), and returns its items in order.
 func checkRestore(req *storev1alpha1.RestoreRequest) ([]restoreItem, error) {
-	invalid := func(reason, path string) error { return refuse(connect.CodeInvalidArgument, reason, path) }
-	if len(req.GetItems()) > maxRestore {
-		return nil, batch("items")
+	checked, err := rules.CheckRestoreFor(req, engine)
+	if err != nil {
+		return nil, err
 	}
-	seen := make(map[string]bool, len(req.GetItems()))
-	items := make([]restoreItem, 0, len(req.GetItems()))
-	for i, stored := range req.GetItems() {
-		it := stored.GetItem()
-		path := fmt.Sprintf("items[%d].item", i)
-		if err := checkKey(it.GetKey(), path+".key"); err != nil {
-			return nil, err
-		}
-		if seen[string(it.GetKey())] {
-			return nil, batch(path + ".key")
-		}
-		seen[string(it.GetKey())] = true
-		if it.GetVersion() == 0 || it.GetVersion() > maxRestoreVersion {
-			return nil, invalid("version", path+".version")
-		}
-		if it.GetCounter() < 0 {
-			return nil, invalid("counter", path+".counter")
-		}
-		for j, e := range it.GetIndexes() {
-			switch {
-			case e.GetName() == "" || len(e.GetName()) > maxIndexName || strings.ContainsRune(e.GetName(), 0):
-				return nil, invalid("index", fmt.Sprintf("%s.indexes[%d].name", path, j))
-			case len(e.GetValue()) > maxIndexValue:
-				return nil, invalid("index", fmt.Sprintf("%s.indexes[%d].value", path, j))
-			}
-		}
-		r := restoreItem{key: string(it.GetKey()), version: int64(it.GetVersion()), value: nonNil(it.GetValue()), counter: it.GetCounter(), logged: stored.GetLogged()} //nolint:gosec // at most 2^62
-		if it.GetExpiresAt() != nil {
-			ms := tsToMs(it.GetExpiresAt())
-			r.expires = &ms
-		}
-		r.names, r.values = entries(it.GetIndexes())
+	items := make([]restoreItem, 0, len(checked))
+	for _, c := range checked {
+		r := restoreItem{key: c.Key, version: int64(c.Version), value: nonNil(c.Value), expires: c.Expires, counter: c.Counter, logged: c.Logged} //nolint:gosec // at most 2^62
+		r.names, r.values = entries(c.Indexes)
 		items = append(items, r)
 	}
 	return items, nil

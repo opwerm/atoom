@@ -13,42 +13,11 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	commonv1alpha1 "atoom.id/common/gen/atoom/common/v1alpha1"
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
+	"atoom.id/store/rules"
 )
-
-// msToTs is the timestamp of a number of milliseconds since the epoch; tsToMs is the other way (the engines keep expiry in milliseconds).
-func msToTs(ms int64) *timestamppb.Timestamp { return timestamppb.New(time.UnixMilli(ms).UTC()) }
-
-// tsToMs is rules::ts_to_ms of the Rust engines, to the bit: the seconds times 1000 plus the nanoseconds divided by 1,000,000 rounded
-// down (towards minus infinity), each step saturating at the bounds of int64 instead of wrapping. A timestamp beyond what milliseconds in
-// 64 bits hold is the bound, never a value on the other side of zero.
-func tsToMs(t *timestamppb.Timestamp) int64 {
-	s := t.GetSeconds()
-	var ms int64
-	switch {
-	case s > math.MaxInt64/1000:
-		ms = math.MaxInt64
-	case s < math.MinInt64/1000:
-		ms = math.MinInt64
-	default:
-		ms = s * 1000
-	}
-	n := int64(t.GetNanos())
-	sub := n / 1_000_000
-	if n%1_000_000 < 0 {
-		sub-- // floor, as div_euclid by a positive divisor
-	}
-	switch {
-	case sub > 0 && ms > math.MaxInt64-sub:
-		return math.MaxInt64
-	case sub < 0 && ms < math.MinInt64-sub:
-		return math.MinInt64
-	}
-	return ms + sub
-}
 
 func (s *Service) nowMs() int64 { return s.now().UnixMilli() }
 
@@ -92,7 +61,7 @@ func (r *row) driverItem() *storev1alpha1.DriverItem {
 		it.Value = []byte{}
 	}
 	if r.expires != nil {
-		it.ExpiresAt = msToTs(*r.expires)
+		it.ExpiresAt = rules.Timestamp(*r.expires)
 	}
 	if r.counter != nil {
 		it.Counter = *r.counter
@@ -106,7 +75,7 @@ func (r *row) driverItem() *storev1alpha1.DriverItem {
 // Get reads one item. Every read is on the server the pool reaches, which is the primary; a linearizable read on a standby is refused.
 func (s *Service) Get(ctx context.Context, req *connect.Request[storev1alpha1.ItemGetRequest]) (*connect.Response[storev1alpha1.ItemGetResponse], error) {
 	key := req.Msg.GetKey()
-	if err := checkKey(key, "key"); err != nil {
+	if err := rules.CheckKey(key, "key"); err != nil {
 		return nil, s.refused(ctx, "Get", err)
 	}
 	q := fmt.Sprintf(`SELECT r.rec, %s
@@ -131,15 +100,15 @@ LEFT JOIN %s i ON i.key = $1 AND (i.expires_at IS NULL OR i.expires_at > $2)`, s
 func (s *Service) Query(ctx context.Context, req *connect.Request[storev1alpha1.QueryRequest]) (*connect.Response[storev1alpha1.QueryResponse], error) {
 	m := req.Msg
 	if len(m.GetPrefix()) > 0 {
-		if err := checkKey(m.GetPrefix(), "prefix"); err != nil {
+		if err := rules.CheckKey(m.GetPrefix(), "prefix"); err != nil {
 			return nil, s.refused(ctx, "Query", err)
 		}
 	}
-	size, err := pageSize(m.GetPageSize())
+	size, err := rules.PageSize(m.GetPageSize())
 	if err != nil {
 		return nil, s.refused(ctx, "Query", err)
 	}
-	if err := checkToken(m.GetPageToken(), m.GetPrefix()); err != nil {
+	if err := rules.CheckToken(m.GetPageToken(), m.GetPrefix()); err != nil {
 		return nil, s.refused(ctx, "Query", err)
 	}
 	if m.GetIndex() == "" && len(m.GetIndexValue()) > 0 {
@@ -160,7 +129,7 @@ func (s *Service) Query(ctx context.Context, req *connect.Request[storev1alpha1.
 		conds = append(conds, "key < "+arg(string(end)))
 	}
 	if m.GetIndex() != "" {
-		if len(m.GetIndex()) > maxIndexName || len(m.GetIndexValue()) > maxIndexValue || strings.ContainsRune(m.GetIndex(), 0) {
+		if !rules.EntryFits(m.GetIndex(), m.GetIndexValue(), maxIndexName, maxIndexValue) {
 			// No item can carry such an entry (a put with one is refused): the page is empty, with the log head all the same.
 			conds = append(conds, "false")
 		} else {
@@ -289,13 +258,13 @@ func (s *Service) Transact(ctx context.Context, req *connect.Request[storev1alph
 			live := ok && (c.expires == nil || *c.expires > now)
 			held := false
 			switch {
-			case want.absent:
+			case want.Absent:
 				held = !live
-			case want.version <= math.MaxInt64:
-				held = live && uint64(c.version) == want.version //nolint:gosec // a version is never negative
+			case want.Version <= math.MaxInt64:
+				held = live && uint64(c.version) == want.Version //nolint:gosec // a version is never negative
 			}
 			if !held {
-				lost = refuse(connect.CodeAborted, "version", fmt.Sprintf("conditions[%d]", i))
+				lost = rules.Unmet(i)
 				return lost
 			}
 		}
@@ -315,7 +284,7 @@ INSERT INTO %[3]s (seq, key, version, deleted, logged_at) SELECT h.log_head, d.k
 			key := string(p.GetKey())
 			var expires *int64
 			if p.GetExpiresAt() != nil {
-				ms := tsToMs(p.GetExpiresAt())
+				ms := rules.Millis(p.GetExpiresAt())
 				expires = &ms
 			}
 			stored[i] = expires
@@ -350,7 +319,7 @@ SELECT version FROM u`, s.t.items, s.t.meta, s.t.log), key, nonNil(p.GetValue())
 			}
 			if stored[i] != nil {
 				// The expiry the row holds, not the request's: they differ below a millisecond and beyond what milliseconds hold.
-				it.ExpiresAt = msToTs(*stored[i])
+				it.ExpiresAt = rules.Timestamp(*stored[i])
 			}
 			written = append(written, it)
 		}
@@ -373,18 +342,18 @@ SELECT version FROM u`, s.t.items, s.t.meta, s.t.log), key, nonNil(p.GetValue())
 // them. No row returned is a live item that the add would take past its ceiling. Never a read and then a compare-and-set.
 func (s *Service) Add(ctx context.Context, req *connect.Request[storev1alpha1.AddRequest]) (*connect.Response[storev1alpha1.AddResponse], error) {
 	m := req.Msg
-	most, err := checkAdd(m)
+	most, err := rules.CheckAdd(m)
 	if err != nil {
 		return nil, s.refused(ctx, "Add", err)
 	}
 	if most < 0 {
 		// Even an absent item starts from 0: no add fits under a bound below 0, and a delta above the ceiling is refused, a repeat's included.
-		return nil, s.refused(ctx, "Add", ceilingRefused())
+		return nil, s.refused(ctx, "Add", rules.CeilingRefused())
 	}
 	key := string(m.GetKey())
 	var expires *int64
 	if m.GetExpiresAt() != nil {
-		ms := tsToMs(m.GetExpiresAt())
+		ms := rules.Millis(m.GetExpiresAt())
 		expires = &ms
 	}
 	now := s.nowMs()
@@ -429,7 +398,7 @@ SELECT counter, version, false FROM u UNION ALL SELECT counter, version, true FR
 		return nil, s.failed(ctx, "Add", err)
 	}
 	if !found {
-		return nil, s.refused(ctx, "Add", ceilingRefused())
+		return nil, s.refused(ctx, "Add", rules.CeilingRefused())
 	}
 	return connect.NewResponse(&storev1alpha1.AddResponse{Counter: counter, Version: uint64(version), Replayed: replayed}), nil //nolint:gosec // a version is never negative
 }
