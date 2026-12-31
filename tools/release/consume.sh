@@ -58,7 +58,7 @@ mkdir "$work/gosmoke"
     done
     for dir in $libs; do
         mod=$(module_path "$dir")
-        go build "$mod/..." || die "go build $mod/... failed"
+        go build "$mod/..." || { sleep 60; go build "$mod/..." || die "go build $mod/... failed"; } # it may ask the proxy for a dependency
     done
 )
 

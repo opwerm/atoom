@@ -7,6 +7,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Fixed
+
+- The release tries a call to a registry again before it fails: a push of an image, a read, and the check that the images are public, which also says whether the registry refused or did not answer (`tools/release/images.sh`).
+
 ### Documentation
 
 - [Upgrading](docs/upgrading.md): one table of what each release since v0.24.0 asks of a user.
