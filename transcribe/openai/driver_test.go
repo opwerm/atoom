@@ -297,9 +297,9 @@ func TestTheSampleThatTellsTheFileFromTheServer(t *testing.T) {
 		{"audio/ogg", "!400 x", "broken", 2, true},
 		{"audio/mpeg", "!400 x", "broken", 2, true},
 		{"audio/mpeg", "!500 x", "killed", 2, true},
-		{"audio/mp4", "!400 x", "killed", 1, false},
-		{"audio/webm", "!500 x", "killed", 1, false},
-		{"audio/flac", "!415 x", "killed", 1, false},
+		{"audio/mp4", "!400 x", "broken", 2, true},
+		{"audio/webm", "!500 x", "killed", 2, true},
+		{"audio/flac", "!415 x", "broken", 2, true},
 	} {
 		before := len(stand.Seen())
 		_, err := send(t, c, call.mediaType, speechtest.File(call.mediaType, call.text), "ru")

@@ -28,6 +28,8 @@ The whisper.cpp server needs:
 
 It has no login: a network rule is its only wall. It does one recording after another. The version and the model in every answer are your settings: the HTTP shape does not report them.
 
+**Put the revision of the server's image or package into `--engine-version`**, not only the version of the program: two images of one engine version, say `1.9.6-r2` and `1.9.6-r3`, can read different files. The version is part of the `build`, so a host that keeps refusals by `build` then tries the recordings again that the older image set aside. The same holds when you add a converter.
+
 ## Media types
 
 `audio/ogg`, `audio/wav`, `audio/mpeg`, `audio/flac`, `audio/mp4`, `audio/webm`.
@@ -42,18 +44,30 @@ It has no login: a network rule is its only wall. It does one recording after an
 | longer than `--duration-ms` | the segments that start within it, with `input_cut`. The server still works through the whole file |
 | more text than `--text-bytes` | cut, with `text_cut` |
 | the header says it is longer than `--max-duration-ms` | `bound`, and nothing is sent |
-| the server cannot read it (400, 415) and then takes a sample of the same container | `broken` |
-| the server fails on it (500) and then takes the sample | `killed`: a limited number of tries. The whisper.cpp server with `--convert` answers so for a damaged file |
-| it refuses or fails on the file and on the sample | `engine`: the server cannot work, such as one without `--convert` for a voice message |
-| the time is over before the sample is read | `slow`: the recording was sent, so it is a try to count |
+| the server cannot read it (400, 415) or fails on it (500) | a sample of the same container is sent: [the table below](#the-file-and-the-sample) |
 | the server is not reached, is loading, or answers 502, 503 or 504 | `engine` |
 | another status, a broken connection, an answer that is no transcript or is too large | `killed` |
 | the token file cannot be read or holds no token | `denied` |
-| 400, 415 or 500 for a container the driver has no sample of (FLAC, MP4, WebM) | `killed` |
 | no more calls, a refused credential, too slow, a recording too large for the server | `quota`, `denied`, `slow`, `bound` |
 | the start of the file is not that of the kind named | `kind` |
 
-The sample is half a second of silence in the same container as the file (WAV, Ogg Opus, MP3), sent with the same language. A refusal of a call that reached the server has an `Attempt` detail; `sample_read` in it says whether the server took the sample, and is unset when none was sent. A speech server counts no tokens, so its `usage` is empty. A recording of a second or so is heard poorly, and its language can be taken for another.
+A refusal of a call that reached the server has an `Attempt` detail; `sample_read` in it says whether the server took the sample, and is unset when none was sent. A speech server counts no tokens, so its `usage` is empty. A recording of a second or so is heard poorly, and its language can be taken for another.
+
+### The file and the sample
+
+The sample is half a second of silence in the same container as the file, sent with the same language. The driver makes it itself ([`kinds.go`](kinds.go): WAV, Ogg Opus, MP3; [`samples.go`](samples.go): FLAC, MP4 with AAC, WebM with Opus). The reason is:
+
+| The file | The sample | WAV, Ogg, MP3, FLAC | MP4, WebM |
+| --- | --- | --- | --- |
+| 400 or 415 | read | `broken` | `broken` |
+| 500 | read | `killed` | `killed` |
+| 400 or 415 | 400 or 415 | `engine` | `broken` |
+| 500 | 400 or 415 | `engine` | `killed` |
+| 400, 415 or 500 | 500 | `engine` | `killed` |
+| 400, 415 or 500 | any other failure: not reached, another status, a broken connection, an answer that is no transcript, a token that cannot be read | `engine` | `engine` |
+| 400, 415 or 500 | the wall time is over first | `slow` | `slow` |
+
+`killed` is a limited number of tries; the whisper.cpp server with `--convert` answers 500 for a damaged file. `engine` counts against no file, such as for a voice message on a server without `--convert`, and `slow` is a try to count, since the recording was sent. **MP4 and WebM are the exception**, because many servers cannot read them at all: a refused sample never blames the server, and a file that was refused stays `broken` for this `build`. A server that later learns to read them needs a new `--engine-version` ([the server](#the-server)) for those recordings to be tried again.
 
 ## Settings
 

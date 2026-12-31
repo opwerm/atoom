@@ -66,6 +66,10 @@ func read(data []byte) (string, bool) {
 	if bytes.HasPrefix(data, []byte("\xff\xfb\x90\xc4")) { // the sample of MP3
 		return "", true
 	}
+	// The samples of FLAC, MP4 and WebM, which no file of [File] is like.
+	if bytes.HasPrefix(data, []byte("fLaC\x80")) || bytes.Contains(data, []byte("esds")) || bytes.Contains(data, []byte("A_OPUS")) {
+		return "", true
+	}
 	var start int
 	var size uint32
 	switch {
@@ -105,23 +109,13 @@ func (f files) Text(texts []string) (conformance.File, error) {
 
 func (f files) Blank() ([]byte, error) { return File(string(f), ""), nil }
 
-// sampled says that the driver has a sample of silence of the container, so that it can tell a damaged file from a sick server.
-// Of the others a damaged file of the kit is one whose start is damaged, which the driver refuses as of another kind.
-func (f files) sampled() bool { return f == "audio/wav" || f == "audio/ogg" || f == "audio/mpeg" }
-
 func (f files) Truncated(marker string) ([]byte, error) {
 	whole := File(string(f), marker+strings.Repeat(" ", 100))
-	if !f.sampled() {
-		return whole[:6], nil
-	}
 	return whole[:len(whole)-50], nil
 }
 
 func (f files) Garbled(marker string) ([]byte, error) {
 	start := File(string(f), marker)[:head(string(f))]
-	if !f.sampled() {
-		start = start[:6]
-	}
 	return append(append(start, marker...), bytes.Repeat([]byte{0x9c, 0x01, 0x00, 0xf0}, 64)...), nil
 }
 
@@ -179,7 +173,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Language: r.FormValue("language"), HasLanguage: has, Probabilities: r.FormValue("no_language_probabilities"), Size: len(data),
 	}
 	text, ok := read(data)
-	if s.NoConverter && (bytes.HasPrefix(data, []byte("OggS")) || bytes.HasPrefix(data, []byte("\x1a\x45\xdf\xa3"))) {
+	mp4 := len(data) >= 8 && string(data[4:8]) == "ftyp"
+	if s.NoConverter && (mp4 || bytes.HasPrefix(data, []byte("OggS")) || bytes.HasPrefix(data, []byte("\x1a\x45\xdf\xa3"))) {
 		ok = false
 	}
 	seen.Text, seen.ContentIsAFile = text, ok

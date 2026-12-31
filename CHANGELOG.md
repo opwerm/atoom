@@ -5,6 +5,13 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Fixed
+
+- `transcribe/openai`: an unreadable FLAC, MP4 or WebM file is no longer tried again and again as `killed`: the driver now has a sample of these containers too ([the file and the sample](transcribe/openai/README.md#the-file-and-the-sample)). For MP4 and WebM, a server that refuses the sample as well gives `broken`, never `engine`.
+- `transcribe/openai`: the version of its rules is 3, so its `build` changes. A host that keeps texts and refusals by `build` may make everything again; texts come out as before, only refusals of FLAC, MP4 and WebM can differ. Put the revision of the server's image into `--engine-version` ([the server](transcribe/openai/README.md#the-server)).
+
 ## v0.43.1 - 2026-12-31
 
 One version for the whole repository: every library is tagged 0.43.1, changed or not.

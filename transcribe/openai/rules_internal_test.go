@@ -11,7 +11,7 @@ import (
 // What the driver makes of a full answer of the server, beside the version of its rules. When this changes, raise rules: a host
 // keeps the text by build, and would not see that the same recording can now be answered otherwise.
 func TestAChangeOfAnAnswerRaisesTheRules(t *testing.T) {
-	const want = `2 [{"text":"a","time":{"start_ms":500,"end_ms":1500},"confidence":1,"no_speech":0.25}] "nl" 0.75 ` +
+	const want = `3 [{"text":"a","time":{"start_ms":500,"end_ms":1500},"confidence":1,"no_speech":0.25}] "nl" 0.75 ` +
 		`{"total_ms":4000,"read_ms":4000,"unread":{"times":[{"start_ms":2000,"end_ms":3000}]}}`
 	o := Options{}
 	o.Client.Address, o.Client.Model, o.Client.EngineVersion, o.Client.Service = "http://127.0.0.1:1", "stand-in", "1", "local"
