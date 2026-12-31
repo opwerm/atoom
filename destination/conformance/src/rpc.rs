@@ -91,7 +91,15 @@ impl<D: Destination + 'static> DestinationService for Service<D> {
         _ctx: RequestContext,
         request: ServiceRequest<'_, ListRequest>,
     ) -> ServiceResult<ListResponse> {
-        let size = usize::try_from(request.page_size).unwrap_or(0);
+        // A destination takes a size that is not negative, so the wire's negative one is refused here, as
+        // every port refuses it.
+        let Ok(size) = usize::try_from(request.page_size) else {
+            return Err(refusal::new(
+                ErrorCode::InvalidArgument,
+                "argument",
+                "page_size",
+            ));
+        };
         let token = request.page_token;
         let page = self
             .0

@@ -46,7 +46,7 @@ func TestThePageSize(t *testing.T) {
 		}
 	}
 	_, err := pageSize(-1)
-	refusedAs(t, err, connect.CodeInvalidArgument, "batch", "page_size")
+	refusedAs(t, err, connect.CodeInvalidArgument, "argument", "page_size")
 }
 
 func TestAPrefixIsARange(t *testing.T) {

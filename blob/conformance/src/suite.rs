@@ -47,6 +47,7 @@ pub async fn blob_suite(client: Client) -> Vec<Case> {
         run_case("malformed_paths", s.malformed()).await,
         run_case("put_overwrites_only_a_pointer", s.pointers()).await,
         run_case("list_pages_in_byte_order", s.listing()).await,
+        run_case("a_negative_page_size_is_refused", s.negative_page_size()).await,
         run_case("path_depth", s.depth()).await,
     ]
 }
@@ -62,6 +63,7 @@ pub async fn blob_read_suite(client: Client, fixture: &Fixture) -> Vec<Case> {
         run_case("absent_object", s.absent()).await,
         run_case("malformed_paths_read", s.malformed_read()).await,
         run_case("list_has_the_fixture", s.read_list(fixture)).await,
+        run_case("a_negative_page_size_is_refused", s.negative_page_size()).await,
         run_case("every_write_is_refused", s.read_only(fixture)).await,
     ]
 }
@@ -249,6 +251,16 @@ impl Suite {
             "prefix",
         )
         .context("List of ../")
+    }
+
+    async fn negative_page_size(&self) -> anyhow::Result<()> {
+        expect_refusal(
+            self.page(&self.path("l/"), "", -1).await,
+            ErrorCode::InvalidArgument,
+            "argument",
+            "page_size",
+        )
+        .context("List by pages of -1")
     }
 
     async fn pointers(&self) -> anyhow::Result<()> {

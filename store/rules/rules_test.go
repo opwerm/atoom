@@ -40,7 +40,7 @@ func TestAPage(t *testing.T) {
 		}
 	}
 	_, err := PageSize(-1)
-	refusedAs(t, "a negative size", err, connect.CodeInvalidArgument, "batch", "page_size")
+	refusedAs(t, "a negative size", err, connect.CodeInvalidArgument, "argument", "page_size")
 	for _, token := range []string{"", "a/1"} {
 		if err := CheckToken([]byte(token), []byte("a/")); err != nil {
 			t.Errorf("%q: %v", token, err)

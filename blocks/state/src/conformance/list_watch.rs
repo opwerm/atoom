@@ -893,7 +893,7 @@ async fn list_pages(store: &Client) -> anyhow::Result<()> {
     refused(
         list(&w, neg).await,
         ErrorCode::InvalidArgument,
-        "schema",
+        "argument",
         "page_size",
     )
 }

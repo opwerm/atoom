@@ -23,6 +23,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
   - `store/rqlite`, `--basic-auth-file` and `basic_auth` in `Settings` or `Rq::new`: all white space at the end was cut, with no size bound. `Settings` and `Rq::new` take the value as it is now and refuse a line end.
 - **Operators of programs that take a duration: `0` means the default, as not giving the setting** (0 was refused before): `--token-max-lifetime`, `--wall` and `--draw-wall` of the AI and convert drivers, `pollInterval` of `source/appconfig`, `uploadIdle`, `uploadMax` and `downloadIdle` of `largefile/s3`, and `--sweep-interval`, `--changelog-retention` and `--export-max-duration` of `store/memory`, `store/rqlite` and `store/postgres`. Where `0` has a meaning of its own it keeps it (`--unfinished-after 0` of `largefile/fs` is never).
 - **Operators of the Rust programs: a duration is written as in Go** (`30s`, `1h30m`, `1.5h`; units `ns`, `us`, `ms`, `s`, `m`, `h`). Every value accepted before still is. In code, `parse_duration` of `store/rqlite` now takes these forms and 0.
+- **Callers of `List` and `Query`: a `page_size` below 0 is `invalid_argument`, reason `argument`, field `page_size`, in every port.** Before, it was `batch` in the store drivers, `path` at `prefix` in the blob drivers, `schema` in the `state` block, and a destination took it as the default. A caller that matches the reason changes.
 
 ### Removed
 

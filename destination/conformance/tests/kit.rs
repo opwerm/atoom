@@ -7,11 +7,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use atoom_destination::atoom::destination::v1alpha1::{DestinationServiceClient, ListRequest};
 use atoom_destination_conformance::memory::Memory;
 use atoom_destination_conformance::rpc::{Client, Service};
 use atoom_destination_conformance::suite::{Caps, run};
 use atoom_destination_conformance::{Destination, Document, Error, Fetched, Page, Purged, Written};
 use atoom_socket::{ServerConfig, dial};
+use connectrpc::error::ErrorCode;
 
 /// The client of the driver's socket.
 fn client_of(sock: &std::path::Path) -> Client<atoom_socket::Transport> {
@@ -90,6 +92,47 @@ async fn the_memory_driver_passes_through_a_socket_in_each_shape() {
     )
     .await
     .unwrap();
+}
+
+/// The suite speaks to the `Destination` trait, whose size cannot be negative: only the wire can
+/// say -1, and the service refuses it as every port does.
+#[tokio::test]
+async fn a_negative_page_size_is_refused_on_the_wire() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("destination.sock");
+    let router = Service(Arc::new(Memory::new())).router();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let path = sock.clone();
+    let server = tokio::spawn(async move {
+        atoom_socket::serve(ServerConfig::new(path), router, async {
+            let _ = stopped.await;
+        })
+        .await
+    });
+    for _ in 0..200 {
+        if Path::new(&sock).exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let d = dial(&sock);
+    let answer = DestinationServiceClient::new(d.transport(), d.config())
+        .list(ListRequest {
+            page_size: -1,
+            ..ListRequest::default()
+        })
+        .await;
+    let Err(err) = answer else {
+        panic!("a negative page size was accepted");
+    };
+    let detail = atoom_common::refusal::detail(&err).expect("no Refusal detail");
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    assert_eq!(
+        (detail.reason.as_str(), detail.field_path.as_str()),
+        ("argument", "page_size")
+    );
+    let _ = stop.send(());
+    server.await.unwrap().unwrap();
 }
 
 #[tokio::test]

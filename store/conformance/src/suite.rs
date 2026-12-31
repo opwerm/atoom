@@ -1219,6 +1219,15 @@ impl Suite {
             "address",
             Some("page_token"),
         )?;
+        // A page size below 0 is refused as every port refuses it.
+        let r = self.query(&prefix, None, -1, vec![]).await;
+        expect_refusal(
+            r.map(|_| ()),
+            ErrorCode::InvalidArgument,
+            "argument",
+            Some("page_size"),
+        )
+        .context("a page size below 0")?;
         // The values came back with the keys.
         let (items, _) = self.query(&prefix, None, 3, vec![]).await?;
         ensure!(

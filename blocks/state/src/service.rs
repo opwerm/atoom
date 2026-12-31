@@ -1294,7 +1294,7 @@ impl StateBlock {
         if req.page_size < 0 {
             return Err(blame(refuse(
                 ErrorCode::InvalidArgument,
-                "schema",
+                "argument",
                 "page_size",
             )));
         }
@@ -1488,7 +1488,8 @@ impl StateBlock {
             })
             .await?;
         let schema = |path: &str| blame(refuse(ErrorCode::InvalidArgument, "schema", path));
-        let page = match usize::try_from(req.page_size).map_err(|_| schema("page_size"))? {
+        let negative = || blame(refuse(ErrorCode::InvalidArgument, "argument", "page_size"));
+        let page = match usize::try_from(req.page_size).map_err(|_| negative())? {
             0 => TENANTS_PAGE_DEFAULT,
             n => n.min(TENANTS_PAGE_MAX),
         };

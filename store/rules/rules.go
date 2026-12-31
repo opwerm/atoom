@@ -60,7 +60,7 @@ func CheckKey(key []byte, path string) error {
 func PageSize(n int32) (int, error) {
 	switch {
 	case n < 0:
-		return 0, batch("page_size")
+		return 0, Refuse(connect.CodeInvalidArgument, "argument", "page_size")
 	case n == 0:
 		return defaultPage, nil
 	case int(n) > maxPage:

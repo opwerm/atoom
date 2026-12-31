@@ -494,6 +494,17 @@ impl Suite {
 
     async fn pages(&self) -> anyhow::Result<()> {
         self.seed().await?;
+        expect_refusal(
+            self.search_with(SearchRequest {
+                page_size: -1,
+                ..self.query(&["*"])
+            })
+            .await,
+            ErrorCode::InvalidArgument,
+            "argument",
+            "page_size",
+        )
+        .context("Search by pages of -1")?;
         for size in [0, 1, 2, 3] {
             let mut got = Vec::new();
             let mut token = Vec::new();

@@ -394,7 +394,10 @@ func listedKey(encoding types.EncodingType, key string) (string, error) {
 // List answers one page of the paths under a prefix, in byte order. The page token is the last path of the page before.
 func (s *Service) List(ctx context.Context, req *connect.Request[blobv1alpha1.BlobListRequest]) (*connect.Response[blobv1alpha1.BlobListResponse], error) {
 	prefix, after, size := req.Msg.GetPrefix(), req.Msg.GetPageToken(), req.Msg.GetPageSize()
-	if !validPath(prefix, true) || size < 0 || len(after) > PathMax {
+	if size < 0 {
+		return nil, refusal.New(connect.CodeInvalidArgument, "argument", "page_size")
+	}
+	if !validPath(prefix, true) || len(after) > PathMax {
 		return nil, refusal.New(connect.CodeInvalidArgument, "path", "prefix")
 	}
 	switch {
