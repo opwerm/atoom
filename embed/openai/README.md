@@ -65,7 +65,7 @@ A picture is sent as the card has it, so keep it small: the whole card is at mos
 
 ## The check
 
-The driver embeds the texts of the card and compares each with its vector: the cosine of every one is at least the similarity of the card. It checks before the first call, after anything that may mean another server now answers, and when the last pass is older than `--check-every`. After a failed check every call is `denied` until a check passes. [More](../docs/embed-port.md#spaces).
+The driver embeds the texts of the card and compares each with its vector: the cosine of every one is at least the similarity of the card. It checks before the first call, after anything that may mean another server now answers, and when the last pass is older than `--check-every`; with `--check-ahead` it renews the pass before that ([checking ahead](../docs/embed-port.md#checking-ahead)). After a failed check every call is `denied` until a check passes. [More](../docs/embed-port.md#spaces).
 
 ## Long texts and tokens
 
@@ -109,6 +109,7 @@ When the texts of the check are the ones refused `bound`, the check fails and th
 | `--wall` | 5 min | the longest one call may take |
 | `--concurrency`, `--question-concurrency` | 1, 2 | calls with documents and with questions at once |
 | `--check-every` | 10 min | how long a passed check is good |
+| `--check-ahead` | off | renew a passed check of the texts before it runs out, so that no call waits for it; it sends requests while nobody calls ([checking ahead](../docs/embed-port.md#checking-ahead)) |
 | `--pictures` | none | take pictures too; the only value is `llama.cpp` |
 | `--picture-tokens` | none | required with `--pictures`: the tokens the server gives a picture |
 | `--picture-bytes` | 32 MiB | bytes of one picture |

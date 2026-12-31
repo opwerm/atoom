@@ -21,7 +21,7 @@ atoom-rerank-openai --socket /run/atoom/rerank --address http://127.0.0.1:8082 -
 
 ## The check
 
-The driver carries four very plain questions with the same four texts, and asks the server for the scores of all four with each question. Each text answers one of the questions, and must score higher there than the other three. Scores that mean nothing pass once in 256 times; a server that prefers a text or a place never does. The driver checks before the first call, after anything that may mean another server now answers, and when the last pass is older than `--check-every`. After a failed check every call is `denied` until a check passes. Each check is 16 short pairs, four requests with the default `--server-batch`. [More](../docs/rerank-port.md#the-score-check).
+The driver carries four very plain questions with the same four texts, and asks the server for the scores of all four with each question. Each text answers one of the questions, and must score higher there than the other three. Scores that mean nothing pass once in 256 times; a server that prefers a text or a place never does. The driver checks before the first call, after anything that may mean another server now answers, and when the last pass is older than `--check-every`; with `--check-ahead` it renews the pass before that ([checking ahead](../docs/rerank-port.md#checking-ahead)). After a failed check every call is `denied` until a check passes. Each check is 16 short pairs, four requests with the default `--server-batch`. [More](../docs/rerank-port.md#the-score-check).
 
 ## Long texts
 
@@ -64,6 +64,7 @@ When the texts of the check are the ones refused, the check fails and the call i
 | `--wall` | 5 min | the longest one call may take |
 | `--concurrency` | 2 | calls at once |
 | `--check-every` | 10 min | how long a passed check is good |
+| `--check-ahead` | off | renew a passed check before it runs out, so that no call waits for it; it sends requests while nobody calls ([checking ahead](../docs/rerank-port.md#checking-ahead)) |
 | `--price-currency`, `--price-input-micros`, `--price-output-micros` | none | the price, per million tokens |
 | `--allow-memory-read-by-same-user` | off | on AWS Lambda only: start although Lambda does not let a process close its memory, so that every extension of the function can read it ([packages](../../docs/packages.md#a-program-whose-memory-lambda-leaves-open)) |
 | `--metrics` | off | `host:port` or `unix:/path`: answer `GET /metrics` with the metrics as Prometheus text, to any caller ([telemetry](../../otel/README.md)) |

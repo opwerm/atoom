@@ -25,6 +25,17 @@ type scoreState struct {
 	said     string // the last line of the log, so that a call does not repeat it
 }
 
+// due is how long until the pass is renewed ahead of time, which is at three quarters of the time it is good for; 0 is now, as it
+// is with no pass that is good.
+func (p *scoreState) due() time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.failed || !p.passed || p.passAway != p.away {
+		return 0
+	}
+	return max(0, p.every-p.every/4-age.Of(p.now(), p.passAt))
+}
+
 // started is the state as a check found it, before anything was sent.
 type started struct {
 	away, failures uint64
