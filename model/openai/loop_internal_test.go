@@ -69,6 +69,9 @@ func TestTheEndOfACutAnswer(t *testing.T) {
 	for i := range 80 {
 		fmt.Fprintf(&similar, "- a \"sign\" on shelf %d, with the word \"open\" in red letters\n", i)
 	}
+	// 400 characters that repeat, and before them one that ends the repetition.
+	four := strings.Repeat("abcd ", 80)
+	before := rows(10) + "#"
 	asJSON := strings.NewReplacer(`"`, `\"`, "\n", `\n`).Replace
 	three := "The list:\n" + strings.Repeat(part.String(), 3) + part.String()[:333]
 	for name, c := range map[string]struct {
@@ -88,6 +91,18 @@ func TestTheEndOfACutAnswer(t *testing.T) {
 		"a broken last character":     {strings.Repeat("я ", 600) + "\xd1", false, endRepeats},
 		"a replaced last character":   {strings.Repeat("ja ", 400) + "\ufffd", false, endRepeats},
 		"a page":                      {rows(60), false, endGoesOn},
+		"399 characters, repeating":   {four[1:], false, endUnknown},
+		"400 characters, repeating":   {four, false, endRepeats},
+		"an end of 399 that repeats":  {before + four[1:], false, endGoesOn},
+		"an end of 400 that repeats":  {before + four, false, endRepeats},
+		"a very long piece":           {strings.Repeat(rows(40), 3), false, endRepeats},
+		"a broken 4-byte character":   {strings.Repeat("я ", 600) + "\xf0\x9f\x98", false, endRepeats},
+		"stuck on broken characters":  {rows(10) + strings.Repeat("\ufffd", 900), false, endRepeats},
+		"399 blank characters":        {strings.Repeat(" \n\t", 133), false, endUnknown},
+		"400 blank characters":        {strings.Repeat(" \n\t", 133) + " ", false, endRepeats},
+		"a blank end":                 {rows(10) + strings.Repeat("\n  \n \n\n ", 60), false, endRepeats},
+		"JSON, a wrong escape":        {open + `\uzzzz ` + strings.Repeat(`the same line\n`, 80), true, endRepeats},
+		"JSON, a wrong escape, on":    {open + `\uzzzz ` + strings.ReplaceAll(rows(60), "\n", `\n`), true, endGoesOn},
 		"short":                       {"half a descr", false, endUnknown},
 		"a short repetition":          {strings.Repeat("ja ", 100), false, endUnknown},
 		"nothing":                     {"", false, endUnknown},

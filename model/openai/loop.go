@@ -91,9 +91,11 @@ const (
 )
 
 // What the log calls a repetition is looser than the loop that the client ends ([loopStart]): it changes no answer, so a wrong
-// word costs no more than a wrong advice. A piece of any length counts when it is there endTimes times at the end, character for
-// character, the first of them perhaps in part and the last perhaps cut, and fills at least endRunes characters. Items of a list
-// that differ in anything are no repetition. A piece with no letter and no digit counts only as it does for a loop.
+// word costs no more than a wrong advice. The end counts when it repeats one piece character for character, and that repeating
+// end is at least endTimes pieces long and at least endRunes characters; the pieces need not start or end where the text's words
+// and lines do, and the last may be cut. So the longest piece that is seen is endTail/endTimes characters. Items of a list that
+// differ in anything are no repetition. A piece with no letter and no digit, such as an empty row of a form, counts only as it
+// does for a loop; but an end of white space alone is a repetition from endRunes characters on, whatever its pattern.
 const (
 	endTimes = 3
 	endRunes = 400
@@ -108,7 +110,14 @@ func cutEnd(content string, isJSON bool) string {
 	if isJSON {
 		text = unescaped(text)
 	}
-	text = bytes.TrimRight(text, string(utf8.RuneError)) // the cut may have broken the last character
+	// The cut may have broken the last character: what is left of one is at most three broken bytes. More are the model's.
+	for range utf8.UTFMax - 1 {
+		r, size := utf8.DecodeLastRune(text)
+		if r != utf8.RuneError {
+			break
+		}
+		text = text[:len(text)-size]
+	}
 	back := lastRunes(text, endTail)
 	switch {
 	case repeatsAtEnd(back):
@@ -123,6 +132,13 @@ func cutEnd(content string, isJSON bool) string {
 // of back: z is the Z function of [loopUnitOf], here for a unit of every length.
 func repeatsAtEnd(back []rune) bool {
 	word := slices.IndexFunc(back, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) })
+	space := slices.IndexFunc(back, func(r rune) bool { return !unicode.IsSpace(r) })
+	if space < 0 {
+		space = len(back)
+	}
+	if space >= endRunes {
+		return true
+	}
 	z := make([]int, len(back))
 	for p, left, right := 1, 0, 0; p < len(back); p++ {
 		if p < right {
@@ -155,7 +171,8 @@ func lastRunes(text []byte, n int) []rune {
 	return back
 }
 
-// unescaped is a copy of JSON text with its escapes decoded. An escape that the cut broke is left out.
+// unescaped is a copy of JSON text with its escapes decoded. An escape that the cut broke is left out; one that is wrong in the
+// middle stays as it is.
 func unescaped(text []byte) []byte {
 	out := make([]byte, 0, len(text))
 	for i := 0; i < len(text); i++ {
@@ -179,7 +196,11 @@ func unescaped(text []byte) []byte {
 		case 'u':
 			r, ok := hexRune(text[i+1:])
 			if !ok {
-				return out
+				if len(text)-(i+1) < 4 { // the cut
+					return out
+				}
+				out = append(out, '\\', 'u')
+				continue
 			}
 			i += 4
 			if utf16.IsSurrogate(r) && bytes.HasPrefix(text[i+1:], []byte(`\u`)) {

@@ -9,9 +9,8 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Added
 
-- `model/openai`: the log line `model: a call` has a field `end` for an answer that reached the token limit: `repeats` (its end is a repetition of the model, so a higher limit does not help), `goes_on` (it is not, so a higher limit can help) or `unknown` (too short to tell). It is empty for any other answer. It holds nothing of the text, and no answer, refusal or request changes. So a host can tell why [`describe/openai`](describe/openai/README.md#a-picture-refused-as-cut) refused a picture as `cut`; the other drivers that ask a chat model through `model/openai` have the field in the same line.
-- `otel`: the field `end` and the words `goes_on` and `repeats` may be sent to the collector, in Go and Rust.
-
+- `model/openai`: the log line `model: a call` has a field `cut_end` for an answer that reached the token limit: `repeats` (its end is one piece again and again, usually a repetition of the model, which a higher limit does not help; a page with three equal blocks can look the same), `goes_on` (it is not, so a higher limit can help) or `unknown` (too short to tell). It is empty for any other answer. It holds nothing of the text, and no answer, refusal or request changes. So a host can tell why [`describe/openai`](describe/openai/README.md#a-picture-refused-as-cut) refused a picture as `cut`; the other drivers that ask a chat model through `model/openai` have the field in the same line.
+- `otel`: the field `cut_end` and the words `goes_on` and `repeats` may be sent to the collector, in Go and Rust.
 - `embed`, `rerank`: `Service.Renew` renews a passed check in the background before it runs out: a question does not wait while a pass is good. Calls still wait at the start, after a failed check and for pictures. The programs `embed/openai` and `rerank/openai` run it with `--check-ahead`, off by default: it sends requests while nobody calls, which a hosted server may bill, and a process frozen between calls cannot rely on it. The picture check is not renewed ([embed](embed/docs/embed-port.md#checking-ahead), [rerank](rerank/docs/rerank-port.md#checking-ahead)).
 
 ### Fixed

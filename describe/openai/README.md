@@ -44,7 +44,7 @@ A server that is not reached, is loading, or answers 502, 503 or 504 is `engine`
 
 ## A picture refused as `cut`
 
-The log line of the question, `model: a call` with `cut=true`, says in `end` how the answer that reached the token limit ended, and nothing of its text. `repeats` is a repetition of the model, which a higher `--output-tokens` does not help; with `goes_on` a higher limit can help, and `unknown` is an answer too short to tell.
+The log line of the question, `model: a call` with `cut=true`, says in `cut_end` how the answer that reached the token limit ended, and nothing of its text. `repeats` is one piece again and again at the end, usually a repetition of the model, which a higher `--output-tokens` does not help (a page with three equal blocks can look the same); with `goes_on` a higher limit can help, and `unknown` is an answer too short to tell.
 
 ## Settings
 

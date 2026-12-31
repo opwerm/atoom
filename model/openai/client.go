@@ -287,7 +287,7 @@ func (d *Client) log(ctx context.Context, q *model.Question, o outcome, sent int
 		reason = "ok"
 	}
 	d.o.Logger.LogAttrs(ctx, slog.LevelInfo, "model: a call",
-		slog.String("outcome", reason), slog.Bool("cut", o.cut), slog.String("end", o.end),
+		slog.String("outcome", reason), slog.Bool("cut", o.cut), slog.String("cut_end", o.end),
 		slog.Bool("looped", o.looped), slog.Bool("sent", o.sent), slog.Int("status", o.status),
 		slog.String("failed_at", o.cause), slog.Int("pictures", pictures), slog.Int("request_bytes", sent),
 		slog.Uint64("input_tokens", count(o.usage.InputTokens)), slog.Uint64("output_tokens", count(o.usage.OutputTokens)),
