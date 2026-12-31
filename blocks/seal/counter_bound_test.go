@@ -93,6 +93,21 @@ func TestAReservationThatHangsEndsAtTheOpenTimeout(t *testing.T) {
 	})
 }
 
+// The caller that reserves ends at its own deadline with its own error, when that is before the bound.
+func TestTheReservingCallerGetsItsOwnDeadline(t *testing.T) {
+	e := start(t, setup{openTimeout: 3 * time.Second})
+	e.items.lostGet = make(chan struct{})
+	part := "count"
+	e.items.loseGet.Store(&part)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	wantRefusal(t, "the reserving seal", e.sealDirect(ctx), connect.CodeDeadlineExceeded, "", "")
+	if took := time.Since(began); took >= 3*time.Second {
+		t.Fatalf("it ended after %s, at the bound and not at its deadline", took)
+	}
+}
+
 // A reservation that the bound ends adds nothing to the instance's budget, though its write reaches the store later: the generation makes
 // fewer seals than its limit, never more.
 func TestAReservationWrittenLateMakesNoSeals(t *testing.T) {
