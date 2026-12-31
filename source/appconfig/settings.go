@@ -35,8 +35,8 @@ func (s Settings) open(api API, log *slog.Logger) (*Service, error) {
 	var poll time.Duration
 	if s.PollInterval != "" {
 		d, err := time.ParseDuration(s.PollInterval)
-		if err != nil || d <= 0 {
-			return nil, errors.Join(ErrOptions, errors.New("appconfig: the setting pollInterval is a positive duration such as 60s"))
+		if err != nil || d < 0 {
+			return nil, errors.Join(ErrOptions, errors.New("appconfig: the setting pollInterval is a duration such as 60s, not negative; 0 is the default"))
 		}
 		poll = d
 	}

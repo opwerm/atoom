@@ -65,6 +65,13 @@ func serve(args []string, stderr io.Writer) int {
 	if *socket == "" || fs.NArg() != 0 {
 		return usage("--socket is required, and there are no arguments")
 	}
+	// 0 is the default, as not giving the flag.
+	if *wall == 0 {
+		*wall = time.Duration(limits.WallMs) * time.Millisecond //nolint:gosec // the default
+	}
+	if opts.DrawWall == 0 {
+		opts.DrawWall = pdf.DefaultDrawWall
+	}
 	if *pages > 1<<24 || *concurrency > 1024 || *wall < time.Millisecond {
 		return usage("--pages, --concurrency or --wall is out of bounds")
 	}

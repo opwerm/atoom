@@ -495,7 +495,7 @@ func TestSettings(t *testing.T) {
 		"a prefix":         {Bucket: "b", Prefix: "a"},
 		"a dot prefix":     {Bucket: "b", Prefix: "../"},
 		"a duration":       {Bucket: "b", UploadIdle: "soon"},
-		"a zero":           {Bucket: "b", UploadMax: "0s"},
+		"a negative":       {Bucket: "b", UploadMax: "-1s"},
 		"over one request": {Bucket: "b", MaxFileBytes: s3.ObjectMax + 1},
 		"negative":         {Bucket: "b", MaxFileBytes: -1},
 	} {

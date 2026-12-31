@@ -21,6 +21,8 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
   - `key/openbao`, token and JWT files: several line ends were cut. The bound was 16 KiB.
   - `socket` (`DialTLS` and the bearer file of `jwks`, Go; the dial and the service account verifier, Rust), `model/openai` and the AI drivers that use it, and `transport/nats`, token files: all white space around the token was cut. The Rust readers had no size bound. `transport/nats` now writes why a token file was refused to stderr.
   - `store/rqlite`, `--basic-auth-file` and `basic_auth` in `Settings` or `Rq::new`: all white space at the end was cut, with no size bound. `Settings` and `Rq::new` take the value as it is now and refuse a line end.
+- **Operators of programs that take a duration: `0` means the default, as not giving the setting** (0 was refused before): `--token-max-lifetime`, `--wall` and `--draw-wall` of the AI and convert drivers, `pollInterval` of `source/appconfig`, `uploadIdle`, `uploadMax` and `downloadIdle` of `largefile/s3`, and `--sweep-interval`, `--changelog-retention` and `--export-max-duration` of `store/memory`, `store/rqlite` and `store/postgres`. Where `0` has a meaning of its own it keeps it (`--unfinished-after 0` of `largefile/fs` is never).
+- **Operators of the Rust programs: a duration is written as in Go** (`30s`, `1h30m`, `1.5h`; units `ns`, `us`, `ms`, `s`, `m`, `h`). Every value accepted before still is. In code, `parse_duration` of `store/rqlite` now takes these forms and 0.
 
 ### Removed
 

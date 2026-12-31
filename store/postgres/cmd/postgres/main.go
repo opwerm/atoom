@@ -201,12 +201,13 @@ func serve(args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "postgres serve: --socket is required")
 		return 2
 	}
-	if *exportMax <= 0 {
-		_, _ = fmt.Fprintln(stderr, "postgres serve: --export-max-duration must be above 0")
+	// 0 is the default, as not giving the flag: the driver fills it in.
+	if *exportMax < 0 {
+		_, _ = fmt.Fprintln(stderr, "postgres serve: --export-max-duration is not negative")
 		return 2
 	}
-	if *interval <= 0 || *retention <= 0 || *retention > postgres.MaxRetention {
-		_, _ = fmt.Fprintln(stderr, "postgres serve: --sweep-interval must be above 0, and --changelog-retention above 0 and at most 168h")
+	if *interval < 0 || *retention < 0 || *retention > postgres.MaxRetention {
+		_, _ = fmt.Fprintln(stderr, "postgres serve: --sweep-interval and --changelog-retention are not negative, and the latter is at most 168h")
 		return 2
 	}
 	s, err := c.settings()

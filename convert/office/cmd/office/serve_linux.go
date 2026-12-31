@@ -58,6 +58,9 @@ func serve(args []string, stderr io.Writer) int {
 	if *socket == "" || fs.NArg() != 0 {
 		return usage("--socket is required, and there are no arguments")
 	}
+	if *wall == 0 { // 0 is the default, as not giving the flag
+		*wall = time.Duration(limits.WallMs) * time.Millisecond //nolint:gosec // the default
+	}
 	if *concurrency > 1024 || *wall < time.Millisecond {
 		return usage("--concurrency or --wall is out of bounds")
 	}
