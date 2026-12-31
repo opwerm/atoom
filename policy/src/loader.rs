@@ -97,6 +97,12 @@ pub enum LoadError {
     Bundle(Fault),
     /// [`Options::schema`], the program's own, is not a schema.
     Schema(Fault),
+    /// The first load found no valid set: the document that was read, by its name in the source, and why. Only [`Loader::start`]
+    /// returns it; a later pass gives the reason alone.
+    Start {
+        document: String,
+        why: Box<LoadError>,
+    },
 }
 
 impl fmt::Display for LoadError {
@@ -109,11 +115,22 @@ impl fmt::Display for LoadError {
             Self::TooLarge => f.write_str("the document is larger than the bound"),
             Self::Bundle(b) => b.fmt(f),
             Self::Schema(b) => write!(f, "the schema of the program: {}", b.rule),
+            Self::Start { document, why } => write!(
+                f,
+                "no valid policy set at start: the document {document:?}: {why}"
+            ),
         }
     }
 }
 
-impl std::error::Error for LoadError {}
+impl std::error::Error for LoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Start { why, .. } => Some(&**why),
+            _ => None,
+        }
+    }
+}
 
 /// The result of one pass, the digest of the set in force after it, and the error of a rejected or unavailable pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -405,13 +422,17 @@ impl Loader {
         }
         let mut held = Held::new();
         let began = Moment::now();
+        let refused = |why| LoadError::Start {
+            document: opts.name.clone(),
+            why: Box::new(why),
+        };
         let set = match pass(&opts, &mut held, None, false).await {
             Step::Apply(s) => s,
-            Step::Fail(_, e) | Step::Repeat(e) => return Err(e),
+            Step::Fail(_, e) | Step::Repeat(e) => return Err(refused(e)),
             Step::Unchanged => {
-                return Err(LoadError::Unavailable(
+                return Err(refused(LoadError::Unavailable(
                     "the source answered unchanged with nothing in force".into(),
-                ));
+                )));
             }
         };
         if let Some(hook) = &opts.on_reload {
