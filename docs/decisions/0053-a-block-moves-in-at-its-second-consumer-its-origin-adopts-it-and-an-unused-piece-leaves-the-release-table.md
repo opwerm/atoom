@@ -1,6 +1,6 @@
 # 0053. A block moves in at its second consumer, its origin adopts it, and an unused piece leaves the release table
 
-Status: accepted, 2026-12-17. Amends [0008](0008-blocks.md): its line "a block moves into atoom at its second consumer" gets two more rules, one for what happens to the copy it leaves behind and one for a helper, and a third rule covers a piece with no consumer. Follows the way [0034](0034-step-b10-store-valkey-is-dropped.md) dropped `store/valkey`.
+Status: accepted, 2026-12-17. Amends [0008](0008-blocks.md): its line "a block moves into atoom at its second consumer" gets two more rules, one for what happens to the copy it leaves behind and one for a helper, and a third rule covers a piece with no consumer. Follows the way [0034](0034-step-b10-store-valkey-is-dropped.md) dropped `store/valkey`. Amended 2026-12-31 (to be confirmed by the owner): a written, named need counts as a user.
 
 ## Context
 
@@ -50,7 +50,7 @@ The one earlier case is Valkey. [Record 0034](0034-step-b10-store-valkey-is-drop
 ### 3. A piece with no consumer at two consecutive releases is marked, and leaves the release table
 
 - **A piece** is a library, a driver, a block, a helper, or one form of distribution of a driver (a zip, a package, an image).
-- **No consumer** means that no product's pin of atoom, read at the release, imports or runs it. The list is made when a release is prepared and goes into its section of the [changelog](../../CHANGELOG.md).
+- **No consumer** means that no product's pin of atoom, read at the release, imports or runs it. The list is made when a release is prepared and goes into its section of the [changelog](../../CHANGELOG.md). A piece that a planned user is written down to need does not count as one with no consumer: see the block on written, named needs under [the first review](#the-first-review).
 - **Two consecutive releases with no consumer mark it.** The mark is a line at the head of the piece's README ("No consumer since vX.Y.Z") and the same line in [packages](../packages.md).
 - **A marked piece leaves the release table.** Its row goes from [`drivers.tsv`](../../tools/release/drivers.tsv), or its column changes (the `lambda` column of a driver whose zip leaves), and the release stops building, packaging and publishing it. Its code stays in the tree, builds and passes its kit, as now. A thin main that has no row needs a line in the exceptions of `tools/release/check-table.sh`, which the first marked driver adds.
 - **It may come back** with a consumer. The row returns in the change that names the consumer, and the mark goes.
@@ -62,16 +62,15 @@ The one earlier case is Valkey. [Record 0034](0034-step-b10-store-valkey-is-drop
 - **The candidates** (`source/ssm`, `socket/spiffe`, the Rust `policy` crate, `Count`) are read at the next two releases, 0.21.0 and 0.22.0. A candidate with no consumer at both is marked with 0.22.0, and its row, if it has one, leaves with that release.
 - **No removal is decided here,** except the Lambda zip of `store/memory`: its zip leaves the release table, and the `lambda` column of its row becomes `-`.
 
-**A written, named need counts as a user** (the owner's decision of 2026-12-31; it amends what "no consumer" means in section 3). A piece that no product runs today, and that a planned user is written down to need, stays published: it is not marked, and it keeps its row where it has one. The need names the piece and the kind of program that will use it. These stay published on that ground:
+**A written, named need counts as a user** (2026-12-31, to be confirmed by the owner; it amends what "no consumer" means in section 3). A piece that no product runs today, and that a planned user is written down to need, stays published: it is not marked, and it keeps its row where it has one. The need names the piece and the kind of program that will use it. These stay published on that ground:
 
 | Pieces with no user today | The planned user |
 | --- | --- |
 | `notify`, `ask`, `sentence`, `telegram`, `directory` | a sign-in service: confirmation by chat, groups from a company directory |
 | `sealedfile`, `blob/copies`, `blob/receiver` | an archive, and backups |
 | `source/ssm` | services on AWS |
-| the Rust `policy` and `token` crates | hosts in Rust |
-
-`search` and `largefile` are held for a planned user as well.
+| the Rust crates `atoom-policy` and `atoom-blocks-token` | hosts in Rust |
+| `search`, `largefile` | an archive with search |
 
 The table does not cover `key/sealed`, `socket/spiffe`, `store/scoped` or the counters of the `state` block (`Count`).
 
