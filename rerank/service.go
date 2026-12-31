@@ -87,7 +87,8 @@ type Config struct {
 	Limits *rerankv1alpha1.Limits
 	// Checks are the questions the server is checked with; none: the check stays unchecked.
 	Checks []Check
-	// CheckEvery is how long a passed check is good: the next call after it checks again. 0 is [DefaultCheckEvery].
+	// CheckEvery is how long a passed check is good: the next call after it checks again, unless [Service.Renew] has renewed it
+	// ahead of time. 0 is [DefaultCheckEvery].
 	CheckEvery time.Duration
 	// Logger gets a line when a check fails or cannot run. Never a text or a score. Nil is slog.Default().
 	Logger *slog.Logger
@@ -370,6 +371,12 @@ func (s *Service) check(ctx context.Context, call *tally) string {
 	if s.state.good() { // another call ran it while this one waited
 		return ""
 	}
+	return s.run(ctx, call, nil)
+}
+
+// run runs the check, for a caller that holds its turn. It returns "" for a pass, or the reason a call gets. stopped, when set, says
+// that the check is being stopped with the program: then a check that could not run is not logged.
+func (s *Service) run(ctx context.Context, call *tally, stopped func() error) string {
 	start := s.state.start()
 	why, reason := s.plain(ctx, call)
 	switch {
@@ -378,7 +385,9 @@ func (s *Service) check(ctx context.Context, call *tally) string {
 		s.say(ctx, slog.LevelError, "rerank: the server does not order plain texts right: calls are denied", slog.String("failed", why))
 		return ReasonDenied
 	case reason != "": // the check could not run
-		s.say(ctx, slog.LevelWarn, "rerank: the score check could not run", slog.String("reason", reason))
+		if stopped == nil || stopped() == nil {
+			s.say(ctx, slog.LevelWarn, "rerank: the score check could not run", slog.String("reason", reason))
+		}
 		if s.state.isFailed() {
 			return ReasonDenied
 		}

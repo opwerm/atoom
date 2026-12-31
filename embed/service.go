@@ -100,7 +100,8 @@ type Config struct {
 	PictureReference []PictureReference
 	// PictureSimilarity is the least cosine of that check, below 1; 0 is [DefaultSimilarity].
 	PictureSimilarity float64
-	// CheckEvery is how long a passed check is good: the next call after it checks again. 0 is [DefaultCheckEvery].
+	// CheckEvery is how long a passed check is good: the next call after it checks again, unless [Service.Renew] has renewed it
+	// ahead of time. 0 is [DefaultCheckEvery].
 	CheckEvery time.Duration
 	// Logger gets a line when a check fails or cannot run. Never a text or a vector. Nil is slog.Default().
 	Logger *slog.Logger
@@ -476,6 +477,12 @@ func (s *Service) check(ctx context.Context, call *tally, of *checked) string {
 	if of.state.good() { // another call ran it while this one waited
 		return ""
 	}
+	return s.run(ctx, call, of, nil)
+}
+
+// run runs a check, for a caller that holds its turn. It returns "" for a pass, or the reason a call gets. stopped, when set, says
+// that the check is being stopped with the program: then a check that could not run is not logged.
+func (s *Service) run(ctx context.Context, call *tally, of *checked, stopped func() error) string {
 	start := of.state.start()
 	var why string
 	out, reason := of.ask(ctx, call)
@@ -493,7 +500,9 @@ func (s *Service) check(ctx context.Context, call *tally, of *checked) string {
 		s.wrongModel(ctx, of, why)
 		return ReasonDenied
 	case reason != "": // the check could not run
-		s.say(ctx, of, slog.LevelWarn, of.cannot, slog.String("reason", reason))
+		if stopped == nil || stopped() == nil {
+			s.say(ctx, of, slog.LevelWarn, of.cannot, slog.String("reason", reason))
+		}
 		if of.state.isFailed() {
 			return ReasonDenied
 		}

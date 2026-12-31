@@ -7,6 +7,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Added
+
+- `embed`, `rerank`: `Service.Renew` renews a passed check in the background before it runs out, so that no call waits for the check. The programs `embed/openai` and `rerank/openai` run it with `--check-ahead`, off by default: it sends requests while nobody calls, which a hosted server may bill, and a process frozen between calls cannot rely on it. The picture check is not renewed ([embed](embed/docs/embed-port.md#checking-ahead), [rerank](rerank/docs/rerank-port.md#checking-ahead)).
+
 ### Fixed
 
 - The release tries a call to a registry again before it fails: a push of an image, a read, and the check that the images are public, which also says whether the registry refused or did not answer (`tools/release/images.sh`).

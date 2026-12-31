@@ -4,7 +4,7 @@
 //	openai [serve] --socket PATH --address URL --model NAME --engine-version V --service NAME --reach machine|network|hosted
 //	              [--card NAME | --card-file FILE] [--region NAME]... [--token-file FILE]
 //	              [--pictures llama.cpp --picture-tokens N]
-//	              [limits, price and engine flags]
+//	              [limits, price and engine flags] [--check-ahead]
 //	              [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
 //	              [--allow-memory-read-by-same-user]
 //	              [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
@@ -30,6 +30,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -91,7 +92,7 @@ type telemetry struct {
 }
 
 // settings reads the flags of serve into the options of the driver, the path of the socket and the telemetry.
-func settings(args []string, accepts *nodump.Options, tel *telemetry, stderr io.Writer) (openai.Options, atoomsocket.Config, error) {
+func settings(args []string, accepts *nodump.Options, tel *telemetry, ahead *bool, stderr io.Writer) (openai.Options, atoomsocket.Config, error) {
 	fs := flag.NewFlagSet("openai serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var guard atoomsocket.Flags
@@ -128,6 +129,7 @@ func settings(args []string, accepts *nodump.Options, tel *telemetry, stderr io.
 	concurrency := fs.Uint("concurrency", uint(l.Concurrency), "calls with documents at once")
 	questions := fs.Uint("question-concurrency", uint(l.QuestionConcurrency), "calls with questions at once")
 	fs.DurationVar(&o.CheckEvery, "check-every", embed.DefaultCheckEvery, "how long a passed check of the space is good")
+	fs.BoolVar(ahead, "check-ahead", false, "renew a passed space check before it runs out, also while nobody calls")
 	fs.StringVar(&o.Pictures, "pictures", "", "take pictures too: the server's form of them, "+openai.PicturesLlamaCpp+"; empty takes none")
 	pictureTokens := fs.Uint("picture-tokens", 0, "the tokens the server gives a picture, as it was started (required with --pictures)")
 	pictureBytes := fs.Uint64("picture-bytes", embed.DefaultPictureBytes, "bytes of one picture")
@@ -175,7 +177,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		Version: versionString(),
 		Ports:   &otel.Ports{Serves: []string{embedv1alpha1connect.EmbedServiceName}},
 	}}
-	o, cfg, err := settings(args, &accepts, &tel, stderr)
+	var ahead bool
+	o, cfg, err := settings(args, &accepts, &tel, &ahead, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "openai serve:", err)
 		return 2
@@ -197,7 +200,16 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 			return 2
 		}
 		path, h := d.Handler()
-		if err := atoomsocket.Serve(ctx, cfg, path, h); err != nil {
+		// The renewal ends with the server, also with one that could not serve, and is waited for.
+		ctx, cancel := context.WithCancel(ctx)
+		var renewal sync.WaitGroup
+		if ahead {
+			renewal.Go(func() { d.Renew(ctx) })
+		}
+		err = atoomsocket.Serve(ctx, cfg, path, h)
+		cancel()
+		renewal.Wait()
+		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "openai:", err)
 			return 1
 		}

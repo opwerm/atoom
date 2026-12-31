@@ -3,7 +3,7 @@
 //
 //	openai [serve] --socket PATH --address URL --model NAME --engine-version V --service NAME --reach machine|network|hosted
 //	              [--region NAME]... [--token-file FILE]
-//	              [limits, price and engine flags]
+//	              [limits, price and engine flags] [--check-ahead]
 //	              [--allow-uid UID]... [--allow-any-uid] [--socket-gid GID] [--socket-mode MODE]
 //	              [--allow-memory-read-by-same-user]
 //	              [--metrics HOST:PORT|unix:PATH] [--otel-allow-plain-http]
@@ -29,6 +29,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -90,7 +91,7 @@ type telemetry struct {
 }
 
 // settings reads the flags of serve into the options of the driver, the path of the socket and the telemetry.
-func settings(args []string, accepts *nodump.Options, tel *telemetry, stderr io.Writer) (openai.Options, atoomsocket.Config, error) {
+func settings(args []string, accepts *nodump.Options, tel *telemetry, ahead *bool, stderr io.Writer) (openai.Options, atoomsocket.Config, error) {
 	fs := flag.NewFlagSet("openai serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var guard atoomsocket.Flags
@@ -124,6 +125,7 @@ func settings(args []string, accepts *nodump.Options, tel *telemetry, stderr io.
 	wall := fs.Duration("wall", time.Duration(l.WallMs)*time.Millisecond, "the longest one call may take") //nolint:gosec // the default
 	concurrency := fs.Uint("concurrency", uint(l.Concurrency), "calls at once")
 	fs.DurationVar(&o.CheckEvery, "check-every", rerank.DefaultCheckEvery, "how long a passed score check is good")
+	fs.BoolVar(ahead, "check-ahead", false, "renew a passed score check before it runs out, also while nobody calls")
 
 	currency := fs.String("price-currency", "", "the currency of the price, such as EUR; empty is no price")
 	in := fs.Uint64("price-input-micros", 0, "millionths of the currency for a million input tokens")
@@ -162,7 +164,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		Version: versionString(),
 		Ports:   &otel.Ports{Serves: []string{rerankv1alpha1connect.RerankServiceName}},
 	}}
-	o, cfg, err := settings(args, &accepts, &tel, stderr)
+	var ahead bool
+	o, cfg, err := settings(args, &accepts, &tel, &ahead, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "openai serve:", err)
 		return 2
@@ -184,7 +187,16 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 			return 2
 		}
 		path, h := d.Handler()
-		if err := atoomsocket.Serve(ctx, cfg, path, h); err != nil {
+		// The renewal ends with the server, also with one that could not serve, and is waited for.
+		ctx, cancel := context.WithCancel(ctx)
+		var renewal sync.WaitGroup
+		if ahead {
+			renewal.Go(func() { d.Renew(ctx) })
+		}
+		err = atoomsocket.Serve(ctx, cfg, path, h)
+		cancel()
+		renewal.Wait()
+		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "openai:", err)
 			return 1
 		}

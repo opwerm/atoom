@@ -16,12 +16,13 @@ var base = []string{"--socket", "/s", "--address", "http://127.0.0.1:1", "--mode
 // Every flag of the driver reaches its setting; the flags of the guard are the socket's own.
 func TestSettings(t *testing.T) {
 	var accepts nodump.Options
+	var ahead bool
 	o, cfg, err := settings([]string{"--socket", "/s", "--address", "http://10.0.0.1:1", "--allow-plain-http", "--model", "m",
 		"--model-version", "q8", "--engine-name", "llama.cpp", "--engine-version", "1", "--service", "l", "--reach", "hosted",
 		"--region", "eu-1", "--region", "eu-2", "--card", "bge-m3", "--card-file", "/c", "--server-batch", "2", "--texts", "3",
 		"--text-bytes", "4", "--text-tokens", "5", "--call-bytes", "6", "--wall", "7s", "--concurrency", "8",
-		"--question-concurrency", "9", "--check-every", "1m", "--token-file", "/t", "--price-currency", "EUR",
-		"--price-input-micros", "10", "--price-output-micros", "11"}, &accepts, new(telemetry), io.Discard)
+		"--question-concurrency", "9", "--check-every", "1m", "--check-ahead", "--token-file", "/t", "--price-currency", "EUR",
+		"--price-input-micros", "10", "--price-output-micros", "11"}, &accepts, new(telemetry), &ahead, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func TestSettings(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 	if !c.AllowPlainHTTP || c.Reach != model.ReachHosted || !slices.Equal(c.Regions, []string{"eu-1", "eu-2"}) ||
-		o.CheckEvery != time.Minute {
+		o.CheckEvery != time.Minute || !ahead {
 		t.Errorf("%+v", o)
 	}
 }
@@ -47,7 +48,7 @@ func TestReach(t *testing.T) {
 		"machine": model.ReachMachine, "network": model.ReachNetwork, "hosted": model.ReachHosted, "moon": 0,
 	} {
 		// The last word of a flag said twice holds.
-		o, _, err := settings(append(slices.Clone(base), "--reach", word), new(nodump.Options), new(telemetry), io.Discard)
+		o, _, err := settings(append(slices.Clone(base), "--reach", word), new(nodump.Options), new(telemetry), new(bool), io.Discard)
 		if err != nil || o.Client.Reach != want {
 			t.Errorf("%q: %v %v", word, o.Client.Reach, err)
 		}
@@ -56,7 +57,8 @@ func TestReach(t *testing.T) {
 
 // With no flag but the required ones the limits are those of the port, no tokens are counted, and nothing of safety is off.
 func TestDefaults(t *testing.T) {
-	o, _, err := settings(base, new(nodump.Options), new(telemetry), io.Discard)
+	var ahead bool
+	o, _, err := settings(base, new(nodump.Options), new(telemetry), &ahead, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +67,7 @@ func TestDefaults(t *testing.T) {
 		l.WallMs != 300_000 || l.Concurrency != 1 || l.QuestionConcurrency != 2 || o.CheckEvery != 10*time.Minute {
 		t.Errorf("%+v %v", o, l)
 	}
-	if c.AllowPlainHTTP || c.EngineName != "openai-compatible" || c.Price != nil || c.TokenFile != "" || c.Regions != nil {
+	if c.AllowPlainHTTP || c.EngineName != "openai-compatible" || c.Price != nil || c.TokenFile != "" || c.Regions != nil || ahead {
 		t.Errorf("%+v", c)
 	}
 }
@@ -78,7 +80,7 @@ func TestBadSettings(t *testing.T) {
 		{"--question-concurrency", over}, {"--price-input-micros", "1"}, {"--price-output-micros", "1"}, {"an-argument"},
 		{"--wall", "0"},
 	} {
-		if _, _, err := settings(append(slices.Clone(base), more...), new(nodump.Options), new(telemetry), io.Discard); err == nil {
+		if _, _, err := settings(append(slices.Clone(base), more...), new(nodump.Options), new(telemetry), new(bool), io.Discard); err == nil {
 			t.Errorf("%v: taken", more)
 		}
 	}

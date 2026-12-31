@@ -66,6 +66,25 @@ A call at work when that happens checks once more before it answers, and is refu
 
 The log has one line when a check fails or cannot run, and no more while the reason stays the same.
 
+### Checking ahead
+
+A call that comes after the pass is older than `CheckEvery` runs the check in front of itself and waits for it. A host whose calls are further apart than that pays it nearly every time. `Service.Renew(ctx)` renews the pass before it runs out, so that no call waits: it checks once at the start, then when three quarters of `CheckEvery` have passed since the last pass, and runs until its context ends. It looks at the pass once a minute (or once a `CheckEvery`, when that is shorter), so a pass lost by a failed call is renewed within that time, and a check that failed or could not run is tried again after that pause.
+
+It is **off unless the host asks for it**: `New` starts nothing, a host runs `Renew` beside its server and waits for it at stop, and the program of the driver does so with `--check-ahead`. Two reasons:
+
+- It sends the plain questions **while nobody calls**. A hosted server may bill that, and the usage is in no answer.
+- A process that is frozen between calls, such as one on AWS Lambda, has no timer to rely on. There the check in front of a call is what holds: leave it off.
+
+What holds of a check holds of a renewal:
+
+- A call goes through on a pass that is still good, without waiting, also while a renewal is at work.
+- A renewal that finds a wrong server makes **every call `denied` at once**, one at work too, until a check passes.
+- A renewal does not give back a pass that a failed call lost while it ran, nor undo a failure found while it ran.
+- A renewal that cannot run never makes a pass last longer than `CheckEvery`.
+- It takes none of the places of the calls, so the server can have one request more than they allow. One check runs at a time, bounded by `wall_ms`.
+
+Each renewal that passes has a line in the log, `rerank: the score check passed ahead of time`. A check that could not run or failed has one line for each reason, as in front of a call.
+
 ## Outcomes of a call
 
 | Reason | Code | What the host does |
