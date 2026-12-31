@@ -122,7 +122,8 @@ type behind struct {
 }
 
 // New reads and compiles the bundle once: the cold start. It returns an error, and no loader, when there is no valid set: a host does
-// not start without one.
+// not start without one. The error names the document that was read, by its name in the source, and nothing of its content beyond what
+// the refusal itself says.
 func New(ctx context.Context, opts Options) (*Loader, error) {
 	if opts.Source == nil {
 		return nil, errors.New("policy: Options.Source is required")
@@ -144,7 +145,7 @@ func New(ctx context.Context, opts Options) (*Loader, error) {
 	l := &Loader{opts: opts, now: time.Now}
 	out := l.Reload(ctx)
 	if out.Result != Applied {
-		return nil, fmt.Errorf("policy: no valid policy set at start: %w", out.Err)
+		return nil, fmt.Errorf("policy: no valid policy set at start: the document %q: %w", opts.Name, out.Err)
 	}
 	return l, nil
 }

@@ -236,9 +236,16 @@ func TestASignedDocumentIsNotPlain(t *testing.T) {
 	if !strings.Contains(err.Error(), "not a plain document") {
 		t.Fatalf("the refusal does not say so: %v", err)
 	}
+	if !strings.Contains(err.Error(), `the document "policy-bundle": `) {
+		t.Fatalf("the first load does not name the document: %v", err)
+	}
 	src.set(make([]byte, MaxDocument+1))
 	if _, err := New(t.Context(), Options{Source: src.client(t)}); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("a document over the bound: %v", err)
+	}
+	// Another name than the default: the source has no such document, and the error names the one that was asked for.
+	if _, err := New(t.Context(), Options{Source: src.client(t), Name: "rules"}); err == nil || !strings.Contains(err.Error(), `the document "rules": `) {
+		t.Fatalf("no such document: %v", err)
 	}
 }
 

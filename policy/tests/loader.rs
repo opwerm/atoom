@@ -270,7 +270,18 @@ async fn a_cold_start_without_a_valid_set_is_refused() {
         }
         match Loader::start(Options::new(f.client())).await {
             Ok(_) => panic!("{name}: started"),
-            Err(e) => assert!(want(&e), "{name}: {e:?}"),
+            Err(e) => {
+                assert!(
+                    e.to_string().starts_with(
+                        "no valid policy set at start: the document \"policy-bundle\": "
+                    ),
+                    "{name}: {e}"
+                );
+                let LoadError::Start { why, .. } = e else {
+                    panic!("{name}: {e:?}");
+                };
+                assert!(want(&why), "{name}: {why:?}");
+            }
         }
     }
     assert!(
