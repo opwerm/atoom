@@ -82,7 +82,7 @@ type Block struct {
 	makes map[keyRef]*atomic.Bool
 	// makeLocks lets one maker at a time work on a line; a caller that waits for it leaves when its context ends.
 	makeLocks lineLocks
-	// bound is the most one open or one make takes (openTimeout).
+	// bound is the most one open or one make takes (Options.OpenTimeout).
 	bound time.Duration
 
 	// sweeper wipes what has ended in the two caches; Close stops it, and so does the cleanup of a block dropped without Close.
@@ -174,7 +174,7 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 	}
 	b := &Block{
 		opts: opts, purposes: byName, wrapping: wrapping, recipient: label, startID: rand.Text(), dataRootKeyID: opts.DataRootKeyID,
-		bound: openTimeout, memory: newMemory(),
+		bound: opts.OpenTimeout, memory: newMemory(),
 		cache: newCache(opts.CacheTTL, opts.Now), flights: map[keyRef]*flight{}, budgets: map[keyRef]*budget{},
 		pairs: newPairCache(opts.WrappedKeyTTL, opts.Now), pairFlights: map[flightRef]*pairFlight{},
 		rootKeyID: opts.RootKeyID, revoked: map[revokedRef]time.Time{},

@@ -559,7 +559,7 @@ func (b *Block) CheckWrapped(ctx context.Context, req *connect.Request[sealv1alp
 	}, "purpose"); err != nil {
 		return nil, err
 	}
-	octx, cancel := context.WithTimeout(ctx, openTimeout)
+	octx, cancel := context.WithTimeout(ctx, b.bound)
 	defer cancel()
 	key, kid, err := b.decryptPair(octx, pairRef{
 		domain: m.GetDomain(), installation: m.GetInstallation(), scope: m.GetScope(), purpose: p.Name, generation: m.GetGeneration(),
@@ -682,7 +682,7 @@ func (b *Block) pairFailure(ctx context.Context, op Op, p string, err error) err
 }
 
 // openPair opens the pair of ref from its blob, once for all the callers that ask for it at the same time, on the first caller's
-// context without its cancellation and under openTimeout, as openShared does for a data key.
+// context without its cancellation and under Options.OpenTimeout, as openShared does for a data key.
 //
 // The open checks the pair against the kid and the curve of the purpose's algorithm before it keeps it, and keeps it only until notAfter,
 // the end of its generation's window: a pair that fails a check, or that a Forget, an Erase or a Close overtook, is wiped and never
@@ -722,7 +722,7 @@ func (b *Block) runPairFlight(ctx context.Context, fr flightRef, algorithm strin
 		b.flightMu.Unlock()
 		close(f.done)
 	}()
-	ctx, cancel := context.WithTimeout(ctx, openTimeout)
+	ctx, cancel := context.WithTimeout(ctx, b.bound)
 	defer cancel()
 	key, kid, err := b.decryptPair(ctx, fr.pairRef, blob)
 	if err != nil {
