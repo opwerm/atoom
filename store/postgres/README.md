@@ -4,7 +4,7 @@ The PostgreSQL driver of atoom: the [store port](../README.md) over five tables 
 
 | | |
 | --- | --- |
-| Go module | `atoom.id/store/postgres` (requires the port, the common types, `socket` and pgx v5, pinned below 5.13.0; no other driver) |
+| Go module | `atoom.id/store/postgres` (requires the port, the common types, `socket` and pgx v5; no other driver) |
 | Library | package `postgres`: `Open(ctx, Settings)` makes a pgx pool; `New(Options)` takes the pool and a schema name and returns a `Service`; `Service.Handler()` is the Connect handler to mount in process or on a server; `Run(ctx, opts, sweep, host)` makes the tables, sweeps and serves on a server the host provides; `EnsureSchema`, `EnsureSchemaWithin`, `CheckSchema`, `SchemaSQL` and `SchemaScript` make, check and print the tables; `Service.SweepOnce` and `RunSweeper` free expired items and trim the log |
 | Thin main | `cmd/postgres`: `postgres serve --socket PATH [connection] [--schema NAME] [--sweep-interval 30s] [--changelog-retention 1h] [--allow-restore]` (`--allow-restore`, or `Options.AllowRestore` in the library, turns on [`Restore`](../docs/store-port.md#restore), which is off by default), `postgres create-schema`, `postgres check` (exit 3 when the server or the tables are not right), `postgres schema` (prints the SQL), `postgres version` |
 | Connection | `--dsn` (a libpq connection string; without it `PGHOST` and the other libpq variables), and explicit values that replace it: `--host`, `--port`, `--database`, `--user`, `--password-file`, `--tls-ca`, `--tls-cert`, `--tls-key`, `--tls-server-name` |
@@ -35,7 +35,7 @@ With a host from the settings (`--host`, `Settings.Host`):
 
 `--tls-server-name` (`Settings.TLSServerName`) works only together with `--tls-ca`.
 
-pgx is pinned below 5.13.0. From 5.13.0 pgx keeps a client certificate that a connection string names by file outside `TLSConfig`, and a caller that replaces `TLSConfig` drops it without an error; the driver puts the certificate into the configuration it builds, and `tls_test.go` holds the certificate to the handshake in each case (explicit files, the connection string, both, and a rotation).
+pgx keeps a client certificate that a connection string names by file (`sslcert`, `sslkey`) outside `TLSConfig`, and reads it again at each connection. A host that replaces `TLSConfig` on the configuration of `Settings.PoolConfig` drops that certificate without an error: copy the configuration with `pgconn.Config.Copy`, or name the files as `TLSCA`, `TLSCert` and `TLSKey`, which the driver puts into the configuration it builds. With `TLSCA` set, the `sslcert` and `sslkey` of the connection string are not used. `tls_test.go` holds the certificate to the handshake in each case (explicit files, the connection string, both, and a rotation).
 
 A Go host links the library and mounts the handler in process:
 

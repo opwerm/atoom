@@ -4,7 +4,7 @@ The PostgreSQL driver of the [search port](../docs/search-port.md): the tables o
 
 | | |
 | --- | --- |
-| Go module | `atoom.id/search/postgres` (requires the port, the [engine](../engine/README.md) and pgx v5, pinned below 5.13.0; no other driver) |
+| Go module | `atoom.id/search/postgres` (requires the port, the [engine](../engine/README.md) and pgx v5; no other driver) |
 | Library | `postgres.Open(ctx, Options{Settings, PGSchema, Schema, WordLists, ApproximateVectors, Log})` connects and makes the tables if they are absent; `WriteHandler()` and `ReadHandler()` are the two Connect handlers of the search, `VectorWriteHandler()` and `VectorReadHandler()` those of the vectors; `Close()` |
 | Thin main | `cmd/postgres`: `postgres serve --declaration FILE [--word-lists DIR] --socket PATH --read-socket PATH [connection] [--schema NAME] [--approximate-vectors]`, `postgres version`. Exit 3 for a schema of another build |
 | Connection | `--dsn` (a libpq connection string; without it `PGHOST` and the other libpq variables), and explicit values that replace it: `--host`, `--port`, `--database`, `--user`, `--password-file`, `--tls-ca`, `--tls-cert`, `--tls-key`, `--tls-server-name`, `--max-conns` |
@@ -15,7 +15,7 @@ The PostgreSQL driver of the [search port](../docs/search-port.md): the tables o
 - **The role** owns its schema, or may create one in the database. It needs no other right, also for `Erase`.
 - **The database is encoded in UTF8**; another one is refused. Its locale does not matter: names are compared byte by byte.
 - **Several drivers may serve one schema.** One write to a scope runs at a time; writes to different scopes run beside each other.
-- **TLS:** with `--tls-ca` the driver verifies the server's certificate and name, never falls back to a connection in the clear, and reads the client certificate again at each new connection. pgx is pinned as in [store/postgres](../../store/postgres/README.md). `--tls-server-name` (`Settings.TLSServerName`) works only together with `--tls-ca`.
+- **TLS:** with `--tls-ca` the driver verifies the server's certificate and name, never falls back to a connection in the clear, and reads the client certificate again at each new connection. A host that replaces `TLSConfig` on a configuration of pgx: see [store/postgres](../../store/postgres/README.md), which builds it the same way. `--tls-server-name` (`Settings.TLSServerName`) works only together with `--tls-ca`.
 - **A host from the settings** (`--host`, `Settings.Host`): `sslmode` and the name that `verify-full` checks belong to that host, and a connection that the server or its certificate does not allow is refused. With `prefer`, the default, the driver uses TLS only; a server without TLS needs `sslmode=disable`. A password file (passfile) is searched with the host, port, database and user of the settings. To check the server, use `verify-full`, or the TLS files of the settings (`--tls-ca`).
 - **The server's own log can hold words.** With `log_statement`, `log_min_duration_statement` or `auto_explain` PostgreSQL writes the values of statements, and `log_parameter_max_length = 0` stops that. Set it where the log goes further than the database.
 - **After a large load,** `vacuum` the table `part` and `reindex index concurrently part_words`, or call `Erase`. Until then queries can be slow and the index several times too large ([measurements](docs/measurements.md)).
