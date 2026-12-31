@@ -69,7 +69,7 @@ const MaxSecret = 64 << 10
 // Secret reads a secret by the one rule of the package: [ReadLine] with [MaxSecret].
 func Secret(path string) (string, error) { return ReadLine(path, MaxSecret) }
 
-// ReadLine returns a secret of one line:the content of the file without the one line end ("\n" or "\r\n") that it may have. A file
+// ReadLine returns a secret of one line: the content of the file without the one line end ("\n" or "\r\n") that it may have. A file
 // with another line end, or with a zero byte, is refused. Spaces are part of the secret. limit counts the bytes of the file, the line
 // end among them.
 func ReadLine(path string, limit int) (string, error) {
@@ -86,7 +86,7 @@ func ReadLine(path string, limit int) (string, error) {
 	case s == "":
 		return "", ErrEmpty
 	case strings.ContainsAny(s, "\x00\r\n"):
-		return "", errors.New("secret file: not one line")
+		return "", errors.New("secret file: more than one line end, a carriage return alone, or a zero byte")
 	}
 	return s, nil
 }

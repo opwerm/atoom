@@ -1,5 +1,6 @@
 //! A duration that a person writes in a flag, a file or a variable: what Go's `time.ParseDuration` takes, so that one setting is
-//! written one way in both languages, negative ones aside. Both are held to `common/testdata/durations.json`.
+//! written one way in both languages, negative ones aside. Both are held to `common/testdata/durations.json`. A fraction finer
+//! than a nanosecond may round differently in the two.
 //!
 //! What `0` means is the setting's: where it has a default, `0` is the same as not written.
 
@@ -33,9 +34,10 @@ impl std::error::Error for Error {}
 ///
 /// # Errors
 ///
-/// For anything else, a negative duration, and one above the largest of Go (about 290 years).
+/// For anything else, a negative duration (`-0` is zero), and one above the largest of Go (about 290 years).
 pub fn parse(text: &str) -> Result<Duration, Error> {
-    let mut rest = text.strip_prefix('+').unwrap_or(text);
+    let negative = text.starts_with('-');
+    let mut rest = text.strip_prefix(['+', '-']).unwrap_or(text);
     if rest == "0" {
         return Ok(Duration::ZERO);
     }
@@ -76,6 +78,9 @@ pub fn parse(text: &str) -> Result<Duration, Error> {
             return Err(Error);
         }
         rest = &after[name.len()..];
+    }
+    if negative && total != 0 {
+        return Err(Error);
     }
     u64::try_from(total)
         .map(Duration::from_nanos)

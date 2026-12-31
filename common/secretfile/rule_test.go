@@ -33,7 +33,7 @@ func TestSharedRule(t *testing.T) {
 		switch {
 		case errors.Is(err, secretfile.ErrEmpty):
 			refused = "empty"
-		case err != nil && strings.Contains(err.Error(), "not one line"):
+		case err != nil && strings.Contains(err.Error(), "more than one line end, a carriage return alone, or a zero byte"):
 			refused = "not_one_line"
 		case err != nil && strings.Contains(err.Error(), "larger than"):
 			refused = "large"

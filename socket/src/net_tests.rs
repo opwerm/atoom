@@ -824,6 +824,17 @@ async fn the_client_sends_the_token_file_as_it_is_at_each_call() {
     n.stop().await;
 }
 
+/// The rule of a secret's file keeps a space at the end of a token, and the dial sends it as it is.
+#[tokio::test]
+async fn a_token_that_ends_in_a_space_is_sent_with_it() {
+    let n = serve_net(base(), None).await;
+    assert_eq!(
+        ask(&n.dial("ns/spaced ")).await.unwrap().reason,
+        "sa:ns/spaced "
+    );
+    n.stop().await;
+}
+
 #[test]
 fn dial_tls_refuses_an_incomplete_configuration() {
     let ca = Ca::new("ca");

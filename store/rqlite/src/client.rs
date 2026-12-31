@@ -130,7 +130,7 @@ impl Rq {
             bail!("--rqlite-url: want http://HOST:PORT");
         }
         if basic_auth.is_some_and(|c| c.contains(['\r', '\n', '\0'])) {
-            bail!("--basic-auth-file: not one line");
+            bail!("--basic-auth-file: a line end or a zero byte");
         }
         let auth = basic_auth
             .map(|c| {
