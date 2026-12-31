@@ -96,11 +96,14 @@ builder() {
 # is empty; the tests set them to 0): a read, a push (three more tries at most) and the question whether the images are public.
 read_pauses=${ATOOM_REGISTRY_PAUSES-5 15 30}
 push_pauses=${ATOOM_PUSH_PAUSES-10 30 60}
+confirm_pauses=${ATOOM_CONFIRM_PAUSES-60 30 30} # before a push again, while the tag of a failed one is not seen
 public_pauses=${ATOOM_PUBLIC_PAUSES-10 20 40 60 80 90}
 
 # is_refusal TEXT: the error of docker says that the registry refused: 401, 403 or no such thing. Anything else (a 5xx, no connection, a
-# time-out) is a registry that did not answer properly.
+# time-out) is a registry that did not answer properly. So is a docker that may not reach its own daemon or files, which says "permission
+# denied" and has asked no registry.
 is_refusal() {
+    ! grep -qiE 'permission denied|docker daemon|docker\.sock' <<<"$1" || return 1
     grep -qiE '401 Unauthorized|403 Forbidden|404 Not Found|unauthorized|denied|: not found|manifest unknown|name unknown' <<<"$1"
 }
 
@@ -128,25 +131,29 @@ registry_read() {
 # for a package that does not exist yet). A registry that did not answer properly is asked again, and after the last try this fails: a tag
 # that could not be read is not pushed over.
 tag_digest() {
-    local ref=$1 pause out
+    local ref=$1 pause out digest
     for pause in $read_pauses ""; do
         if out=$(docker buildx imagetools inspect "$ref" 2>&1); then
-            awk '/^Digest:/ { print $2; exit }' <<<"$out"
+            # An answer without a digest says nothing about the tag: it is asked again, and is never a reason to push.
+            digest=$(awk '/^Digest:/ { print $2; exit }' <<<"$out")
+            [ -z "$digest" ] || { echo "$digest"; return 0; }
+        elif is_refusal "$out"; then
             return 0
         fi
-        ! is_refusal "$out" || return 0
         [ -n "$pause" ] || break
         echo "images: $ref: the registry did not answer properly, trying again in $pause s: $(tail -n 1 <<<"$out")" >&2
         sleep "$pause"
     done
-    echo "images: $ref: the registry did not answer properly, so nothing is pushed: $out" >&2
+    echo "images: $ref: the registry did not answer properly: nothing is pushed to this tag; run the failed job again (docs/release.md): $out" >&2
     return 1
 }
 
-# revision_of REF: the revision label of the first platform's config of the image, or nothing when there is no such image.
+# revision_of REF: the revision label of the first platform's config of the image, or nothing when it has none. Fails when the config
+# could not be read, which says nothing about where the image is from.
 revision_of() {
-    registry_read docker buildx imagetools inspect --format '{{json .Image}}' "$1" |
-        jq -r 'if type == "object" and has("config") then . else (to_entries[0].value // {}) end | .config.Labels["org.opencontainers.image.revision"] // empty' 2>/dev/null || true
+    local json
+    json=$(registry_read docker buildx imagetools inspect --format '{{json .Image}}' "$1") && [ -n "$json" ] || return 1
+    jq -r 'if type == "object" and has("config") then . else (to_entries[0].value // {}) end | .config.Labels["org.opencontainers.image.revision"] // empty' <<<"$json" 2>/dev/null
 }
 
 # this_release REPO DIGEST ID: the image REPO@DIGEST (the index the push read, so every check reads the same bytes) is this release's
@@ -159,7 +166,7 @@ revision_of() {
 #   - for each platform, /usr/bin/<name> byte for byte the executable of the context (dist/images/<id>/linux/<arch>/<name>, the tarball's).
 # The other layers (the base, a library such as libpcsclite1) are NOT proven: an image that holds the right executable and config over
 # another base passes. Each platform's image is pulled by digest and read from a container that is created and never started, so nothing
-# of it runs. Says why and returns 1 when anything differs or cannot be read.
+# of it runs. Says why and returns 1 when anything differs, and 2 when a read of the registry or a pull failed, so nothing is proven.
 this_release() {
     local repo=$1 have=$2 id=$3 name raw arch arches digest img cid got want dockerfile entry user base basecfg cfg extra
     name=$(binary_name "$id")
@@ -175,9 +182,9 @@ this_release() {
     base=$(awk '$1 == "FROM" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { ref = $i; break } } END { print ref }' "$dockerfile")
     [ -n "$entry" ] && [ -n "$user" ] && [[ "$base" == *@sha256:* ]] ||
         { echo "images: $dockerfile: no ENTRYPOINT, USER or digest-pinned base to hold the image to" >&2; return 1; }
-    basecfg=$(registry_read docker buildx imagetools inspect --format '{{json .Image}}' "$base") || { echo "images: the base $base cannot be read" >&2; return 1; }
+    basecfg=$(registry_read docker buildx imagetools inspect --format '{{json .Image}}' "$base") || { echo "images: the base $base cannot be read" >&2; return 2; }
 
-    raw=$(registry_read docker buildx imagetools inspect --raw "$repo@$have") || { echo "images: $repo@$have: the index cannot be read" >&2; return 1; }
+    raw=$(registry_read docker buildx imagetools inspect --raw "$repo@$have") || { echo "images: $repo@$have: the index cannot be read" >&2; return 2; }
     jq -e '.manifests | type == "array"' <<<"$raw" >/dev/null 2>&1 || { echo "images: $repo@$have is not an index of platforms" >&2; return 1; }
     extra=$(jq -r --arg want "$(for a in $arches; do printf 'linux/%s ' "$a"; done)" '
         [.manifests[] | select((.annotations["vnd.docker.reference.type"] // "") != "attestation-manifest")
@@ -188,7 +195,7 @@ this_release() {
         digest=$(jq -r --arg a "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest] | if length == 1 then .[0] else empty end' <<<"$raw")
         [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "images: $repo@$have has no single linux/$arch image" >&2; return 1; }
         img=$repo@$digest
-        registry_read docker pull --quiet --platform "linux/$arch" "$img" >/dev/null || { echo "images: $img cannot be pulled" >&2; return 1; }
+        registry_read docker pull --quiet --platform "linux/$arch" "$img" >/dev/null || { echo "images: $img cannot be pulled" >&2; return 2; }
         cfg=$(docker image inspect --format '{{json .Config}}' "$img") || cfg='{}'
         if ! jq -e --argjson entry "$entry" --arg user "$user" --arg a "linux/$arch" --argjson base "$basecfg" '
                 ($base | if type == "object" and has("config") then . else (to_entries | map(select(.key == $a or (.key | startswith($a + "/")))) | .[0].value // {}) end | .config // {}) as $b
@@ -214,7 +221,7 @@ this_release() {
 }
 
 push() {
-    local version=$1 registry=${2:-${ATOOM_REGISTRY:-ghcr.io/opwerm}} id ref bld meta digest commit have platforms pause pauses
+    local version=$1 registry=${2:-${ATOOM_REGISTRY:-ghcr.io/opwerm}} id ref bld meta digest commit have platforms pause pauses failed built proven
     platforms=$(for a in $(release_arches); do printf 'linux/%s,' "$a"; done)
     platforms=${platforms%,}
     commit=$(git rev-parse HEAD)
@@ -225,16 +232,33 @@ push() {
     for id in $(driver_ids); do
         ref=$registry/$(image_name "$id"):$version
         pauses=$push_pauses
+        failed=
         # Every try begins with a look at the tag, so a try that failed after the tag was written is held to the same rule as any image
         # that is already there: kept only when it is this commit's and this release's.
         while :; do
             have=$(tag_digest "$ref") || return 1
+            # After a try that failed, one "not found" is not enough: the try may have written the tag, and a registry answers 404 for a
+            # moment now and then. A first look, before any try, is not doubted, so a release that goes well waits for nothing.
+            if [ -z "$have" ] && [ -n "$failed" ]; then
+                for pause in $confirm_pauses; do
+                    echo "images: $ref: not seen after a failed push; asking again in $pause s before it is pushed again" >&2
+                    sleep "$pause"
+                    have=$(tag_digest "$ref") || return 1
+                    [ -z "$have" ] || break
+                done
+            fi
             if [ -n "$have" ]; then
                 [[ "$have" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "images: refused: $ref has the digest '$have', which is not one" >&2; return 1; }
                 # Every check below reads the index by this digest, not the tag, so a tag moved meanwhile is not mixed in.
-                [ "$(revision_of "${ref%:*}@$have")" = "$commit" ] ||
+                built=$(revision_of "${ref%:*}@$have") ||
+                    { echo "images: refused: $ref exists and its config could not be read (above): nothing is pushed to this tag; run the failed job again (docs/release.md)" >&2; return 1; }
+                [ "$built" = "$commit" ] ||
                     { echo "images: refused: $ref exists and was not built from $commit; a tag is never moved" >&2; return 1; }
-                this_release "${ref%:*}" "$have" "$id" ||
+                proven=0
+                this_release "${ref%:*}" "$have" "$id" || proven=$?
+                [ "$proven" != 2 ] ||
+                    { echo "images: refused: $ref says it is from $commit but could not be proven (above): nothing is pushed to this tag; run the failed job again (docs/release.md)" >&2; return 1; }
+                [ "$proven" = 0 ] ||
                     { echo "images: refused: $ref says it is from $commit but is not this release's image (above); a tag is never moved" >&2; return 1; }
                 echo "images: $ref is already there from this commit, with this release's platforms, config and executable: kept ($have)"
                 digest=$have
@@ -248,6 +272,7 @@ push() {
                 break
             fi
             rm -f "$meta"
+            failed=1
             read -r pause pauses <<<"$pauses"
             [ -n "$pause" ] || { echo "images: $ref: the push failed at every try (above)" >&2; return 1; }
             echo "images: $ref: the push failed (above); trying again in $pause s" >&2

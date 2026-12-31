@@ -217,7 +217,7 @@ jobs:
     name: release (verify, images, draft, checks, publish)
     needs: [gate, consume, attest]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write
       packages: write

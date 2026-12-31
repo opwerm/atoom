@@ -41,10 +41,23 @@ answer() { # ref: fails as the next answer of the image says
     case "$a" in
         404) echo "ERROR: $1: not found" >&2 ;;
         403) echo "ERROR: failed to authorize: unexpected status from GET request: 403 Forbidden" >&2 ;;
+        401) echo "ERROR: failed to authorize: unexpected status from GET request: 401 Unauthorized" >&2 ;;
+        unauthorized) echo "ERROR: unauthorized: authentication required" >&2 ;;
+        denied) echo "ERROR: denied: requested access to the resource is denied" >&2 ;;
+        daemon) echo "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock" >&2 ;;
         503) echo "ERROR: unexpected status from HEAD request to $1: 503 Service Unavailable" >&2 ;;
+        nodigest) echo "Name: $1"; exit 0 ;;
         *) return 0 ;;
     esac
     return 1
+}
+flaky() { # kind: fails while FAKE_FAIL_<KIND> says so (that many times)
+    local var=FAKE_FAIL_$1 left
+    left=$(cat "$FAKE/left-$1" 2>/dev/null || echo "${!var:-0}")
+    [ "$left" -gt 0 ] || return 0
+    echo $((left - 1)) >"$FAKE/left-$1"
+    echo "ERROR: unexpected status from GET request ($1): 503 Service Unavailable" >&2
+    exit 1
 }
 write_tag() { # ref revision
     local n
@@ -76,10 +89,15 @@ case "$1 $2" in
             --format)
                 case "$6" in
                     *distroless*) echo '{"config":{"Env":["PATH=/bin"],"WorkingDir":"/home/nonroot"}}' ;;
-                    *) printf '{"config":{"Labels":{"org.opencontainers.image.revision":"%s"}}}\n' "$(cat "$FAKE/revision-$(name_of "$6")")" ;;
+                    *)
+                        flaky FORMAT
+                        printf '{"config":{"Labels":{"org.opencontainers.image.revision":"%s"}}}\n' "$(cat "$FAKE/revision-$(name_of "$6")")"
+                        ;;
                 esac
                 ;;
-            --raw) printf '{"manifests":[{"digest":"%s","platform":{"os":"linux","architecture":"amd64"}}]}\n' "${5#*@}" ;;
+            --raw)
+                flaky RAW
+                printf '{"manifests":[{"digest":"%s","platform":{"os":"linux","architecture":"amd64"}}]}\n' "${5#*@}" ;;
             *)
                 echo "inspect $(name_of "$4")" >>"$FAKE/log"
                 answer "$4" || exit 1
@@ -104,7 +122,8 @@ case "$1 $2" in
         tar -cf - -C "$d" "$n"
         rm -rf "$d"
         ;;
-    pull\ * | rm\ * | 'image rm') ;;
+    pull\ *) flaky PULL ;;
+    rm\ * | 'image rm') ;;
     *) echo "fake docker: $*" >&2; exit 64 ;;
 esac
 STUB
@@ -118,6 +137,10 @@ out=${!#}
 echo '{"spdxVersion":"SPDX-2.3"}' >"${out#spdx-json=}"
 STUB
 chmod +x "$bin/docker" "$bin/syft"
+mkdir "$tmp/nosleep"
+# shellcheck disable=SC2016 # the stand-in expands these, not this script
+printf '#!/usr/bin/env bash\necho "$1" >>"$FAKE/slept"\n' >"$tmp/nosleep/sleep"
+chmod +x "$tmp/nosleep/sleep"
 
 export FAKE=$tmp/fake
 fresh() { rm -rf "$FAKE" "$repo/dist/images"; mkdir -p "$FAKE/answers"; }
@@ -128,8 +151,21 @@ run() {
     shift
     rc=0
     out=$(env PATH="$bin:$PATH" ATOOM_ARCHES=amd64 ATOOM_DRIVERS= ATOOM_RELEASE_TABLE= ATOOM_REGISTRY= \
-        ATOOM_REGISTRY_PAUSES='0 0 0' ATOOM_PUSH_PAUSES='0 0 0' ATOOM_PUBLIC_PAUSES='0 0 0' "${env[@]}" "$repo/tools/release/images.sh" "$@" 2>&1) || rc=$?
+        ATOOM_REGISTRY_PAUSES='0 0 0' ATOOM_PUSH_PAUSES='0 0 0' ATOOM_CONFIRM_PAUSES='0 0 0' ATOOM_PUBLIC_PAUSES='0 0 0' \
+        "${env[@]}" "$repo/tools/release/images.sh" "$@" 2>&1) || rc=$?
 }
+# run_default NAME=VALUE... -- COMMAND...: the same with the pauses of the script itself, and a stand-in for sleep that only records them
+# in $FAKE/slept.
+run_default() {
+    local -a env=()
+    while [ "$1" != -- ]; do env+=("$1"); shift; done
+    shift
+    rc=0
+    out=$(env -u ATOOM_REGISTRY_PAUSES -u ATOOM_PUSH_PAUSES -u ATOOM_CONFIRM_PAUSES -u ATOOM_PUBLIC_PAUSES \
+        PATH="$tmp/nosleep:$bin:$PATH" ATOOM_ARCHES=amd64 ATOOM_DRIVERS= ATOOM_RELEASE_TABLE= ATOOM_REGISTRY= \
+        "${env[@]}" "$repo/tools/release/images.sh" "$@" 2>&1) || rc=$?
+}
+slept() { { [ ! -f "$FAKE/slept" ] || tr '\n' ' ' <"$FAKE/slept"; } | sed 's/ $//'; }
 count() { grep -c -- "^$1\$" "$FAKE/log" || true; }
 says() { grep -qF -- "$1" <<<"$out"; }
 held() { # what condition...: the condition is true of the last run
@@ -204,6 +240,72 @@ fresh
 echo 'always 503' >"$FAKE/answers/atoom-a-one"
 run -- push 1.0.0 r.invalid/x
 held "push: nothing is pushed when the tag cannot be read" test "$rc $(count 'build atoom-a-one')" = "1 0"
+
+# After a failed push one "not found" is not enough. The first look finds nothing by itself; the next ones are told 404, though the failed
+# try has written the tag.
+fresh
+printf 'ok\n404\n404\n' >"$FAKE/answers/atoom-a-one"
+run FAKE_PUSH_FAILS=1 FAKE_PUSH_HALF=1 -- push 1.0.0 r.invalid/x
+held "push: a false 404 after a failed push does not push again" test "$rc $(count 'build atoom-a-one')" = "0 1"
+held "push: the image of the failed try is kept" says "atoom-a-one:1.0.0 is already there from this commit"
+
+# An answer without a digest is not an answer.
+fresh
+echo 'always nodigest' >"$FAKE/answers/atoom-a-one"
+run -- push 1.0.0 r.invalid/x
+held "push: a look that gives no digest pushes nothing" test "$rc $(count 'build atoom-a-one')" = "1 0"
+held "push: and says that nothing is pushed to the tag" says "nothing is pushed to this tag; run the failed job again (docs/release.md)"
+
+fresh
+echo 'always daemon' >"$FAKE/answers/atoom-a-one"
+run -- push 1.0.0 r.invalid/x
+held "push: a docker that may not reach its daemon is not 'no tag'" test "$rc $(count 'build atoom-a-one')" = "1 0"
+
+for code in 401 unauthorized denied; do
+    fresh
+    echo "always $code" >"$FAKE/answers/atoom-a-one"
+    run -- check-public "$list"
+    held "check-public: $code is refused: not public" says "1 image(s) are not public"
+    fresh
+    echo "$code" >"$FAKE/answers/atoom-a-one"
+    run -- push 1.0.0 r.invalid/x
+    held "push: $code at the first look is no tag, and it is pushed" test "$rc $(count 'inspect atoom-a-one') $(count 'build atoom-a-one')" = "0 1 1"
+done
+
+# A kept image, when the registry fails for a moment or for good. The first push makes it; the second finds it.
+there() { fresh; run -- push 1.0.0 r.invalid/x; : >"$FAKE/log"; }
+for kind in FORMAT RAW PULL; do
+    there
+    run "FAKE_FAIL_$kind=1" -- push 1.0.0 r.invalid/x
+    held "push: a kept image, $kind fails once: kept" test "$rc $(count 'build atoom-a-one')" = "0 0"
+done
+there
+run FAKE_FAIL_FORMAT=99 -- push 1.0.0 r.invalid/x
+held "push: a config that cannot be read is said so" says "its config could not be read"
+if says "was not built from"; then no "push: an unread config was called another commit's"; else ok "push: an unread config is not called another commit's"; fi
+held "push: and the job is to be run again" says "run the failed job again"
+for kind in RAW PULL; do
+    there
+    run "FAKE_FAIL_$kind=99" -- push 1.0.0 r.invalid/x
+    held "push: $kind always fails: not proven" says "could not be proven (above)"
+    if says "is not this release's image"; then no "push: $kind: an unread image was called another one"; else ok "push: $kind: an unread image is not called another one"; fi
+done
+
+# The pauses of the script itself.
+fresh
+run_default -- push 1.0.0 r.invalid/x
+held "default pauses: a release that goes well waits for nothing" test "$rc:$(slept)" = "0:"
+fresh
+echo 'always 404' >"$FAKE/answers/atoom-a-one"
+run_default -- check-public "$list"
+held "default pauses: the check that the images are public" test "$(slept)" = "10 20 40 60 80 90"
+fresh
+run_default FAKE_PUSH_FAILS=99 -- push 1.0.0 r.invalid/x
+held "default pauses: a push, and the look before the next one" test "$(slept)" = "10 60 30 30 30 60 30 30 60 60 30 30"
+fresh
+echo 'always 503' >"$FAKE/answers/atoom-a-one"
+run_default -- push 1.0.0 r.invalid/x
+held "default pauses: a read" test "$(slept)" = "5 15 30"
 
 fresh
 run FAKE_SYFT_FAILS=2 -- sboms "$list" "$tmp/sboms"
