@@ -113,6 +113,13 @@ impl BlobService for Service {
             request.page_token.to_owned(),
             request.page_size,
         );
+        if size < 0 {
+            return Err(refusal::new(
+                ErrorCode::InvalidArgument,
+                "argument",
+                "page_size",
+            ));
+        }
         let (paths, next) = self
             .run("prefix", move |fs| fs.list(&prefix, &token, size))
             .await?;

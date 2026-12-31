@@ -34,6 +34,7 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 | Code | Reason | When |
 | --- | --- | --- |
 | `invalid_argument` | `path` | a path, a prefix or a page token that is not acceptable; the field is `path` or `prefix` |
+| `invalid_argument` | `argument` | a `page_size` below 0; the field is `page_size` |
 | `not_found` | `absent` | no object at the path |
 | `already_exists` | `taken` | `Create` of a path that holds an object |
 | `failed_precondition` | `differs` | only of the [receiver](../receiver/README.md): `Create` of a path that holds **other** bytes (field `path`) |

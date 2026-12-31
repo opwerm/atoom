@@ -49,7 +49,7 @@ func TestPageSizes(t *testing.T) {
 		}
 	}
 	_, err := pageSize(-1)
-	wantRefusal(t, err, connect.CodeInvalidArgument, "batch", "page_size")
+	wantRefusal(t, err, connect.CodeInvalidArgument, "argument", "page_size")
 }
 
 func TestPageTokenIsAKeyUnderThePrefix(t *testing.T) {

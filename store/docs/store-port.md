@@ -156,7 +156,8 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 | --- | --- | --- |
 | `not_found` | `absent` | `Get` of a key that is absent or expired |
 | `invalid_argument` | `address` | a bad key, or a page token that is not a key under the prefix (`page_token`) |
-| `invalid_argument` | `batch` | a bad `Transact` (a condition that expects nothing, a key written or deleted twice, more than 256 operations), a `Restore` of more than 100 items or with a key twice, an `Export` of more than 64 prefixes, a bad `page_size` |
+| `invalid_argument` | `batch` | a bad `Transact` (a condition that expects nothing, a key written or deleted twice, more than 256 operations), a `Restore` of more than 100 items or with a key twice, an `Export` of more than 64 prefixes |
+| `invalid_argument` | `argument` | a `page_size` below 0 (`page_size`) |
 | `invalid_argument` | `index` | an `index_value` with no `index`, or an index entry of a put or of a restored item with no name |
 | `aborted` | `version` | a failed condition, with `conditions[i]` |
 | `invalid_argument` | `version` | a `Restore` of an item with version 0 or above 2^62 (`items[i].item.version`) |

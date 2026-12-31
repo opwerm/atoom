@@ -275,7 +275,7 @@ impl IndexReadService for Index {
         let skip = String::from_utf8_lossy(&q.page_token)
             .parse::<usize>()
             .unwrap_or(0);
-        let size = match usize::try_from(q.page_size).unwrap_or(0) {
+        let size = match usize::try_from(q.page_size).map_err(|_| argument("page_size"))? {
             0 => 50,
             n => n,
         };

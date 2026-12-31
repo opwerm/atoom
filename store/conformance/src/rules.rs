@@ -73,14 +73,15 @@ pub fn check_key(key: &[u8], path: &str) -> Result<(), ConnectError> {
 ///
 /// # Errors
 ///
-/// `invalid_argument` with the reason `batch` for a negative size.
+/// `invalid_argument` with the reason `argument` and the field path `page_size` for a negative
+/// size, as every port refuses one.
 pub fn page_size(n: i32) -> Result<usize, ConnectError> {
     match usize::try_from(n) {
         Ok(0) => Ok(DEFAULT_PAGE),
         Ok(n) => Ok(n.min(MAX_PAGE)),
         Err(_) => Err(refusal::new(
             ErrorCode::InvalidArgument,
-            "batch",
+            "argument",
             "page_size",
         )),
     }

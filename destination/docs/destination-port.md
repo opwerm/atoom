@@ -29,6 +29,7 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 | Code | Reason | When |
 | --- | --- | --- |
 | `invalid_argument` | `invalid` | an address, a prefix, a page token, a body or a header value that is not acceptable; the field path says which |
+| `invalid_argument` | `argument` | a `page_size` below 0 (`page_size`) |
 | `unimplemented` | `unsupported` | `ReadBack` on a destination with no public address |
 | `unavailable` | `engine` | the destination could not be reached or failed; the message is the reason only |
 

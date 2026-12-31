@@ -143,7 +143,14 @@ impl BlobService for Store {
         if request.prefix.split('/').any(|s| s.starts_with('.')) {
             return Err(refusal::new(ErrorCode::InvalidArgument, "path", "prefix"));
         }
-        let size = match usize::try_from(request.page_size).unwrap_or(0) {
+        let Ok(size) = usize::try_from(request.page_size) else {
+            return Err(refusal::new(
+                ErrorCode::InvalidArgument,
+                "argument",
+                "page_size",
+            ));
+        };
+        let size = match size {
             0 => 1000,
             n => n,
         };
@@ -202,7 +209,7 @@ async fn a_driver_that_does_what_the_contract_asks_passes_every_case() {
     let mut out = Vec::new();
     let verdict = report(&cases, &mut out);
     assert!(verdict.is_ok(), "{}", String::from_utf8_lossy(&out));
-    assert_eq!(cases.len(), 9);
+    assert_eq!(cases.len(), 10);
 }
 
 #[tokio::test]

@@ -548,7 +548,7 @@ async fn tokens(store: &Client) -> anyhow::Result<()> {
     refused(
         page(&w, ask("note", -1, "")).await,
         ErrorCode::InvalidArgument,
-        "schema",
+        "argument",
         "page_size",
     )
 }
