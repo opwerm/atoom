@@ -20,6 +20,14 @@ func whole(is func([]byte) bool) func([]byte) ([]byte, bool) {
 	return func(b []byte) ([]byte, bool) { return b, is(b) }
 }
 
+// behindTags sends a file without its ID3v2 tags, when what is behind them has the structure of the kind.
+func behindTags(is func([]byte) bool) func([]byte) ([]byte, bool) {
+	return func(b []byte) ([]byte, bool) {
+		rest, ok := untagged(b)
+		return rest, ok && is(rest)
+	}
+}
+
 // playlistWindow is how far into a file the words of a list are looked for: converters judge a file by its start.
 const playlistWindow = 4 << 10
 
@@ -38,10 +46,10 @@ func hasPlaylistWord(sent []byte) bool {
 // from the content, and a file that has the structure of a recording can still hold text that it takes for a playlist. The server
 // needs its own restriction of the formats and protocols its converter opens.
 var kinds = []kind{
-	{"audio/ogg", "ogg", false, whole(isOgg)}, // voice messages: Opus in Ogg
+	{"audio/ogg", "ogg", false, behindTags(isOgg)}, // voice messages: Opus in Ogg
 	{"audio/wav", "wav", true, whole(isWAV)},
 	{"audio/mpeg", "mp3", true, mpegFrames},
-	{"audio/flac", "flac", true, whole(isFLAC)},
+	{"audio/flac", "flac", true, behindTags(isFLAC)},
 	{"audio/mp4", "m4a", false, whole(isMP4)},
 	{"audio/webm", "webm", false, whole(isWebM)},
 }

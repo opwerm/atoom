@@ -1,14 +1,15 @@
 package openai
 
-// An MP3 file is sent from its first audio frame: the ID3v2 tags in front of it are taken off, with zeros that pad them, and two
-// frames must follow one another there. A tag is room for any bytes, and a converter that skips it reads what is behind it as whatever it looks like,
-// a playlist of other files included.
+// The ID3v2 tags in front of an MP3, Ogg or FLAC file are taken off, with zeros that pad them, and what follows must have the
+// structure of the kind: for MP3 two frames that follow one another. A tag is room for any bytes, and a converter that skips it
+// reads what is behind it as whatever it looks like, a playlist of other files included.
 
 // maxPadding is the most bytes of zeros, in all, that some taggers leave after a tag, beyond the length it says.
 const maxPadding = 64 << 10
 
-// mpegFrames returns the file from its first frame on; false when no two frames follow the tags and their padding.
-func mpegFrames(b []byte) ([]byte, bool) {
+// untagged returns the file behind its ID3v2 tags and their padding, the file itself when it has none; false when a tag is
+// malformed or longer than the file, or the padding is longer than maxPadding.
+func untagged(b []byte) ([]byte, bool) {
 	padding := 0
 	for len(b) >= 10 && string(b[:3]) == "ID3" {
 		n, ok := tagLength(b)
@@ -22,6 +23,15 @@ func mpegFrames(b []byte) ([]byte, bool) {
 		if padding > maxPadding {
 			return nil, false
 		}
+	}
+	return b, true
+}
+
+// mpegFrames returns the file from its first frame on; false when no two frames follow the tags and their padding.
+func mpegFrames(b []byte) ([]byte, bool) {
+	b, ok := untagged(b)
+	if !ok {
+		return nil, false
 	}
 	first, ok := frameAt(b)
 	if !ok || first.length > len(b) {
