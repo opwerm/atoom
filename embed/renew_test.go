@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -84,17 +85,22 @@ func TestAPassIsRenewedBeforeItRunsOut(t *testing.T) {
 	})
 }
 
-// The renewal holds the turn and hangs: the pass that is still good is enough, and no place of a call is taken.
+// The renewal holds the turn and hangs: the pass that is still good is enough, the renewal is left at work, and no place of a call is
+// taken.
 func TestACallDoesNotWaitForARenewal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, b := passed(t, func(c *embed.Config) { c.Limits.Concurrency, c.Limits.QuestionConcurrency = 1, 1 })
-		b.setReference(hangs)
+		f, ended := hangsOnce(gives(1, 0))
+		b.setReference(f)
 		defer renewing(s)()
 		after(embed.DefaultCheckEvery * 3 / 4)
 		if b.checked() != 2 {
 			t.Fatalf("%d checks", b.checked())
 		}
 		atOnce(t, s, "ok")
+		if over(ended) {
+			t.Error("the renewal was given up")
+		}
 	})
 }
 
@@ -233,6 +239,17 @@ func TestARenewalIsHeldToTheWallTimeAndToTheStop(t *testing.T) {
 			t.Errorf("after %v: %s", time.Since(start), logs.String())
 		}
 	})
+	// A renewal that is stopped leaves the pass as it was: a host may serve on.
+	synctest.Test(t, func(t *testing.T) {
+		s, b := passed(t, nil)
+		b.setReference(hangs)
+		stop := renewing(s)
+		after(embed.DefaultCheckEvery * 3 / 4)
+		stop()
+		if check(s) != checked {
+			t.Errorf("%v", check(s))
+		}
+	})
 	// With nothing to check with it waits for the stop.
 	synctest.Test(t, func(t *testing.T) {
 		b := script()
@@ -260,4 +277,107 @@ func TestThePictureCheckIsNotRenewed(t *testing.T) {
 			t.Errorf("%d pictures, %v", len(b.pictures), check(s))
 		}
 	})
+}
+
+// The renewal of a pass that is still good is cut where the pass ends, or at the wall time when that is sooner.
+func TestARenewalEndsWithItsPass(t *testing.T) {
+	every := embed.DefaultCheckEvery
+	for name, tc := range map[string]struct {
+		wallMs uint64
+		lasts  time.Duration
+		checks int // of the call that comes after the pass
+	}{"the end of the pass": {300_000, every / 4, 1}, "the wall time": {1000, time.Second, 0}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, b := passed(t, func(c *embed.Config) { c.Limits.WallMs = tc.wallMs })
+				f, ended := hangsOnce(gives(1, 0))
+				b.setReference(f)
+				defer renewing(s)()
+				after(every*3/4 + tc.lasts - time.Nanosecond)
+				if over(ended) || check(s) != checked {
+					t.Fatalf("cut too soon: %v", check(s))
+				}
+				after(time.Nanosecond)
+				// It could not run, which is not a wrong server.
+				if !over(ended) || check(s) != unchecked {
+					t.Fatalf("not cut after %v: %v", tc.lasts, check(s))
+				}
+				// What comes after the pass does not wait: it checks for itself, or a later renewal, tried after a pause, has done it.
+				after(every/4 - min(tc.lasts, every/4) + time.Nanosecond)
+				before := b.checked()
+				atOnce(t, s, "ok")
+				if b.checked() != before+tc.checks {
+					t.Errorf("%d checks", b.checked()-before)
+				}
+			})
+		})
+	}
+}
+
+// With no pass that is good, a call stops the renewal that hangs and checks for itself, as it does with no Renew.
+func TestACallDoesNotWaitBehindARenewalWithNoPass(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lose func(*testing.T, *embed.Service, *scripted)
+	}{
+		"at the start": {nil},
+		"after a failed check": {func(t *testing.T, s *embed.Service, b *scripted) {
+			b.setReference(wrongServer)
+			_, err := documents(t, s, "d")
+			want(t, "a wrong server", err, embed.ReasonDenied, true)
+		}},
+		"after a lost pass": {func(t *testing.T, s *embed.Service, b *scripted) {
+			_, err := documents(t, s, "d")
+			want(t, "the first call", err, "ok", false)
+			b.set("q: away", fails(embed.ReasonEngine))
+			_, err = ask(t.Context(), s, question, "away")
+			want(t, "away", err, embed.ReasonEngine, true)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				b := script()
+				s := service(t, config(b, &logs))
+				if tc.lose != nil {
+					tc.lose(t, s, b)
+				}
+				f, ended := hangsOnce(gives(1, 0))
+				b.setReference(f)
+				before := b.checked()
+				defer renewing(s)()
+				after(time.Minute)
+				if b.checked() != before+1 || over(ended) {
+					t.Fatalf("no renewal at work: %d checks", b.checked()-before)
+				}
+				logs.Reset()
+				atOnce(t, s, "ok")
+				if !over(ended) || b.checked() != before+2 || check(s) != checked || strings.Contains(logs.String(), "could not run") {
+					t.Errorf("%d checks, %v: %s", b.checked()-before, check(s), logs.String())
+				}
+			})
+		})
+	}
+}
+
+// over says that the channel is closed.
+func over(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+// hangsOnce hangs the first request until its context ends, and closes ended then; every later one is answered by then.
+func hangsOnce(then does) (f does, ended chan struct{}) {
+	ended = make(chan struct{})
+	var taken atomic.Bool
+	return func(ctx context.Context, texts []string) (embed.Output, error) {
+		if taken.CompareAndSwap(false, true) {
+			defer close(ended)
+			return hangs(ctx, texts)
+		}
+		return then(ctx, texts)
+	}, ended
 }
