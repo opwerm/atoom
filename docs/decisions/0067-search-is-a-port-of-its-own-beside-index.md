@@ -70,7 +70,7 @@ The language is a choice for each driver ([0002](0002-ports-and-drivers-over-con
 | the first consumer | Go: links it, one process | one process more and a socket |
 | a Rust host | one process more and a socket | links it |
 
-Go costs a second SQLite in the repository. Rust costs a rewrite, a PostgreSQL client and a sidecar for the first consumer. **Pick: Go.** The PostgreSQL driver takes `pgx` at the version that `store/postgres` pins (below 5.13.0, [0029](0029-the-postgres-store-driver.md)); the prototype used 5.13.0, and one host may link both drivers.
+Go costs a second SQLite in the repository. Rust costs a rewrite, a PostgreSQL client and a sidecar for the first consumer. **Pick: Go.** The PostgreSQL driver takes `pgx` at the version that `store/postgres` pins (below 5.13.0 when this was written; the limit is lifted, [0029](0029-the-postgres-store-driver.md)); the prototype used 5.13.0, and one host may link both drivers.
 
 ### Documents, parts and places
 

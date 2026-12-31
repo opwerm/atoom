@@ -29,7 +29,7 @@ type Settings struct {
 	PasswordFile string
 	// TLSCA, TLSCert and TLSKey are PEM files: the certificate authority of the server, and the client certificate and its key. With
 	// TLSCA set the driver makes its own TLS configuration, which verifies the server's certificate and name (sslmode verify-full),
-	// presents the client certificate when TLSCert and TLSKey are set, and reads the certificate and the key again at each new connection,
+	// presents the client certificate when TLSCert and TLSKey are set (the DSN's sslcert and sslkey are then not used), and reads the certificate and the key again at each new connection,
 	// so that a rotated certificate is used without a restart. TLSCert and TLSKey without TLSCA are refused: a client certificate goes
 	// only to a server the driver has verified.
 	TLSCA   string
@@ -90,9 +90,9 @@ func readPassword(file string) (string, error) {
 // applyTLS puts the driver's own TLS configuration on the connection and on every fallback, when the settings name a certificate
 // authority. A fallback without TLS (sslmode prefer or allow) is dropped: with a CA named, the driver never speaks in the clear.
 //
-// The client certificate is not left to pgx. From pgx 5.13.0 a certificate that a connection string names by file is kept outside
-// TLSConfig, so a configuration that replaces TLSConfig drops it with no error; here the certificate is in the configuration the driver
-// builds (GetClientCertificate), so it reaches the handshake whichever pgx is linked. The test tls_test.go holds it to that.
+// The configuration replaces the one pgx made of the connection string. pgx keeps a client certificate that the connection string names by
+// file with that configuration (sslcert, sslkey), so it is not used then: the certificate of TLSCert and TLSKey is in the configuration the
+// driver builds (GetClientCertificate). The test tls_test.go holds it to the handshake.
 func (s Settings) applyTLS(cc *pgx.ConnConfig) error {
 	forHost, err := tlsfiles.Client("postgres", s.TLSCA, s.TLSCert, s.TLSKey, s.TLSServerName)
 	if err != nil || forHost == nil {

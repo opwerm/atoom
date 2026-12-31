@@ -1,8 +1,8 @@
 package postgres_test
 
-// The client certificate reaches the handshake. pgx 5.13.0 keeps a certificate that a connection string names by file outside TLSConfig,
-// so a caller that replaces TLSConfig drops it with no error; the driver pins pgx below 5.13.0 and builds its own TLSConfig with the
-// certificate in it. These tests need no PostgreSQL: a listener that speaks the start of PostgreSQL's TLS negotiation (the SSLRequest and
+// The client certificate reaches the handshake. pgx keeps a certificate that a connection string names by file outside TLSConfig
+// (since 5.13.0), so a caller that replaces TLSConfig drops it with no error; with a certificate authority named, the driver builds its
+// own TLSConfig with the certificate in it. These tests need no PostgreSQL: a listener that speaks the start of PostgreSQL's TLS negotiation (the SSLRequest and
 // its answer 'S') and then TLS, and records the certificate the client presented.
 
 import (

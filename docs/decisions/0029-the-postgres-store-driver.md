@@ -1,6 +1,6 @@
 # 0029. The PostgreSQL store driver: its tables, its guard, its change log and its connection
 
-Status: accepted, 2026-11-30 (the owner's answers: 1 A, 2 A, 3 A, 4 A, 5 A, each the recommended option; step B6 of the [plan](../plan.md); the driver is built on them, in its own pull request)
+Status: accepted, 2026-11-30 (the owner's answers: 1 A, 2 A, 3 A, 4 A, 5 A, each the recommended option; step B6 of the [plan](../plan.md); the driver is built on them, in its own pull request). Amended: the limit of pgx below 5.13.0 (answer 5) is lifted; the driver builds the `TLSConfig` with the certificate itself, and the tests hold it with pgx 5.13.0.
 
 ## Context
 

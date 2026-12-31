@@ -11,7 +11,7 @@ require (
 	atoom.id/largefile/keep v0.44.0
 	atoom.id/socket v0.44.0
 	connectrpc.com/connect v1.21.1
-	github.com/jackc/pgx/v5 v5.12.0 // below 5.13.0, as in store/postgres
+	github.com/jackc/pgx/v5 v5.13.0
 )
 
 require (
