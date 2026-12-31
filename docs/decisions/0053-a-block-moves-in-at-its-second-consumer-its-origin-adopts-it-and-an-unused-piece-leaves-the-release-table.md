@@ -73,6 +73,8 @@ The one earlier case is Valkey. [Record 0034](0034-step-b10-store-valkey-is-drop
 
 `search` and `largefile` are held for a planned user as well.
 
+The table does not cover `key/sealed`, `socket/spiffe`, `store/scoped` or the counters of the `state` block (`Count`).
+
 ## Consequences
 
 - **One copy of a block, not two.** The block's origin carries atoom's copy after a bounded time, or its reason is written down.

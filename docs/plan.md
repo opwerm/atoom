@@ -74,7 +74,7 @@ Decided, not built: a promise that the key and seal contracts do not break ([rec
 
 Not built: the block `export`, the rest of the block `state`, the rest of `key/yubikey`, and the drivers marked planned. `ConfigBinding::trusted_source` and `config::check_dir_with_trust` of the state block remain as deprecated names of the plain path.
 
-[quota](https://github.com/truvity/quota) is a block that lives in its own repository, built over the store port (not over the counters of the `state` block), with url-shortener as its first consumer. It moves into atoom at its second consumer ([0008](decisions/0008-blocks.md)).
+[quota](https://github.com/truvity/quota) is a project of its own, `truvity/quota`, built over the store port (not over the counters of the `state` block), with url-shortener as its first consumer. It stays one and does not move into atoom, because plans and customers are product matters ([0008](decisions/0008-blocks.md)).
 
 ## The blocks phase
 
