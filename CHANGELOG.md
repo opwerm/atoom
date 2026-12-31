@@ -11,7 +11,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 - `transcribe/openai`: an unreadable FLAC, MP4 or WebM file is no longer tried again and again as `killed`: the driver now has a sample of these containers too ([the file and the sample](transcribe/openai/README.md#the-file-and-the-sample)). For MP4 and WebM, a server that refuses the sample as well gives `broken`, never `engine`.
 - `transcribe/openai`: the version of its rules is 3, so its `build` changes. A host that keeps texts and refusals by `build` may make everything again; texts come out as before, only refusals of FLAC, MP4 and WebM can differ. Put the revision of the server's image into `--engine-version` ([the server](transcribe/openai/README.md#the-server)).
-- `transcribe/openai`: a good recording that the host named as another kind the driver takes, such as a WAV file named `audio/ogg`, is sent as what its bytes are; before, it was refused as `kind`. A host that keeps such refusals by `build` can send those recordings again.
+- `transcribe/openai`: a good recording that the host named as another kind the driver takes, such as a WAV file named `audio/ogg`, is sent as what its bytes are; before, it was refused as `kind`. A host that keeps such refusals by `build` can send those recordings again. An Ogg or FLAC file with an ID3v2 tag in front, also refused as `kind` before, is now sent without the tag.
 
 ## v0.43.1 - 2026-12-31
 

@@ -3,8 +3,8 @@
 // transcribe/docs/transcribe-port.md). A recording gives one segment for each stretch the server heard, with its time, and one
 // language for the whole. The text is a model's, so it can hold words that were not said (engine.generated, Segment.no_speech).
 //
-// The driver decodes nothing: it reads the structure at the start of a file for its kind, takes ID3 tags off an MP3 file and
-// sends it. atoom.id/model holds the client (atoom.id/model/openai): the file goes to the server of the settings and nowhere else,
+// The driver decodes nothing: it reads the structure at the start of a file for its kind, takes ID3 tags off an MP3, Ogg or FLAC
+// file and sends it. atoom.id/model holds the client (atoom.id/model/openai): the file goes to the server of the settings and nowhere else,
 // no redirect is followed and no proxy is taken from the environment. No text of a transcript and no byte of a recording is logged
 // or put into an error.
 package openai
