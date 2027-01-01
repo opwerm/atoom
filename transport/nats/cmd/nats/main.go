@@ -88,7 +88,7 @@ func serve(args []string, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var guard atoomsocket.Flags
 	guard.Register(fs)
-	roleName := fs.String("role", "both", "both (Emit, Receive and Ack) or receive (Receive and Ack only, for a host that only consumes)")
+	roleName := fs.String("role", "both", "both (Capabilities, Emit, Receive and Ack) or receive (Receive and Ack only, for a host that only consumes)")
 	socket := fs.String("socket", "", "the UNIX socket to serve on (required)")
 	url := fs.String("url", "", "the NATS server or servers, comma separated (required)")
 	stream := fs.String("stream", "", "the JetStream stream of the log (required)")

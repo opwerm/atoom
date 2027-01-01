@@ -89,7 +89,7 @@ func (r Require) appliesTo(port string, kind portKind) error {
 		return nil
 	}
 	if kind == kindNone {
-		return fail(ErrSettings, nil, "driver: %s requires %s, and the %s port has no Capabilities to check it against", r.label(port, ""), strings.Join(wrong, " and "), port)
+		return fail(ErrSettings, nil, "driver: %s requires %s, and nothing of the %s port is checked against it", r.label(port, ""), strings.Join(wrong, " and "), port)
 	}
 	return fail(ErrSettings, nil, "driver: %s requires %s, which the %s port does not have", r.label(port, ""), strings.Join(wrong, " and "), port)
 }
@@ -107,9 +107,9 @@ type (
 	}
 )
 
-// check is the start-time check of a binding: the call to Capabilities, and the host's requirement against the answer. A port without
-// Capabilities (blob, transport, index, destination) has nothing to ask; the entry itself says whether it reached its driver (the socket
-// entry dials at start).
+// check is the start-time check of a binding: the call to Capabilities, and the host's requirement against the answer. Of blob, transport,
+// index and destination nothing is asked: Require has no field for them (the transport port's Capabilities is for a sender); the entry
+// itself says whether it reached its driver (the socket entry dials at start).
 func check[C any](ctx context.Context, e Entry[C], c C, kind portKind, req Require) error {
 	switch kind {
 	case kindStore:

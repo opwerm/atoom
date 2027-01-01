@@ -10,7 +10,7 @@
 //! given the guard flags `--allow-uid UID` (repeatable), `--allow-any-uid`, `--socket-gid GID` and `--socket-mode MODE`; `--receive-allow-uid UID` is for the receive socket, and `--emitter-name UID=NAME` names the emitters from the peer. A caller
 //! outside the set is refused with the reason `caller`. `version` prints the version of the build.
 //!
-//! `serve` recovers the spool in `--root`, then listens on `DIR/emit.sock` (the emitters: `Emit`) and `DIR/receive.sock` (the consumer:
+//! `serve` recovers the spool in `--root`, then listens on `DIR/emit.sock` (the emitters: `Emit` and `Capabilities`) and `DIR/receive.sock` (the consumer:
 //! `Receive` and `Ack`), both mode 0600, until SIGINT or SIGTERM. Every message carries the one
 //! `--emitter` name (required, no default), or, with `--emitter-name`, `NAME@EMITTER` for the uid of the caller. A host that tells its
 //! emitters apart in another way serves the routers of the library behind a guard of its own. `check` looks at the spool directory by the rules of `serve` without recovering it (recovery cuts a torn tail, and a check
