@@ -1299,20 +1299,26 @@ async fn consistency(store: &Client) -> anyhow::Result<()> {
         ensure!(qs[before] == want, "{c:?}: linearizable {}", qs[before]);
     }
     let before = rig.queries().len();
-    refused(
-        list(
-            &w,
-            ListRequest {
-                kind: SIGNAL.into(),
-                consistency: 99.into(),
-                ..ListRequest::default()
-            },
-        )
-        .await,
-        ErrorCode::InvalidArgument,
-        "schema",
-        "consistency",
-    )?;
+    let answer = list(
+        &w,
+        ListRequest {
+            kind: SIGNAL.into(),
+            consistency: 99.into(),
+            ..ListRequest::default()
+        },
+    )
+    .await;
+    // The server refuses the value as one the contract does not have (`unknown_name`); where the host turned that off, the
+    // block refuses it itself (`schema`).
+    let said = answer
+        .as_ref()
+        .err()
+        .and_then(atoom_common::refusal::detail);
+    let reason = match said {
+        Some(d) if d.reason == "unknown_name" => "unknown_name",
+        _ => "schema",
+    };
+    refused(answer, ErrorCode::InvalidArgument, reason, "consistency")?;
     ensure!(
         rig.queries().len() == before,
         "a refused value reached the store"
