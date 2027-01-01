@@ -5,7 +5,25 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.44.0 - 2027-01-01
+
+One version for the whole repository: every library is tagged 0.44.0, changed or not.
+
+Libraries that changed since v0.43.2:
+- `blob/receiver`
+- `common`
+- `describe/openai`
+- `embed`
+- `embed/openai`
+- `key/yubikeypiv`
+- `model`
+- `otel`
+- `programs/aws`
+- `rerank`
+- `rerank/openai`
+- `search/postgres`
+- `socket`
+- `store/postgres`
 
 ### Security
 
