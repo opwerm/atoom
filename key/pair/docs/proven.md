@@ -33,7 +33,7 @@ The lengths are those of the first form. The binding is never empty and is short
 
 ## Reading
 
-1. **Where the maker must be known, accept this form alone.** Your configuration decides that, never the name of a form that is stored beside the key. Refuse the lengths that the first form refuses.
+1. **Where the maker must be known, accept this form alone.** Your configuration decides that, never the stored name: whoever can write the store can put `atoom-key-pair-v1` there, beside a key that public keys alone have made. Refuse the lengths that the first form refuses.
 2. **Take the maker from what you trust**, your own configuration for instance, and never from where the sealed key lies. A label beside the key may choose from your list, and a label that is not in it is refused.
 3. Refuse a point of `enc` that is not on the curve. Until here no card is asked.
 4. Open HPKE with your two halves and export (one agreement). Agree with the maker's P-384 key (a second one), and keep the zeros at the start of the answer: it is always 48 octets. Derive, open. When the tag does not fit, there is one answer: it does not open.
