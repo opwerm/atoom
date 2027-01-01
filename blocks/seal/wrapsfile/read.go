@@ -427,7 +427,7 @@ func (st *reading) address(o *strictjson.Object) (DataKey, string, error) {
 	if n == 0 {
 		return k, "", st.refuse(ReasonValue)
 	}
-	k.Generation = uint32(n)
+	k.Generation = uint32(n) //nolint:gosec // number holds it to 32 bits
 	return k, scope + "/" + k.Purpose + "/" + strconv.FormatUint(n, 10), nil
 }
 

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -47,8 +46,7 @@ func (s *heapSampler) Read(p []byte) (int, error) {
 // holding the wraps would take more than the file.
 func TestReadDoesNotHoldTheFile(t *testing.T) {
 	const keys = 100_000
-	path := filepath.Join(t.TempDir(), "large")
-	file, err := os.Create(path)
+	file, err := os.CreateTemp(t.TempDir(), "large-*")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +73,6 @@ func TestReadDoesNotHoldTheFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, second = "", ""
 	before := live()
 	r := &heapSampler{ReadSeeker: file, every: size / 20, next: size / 20}
 	f, err := wrapsfile.Read(r, expectation())

@@ -171,8 +171,8 @@ func marshal(m proto.Message) []byte {
 // wrapValue is the item of wrapLine.
 func wrapValue(purpose string, generation int, recipient, maker *ecdh.PublicKey) []byte {
 	return marshal(&sealv1alpha1.DataKeyWrap{
-		Purpose: purpose, Generation: uint32(generation), Recipient: label.Recipient(recipient), Maker: label.Recipient(maker),
-		EphemeralPublic: fixedKey(4).Bytes(), WrappedKey: bytes.Repeat([]byte{byte(generation)}, 40),
+		Purpose: purpose, Generation: uint32(generation), Recipient: label.Recipient(recipient), Maker: label.Recipient(maker), //nolint:gosec // the small numbers of a test
+		EphemeralPublic: fixedKey(4).Bytes(), WrappedKey: bytes.Repeat([]byte{byte(generation)}, 40), //nolint:gosec // the same
 	})
 }
 

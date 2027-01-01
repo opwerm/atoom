@@ -62,7 +62,7 @@ func markLine(scope, purpose string, generation int) string {
 }
 
 func wrapLine(scope, purpose string, generation int, recipient, maker *ecdh.PublicKey) string {
-	wrapped := bytes.Repeat([]byte{byte(generation)}, 40)
+	wrapped := bytes.Repeat([]byte{byte(generation)}, 40) //nolint:gosec // the small numbers of a test
 	return fmt.Sprintf(`{"wrap":{"scope":%q,"purpose":%q,"generation":%d,"recipient":%q,"maker":%q,"ephemeral":%q,"wrapped":%q}}`,
 		scope, purpose, generation, label.Recipient(recipient), label.Recipient(maker), b64(fixedKey(4).Bytes()), b64(wrapped))
 }
@@ -99,13 +99,21 @@ func read(file []byte, x wrapsfile.Expect) (*wrapsfile.File, error) {
 
 func asRefusal(err error, r **wrapsfile.Refusal) bool { return errors.As(err, r) }
 
-func wantReason(t *testing.T, err error, reason wrapsfile.Reason) *wrapsfile.Refusal {
+func refused(t *testing.T, err error, reason wrapsfile.Reason) *wrapsfile.Refusal {
 	t.Helper()
 	var r *wrapsfile.Refusal
 	if !errors.As(err, &r) || r.Reason != reason {
 		t.Fatalf("got %v, want the refusal %q", err, reason)
 	}
 	return r
+}
+
+func wantReason(t *testing.T, err error, reason wrapsfile.Reason) {
+	t.Helper()
+	var r *wrapsfile.Refusal
+	if !errors.As(err, &r) || r.Reason != reason {
+		t.Fatalf("got %v, want the refusal %q", err, reason)
+	}
 }
 
 func TestDefaults(t *testing.T) {
@@ -132,23 +140,23 @@ func TestExample(t *testing.T) {
 	}
 }
 
-// change replaces old with new, once, in line i of the example.
-func change(i int, old, new string) func([]string) []string {
+// change replaces old with other, once, in line i of the example.
+func change(i int, old, other string) func([]string) []string {
 	return func(l []string) []string {
 		if !strings.Contains(l[i], old) {
 			panic("line " + fmt.Sprint(i) + " does not hold " + old)
 		}
-		l[i] = strings.Replace(l[i], old, new, 1)
+		l[i] = strings.Replace(l[i], old, other, 1)
 		return l
 	}
 }
 
 // value replaces the value of a member of line i, a string.
-func value(i int, member, new string) func([]string) []string {
+func value(i int, member, other string) func([]string) []string {
 	return func(l []string) []string {
 		start := strings.Index(l[i], `"`+member+`":"`) + len(member) + 4
 		end := start + strings.IndexByte(l[i][start:], '"')
-		l[i] = l[i][:start] + new + l[i][end:]
+		l[i] = l[i][:start] + other + l[i][end:]
 		return l
 	}
 }
@@ -294,7 +302,7 @@ func TestRefusals(t *testing.T) {
 				c.expect(&x)
 			}
 			f, err := read(file, x)
-			r := wantReason(t, err, c.reason)
+			r := refused(t, err, c.reason)
 			if f != nil {
 				t.Fatal("a refused file is answered")
 			}
@@ -374,7 +382,7 @@ func TestUncoveredNames(t *testing.T) {
 	x := expectation()
 	x.RevokedKeys = []*ecdh.PublicKey{mainKey}
 	_, err := read(summed(example()), x)
-	r := wantReason(t, err, wrapsfile.ReasonUncovered)
+	r := refused(t, err, wrapsfile.ReasonUncovered)
 	want := []wrapsfile.DataKey{{Purpose: "data", Generation: 1}, {Scope: "t-17", Purpose: "data", Generation: 1}, {Scope: "t-17", Purpose: "data", Generation: 2}}
 	if !slices.Equal(r.Keys, want) {
 		t.Fatalf("named %v", r.Keys)
