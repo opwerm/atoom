@@ -75,10 +75,10 @@ type Block struct {
 	cache     *cache
 	pairs     *pairCache
 
-	// items is Options.Items as the block reads it (reads), and settled says that the block found an item in it and no marker of an
+	// items is Options.Items as the block reads it (reads), and settled says (its lowest bit; the rest counts the times it was taken back) that the block found an item in it and no marker of an
 	// unfinished import (gate, importing.go).
 	items   storev1alpha1connect.ItemServiceClient
-	settled atomic.Bool
+	settled atomic.Uint64
 
 	flightMu    sync.Mutex
 	flights     map[keyRef]*flight
