@@ -1,5 +1,5 @@
 // Package marker is the item that stands in a store while an import of a file of wraps is not finished (package
-// atoom.id/blocks/seal/wrapsfile, record 0103): what the import writes, and the block will ask for.
+// atoom.id/blocks/seal/wrapsfile, record 0103): what the import writes, and the block asks for.
 package marker
 
 import (

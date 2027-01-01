@@ -2,7 +2,7 @@
 
 The [`seal` block](seal-block.md) keeps each data key as wraps in the store. Package `atoom.id/blocks/seal/wrapsfile` writes them to a file, checks such a file and loads it into an empty store ([record 0103](../../../docs/decisions/0103-the-wraps-of-a-store-in-a-file.md), proposed).
 
-**What is built, and what is not.** `Export`, `Read`, `Import`, `Abort` and `State` are built. **The block does not read the marker of an unfinished import yet:** a block that is started on a store in the middle of an import uses it as it finds it, and makes keys where it finds none. Until the block does, keep every instance stopped from before the first `Import` until one ends without an error, or `Abort` does.
+`Export`, `Read`, `Import`, `Abort` and `State` are the package's calls. While an import is not finished, [the block refuses](seal-block.md#while-a-store-is-imported) to serve from the store.
 
 Only [proven wraps](seal-block.md#proven-wraps) are in the file. Wraps of the first form stay out: they would not open after an import. With [data keys under the root](seal-block.md#data-keys-under-the-root) there are no wraps, and `Export` answers `nothing`.
 
@@ -131,7 +131,7 @@ f, err := wrapsfile.Read(file, expect)
 report, err := wrapsfile.Import(ctx, items, f, wrapsfile.ImportOptions{InstancesStopped: true})
 ```
 
-`InstancesStopped` states that every instance of the block that uses the store is stopped. `Import` refuses without it.
+`InstancesStopped` states that every instance of the block that uses the store is stopped. `Import` refuses without it. **Update every instance that shares the store before an import, or keep it stopped:** an older release does not look for the marker, and an instance that has used the store does not look again ([the block's side](seal-block.md#while-a-store-is-imported)).
 
 While an import is not finished, one more item is under the prefix, **the marker** `<prefix>import`: the sum of the file, the number of wraps and marks, whether the store was found empty, and a random value of the call that wrote it. The steps:
 

@@ -4,7 +4,7 @@
 // The file holds the proven wraps and the marks of compromised generations. Nothing in it is opened: no call needs a private key. Read
 // checks a whole file against what the host's configuration says is trusted; Export writes a file and hands it out only after Read has
 // taken it; Import writes what Read takes into an empty store, under a marker item that stays until the store holds exactly that, and
-// Abort takes an unfinished import back. The block does not read the marker yet.
+// Abort takes an unfinished import back. While the marker is there, the block refuses to serve from the store.
 package wrapsfile
 
 import (
