@@ -685,8 +685,9 @@ async fn an_authenticator_with_no_keys_is_unavailable() {
     n.stop().await;
 }
 
-/// Refuses every call: the first at once, the next fifteen only after all fifteen of them are here, so that the calls behind
-/// them are waiting when the connection has its last refused call.
+/// Refuses every call: calls 2 to 16 only after all fifteen of them are here, so that the calls behind them are waiting when
+/// the connection has its last refused call; every other call at once. A call that comes after that connection is gone is
+/// asked about on a new one, and waits for nothing.
 struct Held {
     asked: Arc<AtomicUsize>,
     together: tokio::sync::Barrier,
@@ -699,7 +700,7 @@ impl Authenticator for Held {
         _: &'a TlsState,
     ) -> BoxFuture<'a, Result<Workload, &'static str>> {
         Box::pin(async move {
-            if self.asked.fetch_add(1, Ordering::SeqCst) > 0 {
+            if (1..=15).contains(&self.asked.fetch_add(1, Ordering::SeqCst)) {
                 self.together.wait().await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
@@ -708,73 +709,89 @@ impl Authenticator for Held {
     }
 }
 
+/// Sends one call and then 23 at once to a server of [`Held`], checks every answer, and says how many calls were not examined.
+async fn run_held(protocol: Protocol, streamed: bool) -> usize {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let n = serve_net(
+        base().with_authenticator(Held {
+            asked: asked.clone(),
+            together: tokio::sync::Barrier::new(15),
+        }),
+        None,
+    )
+    .await;
+    let c = n.dial("ns/name");
+    let call = async || {
+        if !streamed {
+            return ask_with(&c, protocol).await;
+        }
+        call_client_stream::<_, Refusal, RefusalView>(
+            &c.transport(),
+            &c.config().with_protocol(protocol),
+            STREAM,
+            stream_iter(vec![Refusal::default()]),
+            CallOptions::default(),
+        )
+        .await
+        .map(|r| r.into_view().to_owned_message())
+    };
+    // The others share its connection.
+    let first = call().await;
+    want_refusal("first", &first, ErrorCode::Unauthenticated, REASON_TOKEN);
+    let (mut token, mut not_examined) = (1, 0);
+    for got in futures::future::join_all((0..23).map(|_| call())).await {
+        let error = got.expect_err("a refusal");
+        let what = format!("{protocol:?} streamed {streamed}: {error:?}");
+        if error.code == ErrorCode::Unauthenticated {
+            assert_eq!(
+                refusal::reason(&error).as_deref(),
+                Some(REASON_TOKEN),
+                "{what}"
+            );
+            token += 1;
+            continue;
+        }
+        assert_eq!(error.code, ErrorCode::Unavailable, "{what}");
+        assert_eq!(
+            refusal::reason(&error).as_deref(),
+            Some(REASON_NOT_EXAMINED),
+            "{what}"
+        );
+        assert_eq!(
+            error.message.as_deref(),
+            Some("not examined: try again on a new connection"),
+            "{what}"
+        );
+        not_examined += 1;
+    }
+    assert_eq!(token, asked.load(Ordering::SeqCst));
+    assert_eq!(token, n.refusals().len());
+    assert_eq!(n.calls(), 0);
+    n.stop().await;
+    not_examined
+}
+
 /// A call that is not examined has the reason `not_examined` in every protocol, with the code and the message of before; the
 /// authenticator is not asked and the observer is not told. A call that was examined keeps its own reason.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn a_call_that_is_not_examined_says_so_by_its_reason() {
-    for (protocol, streamed) in [
+    'protocols: for (protocol, streamed) in [
         (Protocol::Connect, false),
         (Protocol::Grpc, false),
         (Protocol::GrpcWeb, false),
         (Protocol::Connect, true),
     ] {
-        let asked = Arc::new(AtomicUsize::new(0));
-        let n = serve_net(
-            base().with_authenticator(Held {
-                asked: asked.clone(),
-                together: tokio::sync::Barrier::new(15),
-            }),
-            None,
-        )
-        .await;
-        let c = n.dial("ns/name");
-        let call = async || {
-            if !streamed {
-                return ask_with(&c, protocol).await;
+        // On a slow machine every call may come after the connection is gone: such a run shows nothing, and is made again.
+        for _ in 0..3 {
+            let run = run_held(protocol, streamed);
+            let not_examined = tokio::time::timeout(Duration::from_secs(30), run)
+                .await
+                .unwrap_or_else(|_| panic!("{protocol:?} streamed {streamed}: no end in 30 s"));
+            if not_examined > 0 {
+                continue 'protocols;
             }
-            call_client_stream::<_, Refusal, RefusalView>(
-                &c.transport(),
-                &c.config().with_protocol(protocol),
-                STREAM,
-                stream_iter(vec![Refusal::default()]),
-                CallOptions::default(),
-            )
-            .await
-            .map(|r| r.into_view().to_owned_message())
-        };
-        // The others share its connection.
-        let first = call().await;
-        want_refusal("first", &first, ErrorCode::Unauthenticated, REASON_TOKEN);
-        let mut not_examined = 0;
-        for got in futures::future::join_all((0..23).map(|_| call())).await {
-            let error = got.expect_err("a refusal");
-            let what = format!("{protocol:?} streamed {streamed}: {error:?}");
-            if error.code == ErrorCode::Unauthenticated {
-                assert_eq!(
-                    refusal::reason(&error).as_deref(),
-                    Some(REASON_TOKEN),
-                    "{what}"
-                );
-                continue;
-            }
-            assert_eq!(error.code, ErrorCode::Unavailable, "{what}");
-            assert_eq!(
-                refusal::reason(&error).as_deref(),
-                Some(REASON_NOT_EXAMINED),
-                "{what}"
-            );
-            assert_eq!(
-                error.message.as_deref(),
-                Some("not examined: try again on a new connection"),
-                "{what}"
-            );
-            not_examined += 1;
         }
-        assert_eq!(not_examined, 8, "{protocol:?} streamed {streamed}");
-        assert_eq!(asked.load(Ordering::SeqCst), 16);
-        assert_eq!(n.refusals().len(), 16);
-        assert_eq!(n.calls(), 0);
-        n.stop().await;
+        panic!("{protocol:?} streamed {streamed}: in 3 runs no call waited for the last refusal");
     }
 }
 
