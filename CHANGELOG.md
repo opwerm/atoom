@@ -5,7 +5,54 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.45.0 - 2027-01-01
+
+One version for the whole repository: every library is tagged 0.45.0, changed or not.
+
+Libraries that changed since v0.44.0:
+- `blob`
+- `blob/conformance`
+- `blob/fsdir`
+- `blob/s3`
+- `blocks/seal`
+- `blocks/state`
+- `common`
+- `convert/office`
+- `convert/pdf`
+- `convert/scan-blocks`
+- `convert/scan-openai`
+- `describe/openai`
+- `destination`
+- `destination/conformance`
+- `embed/openai`
+- `index`
+- `index/conformance`
+- `key/openbao`
+- `key/service`
+- `largefile`
+- `largefile/postgres`
+- `largefile/s3`
+- `model`
+- `notify/mail`
+- `policy`
+- `programs/aws`
+- `rerank/openai`
+- `search`
+- `search/conformance`
+- `search/postgres`
+- `socket`
+- `source/appconfig`
+- `store`
+- `store/conformance`
+- `store/dynamodb`
+- `store/memory`
+- `store/postgres`
+- `store/rqlite`
+- `telegram`
+- `transport/conformance`
+- `transport/nats`
+- `transport/spool`
+- `transport/sqs`
 
 ### Added
 
