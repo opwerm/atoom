@@ -76,8 +76,7 @@ func (c *handlerConn) Receive(message any) error {
 		return err
 	}
 	if m, ok := message.(proto.Message); ok {
-		if err := Check(m); err != nil {
-			refused := err.(*connect.Error)
+		if refused := check(m); refused != nil {
 			c.refused.Store(refused)
 			return refused
 		}

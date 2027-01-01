@@ -12,7 +12,7 @@ import (
 
 // ReasonUnknownName is the reason of the Refusal of a request that holds a field or an enum value that the contract does not
 // declare (record 0104). The code is invalid_argument, and the field_path is the place: in JSON the place of the message and the
-// unknown name, the name only when it is made of letters, digits and "_" and is at most 64 long; in binary the place of the message
+// unknown name, the name only when it is made of letters, digits and "_", does not begin with a digit and is at most 64 long; in binary the place of the message
 // and the number of the field; for an enum value the place of the field. Never a value.
 const ReasonUnknownName = unknown.Reason
 

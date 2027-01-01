@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -80,23 +81,66 @@ func found(u []byte) (place string, ok bool) {
 }
 
 // Check returns nil when m, a request that a handler has read, holds only what its contract declares, and the refusal otherwise. It
-// removes the mark of the codec, so that the handler gets the message as it was read.
+// removes the mark of the codec, so that the handler gets the message as it was read. A refused message reaches no handler, so what
+// a handler would clear after use is cleared here: the octets of every bytes field are zeroed.
 func Check(m proto.Message) error {
+	if refused := check(m); refused != nil {
+		return refused
+	}
+	return nil
+}
+
+// check is Check with the refusal as the error of connect-go.
+func check(m proto.Message) *connect.Error {
 	r := m.ProtoReflect()
 	if u := r.GetUnknown(); len(u) > 0 {
 		if rest, ok := bytes.CutSuffix(u, ignoreMark); ok {
+			clear(u[len(rest):])
 			r.SetUnknown(rest)
 			return nil
 		}
 		if place, ok := found(u); ok {
+			clear(u)
 			r.SetUnknown(nil)
+			wipe(r)
 			return refuse(place)
 		}
 	}
 	if w := walk(r, 0); w != nil {
-		return refuse(w.String())
+		place := w.String()
+		wipe(r)
+		return refuse(place)
 	}
 	return nil
+}
+
+// wipe zeroes the octets of the bytes fields of m, at any depth, and of the fields it does not know.
+func wipe(m protoreflect.Message) {
+	clear(m.GetUnknown())
+	one := func(fd protoreflect.FieldDescriptor, v protoreflect.Value) {
+		switch fd.Kind() {
+		case protoreflect.BytesKind:
+			clear(v.Bytes())
+		case protoreflect.MessageKind, protoreflect.GroupKind:
+			wipe(v.Message())
+		}
+	}
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		switch {
+		case fd.IsMap():
+			v.Map().Range(func(_ protoreflect.MapKey, value protoreflect.Value) bool {
+				one(fd.MapValue(), value)
+				return true
+			})
+		case fd.IsList():
+			for i := range v.List().Len() {
+				one(fd, v.List().Get(i))
+			}
+		default:
+			one(fd, v)
+		}
+		return true
+	})
 }
 
 // where is a place in a request, as its segments from the inside out.

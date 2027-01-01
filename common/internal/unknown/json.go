@@ -134,7 +134,7 @@ func unknownName(name string) *where {
 }
 
 func looksLikeAName(s string) bool {
-	if s == "" || len(s) > maxName {
+	if s == "" || len(s) > maxName || s[0] >= '0' && s[0] <= '9' {
 		return false
 	}
 	for _, c := range []byte(s) {
