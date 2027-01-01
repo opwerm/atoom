@@ -4,10 +4,11 @@ package seal
 //
 // The import keeps one item, the marker, under the prefix from before it looks at the store until the store holds what the file gives.
 // A call that opens, makes, rotates, rewraps, marks or erases a key first passes the gate, which refuses it while the marker is there.
-// The block is settled, and passes the gate with no store call, once it has found an item under the prefix, read the marker as absent and
-// found the item still there, or has written an item: an import starts on an empty store alone, so none starts on this one unless the
-// store is emptied. On an empty store it remembers nothing, and the call reads the store as holding no key. The import's own items, the
-// marker and what lies under it, are not items of the store for this.
+// The block is settled, and passes the gate with no store call, once it has found an item under the prefix, read the marker as absent,
+// found the item still there and read no marker again, or has written an item: an import starts on an empty store alone, so none starts
+// on this one unless the store is emptied. On an empty store it remembers nothing, drops what its cache holds, and the call reads the
+// store as holding no key; a first make of wraps looks at its number once more before it writes (createWraps). The import's own items,
+// the marker and what lies under it, are not items of the store for this.
 //
 // Writes are of two kinds. One that deletes, writes over or adds to a data key, a counter or a mark that is there (transact) always holds
 // the condition that the marker is absent: an imported wrap starts at version 1, as the guard of a late write may, so nothing else would
@@ -55,8 +56,14 @@ type emptyKey struct{ b *Block }
 // onEmpty says whether the call reads the store as holding no key: it found the store empty, and neither it nor another call of the block
 // has since written an item, nor has a write of it met one.
 func (b *Block) onEmpty(ctx context.Context) bool {
+	return b.foundEmpty(ctx) && !b.isSettled()
+}
+
+// foundEmpty says whether the call found the store empty and no write of it has met an item since. What it read before another call of
+// the block wrote an item may have come from the empty store.
+func (b *Block) foundEmpty(ctx context.Context) bool {
 	f, _ := ctx.Value(emptyKey{b}).(*atomic.Bool)
-	return f != nil && f.Load() && !b.isSettled()
+	return f != nil && f.Load()
 }
 
 // notEmpty takes back that the call found the store empty: a write of it met an item.
@@ -68,7 +75,7 @@ func (b *Block) notEmpty(ctx context.Context) {
 
 // gate refuses a call while an import is not finished, and returns the context that the call reads the store under (with an error, the
 // one it was given). Once the block is settled it makes no store call. Until then it makes a Query for an item and a Get of the marker,
-// and where it found one and no marker, a Get of that item.
+// and where it found one and no marker, a Get of that item and a Get of the marker again.
 func (b *Block) gate(ctx context.Context) (context.Context, error) {
 	before := b.settled.Load()
 	if before&1 != 0 {
@@ -88,14 +95,19 @@ func (b *Block) gate(ctx context.Context) (context.Context, error) {
 		b.settle(before)
 		return ctx, nil
 	}
+	// A key that the cache holds is none of an empty store: a call that a write overtook may have read it there beside a marker.
+	if !b.isSettled() {
+		b.cache.discardAll()
+	}
 	empty := &atomic.Bool{}
 	empty.Store(true)
 	return context.WithValue(ctx, emptyKey{b}, empty), nil
 }
 
 // lookAtStore says whether the store holds an item and whether the marker is there. The order is what makes remembering safe: first an item,
-// then the marker, then that item again. An import that finished between the first two is read whole by what follows. An Abort that took
-// the item away before the marker was read leaves no item at the third look, and the store is looked at again.
+// then the marker, then that item again, then the marker again. An import that finished between the first two is read whole by what
+// follows. An Abort that took the item away before the marker was read leaves no item at the third look, and the store is looked at again,
+// unless another import has written the same item by then: its marker is there at the fourth look.
 func (b *Block) lookAtStore(ctx context.Context) (found, importing bool, err error) {
 	for range gateLooks {
 		key, err := b.findItem(ctx)
@@ -108,7 +120,8 @@ func (b *Block) lookAtStore(ctx context.Context) (found, importing bool, err err
 		_, err = b.opts.Items.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: key, Linearizable: true}))
 		switch {
 		case err == nil:
-			return true, false, nil
+			importing, err = marker.Present(ctx, b.opts.Items, b.opts.KeyPrefix)
+			return err == nil && !importing, importing, err
 		case connect.CodeOf(err) != connect.CodeNotFound:
 			return false, false, err
 		}
@@ -140,8 +153,9 @@ func (b *Block) findItem(ctx context.Context) ([]byte, error) {
 }
 
 // unsettle is for a write that met the marker: the store was emptied, or an import is at work on it. The next call passes the gate again,
-// and the block keeps no data key, no current generation and nothing of an open or a make under way. It waits for no call that is using a
-// key: the caller may be one.
+// and the block keeps no data key, no current generation, nothing of an open or a make under way and nothing of the seals it reserved,
+// which are counted in the store as it was. It waits for no call that is using a key: the caller may be one, and may be the one that
+// reserves.
 func (b *Block) unsettle() {
 	for {
 		// The next count, not settled.
@@ -151,6 +165,7 @@ func (b *Block) unsettle() {
 	}
 	b.staleKeys(func(keyRef) bool { return true })
 	b.cache.discardAll()
+	b.dropAllBudgets()
 }
 
 // create is the write of a first make, of a reservation of seals and of a mark. It answers as transact does. A settled block reads the

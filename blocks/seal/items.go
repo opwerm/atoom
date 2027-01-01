@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	sealv1alpha1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
+	"atoom.id/blocks/seal/internal/marker"
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
 )
 
@@ -155,8 +156,17 @@ func (b *Block) listWraps(ctx context.Context, proven bool, prefix string) ([]wr
 	return nil, errStore
 }
 
-// createWraps writes wraps with conditional creates, all or none. errTaken when one of them exists.
+// createWraps writes the wraps of one data key with conditional creates, all or none. errTaken when one of them exists, and, for a call
+// that found the store empty, when any wrap is at their number.
+//
+// Such a call read no wrap, and its write holds only that these recipients have none there. Another instance that wraps for others, or an
+// import, may have written at the number since, so it is looked at once more, just before the write.
 func (b *Block) createWraps(ctx context.Context, items []wrapItem) error {
+	if b.foundEmpty(ctx) {
+		if err := b.lookAtNumber(ctx, items[0].ref); err != nil {
+			return err
+		}
+	}
 	req := &storev1alpha1.TransactRequest{}
 	for _, it := range items {
 		v, err := proto.Marshal(it.wrap)
@@ -179,6 +189,29 @@ func (b *Block) createWraps(ctx context.Context, items []wrapItem) error {
 		return errStore
 	}
 	return nil
+}
+
+// lookAtNumber is errTaken when the store holds a wrap at the number of ref. What is there may be of an import, which writes its marker
+// before its wraps: with the marker there it is errImporting, and the call does not go on to open it.
+func (b *Block) lookAtNumber(ctx context.Context, ref keyRef) error {
+	prefix := b.linePrefix(ref.line()) + strconv.FormatUint(uint64(ref.generation), 10) + "/"
+	res, err := b.opts.Items.Query(ctx, connect.NewRequest(&storev1alpha1.QueryRequest{Prefix: []byte(prefix), PageSize: 1, Linearizable: true}))
+	if err != nil {
+		return errStore
+	}
+	if len(res.Msg.GetItems()) == 0 {
+		return nil
+	}
+	importing, err := marker.Present(ctx, b.opts.Items, b.opts.KeyPrefix)
+	switch {
+	case err != nil:
+		return errStore // not known, which is never "no marker"
+	case importing:
+		b.unsettle()
+		return errImporting
+	}
+	b.notEmpty(ctx)
+	return errTaken
 }
 
 // createGuarded writes wraps of one data key with conditional creates, all or none, in one transaction whose first condition is that

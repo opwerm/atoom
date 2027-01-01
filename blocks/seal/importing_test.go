@@ -964,7 +964,7 @@ func TestImportItemBesideTheMarker(t *testing.T) {
 	e.seal(t, "t-1", "p")
 }
 
-// The gate costs a block three store calls in the calls until it has found an item, and none after.
+// The gate costs a block four store calls in the calls until it has found an item, and none after.
 func TestImportGateCost(t *testing.T) {
 	e := start(t, setup{wraps: seal.WrapsProven})
 	calls := func() int64 { return e.items.gets.Load() + e.items.queries.Load() + e.items.transacts.Load() }
@@ -1009,15 +1009,15 @@ func TestImportGateCost(t *testing.T) {
 		first := count(func() { do(b, "t-1", s1) })
 		then := count(func() { do(b, "t-2", s2) })
 		t.Logf("%s: %d store calls first, %d after", name, first, then)
-		if first-then != 3 {
-			t.Errorf("%s: %d store calls first and %d after, want three more", name, first, then)
+		if first-then != 4 {
+			t.Errorf("%s: %d store calls first and %d after, want four more", name, first, then)
 		}
 	}
 	b := start2()
 	first := count(func() { rewrap(t, b, false) })
 	then := count(func() { rewrap(t, b, false) })
 	t.Logf("rewrap: %d store calls first, %d after", first, then)
-	if first-then != 3 {
-		t.Errorf("rewrap: %d store calls first and %d after, want three more", first, then)
+	if first-then != 4 {
+		t.Errorf("rewrap: %d store calls first and %d after, want four more", first, then)
 	}
 }

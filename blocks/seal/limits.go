@@ -68,6 +68,13 @@ func (b *Block) dropBudgets(l line) {
 	}
 }
 
+// dropAllBudgets forgets everything this instance reserved. A call that holds one of the budgets goes on with it, and no other finds it.
+func (b *Block) dropAllBudgets() {
+	b.budgetMu.Lock()
+	defer b.budgetMu.Unlock()
+	clear(b.budgets)
+}
+
 // take takes one seal from this instance's budget of ref, reserving N more in the durable counter when the budget is empty. errLimit
 // when the generation has made SealsPerGeneration seals, counted over every instance: what an instance reserved is counted whether it
 // was used or not, so the counter is an upper bound of the seals, and a generation never makes more than the limit.
