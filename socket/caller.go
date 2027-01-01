@@ -94,7 +94,7 @@ func AllowCaller(admit func(c Caller, procedure string) (refuse string)) Allow {
 // [ServeTLS] asks it who the caller is. It is asked before the body of the request, and must not read it: a connection that no
 // call was admitted on yet is read no further than 256 KiB. On such a connection at most 16 calls are asked about at once, the
 // refused ones included; the others wait. A call that its client gave up, and that came to no verdict, makes room. The 16th
-// refused call ends the connection, and a call not asked about by then is answered unavailable.
+// refused call ends the connection, and a call not asked about by then is answered unavailable, reason [ReasonNotExamined].
 type Authenticator interface {
 	// Authenticate reads what the request carries before its body (headers, TLS state). It returns the workload, or an error whose
 	// text is a fixed word for the log ("missing", "malformed", "expired", "audience", "signature", "kid", ...), never the token. The
@@ -111,6 +111,9 @@ const (
 	// ReasonKeys is the reason of a call that the authenticator cannot verify now, because it holds no key set (none yet, or none
 	// recent enough): unavailable. The client retries.
 	ReasonKeys = "keys"
+	// ReasonNotExamined is the reason of a call that was not looked at, because its connection had its last refused call or is
+	// closed: unavailable. It says nothing about this call. The client tries once more on a new connection.
+	ReasonNotExamined = "not_examined"
 )
 
 // DetailKeys is the text of an authenticator's error that means "no keys to verify with": the call is answered unavailable, reason

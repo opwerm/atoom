@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 
 	"atoom.id/common/call"
+	commonv1alpha1 "atoom.id/common/gen/atoom/common/v1alpha1"
 	"atoom.id/common/refusal"
 )
 
@@ -241,7 +242,7 @@ func (g netGuard) middleware(d denyHandlers, next http.Handler) http.Handler {
 					panic(http.ErrAbortHandler) // its client is gone
 				}
 				// The connection had its last refused call, or is closed: the authenticator is not asked, nothing is logged or told.
-				d.serve(w, r, connect.NewError(connect.CodeUnavailable, errors.New(notExamined)))
+				d.serve(w, r, notExaminedError())
 				return
 			}
 		}
@@ -266,6 +267,16 @@ func (g netGuard) middleware(d denyHandlers, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
 	})
+}
+
+// notExaminedError is the answer to a call that is not examined: the message says what to do, and the Refusal detail has the reason
+// [ReasonNotExamined].
+func notExaminedError() *connect.Error {
+	err := connect.NewError(connect.CodeUnavailable, errors.New(notExamined))
+	if d, derr := connect.NewErrorDetail(&commonv1alpha1.Refusal{Reason: ReasonNotExamined}); derr == nil {
+		err.AddDetail(d)
+	}
+	return err
 }
 
 // check asks the authenticator and then the rule, sets the workload of c, and accepts the connection of a call that passes both.

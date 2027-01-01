@@ -48,6 +48,9 @@ pub const REASON_TOKEN: &str = "token";
 /// The reason of a call that the authenticator cannot verify now, because it holds no key set (none yet, or none recent enough):
 /// `unavailable`. The client retries.
 pub const REASON_KEYS: &str = "keys";
+/// The reason of a call that was not looked at, because its connection had its last refused call or is closed: `unavailable`. It
+/// says nothing about this call. The client tries once more on a new connection.
+pub const REASON_NOT_EXAMINED: &str = "not_examined";
 /// The word of an authenticator's refusal that means "no keys to verify with": the call is answered `unavailable`, reason
 /// [`REASON_KEYS`].
 pub const DETAIL_KEYS: &str = "keys";
@@ -128,7 +131,8 @@ pub struct TlsState {
 /// asks it who the caller is. It is asked before the body of the request, and never gets it: a connection that no call was
 /// admitted on yet is read no further than 256 KiB. On such a connection at most 16 calls are asked about at once, the refused
 /// ones included, until one is admitted; the others wait. A call that its client gave up before the verdict makes room for another.
-/// The 16th refused call ends the connection, and a call not asked about by then is answered `unavailable`.
+/// The 16th refused call ends the connection, and a call not asked about by then is answered `unavailable`, reason
+/// [`REASON_NOT_EXAMINED`].
 pub trait Authenticator: Send + Sync + 'static {
     /// Reads what the request carries before its body (the headers, the TLS state) and returns the workload, or a fixed word for the
     /// log (`missing`, `malformed`, `expired`, `audience`, `signature`, `kid`, ...), never the token. The word [`DETAIL_KEYS`] is

@@ -82,8 +82,8 @@ pub use limits::{
     DEFAULT_RECEIVE_WINDOW, DEFAULT_TLS_MAX_CONCURRENT_STREAMS,
 };
 pub use net::{
-    Authenticator, DETAIL_KEYS, REASON_KEYS, REASON_TOKEN, TlsConfig, TlsState, TokenAuthenticator,
-    serve_tls,
+    Authenticator, DETAIL_KEYS, REASON_KEYS, REASON_NOT_EXAMINED, REASON_TOKEN, TlsConfig,
+    TlsState, TokenAuthenticator, serve_tls,
 };
 pub use noecho::NoEcho;
 pub use server::{DEFAULT_READ_MAX_BYTES, ServerConfig, serve};
