@@ -117,6 +117,7 @@ pub async fn item_suite_expecting(client: Client, expect: Claims) -> Vec<Case> {
         .await,
         run_case("prefix_query_order_and_paging", boxed(|| s.prefix_paging())).await,
         run_case("index_query", boxed(|| s.index_query())).await,
+        run_case("query_from_any_token", boxed(|| s.query_from_any_token())).await,
     ];
     if tail {
         cases.push(run_case("log_order_and_from_sequence", boxed(|| s.log_order())).await);
@@ -1350,6 +1351,68 @@ impl Suite {
             alice.is_empty(),
             "a key created again is found under its old index entry"
         );
+        Ok(())
+    }
+
+    /// A page token is any valid key under the prefix (docs/store-port.md "The contract"): the page begins with the next greater key
+    /// that the question matches, and the key of the token need not exist. It need not come from an answer either.
+    async fn query_from_any_token(&self) -> anyhow::Result<()> {
+        let prefix = self.key("token", "");
+        let indexed = |k: &[u8]| Put {
+            indexes: vec![index("by-token", b"on")],
+            ..put(k, b"v")
+        };
+        // Keys with gaps between them; `e` has no entry, so the two questions differ.
+        let mut puts: Vec<Put> = ["b", "d", "f", "h"]
+            .iter()
+            .map(|n| indexed(&self.key("token", n)))
+            .collect();
+        puts.push(put(&self.key("token", "e"), b"v"));
+        // Neighbours of the prefix on both sides, with the same entry: no token leads a listing out of the prefix.
+        puts.push(indexed(format!("{}/token.x/1", self.base).as_bytes()));
+        puts.push(indexed(format!("{}/token0/1", self.base).as_bytes()));
+        self.transact(vec![], puts, vec![]).await?;
+
+        let by_entry: (&str, &[u8]) = ("by-token", b"on");
+        let questions: [(&str, Option<(&str, &[u8])>, &[&str]); 2] = [
+            ("by prefix", None, &["b", "d", "e", "f", "h"]),
+            ("by index entry", Some(by_entry), &["b", "d", "f", "h"]),
+        ];
+        // The empty name makes the token the prefix itself. The others: before the first key, between two, equal to a stored
+        // key, longer than a stored one, equal to the last, longer than the last and after it.
+        let tokens = ["", "a", "c", "d", "d0", "g", "h", "h0", "i"];
+        for (how, by, stored) in questions {
+            for from in tokens {
+                let want: Vec<Vec<u8>> = stored
+                    .iter()
+                    .filter(|n| **n > from)
+                    .map(|n| self.key("token", n))
+                    .collect();
+                for size in [1, 500] {
+                    let what = format!("{how}, page size {size}, from the token {from:?}");
+                    let (mut have, mut token) = (Vec::new(), self.key("token", from));
+                    for page in 0.. {
+                        ensure!(page <= stored.len(), "{what}: a listing that never ends");
+                        let (items, next) = self
+                            .query(&prefix, by, size, token)
+                            .await
+                            .with_context(|| what.clone())?;
+                        have.extend(items.into_iter().map(|i| i.key));
+                        if next.is_empty() {
+                            break;
+                        }
+                        token = next;
+                    }
+                    ensure!(
+                        have == want,
+                        "{what}: the keys are {:?}, want every greater key once, in order",
+                        have.iter()
+                            .map(|k| String::from_utf8_lossy(k))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
         Ok(())
     }
 

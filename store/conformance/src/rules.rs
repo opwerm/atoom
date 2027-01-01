@@ -87,7 +87,7 @@ pub fn page_size(n: i32) -> Result<usize, ConnectError> {
     }
 }
 
-/// The page token is the last key of the previous page, so it must be a key under the prefix.
+/// A page token is a key under the prefix, of an item or not: the last key of the previous page is one.
 ///
 /// # Errors
 ///

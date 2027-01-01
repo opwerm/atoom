@@ -58,6 +58,7 @@ func Run(t *testing.T, newStore func(t *testing.T) storev1alpha1connect.ItemServ
 		{"query_lists_only_the_scope", queryPrefix, nil},
 		{"query_pages_and_tokens_stay_in_the_scope", queryPages, nil},
 		{"query_by_index_entry_stays_in_the_scope", queryIndex, nil},
+		{"query_goes_on_after_any_key_of_the_scope", queryAnyToken, nil},
 		{"conditions_cannot_reach_another_scope", conditions, nil},
 		{"a_transaction_is_all_or_none_in_a_scope", allOrNone, nil},
 		{"expiry_is_the_drivers_and_is_per_item", expiry, nil},
@@ -392,6 +393,54 @@ func queryPages(t *testing.T, e *env) {
 			}
 			if !found {
 				t.Fatalf("token %q: the listing of a holds %q", tok, it.GetKey())
+			}
+		}
+	}
+}
+
+// queryAnyToken: a page token is any key under the prefix, of an item or not: in the tenant's keys too, the listing goes on with the
+// next greater key, by prefix and by index entry.
+func queryAnyToken(t *testing.T, e *env) {
+	for _, k := range []string{"t/b", "t/d", "t/f"} {
+		mustPut(t, e.a, put(k, "a", [2]string{"sub", "u1"}))
+		mustPut(t, e.b, put(k+"0", "b", [2]string{"sub", "u1"}))
+	}
+	mustPut(t, e.a, put("t/e", "a")) // with no entry, so the two questions differ
+	for _, q := range []struct {
+		index  string
+		stored []string
+	}{
+		{"", []string{"t/b", "t/d", "t/e", "t/f"}},
+		{"sub", []string{"t/b", "t/d", "t/f"}},
+	} {
+		// The prefix itself, before the first key, between two, equal to one, longer than one, and after the last.
+		for _, from := range []string{"t/", "t/a", "t/c", "t/d", "t/d0", "t/f", "t/g"} {
+			var want []string
+			for _, k := range q.stored {
+				if k > from {
+					want = append(want, k)
+				}
+			}
+			for _, size := range []int32{1, 100} {
+				var got []string
+				token := []byte(from)
+				for page := 0; len(token) > 0; page++ {
+					if page > len(q.stored) {
+						t.Fatalf("index %q, size %d, from %q: the listing does not end", q.index, size, from)
+					}
+					req := &storev1alpha1.QueryRequest{Prefix: []byte("t/"), Index: q.index, PageSize: size, PageToken: token}
+					if q.index != "" {
+						req.IndexValue = []byte("u1")
+					}
+					res := query(t, e.a, req)
+					for _, it := range res.GetItems() {
+						got = append(got, string(it.GetKey()))
+					}
+					token = res.GetNextPageToken()
+				}
+				if fmt.Sprintf("%q", got) != fmt.Sprintf("%q", want) {
+					t.Fatalf("index %q, size %d, from %q: got %q, want %q", q.index, size, from, got, want)
+				}
 			}
 		}
 	}
