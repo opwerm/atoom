@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"connectrpc.com/connect"
 
 	"atoom.id/common/start"
 )
@@ -152,6 +155,10 @@ func TestRun(t *testing.T) {
 			units: []fake{{name: "a", served: errors.Join(nested, broken)}}, cancel: s, took: s,
 			is: []error{broken}, text: "a: ",
 		},
+		"the failure of a Run inside, then joined to a deadline": {
+			units: []fake{{name: "a", drain: time.Hour, joins: failedRun(t, errors.Join(nested, broken))}}, cancel: s, took: 11 * s,
+			is: []error{broken, context.DeadlineExceeded}, text: "a: stop: ",
+		},
 		"a Serve that never returns after its Stop gave up": {
 			units: []fake{{name: "a", drain: time.Hour, stays: true}}, cancel: s, took: 12 * s,
 			is: []error{start.ErrStopUnfinished}, unfinished: true,
@@ -212,6 +219,35 @@ func unfinishedRun(t *testing.T) error {
 		t.Fatalf("the inner Run: %v", err)
 	}
 	return err
+}
+
+// failedRun is the error of a Run whose only unit fails with err.
+func failedRun(t *testing.T, err error) error {
+	t.Helper()
+	return start.Run(t.Context(), time.Second, start.Unit{
+		Name:  "inner",
+		Serve: func() error { return err },
+		Stop:  func(context.Context) error { return nil },
+	})
+}
+
+// A failure that is joined to the unfinished stop of a Run inside keeps all that it wraps, and does not answer to ErrStopUnfinished.
+func TestRunFailureKeepsItsTypes(t *testing.T) {
+	path := &fs.PathError{Op: "open", Path: "x", Err: fs.ErrNotExist}
+	call := connect.NewError(connect.CodeUnavailable, errors.New("away"))
+	err := failedRun(t, errors.Join(unfinishedRun(t), path, call))
+
+	var gotPath *fs.PathError
+	var gotCall *connect.Error
+	if !errors.As(err, &gotPath) || gotPath != path || !errors.As(err, &gotCall) || gotCall != call {
+		t.Errorf("the errors are not found in %v", err)
+	}
+	if !errors.Is(err, fs.ErrNotExist) || connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Errorf("%v: %v", connect.CodeOf(err), err)
+	}
+	if errors.Is(err, start.ErrStopUnfinished) {
+		t.Errorf("a failure answers to ErrStopUnfinished: %v", err)
+	}
 }
 
 // captureDefaultLog puts the default logger into a buffer for the time of the test.

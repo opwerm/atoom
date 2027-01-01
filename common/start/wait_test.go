@@ -111,13 +111,30 @@ func TestWaitGivesUp(t *testing.T) {
 type slowLog struct {
 	slog.Handler
 	takes time.Duration
+	then  func() // called for each line, after its time
 }
 
 func (l slowLog) Enabled(context.Context, slog.Level) bool { return true }
 
 func (l slowLog) Handle(context.Context, slog.Record) error {
 	time.Sleep(l.takes)
+	if l.then != nil {
+		l.then()
+	}
 	return nil
+}
+
+// A stop that comes while a slow line is written is a stop, also when the line passed Max.
+func TestWaitStopDuringSlowLog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		log := slog.New(slowLog{slog.DiscardHandler, 10 * time.Second, cancel})
+		err := start.Wait{Max: 5 * time.Second, Log: log}.Do(ctx, "x",
+			func(context.Context) error { return &otherSide{} }, later)
+		if err != context.Canceled { //nolint:errorlint // ctx.Err() itself
+			t.Errorf("%v", err)
+		}
+	})
 }
 
 // A log that is slow does not move an attempt past Max.
@@ -132,7 +149,7 @@ func TestWaitSlowLog(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				log := slog.New(slowLog{slog.DiscardHandler, c.takes})
+				log := slog.New(slowLog{Handler: slog.DiscardHandler, takes: c.takes})
 				at, err := attempts(t, start.Wait{Max: 5 * s, Log: log}, 1000)
 				var other *otherSide
 				if at[len(at)-1] != c.last || !errors.As(err, &other) || strings.Contains(err.Error(), secret) {
