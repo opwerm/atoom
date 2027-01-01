@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use atoom_common::refusal;
 use atoom_socket::call::{self, Call};
-use atoom_socket::in_process;
+use atoom_socket::{InProcessConfig, UnknownNames, in_process, in_process_with};
 use atoom_store::atoom::store::v1alpha1::{
     ItemGetRequest, ItemServiceClient, Put, TransactRequest,
 };
@@ -37,6 +37,18 @@ fn get(key: &[u8]) -> ItemGetRequest {
         key: key.to_vec(),
         ..ItemGetRequest::default()
     }
+}
+
+/// The kit takes the server's refusal of a value that the contract does not name; the driver's own check is held here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_driver_refuses_an_unknown_guarantee_by_itself() {
+    let client = in_process_with(
+        MemoryEngine::new().router(),
+        InProcessConfig::new().with_unknown_names(UnknownNames::accept()),
+    );
+    atoom_store_conformance::export_refuses_an_unknown_guarantee(client)
+        .await
+        .expect("the driver's own refusal");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

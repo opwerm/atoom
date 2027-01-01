@@ -291,6 +291,15 @@ pub async fn thin_main(binary: &Path, store: &Path) -> Vec<Case> {
             ),
         )
         .await,
+        run_case(
+            "thin_main_an_unknown_name_is_refused",
+            atoom_socket::check_unknown_name(
+                atoom_socket::dial(&served.socket),
+                "/atoom.state.v1alpha1.StateService/Write",
+                Some("operations.0"),
+            ),
+        )
+        .await,
     ]
 }
 

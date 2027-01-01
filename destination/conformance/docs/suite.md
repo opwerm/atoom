@@ -5,6 +5,7 @@ What `suite::run` holds a destination to, in the order it runs. It speaks the co
 | Step (printed as `ok: ...`) | What it holds a driver to |
 | --- | --- |
 | *before the suite* | the destination holds nothing under `conformance/`: it needs an empty one |
+| *before the suite*, `destination-conformance` only | a malformed request is not echoed; a request with a field that the contract does not declare, in JSON and in binary, is `invalid_argument`, reason `unknown_name`, with its place in `field_path`. A driver behind a host that switched the rule off does not pass the case for unknown names |
 | `put and list` | `Put` reports the SHA-256 of the body and a non-empty version; `List` shows that document with the same digest, the size and the content type and cache control it was written with |
 | `overwrite` | a second `Put` at an address replaces the whole document; a `Put` of the same bytes is harmless |
 | `paging and prefix` | a listing by pages of different sizes has every document once, in address order, never a page larger than asked; a prefix lists what starts with it, also inside a segment |

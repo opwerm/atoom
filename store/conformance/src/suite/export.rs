@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
+use atoom_socket::Client;
 use atoom_store::atoom::store::v1alpha1::{
     CapabilitiesResponse, DriverItem, ExportGuarantee, ExportRequest, ExportResponse, Put,
     StoredItem,
@@ -21,6 +22,27 @@ use crate::{Case, boxed, run_case, skip_case};
 const SNAPSHOT: ExportGuarantee = ExportGuarantee::EXPORT_GUARANTEE_SNAPSHOT;
 pub(super) const INTERVAL: ExportGuarantee = ExportGuarantee::EXPORT_GUARANTEE_INTERVAL;
 const UNSPECIFIED: ExportGuarantee = ExportGuarantee::EXPORT_GUARANTEE_UNSPECIFIED;
+
+/// The driver's own refusal of a guarantee the contract does not name. The kit cannot tell it from the server's over a socket,
+/// which refuses the value first as `unknown_name`; a driver's own test runs this over a client of a server with that rule
+/// switched off (`atoom_socket::UnknownNames::accept`).
+///
+/// # Errors
+///
+/// The export was not refused with `guarantee` at `at_least`.
+pub async fn export_refuses_an_unknown_guarantee(client: Client) -> anyhow::Result<()> {
+    let s = Suite::new(client);
+    let res = s
+        .export(vec![s.key("export", "")], buffa::EnumValue::from(99))
+        .await
+        .map(|_| ());
+    expect_refusal(
+        res,
+        ErrorCode::InvalidArgument,
+        "guarantee",
+        Some("at_least"),
+    )
+}
 
 /// The names of the cases a driver that declares an export runs, for the skips of one that does not.
 const CASES: [&str; 7] = [

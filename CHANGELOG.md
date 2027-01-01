@@ -59,12 +59,12 @@ Libraries that changed since v0.45.0:
 - **Breaking for every caller and every Go host: a request with a name that the contract does not declare is refused** ([record 0104](docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)). A field or an enum value that the contract does not have, at any depth, in JSON and binary, in unary calls and request streams, is `invalid_argument`, reason `unknown_name`, with the place in `field_path` and never a value; before, it was dropped and the request served. **Update the server before the caller.** It holds for every contract but `atoom.key.v1alpha1` and `atoom.seal.v1alpha1`, which stay as they were until the host switches it on with `codec.RefuseUnknown()`; `codec.IgnoreUnknown()` switches it off for the others. A host's own handler built with `codec.HandlerOptions` becomes strict. Clients read answers as before. See [refusals](common/docs/refusal.md#a-name-that-the-contract-does-not-declare).
 - **Breaking for every Rust host, `socket`:** `serve`, `serve_tls` and `in_process` refuse the same way, for the same contracts; `with_unknown_names(UnknownNames::accept())` turns it off. A host with a `ConnectRpcService` of its own adds `UnknownNames`, as it adds `NoEcho`, and a host's own contract is checked when it gives its descriptor set ([what a host adds](socket/docs/host.md#unknown-names-in-a-request)). The build of `atoom-socket` now runs `protoc`, as the crates of the contracts do.
 - `store/conformance`: `export_is_checked_whole_first` takes the reason `unknown_name` as well as `guarantee` for a guarantee the contract does not name.
-- `blocks/state`, the kit: `list_consistency_reaches_the_store` takes the reason `unknown_name` as well as `schema` for a consistency the contract does not name.
 
 ### Added
 
 - **`codec.CoreHandlerOptions`, `codec.RefuseUnknown`, `codec.IgnoreUnknown` and `codec.ReasonUnknownName`**, and `observe.Outcome.UnknownField`: the place of a refused name, for a host that counts them.
 - **`codec.CheckUnknownName`, a case of the conformance kits** of `ask`, `convert`, `describe`, `directory`, `embed`, `largefile`, `notify`, `rerank`, `search`, `transcribe` and the token block: run your own driver's kit again.
+- **The kits in Rust hold a driver to it too** (blob, destination, index, source, transport, store, and the thin main of the state block; `atoom_socket::check_unknown_name`): run your own driver's kit again.
 
 ### Documentation
 

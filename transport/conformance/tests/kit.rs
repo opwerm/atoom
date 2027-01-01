@@ -333,7 +333,7 @@ async fn a_driver_that_does_what_the_contract_asks_passes_every_case() {
     let mut out = Vec::new();
     let verdict = report(&cases, &mut out);
     assert!(verdict.is_ok(), "{}", String::from_utf8_lossy(&out));
-    assert_eq!(cases.len(), 10);
+    assert_eq!(cases.len(), 11);
     assert!(cases.iter().all(|c| !c.skipped), "{cases:?}");
 }
 
@@ -341,7 +341,7 @@ async fn a_driver_that_does_what_the_contract_asks_passes_every_case() {
 async fn a_driver_with_two_sockets_must_refuse_capabilities_on_the_consumers() {
     let cases = judge_split(Queue::default()).await;
     assert!(failed(&cases).is_empty(), "{cases:?}");
-    assert_eq!(cases.len(), 11);
+    assert_eq!(cases.len(), 12);
     let cases = judge_split(Queue {
         consumer_side_answers: true,
         ..Queue::default()

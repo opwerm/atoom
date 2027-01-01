@@ -4,6 +4,7 @@ The cases of `source_suite`, in the order they run. Each one speaks the contract
 
 | Case | What it holds a driver to |
 | --- | --- |
+| `an_unknown_name_is_refused` | a request with a field that the contract does not declare, in JSON and in binary, is `invalid_argument`, reason `unknown_name`, with its place in `field_path`. A driver behind a host that switched the rule off does not pass the case for unknown names |
 | `capabilities` | `Capabilities` answers `NONE`, `NOTIFY` or `POLL`, never the unset value |
 | `read_gives_the_bytes_and_a_label` | a read of the fixture's name returns exactly the fixture's bytes, is not `unchanged`, and carries a non-empty label that is the same on a second read |
 | `read_if_none_match` | a read at the label held is `unchanged` with no bytes and the same label; a read at any other label gets the bytes |
