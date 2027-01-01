@@ -31,7 +31,8 @@ const markerFormat = "atoom.seal.import.v1"
 type ImportOptions struct {
 	KeyPrefix string // the block's Options.KeyPrefix; empty is its default, "seal/"
 	// InstancesStopped states that every instance of the block that uses this store is stopped, and stays so until the import ends.
-	// Import refuses without it: an instance that has seen the store before does not look for the marker.
+	// Import refuses without it: an instance that has used the store before does not look for the marker, and a release before the
+	// marker never does.
 	InstancesStopped bool
 }
 
