@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -48,7 +49,7 @@ type outcome struct {
 	unit     int
 	stop     bool // of Stop, else of Serve
 	err      error
-	expired  bool // a Stop that returned when its own context had ended
+	expired  bool // a Stop that returned at or after the deadline of its context
 	byItself bool // a Serve that returned before any stop
 }
 
@@ -62,11 +63,11 @@ type outcome struct {
 // The result is nil after a clean stop. Else it is the first failure, with the name of its unit: an error of a Serve, a Serve that
 // ended with no stop, or an error of a Stop. Each later failure is logged to slog.Default() with the name of its unit.
 //
-// A Stop that did not finish is not a failure: one that returned when its context had ended, with an error that is
-// context.DeadlineExceeded and nothing else. When there is no failure, the result wraps it and errors.Is finds
+// A Stop that did not finish is not a failure: one that returned when its grace was over, with an error that is
+// context.DeadlineExceeded (or the os.ErrDeadlineExceeded of a connection) and nothing else. When there is no failure, the result wraps it and errors.Is finds
 // [ErrStopUnfinished]; a failure never answers to that. An error that is joined of the deadline and something else is a failure, and
 // so is http.ErrServerClosed joined with something else. A unit that is itself a Run, and returns its ErrStopUnfinished after a
-// stop, counts as a stop that did not finish.
+// stop, counts as a stop that did not finish, also when a time limit of a store is joined to it.
 //
 // A unit with no Serve or no Stop is an error at once, before anything is served. With no unit, Run waits for the end of ctx.
 func Run(ctx context.Context, grace time.Duration, units ...Unit) error {
@@ -95,7 +96,9 @@ func Run(ctx context.Context, grace time.Duration, units ...Unit) error {
 				within, cancel := context.WithTimeout(context.Background(), grace) // ctx has ended: not from it
 				defer cancel()
 				err := u.Stop(within)
-				outcomes <- outcome{unit: i, stop: true, err: err, expired: within.Err() != nil}
+				// The clock, not within.Err: a network call ends by the same deadline, often before the context has noted it.
+				deadline, _ := within.Deadline()
+				outcomes <- outcome{unit: i, stop: true, err: err, expired: !time.Now().Before(deadline)}
 			}()
 		}
 	}
@@ -171,7 +174,8 @@ func (v *verdict) note(name string, o outcome) {
 	case nested && !o.byItself:
 		v.notFinished(fmt.Errorf("%s: %w", name, o.err))
 	case o.stop && o.err == nil:
-	case o.stop && o.expired && onlyOf(o.err, context.DeadlineExceeded):
+	// A connection that ends by the deadline can say os.ErrDeadlineExceeded, which is not the context's (golang/go#64449).
+	case o.stop && o.expired && onlyOf(o.err, context.DeadlineExceeded, os.ErrDeadlineExceeded):
 		v.notFinished(fmt.Errorf("%s: %w: %w", name, ErrStopUnfinished, o.err))
 	case o.stop:
 		v.fail(name, fmt.Errorf("%s: stop: %w", name, o.err))
@@ -193,51 +197,39 @@ func (v *verdict) notFinished(err error) {
 // fail keeps the first failure and logs each later one.
 func (v *verdict) fail(name string, err error) {
 	if errors.Is(err, ErrStopUnfinished) {
-		// A Run inside the unit put it there beside a failure, and a failure must not answer to it.
-		kept := slices.DeleteFunc(leaves(err), func(leaf error) bool { return errors.Is(leaf, ErrStopUnfinished) })
-		err = &hidden{text: err.Error(), leaves: kept}
+		err = masked{err} // a Run inside the unit put it there beside a failure
 	}
 	if v.failure == nil {
 		v.failure = err
 		return
 	}
-	logger(nil).Error("another unit failed", "unit", name, "error", err.Error())
+	logger(nil).Error("another failure", "unit", name, "error", err.Error())
 }
 
-// hidden is a failure with the text of an error and only some of what it wrapped.
-type hidden struct {
-	text   string
-	leaves []error
+// masked is a failure that holds the whole error of a unit and does not answer to ErrStopUnfinished. It has no Unwrap.
+type masked struct{ err error }
+
+func (e masked) Error() string { return e.err.Error() }
+
+func (e masked) Is(target error) bool {
+	return target != ErrStopUnfinished && errors.Is(e.err, target)
 }
 
-func (e *hidden) Error() string   { return e.text }
-func (e *hidden) Unwrap() []error { return e.leaves }
-
-// leaves are the errors at the ends of the tree of err: those that wrap nothing.
-func leaves(err error) []error {
-	switch e := err.(type) { //nolint:errorlint // the tree itself is walked here
-	case interface{ Unwrap() []error }:
-		var all []error
-		for _, inner := range e.Unwrap() {
-			all = append(all, leaves(inner)...)
-		}
-		if all != nil {
-			return all
-		}
-	case interface{ Unwrap() error }:
-		if inner := e.Unwrap(); inner != nil {
-			return leaves(inner)
-		}
-	}
-	return []error{err}
-}
+func (e masked) As(target any) bool { return errors.As(e.err, target) }
 
 // onlyOf says whether err is made of the targets alone: errors.Is would also find one that is joined with something else.
 func onlyOf(err error, targets ...error) bool {
-	for _, leaf := range leaves(err) {
-		if !slices.ContainsFunc(targets, func(target error) bool { return errors.Is(leaf, target) }) {
-			return false
+	switch e := err.(type) { //nolint:errorlint // the tree itself is walked here
+	case masked: // the failure of a Run inside: all that it holds counts
+		return onlyOf(e.err, targets...)
+	case interface{ Unwrap() []error }:
+		if all := e.Unwrap(); len(all) > 0 {
+			return !slices.ContainsFunc(all, func(inner error) bool { return !onlyOf(inner, targets...) })
+		}
+	case interface{ Unwrap() error }:
+		if inner := e.Unwrap(); inner != nil {
+			return onlyOf(inner, targets...)
 		}
 	}
-	return true
+	return slices.ContainsFunc(targets, func(target error) bool { return errors.Is(err, target) })
 }

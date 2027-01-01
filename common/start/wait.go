@@ -73,6 +73,9 @@ func (w Wait) Do(ctx context.Context, what string, try func(context.Context) err
 		logger(w.Log).Info("waiting to try again", "what", what, "reason", reason, "pause", pause)
 		// The log took its time too: no attempt begins after Max.
 		if left = w.Max - time.Since(begun); left < 0 {
+			if ended := ctx.Err(); ended != nil {
+				return ended
+			}
 			return &gaveUp{what: what, reason: reason, tried: time.Since(begun), last: err}
 		}
 		if pause >= left {
