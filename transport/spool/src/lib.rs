@@ -400,15 +400,25 @@ impl Spool {
         self.lock().total
     }
 
+    /// The largest encoded message that can ever be taken under this emitter name: [`MAX_MESSAGE`],
+    /// or less when the record of such a message would not fit [`Config::limit`].
+    #[must_use]
+    pub fn max_message(&self, emitter: &str) -> usize {
+        // A record is the frame's header, the sequence number, the name's length, the name and the message.
+        let around = (HEADER + 8 + 2 + emitter.len()) as u64;
+        let room = self.lock().cfg.limit.saturating_sub(around);
+        usize::try_from(room).map_or(MAX_MESSAGE, |room| room.min(MAX_MESSAGE))
+    }
+
     /// Appends one message and returns its sequence number once it is on disk.
     ///
     /// # Errors
     ///
-    /// [`Error::Bound`] for a message or emitter name over its limit, [`Error::Full`] when the
-    /// bound would be passed, [`Error::Io`] when the disk fails. On a failure the message is not
-    /// in the spool.
+    /// [`Error::Bound`] for an emitter name over its limit and a message over
+    /// [`Spool::max_message`], [`Error::Full`] when what the directory holds leaves no room,
+    /// [`Error::Io`] when the disk fails. On a failure the message is not in the spool.
     pub fn append(&self, emitter: &str, message: &[u8]) -> Result<u64> {
-        if emitter.len() > MAX_EMITTER || message.len() > MAX_MESSAGE {
+        if emitter.len() > MAX_EMITTER || message.len() > self.max_message(emitter) {
             return Err(Error::Bound);
         }
         let mut inner = self.lock();

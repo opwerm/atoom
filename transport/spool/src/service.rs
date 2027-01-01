@@ -21,7 +21,7 @@ use connectrpc::{
     ConnectError, RequestContext, Response, Router, ServiceRequest, ServiceResult, ServiceStream,
 };
 
-use crate::{Entry, Error, MAX_EMITTER, MAX_MESSAGE, Spool};
+use crate::{Entry, Error, MAX_EMITTER, Spool};
 
 /// The most deliveries in one response when the consumer names none, and the most it may ask for.
 const DEFAULT_BATCH: usize = 64;
@@ -189,10 +189,12 @@ impl TransportService for Emit {
         ctx: RequestContext,
         _request: ServiceRequest<'_, CapabilitiesRequest>,
     ) -> ServiceResult<CapabilitiesResponse> {
-        // Nothing of the spool is read or written.
+        // No message of the spool is read or written.
+        let emitter = self.emitter(&ctx)?;
+        let max = self.spool.max_message(&emitter);
         Response::ok(CapabilitiesResponse {
-            emitter: self.emitter(&ctx)?,
-            max_message_bytes: u32::try_from(MAX_MESSAGE).unwrap_or(u32::MAX),
+            emitter,
+            max_message_bytes: u32::try_from(max).unwrap_or(u32::MAX),
             ..CapabilitiesResponse::default()
         })
     }

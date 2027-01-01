@@ -395,6 +395,75 @@ async fn the_kit_passes_a_host_that_names_callers_by_an_empty_string() {
     assert!(case.passed, "{case:?}");
 }
 
+/// Under a small bound of the directory the size told is what fits, and a larger message is refused as too large, not as full.
+#[tokio::test]
+async fn the_size_told_under_a_small_limit_is_the_largest_that_fits() {
+    let (r, s) = (root(), tempfile::tempdir().unwrap());
+    let cfg = Config {
+        limit: 65_536,
+        ..Config::default()
+    };
+    let u = up(r.path(), s.path(), cfg).await;
+    let c = client(&u.emit);
+    let too_large = |e: connectrpc::ConnectError| {
+        assert_eq!(e.code, ErrorCode::InvalidArgument, "{e:?}");
+        let said = refusal_detail(&e).unwrap();
+        assert_eq!(
+            (said.reason.as_str(), said.field_path.as_str()),
+            ("bound", "message")
+        );
+    };
+    too_large(
+        c.emit(msg("u1", &[b'x'; 100_000]))
+            .await
+            .map(|_| ())
+            .unwrap_err(),
+    );
+    let got = c
+        .capabilities(CapabilitiesRequest::default())
+        .await
+        .unwrap()
+        .into_owned();
+    let max = usize::try_from(got.max_message_bytes).unwrap();
+    // A message of `n` octets: the id "u1" takes four, the payload's tag one and its length three.
+    let body = |n: usize| msg("u1", &vec![b'x'; n - 8]);
+    too_large(c.emit(body(max + 1)).await.map(|_| ()).unwrap_err());
+    c.emit(body(max)).await.unwrap();
+    assert_eq!(u.spool.depth(), 1);
+    assert_eq!(u.spool.bytes(), 65_536, "the record fills the bound");
+    u.down();
+}
+
+/// A stored message with no name keeps its segment, also when every other message is acknowledged, until its id is acknowledged.
+#[tokio::test]
+async fn a_stored_message_with_no_emitter_holds_its_segment_until_it_is_acknowledged() {
+    let (r, s) = (root(), tempfile::tempdir().unwrap());
+    // Every message closes its segment.
+    let cfg = Config {
+        segment: 16,
+        ..Config::default()
+    };
+    let u = up(r.path(), s.path(), cfg).await;
+    let first = r.path().join(format!("{:020}.seg", 1));
+    u.spool.append("", b"\x0a\x03old").unwrap();
+    u.spool.append("entry@dev", b"\x0a\x03two").unwrap();
+    u.spool.append("entry@dev", b"\x0a\x03six").unwrap();
+    let consumer = client(&u.receive);
+    let ack = |ids: Vec<u64>| {
+        consumer.ack(AckRequest {
+            delivery_ids: ids,
+            ..AckRequest::default()
+        })
+    };
+    ack(vec![2, 3]).await.unwrap();
+    assert_eq!(u.spool.depth(), 1);
+    assert!(first.exists(), "the segment of the nameless message is gone");
+    ack(vec![1]).await.unwrap();
+    assert_eq!(u.spool.depth(), 0);
+    assert!(!first.exists(), "the acknowledged segment stays");
+    u.down();
+}
+
 /// A spool written before an empty name was refused may hold a message under one: it is not delivered, and the next one is.
 #[tokio::test]
 async fn a_stored_message_with_no_emitter_is_not_delivered() {

@@ -47,7 +47,7 @@ Every driver offers `Emit`, `Receive` and `Ack`; a driver may serve them on sepa
 
 | Driver | `max_message_bytes` |
 | --- | --- |
-| spool | 1 MiB |
+| spool | 1 MiB; less when the bound of its directory holds no message that large |
 | nats | `Options.MessageMax`, 768 KiB by default |
 | sqs | `Options.MessageMax`, 192 KiB by default |
 
