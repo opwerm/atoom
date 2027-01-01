@@ -6,8 +6,8 @@ package seal
 // A call that opens, makes, rotates, rewraps, marks or erases a key first passes the gate, which refuses it while the marker is there.
 // The block is settled, and passes the gate with no store call, once it has found an item under the prefix, read the marker as absent,
 // found the item still there and read no marker again, or has written an item: an import starts on an empty store alone, so none starts
-// on this one unless the store is emptied. On an empty store it remembers nothing, drops what its cache holds, and the call reads the
-// store as holding no key; a first make of wraps looks at its number once more before it writes (createWraps). The import's own items,
+// on this one unless the store is emptied. While it is not settled, each look drops what its cache holds. On an empty store it remembers
+// nothing, and the call reads the store as holding no key; a first make of wraps looks at its number once more before it writes (createWraps). The import's own items,
 // the marker and what lies under it, are not items of the store for this.
 //
 // Writes are of two kinds. One that deletes, writes over or adds to a data key, a counter or a mark that is there (transact) always holds
@@ -91,13 +91,15 @@ func (b *Block) gate(ctx context.Context) (context.Context, error) {
 		return ctx, errStore // not known, which is never "no marker"
 	case importing:
 		return ctx, errImporting
-	case found:
-		b.settle(before)
-		return ctx, nil
 	}
-	// A key that the cache holds is none of an empty store: a call that a write overtook may have read it there beside a marker.
+	// A call that a write overtook may have read a key beside a marker, of a store that has been emptied since: a block that is not settled
+	// keeps nothing of what its cache holds, whether the store is empty or holds items again. At a start the cache is empty.
 	if !b.isSettled() {
 		b.cache.discardAll()
+	}
+	if found {
+		b.settle(before)
+		return ctx, nil
 	}
 	empty := &atomic.Bool{}
 	empty.Store(true)
