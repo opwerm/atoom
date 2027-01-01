@@ -19,6 +19,7 @@ The cases of `item_suite`, in the order they run. Each one speaks the contract a
 | `expiry_out_of_range` | an `expires_at` beyond what milliseconds in 64 bits hold is the bound (`rules::ts_to_ms` saturates, never wraps): a put answers the expiry the engine keeps (the largest or the smallest), the far-future item is live and the far-past one absent, and for a driver that serves `Add` a counter made with a far-future expiry keeps counting |
 | `prefix_query_order_and_paging` | key order, the default and maximum page size, a negative one (`argument` at `page_size`), the page token |
 | `index_query` | a query by index entry, in key order, under the prefix |
+| `query_from_any_token` | a page token is any key under the prefix, of an item or not: before the first, between two, equal to one, longer than one, after the last, and the prefix itself. The listing holds every greater key once, in order, by prefix and by index entry, in pages of 1 and of 500 |
 | `log_order_and_from_sequence` | the change log in order; a `TailLog` from a sequence and from 0 |
 | `sequence_expired` | a sequence the log does not hold is `failed_precondition/sequence_expired` |
 | `query_log_head` | every query names a log head, never 0, and a tail from it misses nothing the page shows |
@@ -87,6 +88,7 @@ A case that needs the change log (`log_order_and_from_sequence`, `sequence_expir
 These are the choices the contract left open. Every engine makes them, and a consumer may rely on them. They are in the crate documentation of `atoom_store_conformance` and, as prose, in the [item port](../../docs/store-port.md).
 
 - A key is printable ASCII without a space, at most 512 bytes.
+- A page token is any valid key under the prefix: the page begins with the next greater key, and the key of the token need not exist.
 - A condition expects `absent: true` or a version; `absent: false` and none are `invalid_argument/batch`. A failed condition is `aborted/version` with the field path `conditions[i]`.
 - `Transact` applies conditions, then deletes, then puts. A key may be written or deleted once per request.
 - `TailLog` from 0 starts after the newest row at the time of the call; a sequence beyond the newest or below the oldest kept is `sequence_expired`.

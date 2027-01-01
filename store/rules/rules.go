@@ -69,7 +69,7 @@ func PageSize(n int32) (int, error) {
 	return int(n), nil
 }
 
-// CheckToken holds a page token to the contract: the last key of the previous page, so a key under the prefix.
+// CheckToken holds a page token to the contract: a key under the prefix, of an item or not; the last key of the previous page is one.
 func CheckToken(token, prefix []byte) error {
 	if len(token) == 0 {
 		return nil

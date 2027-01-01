@@ -26,8 +26,9 @@
 //!   other, an absent one included, is `sequence_expired`, and a stream ends with the same refusal if the log's epoch changes
 //!   under it. A log made again (a restore into a new database, a reset) has another epoch, so a position saved before it is
 //!   refused and not mistaken for the same number in the new log ([`rules::new_log_epoch`]).
-//! - **`Query`**: `page_size` 0 is 100 and above 500 is 500; the page token is the last key of the page, as bytes, and
-//!   must be a key under the prefix; the token is empty on the last page.
+//! - **`Query`**: `page_size` 0 is 100 and above 500 is 500; a page token is any valid key under the prefix, and the page
+//!   begins with the next greater key, whether the key of the token exists or not; the next page token is the last key of
+//!   the page, as bytes, and is empty on the last page.
 //! - **`Add`** adds `delta` (1 or more) to a counter kept beside the value, in one conditional write, and answers the counter
 //!   and the version; a sum past `ceiling` (0 or more) is `resource_exhausted/ceiling` and writes nothing
 //!   ([`rules::check_add`]). An absent or expired item starts from 0 on an empty value (the version continues over an

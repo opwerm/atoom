@@ -522,7 +522,9 @@ type QueryRequest struct {
 	Index      string                 `protobuf:"bytes,2,opt,name=index,proto3" json:"index,omitempty"`                             // a declared index, or empty to list by prefix
 	IndexValue []byte                 `protobuf:"bytes,3,opt,name=index_value,json=indexValue,proto3" json:"index_value,omitempty"` // the value to match under that index
 	PageSize   int32                  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`      // the page size
-	PageToken  []byte                 `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`    // opaque
+	// Empty for the first page, or any valid key under the prefix: the page begins with the next greater key that the
+	// question matches. The key of the token need not exist, and the token need not come from an answer.
+	PageToken []byte `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// true: a linearizable read, which sees every write that was acknowledged before it. false (the default): the read of
 	// before this field, which the leader answers without confirming that it still leads, so a leader that has just been
 	// deposed can answer from stale state for a short time. A driver that cannot provide a linearizable read refuses
@@ -608,7 +610,7 @@ func (x *QueryRequest) GetLinearizable() bool {
 type QueryResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Items         []*DriverItem          `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`                                        // the items of the page
-	NextPageToken []byte                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"` // empty on the last page
+	NextPageToken []byte                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"` // the last key of the page, good as page_token; empty on the last page
 	LogHead       uint64                 `protobuf:"varint,3,opt,name=log_head,json=logHead,proto3" json:"log_head,omitempty"`                    // the newest change-log sequence, read before the page: a Watch from it misses nothing the page shows
 	LogEpoch      uint64                 `protobuf:"varint,4,opt,name=log_epoch,json=logEpoch,proto3" json:"log_epoch,omitempty"`                 // the epoch of the change log that log_head belongs to, read with it; never 0 (see TailLogRequest)
 	unknownFields protoimpl.UnknownFields
