@@ -11,7 +11,7 @@ pub(super) const REASONS: &[&str] = &[
     "fallback", "firmware",
     "generation", "guarantee",
     "held",
-    "idempotency_key", "index", "interface_busy", "invalid", "items",
+    "idempotency_key", "importing", "index", "interface_busy", "invalid", "items",
     "key", "keys", "killed", "kind",
     "label", "limit", "locked", "log",
     "management_key", "management_key_or_touch", "management_key_type", "memory", "min_generation",
