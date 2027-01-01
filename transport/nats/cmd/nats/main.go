@@ -143,25 +143,7 @@ func serve(args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "nats serve:", err)
 		return 2
 	}
-	copts := []natsgo.Option{natsgo.Name("atoom-transport-nats"), natsgo.MaxReconnects(-1)}
-	switch {
-	case *creds != "":
-		copts = append(copts, natsgo.UserCredentials(*creds))
-	case *tokenFile != "":
-		// Read at every connect, so that a token the deployment renews (a projected workload token) is the current one.
-		path := *tokenFile
-		copts = append(copts, natsgo.TokenHandler(func() string {
-			token, err := secretfile.Secret(path)
-			if err != nil {
-				// The handler cannot fail a connect: the server refuses the empty token, and this says why. The error holds no path.
-				_, _ = fmt.Fprintln(stderr, "nats: the token file:", err)
-			}
-			return token
-		}))
-	}
-	if *tlsCA != "" {
-		copts = append(copts, natsgo.RootCAs(*tlsCA))
-	}
+	copts := connOptions(*creds, *tokenFile, *tlsCA, stderr)
 	opts := nats.Options{Role: role, Stream: *stream, Subject: *subject, Consumer: *consumer, Create: *create, AckWait: *ackWait, Emitter: *emitter, WaitTime: *wait}
 	if _, err := nats.New(withPlaceholder(opts)); err != nil {
 		_, _ = fmt.Fprintln(stderr, "nats serve:", err)
@@ -195,6 +177,35 @@ func serve(args []string, stderr io.Writer) int {
 		}
 		return 0
 	})
+}
+
+// connOptions are the options of the program's connection: what the flags name, and how the connection is kept.
+func connOptions(creds, tokenFile, tlsCA string, stderr io.Writer) []natsgo.Option {
+	copts := []natsgo.Option{
+		natsgo.Name("atoom-transport-nats"), natsgo.MaxReconnects(-1),
+		// Without it nats.go closes the connection for good when a server refuses the login twice in a row with the same error, and the
+		// program goes on with no connection. The token and the credentials are read anew at every connect, so a login that was late is
+		// right at a later try.
+		natsgo.IgnoreAuthErrorAbort(),
+	}
+	switch {
+	case creds != "":
+		copts = append(copts, natsgo.UserCredentials(creds))
+	case tokenFile != "":
+		// Read at every connect, so that a token the deployment renews (a projected workload token) is the current one.
+		copts = append(copts, natsgo.TokenHandler(func() string {
+			token, err := secretfile.Secret(tokenFile)
+			if err != nil {
+				// The handler cannot fail a connect: the server refuses the empty token, and this says why. The error holds no path.
+				_, _ = fmt.Fprintln(stderr, "nats: the token file:", err)
+			}
+			return token
+		}))
+	}
+	if tlsCA != "" {
+		copts = append(copts, natsgo.RootCAs(tlsCA))
+	}
+	return copts
 }
 
 // set says whether the flag name was given on the command line.
