@@ -53,7 +53,7 @@ func headerLine(wraps, marks int, keys ...*ecdh.PublicKey) string {
 	for i, k := range keys {
 		entries[i] = keyEntry(k)
 	}
-	return fmt.Sprintf(`{"format":%q,"installation":%q,"domain":%q,"keys":[%s],"wraps":%d,"marks":%d,"omitted":0}`,
+	return fmt.Sprintf(`{"format":%q,"installation":%q,"domain":%q,"keys":[%s],"wraps":%d,"marks":%d,"first_form":0,"unreadable":0}`,
 		wrapsfile.Format, installation, domain, strings.Join(entries, ","), wraps, marks)
 }
 
@@ -272,8 +272,15 @@ func TestRefusals(t *testing.T) {
 		{name: "an empty maker, the first form", reason: "maker", line: 3, lines: value(2, "maker", "")},
 		{name: "a maker that is not trusted", reason: "maker", line: -1, expect: func(x *wrapsfile.Expect) { x.Recipients = []*ecdh.PublicKey{recoveryKey} }},
 
-		{name: "items left out, not accepted", reason: "omitted", line: 0, lines: change(0, `"omitted":0`, `"omitted":2`)},
-		{name: "no count of the items left out", reason: "member", line: 1, lines: change(0, `,"omitted":0`, ``)},
+		{name: "first form left out, not accepted", reason: "first_form", line: 0, lines: change(0, `"first_form":0`, `"first_form":2`)},
+		{name: "unreadable left out, not accepted", reason: "unreadable", line: 0, lines: change(0, `"unreadable":0`, `"unreadable":2`)},
+		{name: "first form left out, the other accepted", reason: "first_form", line: 0, lines: change(0, `"first_form":0`, `"first_form":2`),
+			expect: func(x *wrapsfile.Expect) { x.AcceptUnreadable = true }},
+		{name: "unreadable left out, the other accepted", reason: "unreadable", line: 0, lines: change(0, `"unreadable":0`, `"unreadable":2`),
+			expect: func(x *wrapsfile.Expect) { x.AcceptFirstForm = true }},
+		{name: "no count of the first form", reason: "member", line: 1, lines: change(0, `,"first_form":0`, ``)},
+		{name: "no count of the unreadable", reason: "member", line: 1, lines: change(0, `,"unreadable":0`, ``)},
+		{name: "one count for both, which v1 has not", reason: "member", line: 1, lines: change(0, `"first_form":0,"unreadable":0`, `"omitted":0`)},
 
 		{name: "no wrap for the recovery key", reason: "uncovered", line: 0,
 			lines: func(l []string) []string {
