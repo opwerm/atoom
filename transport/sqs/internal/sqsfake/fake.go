@@ -10,6 +10,8 @@ package sqsfake
 
 import (
 	"context"
+	"crypto/md5" //nolint:gosec // SQS's checksum of a body as it travels, not a security function
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -47,6 +49,7 @@ type Fake struct {
 	fail       map[string]error
 	calls      map[string]int
 	changed    chan struct{}
+	alter      func(*awssqs.SendMessageOutput)
 }
 
 // New returns an empty queue with a visibility timeout of 30 seconds.
@@ -67,6 +70,14 @@ func (f *Fake) Fail(op, code string) {
 		return
 	}
 	f.fail[op] = &smithy.GenericAPIError{Code: code, Message: "the fake was told to fail " + op}
+}
+
+// AlterSendAnswer changes the answer to every send with alter, after the message is stored: an answer that says less, or something else,
+// than the queue did. nil stops it.
+func (f *Fake) AlterSendAnswer(alter func(*awssqs.SendMessageOutput)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.alter = alter
 }
 
 // Calls returns how many times op was called.
@@ -120,15 +131,25 @@ func (f *Fake) SendMessage(_ context.Context, in *awssqs.SendMessageInput, _ ...
 	if len(d) > 128 {
 		return nil, &smithy.GenericAPIError{Code: "InvalidParameterValue", Message: "the deduplication id is over 128 characters"}
 	}
+	sum := md5.Sum([]byte(aws.ToString(in.MessageBody))) //nolint:gosec // see the import
+	digest := aws.String(hex.EncodeToString(sum[:]))
 	if at, ok := f.dedup[d]; ok && f.now().Sub(at) < 5*time.Minute {
-		return &awssqs.SendMessageOutput{MessageId: aws.String("dup")}, nil
+		return f.answered(&awssqs.SendMessageOutput{MessageId: aws.String("dup"), MD5OfMessageBody: digest}), nil
 	}
 	f.dedup[d] = f.now()
 	f.seq++
 	m := &message{id: "m" + strconv.Itoa(f.seq), group: aws.ToString(in.MessageGroupId), body: aws.ToString(in.MessageBody), attrs: in.MessageAttributes}
 	f.msgs = append(f.msgs, m)
 	f.wake()
-	return &awssqs.SendMessageOutput{MessageId: aws.String(m.id), SequenceNumber: aws.String(strconv.Itoa(f.seq))}, nil
+	return f.answered(&awssqs.SendMessageOutput{MessageId: aws.String(m.id), MD5OfMessageBody: digest, SequenceNumber: aws.String(strconv.Itoa(f.seq))}), nil
+}
+
+// answered is the answer to a send as the caller gets it, the lock held.
+func (f *Fake) answered(out *awssqs.SendMessageOutput) *awssqs.SendMessageOutput {
+	if f.alter != nil {
+		f.alter(out)
+	}
+	return out
 }
 
 // visible takes up to n messages, the lock held: in order, skipping every group with a message in flight.
