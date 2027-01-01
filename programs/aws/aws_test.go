@@ -215,6 +215,7 @@ func TestEveryRefusalOfTheConfiguration(t *testing.T) {
 		"one audience twice": {`{"drivers":[{"name":"a","driver":"source-ssm","listen":{"address":":8443","tlsCert":"/c","tlsKey":"/k","tokenIssuer":"https://i.example","tokenAudience":"x","allow":["sa:n/a"]}},
 			{"name":"b","driver":"source-ssm","listen":{"address":":8444","tlsCert":"/c","tlsKey":"/k","tokenIssuer":"https://i.example/","tokenAudience":"x","allow":["sa:n/b"]}}]}`, "audience of its own"},
 		"a driver's own refusal":   {one(`,"settings":{"path":"a"}`), "Options.Path"},
+		"a bad emitter name":       {of(`"name":"a","driver":"transport-sqs","socket":"/s/a","settings":{"queueUrl":"https://sqs.example/1/q.fifo","emitter":"a\u0000b"}`), "setting emitter cannot be carried unchanged"},
 		"a required setting":       {of(`"name":"a","driver":"blob-s3","socket":"/s/a"`), "Bucket"},
 		"no purposes":              {of(`"name":"a","driver":"key-awskms","socket":"/s/a"`), "purposes"},
 		"purposes not there":       {of(`"name":"a","driver":"key-awskms","socket":"/s/a","settings":{"purposes":"/none"}`), "cannot be read"},

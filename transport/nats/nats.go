@@ -194,6 +194,10 @@ func New(opts Options) (*Service, error) {
 			return nil, errors.Join(ErrOptions, errors.New("nats: Options.JetStream, Stream, Subject and Consumer are required"))
 		case opts.Identify == nil && (opts.Emitter == "" || len(opts.Emitter) > EmitterMax):
 			return nil, errors.Join(ErrOptions, errors.New("nats: Options.Emitter (1 to 255 bytes) or Options.Identify is required"))
+		case opts.Identify == nil && !carried(opts.Emitter):
+			// Every Emit would refuse the fixed name, so the mistake shows where it was made.
+			return nil, errors.Join(ErrOptions, errors.New("nats: Options.Emitter (--emitter of the program) cannot be carried unchanged: "+
+				"it has white space at either end or a control character, or is not UTF-8"))
 		}
 	case RoleReceive:
 		switch {

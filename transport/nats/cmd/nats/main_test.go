@@ -49,6 +49,18 @@ func TestTheEmitterHasNoDefault(t *testing.T) {
 	}
 }
 
+// A name that every call would refuse stops the main at its start, with an error that names the setting and not the value.
+func TestAnEmitterThatCannotBeCarriedStopsTheStart(t *testing.T) {
+	base := []string{"serve", "--socket", "/x", "--url", "nats://127.0.0.1:1", "--stream", "S", "--subject", "s", "--consumer", "c"}
+	for _, name := range []string{"s3cret-name\n", " s3cret-name", "s3cret\tname"} {
+		var errb bytes.Buffer
+		code := run(append(append([]string(nil), base...), "--emitter", name), &bytes.Buffer{}, &errb)
+		if code != 2 || !strings.Contains(errb.String(), "--emitter") || strings.Contains(errb.String(), "s3cret") {
+			t.Errorf("%q: %d %q", name, code, errb.String())
+		}
+	}
+}
+
 // A receive-only main needs no --subject and no --emitter: its options pass, and it goes on to the connection.
 func TestAReceiveOnlyMainNeedsNoSubjectOrEmitter(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "s")

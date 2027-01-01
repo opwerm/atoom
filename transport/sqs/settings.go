@@ -53,6 +53,10 @@ func (s Settings) open(api API, log *slog.Logger) (*Service, error) {
 	if s.Emitter == "" {
 		return nil, errors.Join(ErrOptions, errors.New("sqs: the setting emitter is required: the name that every message carries, as the consumer knows this sender"))
 	}
+	// New refuses such a name too, by the name of its option.
+	if !carried(s.Emitter) {
+		return nil, errors.Join(ErrOptions, errors.New("sqs: the setting emitter cannot be carried unchanged: "+uncarried))
+	}
 	return New(Options{SQS: api, QueueURL: s.QueueURL, Emitter: s.Emitter, MessageGroupID: s.MessageGroup, WaitTime: wait, ShortPoll: short,
 		VisibilityTimeout: visibility, Logger: log})
 }
