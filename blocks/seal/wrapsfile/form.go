@@ -53,7 +53,7 @@ const (
 // The reasons of Import and Abort beside ReasonNothing, ReasonSum and ReasonStore.
 const (
 	ReasonNotEmpty  Reason = "not_empty"  // the store holds an item under the prefix
-	ReasonImporting Reason = "importing"  // there is a marker of a form that this release does not read
+	ReasonImporting Reason = "importing"  // Export: an import is not finished; Import, Abort: a marker that this release does not read
 	ReasonOtherFile Reason = "other_file" // the marker is of the import of another file
 	ReasonDiffers   Reason = "differs"    // an item is there with another value than its line
 	ReasonForeign   Reason = "foreign"    // the store holds not exactly what the file gives

@@ -98,6 +98,7 @@ An item under `wrap2/` or `mark2/` that is not what the block writes there (anot
 | `uncovered` | a data key lacks a wrap for a key of `Require` |
 | `export` | the store gives no snapshot, and `NoChanges` or `Require` is missing |
 | `changed` | between the two passes something was written over or deleted |
+| `importing` | the marker of an unfinished [import](#import) is there: a half-imported store is no backup. A snapshot reads it with the items; two passes look before the first and after the last read |
 | `limit` | more than `Limits` takes |
 | `store` | a store call failed |
 

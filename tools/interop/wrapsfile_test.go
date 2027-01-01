@@ -8,9 +8,13 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -177,6 +181,59 @@ func TestWrapsFileOverMemory(t *testing.T) {
 	opened, err := sealv1alpha1connect.NewSealServiceClient(rhc, "http://seal", call.ClientOptions()...).Open(ctx, connect.NewRequest(&sealv1alpha1.OpenRequest{Items: sealed}))
 	if err != nil || len(opened.Msg.GetPlaintexts()) != len(sealed) {
 		t.Fatalf("open after the import: %v", err)
+	}
+
+	// One octet of a wrap changed and the sum made again: Read and Import take the file, as neither opens a wrap, and the block finds it
+	// at the first open.
+	lines := strings.SplitAfter(string(file), "\n")
+	lines = lines[:len(lines)-2] // without the end line and what is after its end of line
+	changed := false
+	for i, line := range lines {
+		if !changed && strings.HasPrefix(line, `{"wrap":{"scope":"-",`) && strings.Contains(line, `"recipient":"`+block.Recipient()+`"`) {
+			at := strings.Index(line, `"wrapped":"`) + len(`"wrapped":"`)
+			other := "A"
+			if line[at] == 'A' {
+				other = "B"
+			}
+			lines[i], changed = line[:at]+other+line[at+1:], true
+		}
+	}
+	if !changed {
+		t.Fatal("no wrap of the installation's own scope for the block")
+	}
+	body := strings.Join(lines, "")
+	sum := sha256.Sum256([]byte(body))
+	forged, err := wrapsfile.Read(strings.NewReader(fmt.Sprintf("%s{\"end\":\"%s\"}\n", body, hex.EncodeToString(sum[:]))),
+		wrapsfile.Expect{Installation: "site-1", Recipients: []*ecdh.PublicKey{main, recovery}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target = memoryItems(t)
+	if _, err := doImport(target, forged); err != nil {
+		t.Fatal(err)
+	}
+	var untrusted []seal.Event
+	deceived, err := seal.New(ctx, seal.Options{
+		Keys:  keyv1alpha1connect.NewKeyStoreServiceClient(khc, "http://key", call.ClientOptions()...),
+		Items: target, Installation: "site-1", Purposes: purposes, Rules: seal.AllowAll(), Wraps: seal.WrapsProven,
+		Recipients: func(context.Context) ([]*ecdh.PublicKey, error) { return []*ecdh.PublicKey{main, recovery}, nil },
+		Observe: func(_ context.Context, e seal.Event) {
+			if e.Action == seal.EventUntrusted {
+				untrusted = append(untrusted, e)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(deceived.Close)
+	dhc, dstop := socket.InProcess(deceived.Handler())
+	t.Cleanup(dstop)
+	// The first envelope is that of the installation's own scope.
+	_, err = sealv1alpha1connect.NewSealServiceClient(dhc, "http://seal", call.ClientOptions()...).Open(ctx,
+		connect.NewRequest(&sealv1alpha1.OpenRequest{Items: sealed[:1]}))
+	if err == nil || len(untrusted) != 1 || untrusted[0].Scope != "" || untrusted[0].Generation != 1 {
+		t.Fatalf("a changed wrap: %v, facts %+v", err, untrusted)
 	}
 
 	// The same file from two passes, where nothing changes.

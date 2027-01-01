@@ -2,6 +2,7 @@ package wrapsfile
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/sha256"
@@ -23,6 +24,7 @@ import (
 
 	sealv1alpha1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
 	"atoom.id/blocks/seal/internal/label"
+	"atoom.id/blocks/seal/internal/marker"
 	"atoom.id/blocks/seal/internal/names"
 	"atoom.id/blocks/seal/internal/wrap"
 	"atoom.id/common/refusal"
@@ -66,7 +68,8 @@ var errNoSnapshot = errors.New("wrapsfile: no snapshot")
 
 // Export writes the file of the proven wraps and marks under the block's prefix to w. It reads the store's snapshot export where there is
 // one, and else the items twice by Query (ExportOptions.NoChanges and Require). The file is written to temporary files first and checked
-// by Read, under the same limits; w gets it only when it is whole. It needs no private key and writes nothing to the store. A refusal is a
+// by Read, under the same limits; w gets it only when it is whole. While the marker of an unfinished import is there, it refuses
+// (importing). It needs no private key and writes nothing to the store. A refusal is a
 // *Refusal; the report is empty with any error.
 func Export(ctx context.Context, items storev1alpha1connect.ItemServiceClient, w io.Writer, o ExportOptions) (Report, error) {
 	c, err := newCollector(o)
@@ -190,7 +193,8 @@ func storeError(ctx context.Context) error {
 
 // snapshot reads the items from one snapshot export. errNoSnapshot when the store gives none, before any item.
 func (c *collector) snapshot(ctx context.Context, items storev1alpha1connect.ItemServiceClient) error {
-	prefixes := [][]byte{[]byte(c.o.KeyPrefix + kindMark), []byte(c.o.KeyPrefix + kindWrap)}
+	// The marker of an import is read in the same snapshot as the items.
+	prefixes := [][]byte{marker.Key(c.o.KeyPrefix), []byte(c.o.KeyPrefix + kindMark), []byte(c.o.KeyPrefix + kindWrap)}
 	if !c.o.SkipFirstForm {
 		prefixes = append(prefixes, []byte(c.o.KeyPrefix+kindFirstForm))
 	}
@@ -313,6 +317,10 @@ func (c *collector) twoPasses(ctx context.Context, items storev1alpha1connect.It
 	if !c.o.NoChanges || len(c.o.Require) == 0 {
 		return &Refusal{Reason: ReasonExport}
 	}
+	// A store in the middle of an import is no backup: the marker is looked for before the first pass and after all reads.
+	if err := noMarker(ctx, items, c.o.KeyPrefix); err != nil {
+		return err
+	}
 	kinds := []string{kindWrap, kindMark}
 	first := make([]*spool, len(kinds))
 	for i, kind := range kinds {
@@ -355,11 +363,33 @@ func (c *collector) twoPasses(ctx context.Context, items storev1alpha1connect.It
 			return &Refusal{Reason: ReasonChanged}
 		}
 	}
-	if c.o.SkipFirstForm {
-		return nil
+	if !c.o.SkipFirstForm {
+		if err := noFirstForm(ctx, items, c.o.KeyPrefix); err != nil {
+			return err
+		}
 	}
+	return noMarker(ctx, items, c.o.KeyPrefix)
+}
+
+// noMarker refuses where a marker is there. It asks by Query, which is all the right that the job has.
+func noMarker(ctx context.Context, items storev1alpha1connect.ItemServiceClient, prefix string) error {
 	res, err := items.Query(ctx, connect.NewRequest(&storev1alpha1.QueryRequest{
-		Prefix: []byte(c.o.KeyPrefix + kindFirstForm), PageSize: 1, Linearizable: true,
+		Prefix: marker.Key(prefix), PageSize: 1, Linearizable: true,
+	}))
+	if err != nil {
+		return storeError(ctx)
+	}
+	for _, it := range res.Msg.GetItems() {
+		if bytes.Equal(it.GetKey(), marker.Key(prefix)) {
+			return &Refusal{Reason: ReasonImporting}
+		}
+	}
+	return nil
+}
+
+func noFirstForm(ctx context.Context, items storev1alpha1connect.ItemServiceClient, prefix string) error {
+	res, err := items.Query(ctx, connect.NewRequest(&storev1alpha1.QueryRequest{
+		Prefix: []byte(prefix + kindFirstForm), PageSize: 1, Linearizable: true,
 	}))
 	if err != nil {
 		return storeError(ctx)
@@ -372,6 +402,9 @@ func (c *collector) twoPasses(ctx context.Context, items storev1alpha1connect.It
 
 // add takes one item under the prefix.
 func (c *collector) add(key string, value []byte) error {
+	if key == string(marker.Key(c.o.KeyPrefix)) {
+		return &Refusal{Reason: ReasonImporting}
+	}
 	rest, ok := strings.CutPrefix(key, c.o.KeyPrefix)
 	if !ok {
 		return &Refusal{Reason: ReasonStore}

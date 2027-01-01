@@ -528,7 +528,7 @@ func (im *importer) deleteLines(ctx context.Context, f *File, report *Report) er
 	l := im.list()
 	foreign := false
 	var batch []*storev1alpha1.DriverItem
-	marks := 0
+	var marks, wraps uint64 // of the batch
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
@@ -547,9 +547,9 @@ func (im *importer) deleteLines(ctx context.Context, f *File, report *Report) er
 			}
 			return &Refusal{Reason: ReasonForeign} // an item changed after it was read
 		}
-		report.Marks += uint64(marks)
-		report.Wraps += uint64(len(batch) - marks)
-		batch, marks = batch[:0], 0
+		report.Marks += marks
+		report.Wraps += wraps
+		batch, marks, wraps = batch[:0], 0, 0
 		return nil
 	}
 	it, found, err := l.next(ctx)
@@ -564,6 +564,8 @@ func (im *importer) deleteLines(ctx context.Context, f *File, report *Report) er
 				batch = append(batch, it)
 				if e.mark {
 					marks++
+				} else {
+					wraps++
 				}
 				if len(batch) == maxBatch {
 					if err := flush(); err != nil {

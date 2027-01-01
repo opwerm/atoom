@@ -100,7 +100,7 @@ func overEngine(t *testing.T, target func(*testing.T) storev1alpha1connect.ItemS
 		}
 		there := len(withoutMarker(t, items))
 		report, err := doImport(items, f)
-		if err != nil || there < 600 || int(report.WrapsThere+report.MarksThere) != there || report.Wraps+report.WrapsThere != 1240 {
+		if err != nil || there < 600 || report.WrapsThere+report.MarksThere != uint64(there) || report.Wraps+report.WrapsThere != 1240 {
 			t.Fatalf("%d there, report %+v, %v", there, report, err)
 		}
 		holds(t, items, large.items)
