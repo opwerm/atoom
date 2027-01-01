@@ -708,6 +708,9 @@ func (b *Block) rewrap(ctx context.Context, remove bool) (written, removed int, 
 			b.staleKeys(func(r keyRef) bool { return r == ref })
 			b.cache.drop(ref)
 		default:
+			if errors.Is(err, errUnopened) {
+				b.tellUntrusted(ctx, ref) // this instance's own wrap of the first form, as in removeUnlisted
+			}
 			failed[ref] = true
 			errs = append(errs, err)
 		}

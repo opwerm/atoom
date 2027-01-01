@@ -31,6 +31,44 @@ func itemsOf(items *fakeItems, scope string) string {
 	return out.String()
 }
 
+// The pass meets such a wrap before any removal, when it writes the wrap that a listed recipient lacks: the fact is told there too.
+func TestRewrapTellsAnOwnFirstFormWrapThatDoesNotOpenWhereARecipientLacksOne(t *testing.T) {
+	for how, remove := range map[string]bool{"adding": false, "removing": true} {
+		t.Run(how, func(t *testing.T) {
+			var r ring
+			a := start(t, setup{wraps: seal.WrapsFirstForm, recipients: r.recipients})
+			b := start(t, setup{wraps: seal.WrapsFirstForm, recipients: r.recipients, items: a.items})
+			r.set(a, b)
+			a.seal(t, "t1", "value")
+			name := "seal/wrap/t1/" + conformance.PurposeSeal + "/1/" + b.block.Recipient()
+			v, _ := item(t, a.items, name)
+			w := &sealv1alpha1.DataKeyWrap{}
+			if err := proto.Unmarshal(v, w); err != nil {
+				t.Fatal(err)
+			}
+			w.WrappedKey[0] ^= 1
+			v, err := proto.Marshal(w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			overwrite(t, a.items, name, v)
+			c := start(t, setup{wraps: seal.WrapsFirstForm, recipients: r.recipients, items: a.items})
+			r.set(b, c)
+			var told facts
+			again := start(t, setup{wraps: seal.WrapsFirstForm, recipients: r.recipients, items: a.items, keys: b.keys, observe: told.observe})
+			before := itemsOf(a.items, "t1")
+			_, err = again.client.Rewrap(context.Background(), connect.NewRequest(&sealv1alpha1.RewrapRequest{RemoveUnlisted: remove}))
+			refusedAs(t, "a pass with an own wrap that does not open", err, connect.CodeUnavailable, seal.ReasonWrap)
+			if itemsOf(a.items, "t1") != before {
+				t.Fatal("the key's items were written")
+			}
+			if told.count(seal.EventUntrusted) != 1 {
+				t.Fatalf("%d facts of an untrusted wrap", told.count(seal.EventUntrusted))
+			}
+		})
+	}
+}
+
 func TestRewrapRemoveKeepsTheOthersWhereTheOwnFirstFormWrapDoesNotOpen(t *testing.T) {
 	for how, spoil := range map[string]func(t *testing.T, b *env, name string) []byte{
 		// The wrap of the same scope, purpose and number that another installation made for the same key.
