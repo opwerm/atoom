@@ -75,8 +75,8 @@ version: $version
 release: "1"
 section: admin
 priority: optional
-maintainer: Truvity B.V.
-vendor: Truvity B.V.
+maintainer: Oleg Tsarev
+vendor: Oleg Tsarev
 homepage: https://github.com/opwerm/atoom
 license: MIT
 description: |
