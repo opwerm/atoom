@@ -5,6 +5,12 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Documentation
+
+- A page explains the security repairs of 0.38.0, 0.40.1 and 0.42.0 in `blocks/seal` and `blocks/token`: [who was touched, what to do and what stays possible](docs/security-0.38-0.42.md).
+
 ## v0.45.0 - 2027-01-01
 
 One version for the whole repository: every library is tagged 0.45.0, changed or not.

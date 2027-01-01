@@ -9,6 +9,7 @@ The entry point to the documents of atoom. The [root README](../README.md) says 
 - [Installation shapes](installation-shapes.md): what is tested on one machine, on three boards, in containers and on Lambda, and what is not.
 - [Releasing](release.md): how a release is made, step by step.
 - [Upgrading](upgrading.md): what each release asks of you when you move to it.
+- [The security repairs of 0.38.0, 0.40.1 and 0.42.0](security-0.38-0.42.md): who was touched in `seal` and `token`, what to do and what stays possible.
 - [Provenance](provenance.md): where the code and the documents came from.
 
 ## Shared rules

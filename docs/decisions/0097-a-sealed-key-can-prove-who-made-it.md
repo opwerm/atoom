@@ -10,7 +10,7 @@ Status: accepted, 2026-12-29 (the owner's decision). It adds a form to [`key/pai
 
 1. **A second form, `atoom-key-pair-proven-v1`** ([on one page](../../key/pair/docs/proven.md)). It mixes the agreement of the maker's and the recipient's P-384 keys into the key that seals. The keys and the lengths are those of the first form.
 2. **The recipient names the maker,** one for each call, from its own configuration. The library keeps no list and reads no label.
-3. **Neither form opens as the other,** and each has calls of its own (`SealTo` and `OpenFrom`), so a host that needs the maker calls `OpenFrom` alone. The host decides which form it accepts; the name of a form beside a stored key never does.
+3. **Neither form opens as the other,** and each has calls of its own (`SealTo` and `OpenFrom`), so a host that needs the maker calls `OpenFrom` alone. The name of the form in the store must not choose the call: whoever writes the store would choose too.
 4. **The first form stays,** for sealed files and for whoever has no pair, and is readable for as long as atoom exists.
 
 ## Consequences
