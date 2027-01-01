@@ -1,6 +1,6 @@
 # 0103. The wraps of a store in a file
 
-Status: proposed, 2027-01-01. The reading, the export, the import, its marker, `Abort` and the block's part (point 7) are built. The form and its rules are on [the page of the file](../../blocks/seal/docs/wraps-file.md).
+Status: accepted, 2027-01-02 (the owner's decision). The reading, the export, the import, its marker, `Abort` and the block's part (point 7) are built. The form and its rules are on [the page of the file](../../blocks/seal/docs/wraps-file.md).
 
 ## Context
 
