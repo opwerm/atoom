@@ -93,7 +93,7 @@ Two things a host and its handlers do:
 
 | limit | what the client sees |
 | --- | --- |
-| streams at once | it is told the number (HTTP/2 `SETTINGS`) and waits; a stream over it, sent before the client knew, is reset |
+| streams at once | it is told the number (HTTP/2 `SETTINGS`) and its library decides: a Go client, that of `socket.DialTLS` too, opens one more connection for the further calls, and a client that keeps to one connection waits; a proxy in between has a rule of its own and may refuse. A stream over the number, sent before the client knew, is reset |
 | receive window | its upload waits until the handler reads |
 | header over 32 KiB (network listener); over HTTP/1.1 about 32 KiB in Go (`net/http` allows 4 KiB more) and 64 KiB in Rust (the size of a buffer: a head somewhat over it, below about 128 KiB, can pass) | HTTP status 431 |
 | message over the read limit | `resource_exhausted` |
