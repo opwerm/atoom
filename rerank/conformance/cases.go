@@ -11,6 +11,8 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"atoom.id/common/codec"
+	"atoom.id/common/refusal"
 	"atoom.id/rerank"
 	rerankv1alpha1 "atoom.id/rerank/gen/atoom/rerank/v1alpha1"
 )
@@ -296,12 +298,19 @@ func wrongRequest(r *run) {
 		"no question":   func(q *rerankv1alpha1.RerankRequest) { q.Question = "" },
 		"no candidates": func(q *rerankv1alpha1.RerankRequest) { q.Candidates = nil },
 		"no reach":      func(q *rerankv1alpha1.RerankRequest) { q.AllowedReach = 0 },
-		"unknown reach": func(q *rerankv1alpha1.RerankRequest) { q.AllowedReach = 7 },
 	} {
 		req := r.request("a question", "a candidate")
 		change(req)
 		_, err := r.send(req)
 		r.refused(what, err, rerank.ReasonSchema)
+	}
+
+	// A number that the enum does not declare is an unknown name: the server refuses it before the driver sees it.
+	req := r.request("a question", "a candidate")
+	req.AllowedReach = 7
+	_, err := r.send(req)
+	if reason, _ := refusal.Reason(err); reason != codec.ReasonUnknownName || connect.CodeOf(err) != connect.CodeInvalidArgument {
+		r.errorf("unknown reach: %v, want %s", err, codec.ReasonUnknownName)
 	}
 }
 
