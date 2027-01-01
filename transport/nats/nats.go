@@ -396,7 +396,8 @@ func decode(m jetstream.Msg) (*transportv1alpha1.Delivery, uint64, bool) {
 		return nil, meta.Sequence.Stream, false
 	}
 	emitter := m.Headers().Get(EmitterHeader)
-	if emitter == "" {
+	// A delivery holds UTF-8 only: a name that is not would end the stream it is sent on, again at every delivery.
+	if emitter == "" || !utf8.ValidString(emitter) {
 		return nil, meta.Sequence.Stream, false
 	}
 	return &transportv1alpha1.Delivery{DeliveryId: meta.Sequence.Stream, Emitter: emitter, Message: msg}, meta.Sequence.Stream, true
