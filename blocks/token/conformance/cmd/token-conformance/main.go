@@ -142,6 +142,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "token-conformance: a_malformed_request_is_not_echoed:", err)
 		return 1
 	}
+	if err := codec.CheckUnknownName(ctx, web, "http://token", tokenv1alpha1connect.TokenServiceVerifyProcedure); err != nil {
+		_, _ = fmt.Fprintln(stderr, "token-conformance: an_unknown_name_is_refused:", err)
+		return 1
+	}
 	cases := conformance.Cases()
 	if *noRules {
 		cases = conformance.CasesWithoutRules()

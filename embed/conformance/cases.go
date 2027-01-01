@@ -353,9 +353,9 @@ func overLimits(r *run) {
 
 func wrongRequest(r *run) {
 	for what, change := range map[string]func(*embedv1alpha1.EmbedRequest){
-		"no texts":     func(q *embedv1alpha1.EmbedRequest) { q.Texts = nil },
-		"no role":      func(q *embedv1alpha1.EmbedRequest) { q.Role = 0 },
-		"no reach":     func(q *embedv1alpha1.EmbedRequest) { q.AllowedReach = 0 },
+		"no texts": func(q *embedv1alpha1.EmbedRequest) { q.Texts = nil },
+		"no role":  func(q *embedv1alpha1.EmbedRequest) { q.Role = 0 },
+		"no reach": func(q *embedv1alpha1.EmbedRequest) { q.AllowedReach = 0 },
 	} {
 		req := r.request(document, "a text")
 		change(req)

@@ -63,6 +63,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "directory-conformance: a_malformed_request_is_not_echoed:", err)
 		return 1
 	}
+	if err := codec.CheckUnknownName(ctx, socketpkg.Client(*socket), "http://directory", directoryv1alpha1connect.DirectoryServiceGetAccountProcedure); err != nil {
+		_, _ = fmt.Fprintln(stderr, "directory-conformance: an_unknown_name_is_refused:", err)
+		return 1
+	}
 	client := conformance.Dial(*socket)
 	passed, failed := 0, 0
 	var skipped []string
