@@ -1,6 +1,6 @@
 # 0104. A request with an unknown name is refused
 
-Status: proposed, 2027-01-01. The Go half is built; the Rust half is to be built.
+Status: proposed, 2027-01-01. Built in Go and in Rust.
 
 ## Context
 
@@ -30,14 +30,22 @@ The refusal stands before the host's interceptors because they may decide from t
 
 In a request stream the host's interceptor has wrapped the stream before a message is read, and a handler gets the refusal where it receives. The messages before it have reached the handler, which must not commit what it got from a stream that ends in an error, as before. Whatever the handler then returns, the call ends with the refusal.
 
-### How it is built
+### How it is built in Go
 
 - `codec.HandlerOptions` has it. `codec.CoreHandlerOptions` is for the handlers of the key and seal contracts. `codec.RefuseUnknown()` switches it on and `codec.IgnoreUnknown()` off.
 - connect-go reads a request with a codec before any interceptor, and wraps an error of the codec so that a `Refusal` is lost. So the codec does not fail: for JSON it reads strictly first, and on a failure reads as before and notes the place of the unknown name in the message, under a field number that Protobuf reserves, with a value that only this process knows. The interceptor refuses, or walks the decoded message for unknown fields and enum numbers. The switches are codecs, so the last one wins however a host nests its options.
 - The observer is told: `Outcome.Reason` is `unknown_name`, and `Outcome.UnknownField` is the place, on the server's side. The OpenTelemetry library of atoom counts the reason and not the place, because a caller chooses the names.
 - `codec.CheckUnknownName` is the case of the conformance kits. It is in the kits of the ports whose drivers are all in Go.
 
-### Limits
+### How it is built in Rust
+
+- `atoom-socket` adds `UnknownNames` to every server it makes (`serve`, `serve_tls`, `in_process`), in the same order: the guard, the observer, the refusal, the host's interceptors. `UnknownNames::accept()` switches it off and `refuse_in_every_contract()` switches it on for key and seal. It reads the message as it came, beside a descriptor set that the build makes with `protoc`.
+- A host's own contract is checked when the host gives its descriptor set (`with_contracts`); in Go `HandlerOptions` covers it.
+- In process there is no guard, and a host's who-may-call layer is an interceptor: it does not see a refused call. Contracts are public, so learning that a name is unknown gives nothing away.
+
+Where Rust differs from Go: it does not open an `Any`, in JSON or binary, as no contract of atoom has one. In one binary request with several faults it may name another place; it also refuses an extra field of a map entry, and an undeclared enum number that a later one overwrites. Its observer is told the reason and not the place.
+
+### Limits of the Go half
 
 - A message of a type that the server does not know, inside an `Any` in binary, and bytes of an `Any` that do not read as their type, are not looked into: whoever opens them does. In JSON such a type cannot be read at all. No contract of atoom has an `Any`.
 - More than 16 `Any` inside one another are refused.
@@ -49,8 +57,8 @@ In a request stream the host's interceptor has wrapped the stream before a messa
 - **Breaking.** A caller that sends a name the server does not declare, by mistake or because it is newer, is refused. **Update the server before the caller.** A caller sets a new field only when it needs it, or after it has asked `Capabilities`.
 - A server that is rolled back after its callers have moved refuses them until it is rolled forward.
 - A field removed from a contract is refused from then on: the removal says so in the changelog.
-- A host's own service built with `codec.HandlerOptions` becomes strict at the update.
-- The cost is one walk over the decoded message. It is bounded by the read limit.
+- A host's own service built with `codec.HandlerOptions`, and a Rust server of a contract of atoom, become strict at the update.
+- The cost is one walk over the message. It is bounded by the read limit.
 
 ## Roads not taken
 
