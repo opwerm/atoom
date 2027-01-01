@@ -27,7 +27,7 @@ use std::process::ExitCode;
 use anyhow::Context;
 use atoom_socket::cli::{self, GuardArgs};
 use atoom_transport_spool::service::{Consume, Emit};
-use atoom_transport_spool::{Config, Spool, check_root};
+use atoom_transport_spool::{Config, MAX_EMITTER, Spool, check_root};
 use clap::{Arg, ArgAction, Args as _, Command, FromArgMatches as _, value_parser};
 
 fn command() -> Command {
@@ -135,6 +135,23 @@ fn emitter_of(
     })
 }
 
+/// Refuses an `--emitter` with which every call would be refused: one too long for [`MAX_EMITTER`], also with the shortest
+/// `NAME@` that `--emitter-name` can put before it. The error does not hold the value.
+fn check_emitter(names: &HashMap<u32, String>, emitter: &str) -> anyhow::Result<()> {
+    // A uid with no name is `uid<N>`, at least four bytes; then the `@`.
+    let before = names
+        .values()
+        .map(String::len)
+        .chain((!names.is_empty()).then_some("uid0".len()))
+        .min()
+        .map_or(0, |name| name + 1);
+    anyhow::ensure!(
+        before + emitter.len() <= MAX_EMITTER,
+        "--emitter is too long: the emitter name of a message is at most {MAX_EMITTER} bytes"
+    );
+    Ok(())
+}
+
 /// Resolves at SIGINT or SIGTERM.
 async fn shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};
@@ -166,13 +183,6 @@ async fn serve(m: &clap::ArgMatches) -> anyhow::Result<()> {
             .copied()
             .unwrap_or(d.segment),
     };
-    // The directory is recovered before a socket exists: no socket, no service.
-    let spool = Spool::open(root, cfg)?;
-    tracing::info!(
-        depth = spool.depth(),
-        bytes = spool.bytes(),
-        "spool recovered"
-    );
     let emitter = m
         .get_one::<String>("emitter")
         .cloned()
@@ -185,6 +195,14 @@ async fn serve(m: &clap::ArgMatches) -> anyhow::Result<()> {
         .flatten()
         .cloned()
         .collect();
+    check_emitter(&names, &emitter)?;
+    // The directory is recovered before a socket exists: no socket, no service.
+    let spool = Spool::open(root, cfg)?;
+    tracing::info!(
+        depth = spool.depth(),
+        bytes = spool.bytes(),
+        "spool recovered"
+    );
     let emit_router = if names.is_empty() {
         Emit::fixed(spool.clone(), emitter).router()
     } else {
@@ -295,6 +313,19 @@ mod tests {
     #[test]
     fn a_call_without_a_peer_has_no_emitter() {
         assert_eq!(emitter_of(&HashMap::new(), "dev", &call_from(None)), None);
+    }
+
+    #[test]
+    fn an_emitter_that_every_call_would_refuse_is_refused() {
+        let none = HashMap::new();
+        let named = HashMap::from([(1001, "w".to_owned())]);
+        let long = HashMap::from([(1001, "writer".to_owned())]);
+        // `w@` leaves 253 bytes; `uid<N>@`, the shortest where the names are longer, leaves 250.
+        for (names, most) in [(&none, 255), (&named, 253), (&long, 250)] {
+            assert!(check_emitter(names, &"e".repeat(most)).is_ok(), "{most}");
+            let err = check_emitter(names, &"e".repeat(most + 1)).unwrap_err();
+            assert!(err.to_string().contains("--emitter") && !err.to_string().contains("eee"));
+        }
     }
 
     #[test]

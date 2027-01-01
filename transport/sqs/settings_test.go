@@ -23,6 +23,17 @@ func TestSettings(t *testing.T) {
 			}
 		}
 	}
+	// A name that every Emit would refuse makes nothing, and the error names the setting and not the value.
+	for _, name := range []string{"s3cret\x00name", "s3cret\uffff", "s3cret\xffname"} {
+		s := sqs.Settings{QueueURL: queue, Emitter: name}
+		err := s.Check()
+		_, openErr := sqs.Open(aws.Config{Region: "eu-west-1"}, s, nil)
+		for _, err := range []error{err, openErr} {
+			if !errors.Is(err, sqs.ErrOptions) || !strings.Contains(err.Error(), "setting emitter") || strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("%q: %v", name, err)
+			}
+		}
+	}
 	for _, s := range []sqs.Settings{{QueueURL: queue, Emitter: "local"}, {QueueURL: queue, Emitter: "e", MessageGroup: "g", WaitTime: "0s", VisibilityTimeout: "30s"}} {
 		if err := s.Check(); err != nil {
 			t.Fatal(err)

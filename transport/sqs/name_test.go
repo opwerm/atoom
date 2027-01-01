@@ -2,16 +2,19 @@ package sqs_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
 
 	transportv1alpha1 "atoom.id/transport/gen/atoom/transport/v1alpha1"
+	"atoom.id/transport/sqs"
 	"atoom.id/transport/sqs/internal/sqsfake"
 )
 
 // A name that a message attribute of SQS does not hold, or would change, is refused by Capabilities and by Emit alike, before anything is
-// sent: the driver carries a name unchanged or refuses the call.
+// sent: the driver carries a name unchanged or refuses the call. A fixed one does not make a driver at all.
 func TestANameAnAttributeCannotCarryIsRefused(t *testing.T) {
 	for _, tc := range []struct{ what, name string }{
 		{"nul", "a\x00b"},
@@ -23,6 +26,12 @@ func TestANameAnAttributeCannotCarryIsRefused(t *testing.T) {
 			f := sqsfake.New()
 			opts := fakeOpts(f)
 			opts.Emitter = tc.name
+			if _, err := sqs.New(opts); !errors.Is(err, sqs.ErrOptions) || !strings.Contains(err.Error(), "Options.Emitter") ||
+				strings.Contains(err.Error(), tc.name) {
+				t.Errorf("New with the name as Emitter: %v", err)
+			}
+			// Identify overrides Emitter, which is then not looked at.
+			opts.Identify = func(context.Context) (string, bool) { return tc.name, true }
 			c, _ := mount(t, opts)
 			_, capErr := capabilities(c)
 			_, emitErr := c.Emit(context.Background(), connect.NewRequest(&transportv1alpha1.EmitRequest{Message: msg("a")}))

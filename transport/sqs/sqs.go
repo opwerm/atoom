@@ -183,6 +183,9 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.Join(ErrOptions, errors.New("sqs: the queue is not a FIFO queue (its URL does not end in .fifo): a standard queue does not keep the order"))
 	case opts.Identify == nil && (opts.Emitter == "" || len(opts.Emitter) > EmitterMax):
 		return nil, errors.Join(ErrOptions, errors.New("sqs: Options.Emitter (1 to 255 bytes) or Options.Identify is required"))
+	case opts.Identify == nil && !carried(opts.Emitter):
+		// Every Emit would refuse the fixed name, so the mistake shows where it was made.
+		return nil, errors.Join(ErrOptions, errors.New("sqs: Options.Emitter cannot be carried unchanged: "+uncarried))
 	case opts.MessageMax < 0 || opts.MessageMax > MessageMaxLimit:
 		return nil, errors.Join(ErrOptions, errors.New("sqs: Options.MessageMax is over the limit"))
 	case opts.WaitTime < 0 || opts.WaitTime > DefaultWaitTime || opts.WaitTime%time.Second != 0:
@@ -290,6 +293,9 @@ func (s *Service) emitter(ctx context.Context) (string, error) {
 	}
 	return name, nil
 }
+
+// uncarried says why [carried] refuses a name, in the errors of a fixed one.
+const uncarried = "it is not UTF-8, or holds a control character other than tab, CR and LF, U+FFFE or U+FFFF"
 
 // carried says whether a name reaches the consumer as it is: a message attribute of SQS holds UTF-8 of the characters #x9, #xA, #xD,
 // #x20 to #xD7FF, #xE000 to #xFFFD and #x10000 to #x10FFFF, and of no other.

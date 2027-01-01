@@ -2,15 +2,18 @@ package nats_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
 
 	transportv1alpha1 "atoom.id/transport/gen/atoom/transport/v1alpha1"
+	"atoom.id/transport/nats"
 )
 
 // A name that the header would change, or that a delivery cannot hold, is refused by Capabilities and by Emit alike, before anything is
-// published: the driver carries a name unchanged or refuses the call.
+// published: the driver carries a name unchanged or refuses the call. A fixed one does not make a driver at all.
 func TestANameTheHeaderCannotCarryIsRefused(t *testing.T) {
 	for _, tc := range []struct{ what, name string }{
 		{"blank", " "},
@@ -29,6 +32,12 @@ func TestANameTheHeaderCannotCarryIsRefused(t *testing.T) {
 			js, _, _ := server(t, "")
 			opts := natsOpts(js)
 			opts.Emitter = tc.name
+			if _, err := nats.New(opts); !errors.Is(err, nats.ErrOptions) || !strings.Contains(err.Error(), "Options.Emitter") ||
+				strings.Contains(err.Error(), tc.name) && strings.TrimSpace(tc.name) != "" {
+				t.Errorf("New with the name as Emitter: %v", err)
+			}
+			// Identify overrides Emitter, which is then not looked at.
+			opts.Identify = func(context.Context) (string, bool) { return tc.name, true }
 			c, _ := mount(t, opts)
 			got, capErr := capabilities(c)
 			_, emitErr := c.Emit(context.Background(), connect.NewRequest(&transportv1alpha1.EmitRequest{Message: msg("a")}))
