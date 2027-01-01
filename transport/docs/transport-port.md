@@ -49,7 +49,7 @@ Every driver offers `Emit`, `Receive` and `Ack`; a driver may serve them on sepa
 | --- | --- |
 | spool | 1 MiB; less when the bound of its directory holds no message that large |
 | nats | `Options.MessageMax`, 768 KiB by default |
-| sqs | `Options.MessageMax`, 192 KiB by default |
+| sqs | `Options.MessageMax`, 196 401 octets by default |
 
 Open: a driver that cannot keep the order (a queue with several partitions) or the single consumer would need to declare it. Whether that becomes part of `Capabilities` is decided with the first such driver.
 

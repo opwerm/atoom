@@ -52,10 +52,10 @@ const (
 	EmitterAttribute = "atoom-emitter"
 	// EmitterMax is the most bytes of an emitter name, as for the spool.
 	EmitterMax = 255
-	// MessageMax is the default bound of the encoded message: its base64 fits in 256 KiB, the size every SQS queue takes.
-	MessageMax = 192 * 1024
-	// MessageMaxLimit is the largest bound a host may set: its base64 and the attribute fit in SQS's 1 MiB.
-	MessageMaxLimit = 768 * 1024
+	// MessageMax is the default bound of the encoded message, 196401: its base64 and the attribute fit in a queue that takes 256 KiB.
+	MessageMax = (smallQueue - attributeMax) / 4 * 3
+	// MessageMaxLimit is the largest bound a host may set, 786225: its base64 and the attribute fit in SQS's 1 MiB.
+	MessageMaxLimit = (largeQueue - attributeMax) / 4 * 3
 	// AckMax is the most ids in one Ack.
 	AckMax = 1000
 	// BatchMax is the most messages SQS returns to one receive, and so the most deliveries in one batch.
@@ -68,6 +68,25 @@ const (
 	ShortPollPause = 250 * time.Millisecond
 	// DefaultMessageGroupID is the message group of every emit unless the host names another.
 	DefaultMessageGroupID = "transport"
+)
+
+// What the bounds of a message are made of. SQS counts a message's attributes in its size, each as its name, its data type and its value,
+// beside the body, and the body is the message in base64: four octets for every three, in whole groups of four.
+const (
+	attributeType = "String"
+	// The lengths of [EmitterAttribute] and attributeType, written out so that the exported bounds stay untyped: len gives an int. The
+	// declarations below do not compile when one of them is wrong.
+	attributeNameLen = 13
+	attributeTypeLen = 6
+	attributeMax     = attributeNameLen + attributeTypeLen + EmitterMax
+	// smallQueue is a queue whose MaximumMessageSize is 256 KiB; largeQueue is the most that setting, and SQS, takes.
+	smallQueue = 256 * 1024
+	largeQueue = 1024 * 1024
+)
+
+var (
+	_ = [1]struct{}{}[attributeNameLen-len(EmitterAttribute)]
+	_ = [1]struct{}{}[attributeTypeLen-len(attributeType)]
 )
 
 // API is the part of the SQS client the driver calls; *sqs.Client is one.
@@ -318,7 +337,7 @@ func (s *Service) Emit(ctx context.Context, req *connect.Request[transportv1alph
 		MessageGroupId:         aws.String(s.group),
 		MessageDeduplicationId: aws.String(DeduplicationID(m.GetId())),
 		MessageAttributes: map[string]types.MessageAttributeValue{
-			EmitterAttribute: {DataType: aws.String("String"), StringValue: aws.String(emitter)},
+			EmitterAttribute: {DataType: aws.String(attributeType), StringValue: aws.String(emitter)},
 		},
 	})
 	if err != nil {
