@@ -20,7 +20,7 @@ The [`seal`](../../blocks/seal/README.md) block keeps each data key as wraps in 
 
 - All wraps and the names of all scopes are in one file. It should be kept inside a sealed file. Alone it opens nothing; with a recipient's private key, or the use of it, it opens every data key in it, also erased ones, until the file is destroyed. It is wrapped with P-384 only, which a future quantum computer can break.
 - The sum finds damage, not a change: who can write the file can compute it again. A host records the sum outside the file and gives it to `Read`.
-- Who can write the file can remove lines, put older genuine wraps in, and add or remove marks. A changed wrap does not open, but it is not always reported: a `Mac` of a number that the caller names writes a new key over it where the instance is the only recipient and the call does not say `existing`. A removed mark brings a marked key back.
+- Who can write the file can remove lines, put older genuine wraps in, and add or remove marks. A changed wrap does not open, and the call that needs it is refused; only a purpose with `ReplaceUntrusted` writes a new key over it. A removed mark brings a marked key back.
 - A maker is trusted because it is a recipient or a former one: whoever uses the recovery key can put a data key of their own into a file, which a recovery host opens and `Rewrap` passes on.
 - `Export` and `Read` open nothing, so a wrong installation or domain in the job is not seen. A host rehearses one import with one `Open`.
 - What was lost since the copy stays lost, and some of it silently: a keyed hash whose key is made again differs without an error. The page says what a host does after an import, and nothing forces it.
