@@ -7,6 +7,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ## Unreleased
 
+### Security
+
+- **`blocks/seal`, and `blocks/token` with a ring: security fix, please update** if a purpose sets `CallerGeneration`, if your token block has a ring, or if you run `Rewrap` with `remove_unlisted`. Read the two entries on them under "Changed" before you do.
+
 ### Added
 
 - `transport`: a call `Capabilities`, which tells a sender under which emitter name its messages are delivered and the size bound of a message, before its first one. `transport/nats`, `transport/sqs` and `transport/spool` serve it; `transport/conformance` has cases for it, skipped for a driver that answers `unimplemented` ([the port's page](transport/docs/transport-port.md#capabilities)). **Breaking in source for every Rust server of the port**, outside ones too: the service trait has no default methods, so add `capabilities`. A Go server that embeds `UnimplementedTransportServiceHandler` compiles unchanged, one that does not adds the method. The generated Go interfaces `TransportServiceClient` and `TransportServiceHandler` gain the method too, so a Go type that implements one of them (a wrapper, a test double) adds it. In `transport/conformance`, `Case` has a new field `skipped`; the binary `transport-conformance` has a new flag, `--require-capabilities`, which fails a driver without the call, and the library has `require_every_case` and `empty_name_case`. Nothing breaks on the wire.
