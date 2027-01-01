@@ -1,6 +1,7 @@
 // Package noecho_test holds the repository to one rule: a server answers a request it cannot read with no value of it. In Go every
-// Connect handler is built with codec.HandlerOptions (atoom.id/common/codec); in Rust every service is made by atoom-socket, which
-// adds its NoEcho interceptor.
+// Connect handler is built with the options of atoom.id/common/codec; in Rust every service is made by atoom-socket, which adds its
+// NoEcho interceptor. The options also say what becomes of an unknown name (record 0104): codec.CoreHandlerOptions for the key and the
+// seal contract, codec.HandlerOptions for every other.
 package noecho_test
 
 import (
@@ -20,13 +21,25 @@ const codecPath = "atoom.id/common/codec"
 // newHandler names what builds a Connect handler: the constructor of a generated service and those of connect-go.
 var newHandler = regexp.MustCompile(`^New([A-Za-z0-9]*ServiceHandler|(Unary|ClientStream|ServerStream|BidiStream)Handler)(Simple)?$`)
 
+// core are the packages of the generated handlers that take codec.CoreHandlerOptions: a request that was served is served (record 0079).
+var core = map[string]bool{"keyv1alpha1connect": true, "sealv1alpha1connect": true}
+
+// optionsOf names the function of package codec that gives the options of a handler whose constructor is in pkg.
+func optionsOf(pkg ast.Expr) string {
+	if x, ok := pkg.(*ast.Ident); ok && core[x.Name] {
+		return "CoreHandlerOptions"
+	}
+	return "HandlerOptions"
+}
+
 // exempt are the files that build a handler without the codec, each with why.
 var exempt = map[string]string{
 	// The refusals of the guard: its codecs decode nothing and the body is never read (discardCodec).
 	"socket/guard.go": "decodes nothing",
 }
 
-// handlers reads one Go file and returns the number of handlers it builds and the positions of those without the options.
+// handlers reads one Go file and returns the number of handlers it builds, and of those without their options the position and the
+// options they need.
 func handlers(fset *token.FileSet, f *ast.File) (built int, without []string) {
 	codecName := ""
 	for _, i := range f.Imports {
@@ -47,16 +60,16 @@ func handlers(fset *token.FileSet, f *ast.File) (built int, without []string) {
 			return true
 		}
 		built++
-		if !hasOptions(call, codecName) {
-			without = append(without, fset.Position(call.Pos()).String())
+		if want := optionsOf(sel.X); !hasOptions(call, codecName, want) {
+			without = append(without, fset.Position(call.Pos()).String()+": a Connect handler without codec."+want+"(...)...")
 		}
 		return true
 	})
 	return built, without
 }
 
-// hasOptions says whether the last argument of the call is codec.HandlerOptions(...)...
-func hasOptions(call *ast.CallExpr, codecName string) bool {
+// hasOptions says whether the last argument of the call is codec.<want>(...)...
+func hasOptions(call *ast.CallExpr, codecName, want string) bool {
 	if codecName == "" || !call.Ellipsis.IsValid() || len(call.Args) == 0 {
 		return false
 	}
@@ -65,7 +78,7 @@ func hasOptions(call *ast.CallExpr, codecName string) bool {
 		return false
 	}
 	sel, ok := last.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "HandlerOptions" {
+	if !ok || sel.Sel.Name != want {
 		return false
 	}
 	x, ok := sel.X.(*ast.Ident)
@@ -120,7 +133,7 @@ func TestEveryGoHandlerHasTheCodec(t *testing.T) {
 		built, without := handlers(fset, f)
 		total += built
 		for _, at := range without {
-			t.Errorf("%s: a Connect handler without codec.HandlerOptions(...)... (%s): a request it cannot read would be quoted in its error", at, codecPath)
+			t.Errorf("%s (%s): a request it cannot read would be quoted in its error, or an unknown name treated against record 0104", at, codecPath)
 		}
 	})
 	// The rule that reads nothing passes: the repository has handlers.
@@ -156,13 +169,17 @@ func f() {
 	a.NewItemServiceHandler(s)
 	connect.NewUnaryHandler(p, h, x)
 	a.NewItemServiceHandler(s, codec.HandlerOptions(opts...)...)
+	a.NewItemServiceHandler(s, codec.CoreHandlerOptions(opts...)...)
+	keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.CoreHandlerOptions(opts...)...)
+	keyv1alpha1connect.NewUnlockServiceHandler(s, codec.HandlerOptions(opts...)...)
+	sealv1alpha1connect.NewSealServiceHandler(s, codec.HandlerOptions(opts...)...)
 }`
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "p.go", src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if built, without := handlers(fset, f); built != 4 || len(without) != 3 {
+	if built, without := handlers(fset, f); built != 8 || len(without) != 6 {
 		t.Errorf("built %d, without %v", built, without)
 	}
 }
