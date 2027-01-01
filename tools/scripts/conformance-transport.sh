@@ -43,7 +43,7 @@ pids+=($!)
 wait_for "the spool driver" test -S "$tmp/socks/receive.sock"
 wait_for "the spool driver" test -S "$tmp/socks/emit.sock"
 echo "conformance-transport: transport-conformance against transport-spool"
-"$bin/transport-conformance" --emit-socket "$tmp/socks/emit.sock" --receive-socket "$tmp/socks/receive.sock"
+"$bin/transport-conformance" --require-capabilities --emit-socket "$tmp/socks/emit.sock" --receive-socket "$tmp/socks/receive.sock"
 
 # The NATS JetStream driver: a fresh server (its storage in the scratch directory) that asks for a token, which the thin main reads from a
 # file, as a deployment hands it one. The driver makes the stream and the durable consumer.
@@ -57,7 +57,7 @@ wait_for "the NATS server" test -s "$tmp/nats.url"
 pids+=($!)
 wait_for "the NATS driver" test -S "$tmp/nats.sock"
 echo "conformance-transport: transport-conformance against transport/nats (cmd/nats, over a NATS server with JetStream)"
-"$bin/transport-conformance" --emit-socket "$tmp/nats.sock" --receive-socket "$tmp/nats.sock"
+"$bin/transport-conformance" --require-capabilities --emit-socket "$tmp/nats.sock" --receive-socket "$tmp/nats.sock"
 
 # The same driver split by role, on a stream of its own: one thin main emits, and a receive-only one (--role receive, no --emitter) is the
 # consumer. The receive-only main is given the subject only so that --create can make the stream, since the kit opens its stream first.
@@ -70,7 +70,7 @@ pids+=($!)
 wait_for "the NATS driver (emit)" test -S "$tmp/nats-emit.sock"
 wait_for "the NATS driver (receive only)" test -S "$tmp/nats-receive.sock"
 echo "conformance-transport: transport-conformance against transport/nats split by role (an emitting main, a --role receive main)"
-"$bin/transport-conformance" --emit-socket "$tmp/nats-emit.sock" --receive-socket "$tmp/nats-receive.sock"
+"$bin/transport-conformance" --require-capabilities --emit-socket "$tmp/nats-emit.sock" --receive-socket "$tmp/nats-receive.sock"
 
 # The SQS driver, against ElasticMQ. The image is the multi-arch index of softwaremill/elasticmq-native 1.7.1, pinned by digest (linux/amd64
 # and linux/arm64); it keeps its queues in memory, listens on a random loopback port and is removed when the script ends. The credentials
@@ -93,7 +93,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     pids+=($!)
     wait_for "the SQS driver" test -S "$tmp/sqs.sock"
     echo "conformance-transport: transport-conformance against transport/sqs (atoom-aws, over ElasticMQ)"
-    "$bin/transport-conformance" --emit-socket "$tmp/sqs.sock" --receive-socket "$tmp/sqs.sock"
+    "$bin/transport-conformance" --require-capabilities --emit-socket "$tmp/sqs.sock" --receive-socket "$tmp/sqs.sock"
     echo "conformance-transport: the Go tests of the SQS driver against ElasticMQ"
     (cd transport/sqs && ATOOM_REQUIRE_ELASTICMQ=1 go test -count=1 ./...)
     emq_cleanup

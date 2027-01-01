@@ -9,7 +9,7 @@ use std::time::Duration;
 use atoom_socket::call::{self, Call};
 use atoom_socket::testing::Recorder;
 use atoom_transport::atoom::transport::v1alpha1::{
-    AckRequest, EmitRequest, ReceiveRequest, TransportServiceClient,
+    AckRequest, CapabilitiesRequest, EmitRequest, ReceiveRequest, TransportServiceClient,
 };
 
 #[tokio::test]
@@ -28,7 +28,13 @@ async fn every_call_of_the_client_carries_the_deadline_and_the_correlation_id() 
     rec.assert_carried("transport-1", 5_000);
     let _ = call::scope(scoped.clone(), client.ack(AckRequest::default())).await;
     rec.assert_carried("transport-1", 5_000);
-    assert_eq!(rec.sent().len(), 3, "a call did not reach the recorder");
+    let _ = call::scope(
+        scoped.clone(),
+        client.capabilities(CapabilitiesRequest::default()),
+    )
+    .await;
+    rec.assert_carried("transport-1", 5_000);
+    assert_eq!(rec.sent().len(), 4, "a call did not reach the recorder");
 
     // Outside a scope nothing is sent: the client invents no id and no deadline.
     let _ = client.emit(EmitRequest::default()).await;

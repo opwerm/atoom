@@ -9,6 +9,17 @@ service TransportService {
   rpc Emit(EmitRequest) returns (EmitResponse);                    // emitters; caller known by peer uid
   rpc Receive(ReceiveRequest) returns (stream ReceiveResponse);    // the consumer only
   rpc Ack(AckRequest) returns (AckResponse);                       // the consumer only
+  rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse);  // emitters: what an Emit of this caller would meet
+}
+
+// CapabilitiesRequest asks what an Emit of this caller would meet.
+message CapabilitiesRequest {}
+
+// CapabilitiesResponse is what an Emit of this caller would meet now. Nothing is sent or stored to answer it. It is an early check and
+// not a promise: a driver started again may answer otherwise.
+message CapabilitiesResponse {
+  string emitter = 1;            // exactly the Delivery.emitter this caller's messages get now; never empty
+  uint32 max_message_bytes = 2;  // the driver's bound on the Protobuf encoding of Message (id and payload); 0: not told
 }
 
 // Message is one message: its unique id and its payload. The field numbers are those of the message before it was made generic, so

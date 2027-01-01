@@ -7,14 +7,15 @@ use anyhow::{Context, bail, ensure};
 use atoom_common::refusal;
 use atoom_socket::{Client, Transport};
 use atoom_transport::atoom::transport::v1alpha1::{
-    AckRequest, Delivery, EmitRequest, Message, ReceiveRequest, ReceiveResponse,
-    ReceiveResponseView, TransportServiceClient,
+    AckRequest, CapabilitiesRequest, Delivery, EmitRequest, Message, ReceiveRequest,
+    ReceiveResponse, ReceiveResponseView, TransportServiceClient,
 };
+use buffa::Message as _;
 use connectrpc::client::{ClientTransport, ServerStream};
 use connectrpc::error::ErrorCode;
 use connectrpc::{ConnectError, StreamMessage};
 
-use crate::{Case, run_case};
+use crate::{Case, NOT_OFFERED, run_case, run_optional};
 
 type Rpc = TransportServiceClient<Transport>;
 
@@ -33,8 +34,10 @@ pub async fn transport_suite(emit: Client, receive: Client) -> Vec<Case> {
         emit.clone(),
         "/atoom.transport.v1alpha1.TransportService/Emit",
     );
+    // Two sockets that differ are two servers: the consumer's does not answer what is the emitters'.
+    let split = emit.socket() != receive.socket();
     let s = Suite::new(emit, receive);
-    vec![
+    let mut cases = vec![
         run_case("a_malformed_request_is_not_echoed", no_echo).await,
         run_case("emit_then_receive_in_order", s.in_order()).await,
         run_case("a_second_consumer_is_refused", s.one_consumer()).await,
@@ -46,7 +49,25 @@ pub async fn transport_suite(emit: Client, receive: Client) -> Vec<Case> {
         )
         .await,
         run_case("malformed_emits", s.malformed()).await,
-    ]
+        run_optional(
+            "capabilities_names_the_emitter_of_a_delivery",
+            s.names_the_emitter(),
+        )
+        .await,
+        run_optional("capabilities_stores_nothing", s.stores_nothing()).await,
+        run_optional("the_size_told_is_accepted", s.size_told()).await,
+    ];
+    if split {
+        cases.push(run_case("the_consumer_side_refuses", s.consumer_refuses()).await);
+    }
+    cases
+}
+
+/// The case of a driver whose host names a caller by an empty string: `Emit` and `Capabilities` (when the driver has it) are refused as
+/// `caller`, and nothing is delivered. The suite cannot start such a host, so a driver's own tests do, and call this with clients of it.
+pub async fn empty_name_case(emit: Client, receive: Client) -> Case {
+    let s = Suite::new(emit, receive);
+    run_case("an_empty_name_is_an_unknown_caller", s.empty_name()).await
 }
 
 struct Suite {
@@ -269,7 +290,7 @@ impl Suite {
                     for d in batch.to_owned_message().deliveries {
                         ensure!(
                             !d.message.id.starts_with(&self.run),
-                            "the message {} came though it was acknowledged",
+                            "the message {} came though none was due",
                             d.message.id
                         );
                     }
@@ -429,6 +450,165 @@ impl Suite {
             "the message came again after every delivery of it was acknowledged"
         );
         Ok(())
+    }
+
+    /// What `Capabilities` says of the caller, the emitter name and the bound, or `None` when the driver does not have the call.
+    async fn capabilities(&self) -> anyhow::Result<Option<(String, u32)>> {
+        let rpc = self.emitter();
+        let call = rpc.capabilities(CapabilitiesRequest::default());
+        match tokio::time::timeout(ANSWERS, call)
+            .await
+            .context("no answer to Capabilities")?
+        {
+            Ok(r) => {
+                let r = r.into_owned();
+                Ok(Some((r.emitter, r.max_message_bytes)))
+            }
+            Err(e) if e.code == ErrorCode::Unimplemented => Ok(None),
+            Err(e) => Err(anyhow::Error::new(e).context("Capabilities")),
+        }
+    }
+
+    async fn names_the_emitter(&self) -> anyhow::Result<Option<&'static str>> {
+        let Some(first) = self.capabilities().await? else {
+            return Ok(Some(NOT_OFFERED));
+        };
+        ensure!(!first.0.is_empty(), "Capabilities names no emitter");
+        ensure!(
+            self.capabilities().await? == Some(first.clone()),
+            "Capabilities answered otherwise when asked twice"
+        );
+        let mut st = self.open().await?;
+        self.emit(self.message(50), true).await.context("Emit")?;
+        let got = self.take_acking(&mut st, 1).await?;
+        ensure!(
+            got[0].emitter == first.0,
+            "Capabilities names {:?}, and the delivery carries {:?}",
+            first.0,
+            got[0].emitter
+        );
+        Ok(None)
+    }
+
+    async fn stores_nothing(&self) -> anyhow::Result<Option<&'static str>> {
+        if self.capabilities().await?.is_none() {
+            return Ok(Some(NOT_OFFERED));
+        }
+        let mut st = self.open().await?;
+        // Everything queued before this marker is behind us once it came.
+        self.emit(self.message(60), true).await.context("Emit")?;
+        self.take_acking(&mut st, 1).await?;
+        for _ in 0..3 {
+            self.capabilities().await?;
+        }
+        let next = self.message(61);
+        self.emit(next.clone(), true).await.context("Emit")?;
+        let until = Instant::now() + ANSWERS;
+        loop {
+            let batch = match self.next(&mut st, |_| until).await? {
+                Next::Batch(b) => b,
+                Next::End => bail!("the stream ended before the message came"),
+                Next::Quiet => bail!("the message did not come in time"),
+            };
+            let deliveries = batch.to_owned_message().deliveries;
+            // A marker that a driver kept twice may come again; anything else was stored by a call that stores nothing.
+            let Some(d) = deliveries.iter().find(|d| d.message.id != self.id(60)) else {
+                continue;
+            };
+            ensure!(
+                d.message.id == next.id,
+                "the message {:?} was delivered, and only Capabilities calls came before {}",
+                d.message.id,
+                next.id
+            );
+            self.ack(vec![d.delivery_id]).await?;
+            return Ok(None);
+        }
+    }
+
+    /// A message whose Protobuf encoding is `len` octets, or `None` when `len` is too small for one of this run.
+    fn sized(&self, n: u32, len: usize) -> Option<Message> {
+        // A length is one octet more when it passes a power of 128, so some sizes no payload makes: a longer id then does.
+        for pad in ["", "-", "--"] {
+            let mut m = Message {
+                id: format!("{}{pad}", self.id(n)),
+                ..Message::default()
+            };
+            let head = usize::try_from(m.encoded_len()).ok()?;
+            for varint in 1..=5 {
+                m.payload = vec![b'x'; len.checked_sub(head + 1 + varint)?];
+                if usize::try_from(m.encoded_len()).ok()? == len {
+                    return Some(m);
+                }
+            }
+        }
+        None
+    }
+
+    async fn size_told(&self) -> anyhow::Result<Option<&'static str>> {
+        let Some((_, max)) = self.capabilities().await? else {
+            return Ok(Some(NOT_OFFERED));
+        };
+        if max == 0 {
+            return Ok(Some("the driver tells no size"));
+        }
+        let max = usize::try_from(max)?;
+        let exact = self
+            .sized(70, max)
+            .context("the size told is too small for a message")?;
+        let over = self
+            .sized(71, max + 1)
+            .context("the size told is too small for a message")?;
+        let mut st = self.open().await?;
+        self.emit(exact.clone(), true)
+            .await
+            .with_context(|| format!("an emit of {max} octets, the size told"))?;
+        let got = self.take_acking(&mut st, 1).await?;
+        ensure!(
+            got[0].message.payload == exact.payload,
+            "the message of the size told is not the message emitted"
+        );
+        expect_refusal(
+            self.emit(over, true).await,
+            ErrorCode::InvalidArgument,
+            "bound",
+            "message",
+        )
+        .with_context(|| format!("an emit of one octet more than {max}"))?;
+        Ok(None)
+    }
+
+    async fn consumer_refuses(&self) -> anyhow::Result<()> {
+        let res = self
+            .consumer()
+            .capabilities(CapabilitiesRequest::default())
+            .await;
+        match res {
+            Err(e) if e.code == ErrorCode::Unimplemented => Ok(()),
+            Err(e) => bail!("want unimplemented on the consumer side, got {:?}", e.code),
+            Ok(_) => bail!("the consumer side answered Capabilities"),
+        }
+    }
+
+    async fn empty_name(&self) -> anyhow::Result<()> {
+        expect_refusal(
+            self.emit(self.message(80), true).await,
+            ErrorCode::PermissionDenied,
+            "caller",
+            "",
+        )
+        .context("an Emit of a caller named by an empty string")?;
+        let res = self
+            .emitter()
+            .capabilities(CapabilitiesRequest::default())
+            .await;
+        match res {
+            Err(e) if e.code == ErrorCode::Unimplemented => {}
+            res => expect_refusal(res.map(|_| ()), ErrorCode::PermissionDenied, "caller", "")
+                .context("Capabilities of a caller named by an empty string")?,
+        }
+        let mut st = self.open().await?;
+        self.silent(&mut st).await
     }
 
     async fn malformed(&self) -> anyhow::Result<()> {

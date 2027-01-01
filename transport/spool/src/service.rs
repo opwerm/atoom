@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use atoom_common::refusal;
 use atoom_transport::atoom::transport::v1alpha1::{
-    AckRequest, AckResponse, Delivery, EmitRequest, EmitResponse, Message, ReceiveRequest,
-    ReceiveResponse, TransportService, TransportServiceExt,
+    AckRequest, AckResponse, CapabilitiesRequest, CapabilitiesResponse, Delivery, EmitRequest,
+    EmitResponse, Message, ReceiveRequest, ReceiveResponse, TransportService, TransportServiceExt,
 };
 use buffa::Message as _;
 use connectrpc::error::ErrorCode;
@@ -21,7 +21,7 @@ use connectrpc::{
     ConnectError, RequestContext, Response, Router, ServiceRequest, ServiceResult, ServiceStream,
 };
 
-use crate::{Entry, Error, Spool};
+use crate::{Entry, Error, MAX_EMITTER, MAX_MESSAGE, Spool};
 
 /// The most deliveries in one response when the consumer names none, and the most it may ask for.
 const DEFAULT_BATCH: usize = 64;
@@ -31,8 +31,9 @@ const BATCH_BYTES: usize = 4 << 20;
 /// The most ids in one acknowledgement.
 const MAX_ACK: usize = 10_000;
 
-/// Names the caller of an `Emit` call, or `None` when the caller is not known (the call is then refused: `permission_denied` /
-/// `caller`). The name is the emitter of the delivery, `<actor>@<boundary>` in sluis. It is never a field of the message.
+/// Names the caller of an `Emit` or a `Capabilities` call, or `None` when the caller is not known (the call is then refused:
+/// `permission_denied` / `caller`, as for an empty name; a name over [`MAX_EMITTER`] is `invalid_argument` / `bound` at `emitter`).
+/// The name is the emitter of the delivery, `<actor>@<boundary>` in sluis. It is never a field of the message.
 pub type Identify = Arc<dyn Fn(&RequestContext) -> Option<String> + Send + Sync>;
 
 /// The emit side of one spool.
@@ -68,6 +69,17 @@ impl Emit {
     #[must_use]
     pub fn router(self) -> Router {
         Arc::new(self).register(Router::new())
+    }
+
+    /// The name of the caller, with the refusals of an `Emit`.
+    fn emitter(&self, ctx: &RequestContext) -> Result<String, ConnectError> {
+        let name = (self.identify)(ctx)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| refusal::new(ErrorCode::PermissionDenied, "caller", ""))?;
+        if name.len() > MAX_EMITTER {
+            return Err(refusal::new(ErrorCode::InvalidArgument, "bound", "emitter"));
+        }
+        Ok(name)
     }
 }
 
@@ -129,8 +141,7 @@ impl TransportService for Emit {
         request: ServiceRequest<'_, EmitRequest>,
     ) -> ServiceResult<EmitResponse> {
         // The emitter is the caller as the host names it, never a field of the message.
-        let emitter = (self.identify)(&ctx)
-            .ok_or_else(|| refusal::new(ErrorCode::PermissionDenied, "caller", ""))?;
+        let emitter = self.emitter(&ctx)?;
         let req = request.to_owned_message();
         let m = req
             .message
@@ -172,6 +183,30 @@ impl TransportService for Emit {
     ) -> ServiceResult<AckResponse> {
         unsupported()
     }
+
+    async fn capabilities(
+        &self,
+        ctx: RequestContext,
+        _request: ServiceRequest<'_, CapabilitiesRequest>,
+    ) -> ServiceResult<CapabilitiesResponse> {
+        // Nothing of the spool is read or written.
+        Response::ok(CapabilitiesResponse {
+            emitter: self.emitter(&ctx)?,
+            max_message_bytes: u32::try_from(MAX_MESSAGE).unwrap_or(u32::MAX),
+            ..CapabilitiesResponse::default()
+        })
+    }
+}
+
+/// Whether the entry names its emitter. One that does not is never delivered: it stays on the disk and is said in the log.
+fn named(e: &Entry) -> bool {
+    if e.emitter.is_empty() {
+        tracing::error!(
+            delivery_id = e.seq,
+            "a stored message has no emitter name; it is not delivered"
+        );
+    }
+    !e.emitter.is_empty()
 }
 
 fn delivery(e: Entry) -> Result<Delivery, ConnectError> {
@@ -215,7 +250,7 @@ impl TransportService for Consume {
         let state = (spool, slot, 0u64, tail, Some(Box::pin(closed)));
         let stream = futures::stream::unfold(
             state,
-            move |(spool, slot, cursor, mut tail, mut closed)| async move {
+            move |(spool, slot, mut cursor, mut tail, mut closed)| async move {
                 loop {
                     let s = spool.clone();
                     let after = cursor;
@@ -226,6 +261,11 @@ impl TransportService for Consume {
                         Err(e) => return Some((Err(e), (spool, slot, u64::MAX, tail, None))),
                     };
                     if let Some(last) = entries.last().map(|e| e.seq) {
+                        let entries: Vec<Entry> = entries.into_iter().filter(named).collect();
+                        if entries.is_empty() {
+                            cursor = last;
+                            continue;
+                        }
                         let deliveries = entries
                             .into_iter()
                             .map(delivery)
@@ -266,5 +306,13 @@ impl TransportService for Consume {
         let spool = self.0.clone();
         blocking(move || spool.ack(&ids), "delivery_ids").await?;
         Response::ok(AckResponse::default())
+    }
+
+    async fn capabilities(
+        &self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, CapabilitiesRequest>,
+    ) -> ServiceResult<CapabilitiesResponse> {
+        unsupported()
     }
 }

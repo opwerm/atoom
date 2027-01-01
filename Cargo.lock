@@ -681,6 +681,7 @@ dependencies = [
  "atoom-common",
  "atoom-socket",
  "atoom-transport",
+ "buffa",
  "clap",
  "connectrpc",
  "futures",

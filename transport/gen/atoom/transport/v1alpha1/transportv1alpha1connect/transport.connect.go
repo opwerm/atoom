@@ -43,6 +43,9 @@ const (
 	TransportServiceReceiveProcedure = "/atoom.transport.v1alpha1.TransportService/Receive"
 	// TransportServiceAckProcedure is the fully-qualified name of the TransportService's Ack RPC.
 	TransportServiceAckProcedure = "/atoom.transport.v1alpha1.TransportService/Ack"
+	// TransportServiceCapabilitiesProcedure is the fully-qualified name of the TransportService's
+	// Capabilities RPC.
+	TransportServiceCapabilitiesProcedure = "/atoom.transport.v1alpha1.TransportService/Capabilities"
 )
 
 // TransportServiceClient is a client for the atoom.transport.v1alpha1.TransportService service.
@@ -50,6 +53,7 @@ type TransportServiceClient interface {
 	Emit(context.Context, *connect.Request[v1alpha1.EmitRequest]) (*connect.Response[v1alpha1.EmitResponse], error)
 	Receive(context.Context, *connect.Request[v1alpha1.ReceiveRequest]) (*connect.ServerStreamForClient[v1alpha1.ReceiveResponse], error)
 	Ack(context.Context, *connect.Request[v1alpha1.AckRequest]) (*connect.Response[v1alpha1.AckResponse], error)
+	Capabilities(context.Context, *connect.Request[v1alpha1.CapabilitiesRequest]) (*connect.Response[v1alpha1.CapabilitiesResponse], error)
 }
 
 // NewTransportServiceClient constructs a client for the atoom.transport.v1alpha1.TransportService
@@ -81,14 +85,21 @@ func NewTransportServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(transportServiceMethods.ByName("Ack")),
 			connect.WithClientOptions(opts...),
 		),
+		capabilities: connect.NewClient[v1alpha1.CapabilitiesRequest, v1alpha1.CapabilitiesResponse](
+			httpClient,
+			baseURL+TransportServiceCapabilitiesProcedure,
+			connect.WithSchema(transportServiceMethods.ByName("Capabilities")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // transportServiceClient implements TransportServiceClient.
 type transportServiceClient struct {
-	emit    *connect.Client[v1alpha1.EmitRequest, v1alpha1.EmitResponse]
-	receive *connect.Client[v1alpha1.ReceiveRequest, v1alpha1.ReceiveResponse]
-	ack     *connect.Client[v1alpha1.AckRequest, v1alpha1.AckResponse]
+	emit         *connect.Client[v1alpha1.EmitRequest, v1alpha1.EmitResponse]
+	receive      *connect.Client[v1alpha1.ReceiveRequest, v1alpha1.ReceiveResponse]
+	ack          *connect.Client[v1alpha1.AckRequest, v1alpha1.AckResponse]
+	capabilities *connect.Client[v1alpha1.CapabilitiesRequest, v1alpha1.CapabilitiesResponse]
 }
 
 // Emit calls atoom.transport.v1alpha1.TransportService.Emit.
@@ -106,12 +117,18 @@ func (c *transportServiceClient) Ack(ctx context.Context, req *connect.Request[v
 	return c.ack.CallUnary(ctx, req)
 }
 
+// Capabilities calls atoom.transport.v1alpha1.TransportService.Capabilities.
+func (c *transportServiceClient) Capabilities(ctx context.Context, req *connect.Request[v1alpha1.CapabilitiesRequest]) (*connect.Response[v1alpha1.CapabilitiesResponse], error) {
+	return c.capabilities.CallUnary(ctx, req)
+}
+
 // TransportServiceHandler is an implementation of the atoom.transport.v1alpha1.TransportService
 // service.
 type TransportServiceHandler interface {
 	Emit(context.Context, *connect.Request[v1alpha1.EmitRequest]) (*connect.Response[v1alpha1.EmitResponse], error)
 	Receive(context.Context, *connect.Request[v1alpha1.ReceiveRequest], *connect.ServerStream[v1alpha1.ReceiveResponse]) error
 	Ack(context.Context, *connect.Request[v1alpha1.AckRequest]) (*connect.Response[v1alpha1.AckResponse], error)
+	Capabilities(context.Context, *connect.Request[v1alpha1.CapabilitiesRequest]) (*connect.Response[v1alpha1.CapabilitiesResponse], error)
 }
 
 // NewTransportServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -139,6 +156,12 @@ func NewTransportServiceHandler(svc TransportServiceHandler, opts ...connect.Han
 		connect.WithSchema(transportServiceMethods.ByName("Ack")),
 		connect.WithHandlerOptions(opts...),
 	)
+	transportServiceCapabilitiesHandler := connect.NewUnaryHandler(
+		TransportServiceCapabilitiesProcedure,
+		svc.Capabilities,
+		connect.WithSchema(transportServiceMethods.ByName("Capabilities")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/atoom.transport.v1alpha1.TransportService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case TransportServiceEmitProcedure:
@@ -147,6 +170,8 @@ func NewTransportServiceHandler(svc TransportServiceHandler, opts ...connect.Han
 			transportServiceReceiveHandler.ServeHTTP(w, r)
 		case TransportServiceAckProcedure:
 			transportServiceAckHandler.ServeHTTP(w, r)
+		case TransportServiceCapabilitiesProcedure:
+			transportServiceCapabilitiesHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -166,4 +191,8 @@ func (UnimplementedTransportServiceHandler) Receive(context.Context, *connect.Re
 
 func (UnimplementedTransportServiceHandler) Ack(context.Context, *connect.Request[v1alpha1.AckRequest]) (*connect.Response[v1alpha1.AckResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.transport.v1alpha1.TransportService.Ack is not implemented"))
+}
+
+func (UnimplementedTransportServiceHandler) Capabilities(context.Context, *connect.Request[v1alpha1.CapabilitiesRequest]) (*connect.Response[v1alpha1.CapabilitiesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("atoom.transport.v1alpha1.TransportService.Capabilities is not implemented"))
 }

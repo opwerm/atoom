@@ -16,9 +16,10 @@ import (
 // The procedure names are part of the contract: a driver in another language is dialled by them.
 func TestTheProceduresHaveTheNamesOfTheContract(t *testing.T) {
 	for got, want := range map[string]string{
-		transportv1alpha1connect.TransportServiceEmitProcedure:    "/atoom.transport.v1alpha1.TransportService/Emit",
-		transportv1alpha1connect.TransportServiceReceiveProcedure: "/atoom.transport.v1alpha1.TransportService/Receive",
-		transportv1alpha1connect.TransportServiceAckProcedure:     "/atoom.transport.v1alpha1.TransportService/Ack",
+		transportv1alpha1connect.TransportServiceEmitProcedure:         "/atoom.transport.v1alpha1.TransportService/Emit",
+		transportv1alpha1connect.TransportServiceReceiveProcedure:      "/atoom.transport.v1alpha1.TransportService/Receive",
+		transportv1alpha1connect.TransportServiceAckProcedure:          "/atoom.transport.v1alpha1.TransportService/Ack",
+		transportv1alpha1connect.TransportServiceCapabilitiesProcedure: "/atoom.transport.v1alpha1.TransportService/Capabilities",
 	} {
 		if got != want {
 			t.Errorf("procedure = %q, want %q", got, want)

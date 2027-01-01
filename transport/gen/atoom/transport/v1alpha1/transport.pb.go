@@ -24,6 +24,97 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// CapabilitiesRequest asks what an Emit of this caller would meet.
+type CapabilitiesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CapabilitiesRequest) Reset() {
+	*x = CapabilitiesRequest{}
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CapabilitiesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CapabilitiesRequest) ProtoMessage() {}
+
+func (x *CapabilitiesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CapabilitiesRequest.ProtoReflect.Descriptor instead.
+func (*CapabilitiesRequest) Descriptor() ([]byte, []int) {
+	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{0}
+}
+
+// CapabilitiesResponse is what an Emit of this caller would meet now. Nothing is sent or stored to answer it. It is an early check and
+// not a promise: a driver started again may answer otherwise.
+type CapabilitiesResponse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Emitter         string                 `protobuf:"bytes,1,opt,name=emitter,proto3" json:"emitter,omitempty"`                                           // exactly the Delivery.emitter this caller's messages get now; never empty
+	MaxMessageBytes uint32                 `protobuf:"varint,2,opt,name=max_message_bytes,json=maxMessageBytes,proto3" json:"max_message_bytes,omitempty"` // the driver's bound on the Protobuf encoding of Message (id and payload); 0: not told
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *CapabilitiesResponse) Reset() {
+	*x = CapabilitiesResponse{}
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CapabilitiesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CapabilitiesResponse) ProtoMessage() {}
+
+func (x *CapabilitiesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CapabilitiesResponse.ProtoReflect.Descriptor instead.
+func (*CapabilitiesResponse) Descriptor() ([]byte, []int) {
+	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *CapabilitiesResponse) GetEmitter() string {
+	if x != nil {
+		return x.Emitter
+	}
+	return ""
+}
+
+func (x *CapabilitiesResponse) GetMaxMessageBytes() uint32 {
+	if x != nil {
+		return x.MaxMessageBytes
+	}
+	return 0
+}
+
 // Message is one message: its unique id and its payload. The field numbers are those of the message before it was made generic, so
 // the bytes of a message kept by a driver (a spool's segment, a stream, a queue) read the same.
 type Message struct {
@@ -36,7 +127,7 @@ type Message struct {
 
 func (x *Message) Reset() {
 	*x = Message{}
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[0]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -48,7 +139,7 @@ func (x *Message) String() string {
 func (*Message) ProtoMessage() {}
 
 func (x *Message) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[0]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -61,7 +152,7 @@ func (x *Message) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Message.ProtoReflect.Descriptor instead.
 func (*Message) Descriptor() ([]byte, []int) {
-	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{0}
+	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Message) GetId() string {
@@ -89,7 +180,7 @@ type EmitRequest struct {
 
 func (x *EmitRequest) Reset() {
 	*x = EmitRequest{}
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[1]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -101,7 +192,7 @@ func (x *EmitRequest) String() string {
 func (*EmitRequest) ProtoMessage() {}
 
 func (x *EmitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[1]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -114,7 +205,7 @@ func (x *EmitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EmitRequest.ProtoReflect.Descriptor instead.
 func (*EmitRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{1}
+	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *EmitRequest) GetMessage() *Message {
@@ -140,7 +231,7 @@ type EmitResponse struct {
 
 func (x *EmitResponse) Reset() {
 	*x = EmitResponse{}
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[2]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -152,7 +243,7 @@ func (x *EmitResponse) String() string {
 func (*EmitResponse) ProtoMessage() {}
 
 func (x *EmitResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[2]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -165,7 +256,7 @@ func (x *EmitResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EmitResponse.ProtoReflect.Descriptor instead.
 func (*EmitResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{2}
+	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{4}
 }
 
 // ReceiveRequest opens the stream of deliveries.
@@ -178,7 +269,7 @@ type ReceiveRequest struct {
 
 func (x *ReceiveRequest) Reset() {
 	*x = ReceiveRequest{}
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[3]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -190,7 +281,7 @@ func (x *ReceiveRequest) String() string {
 func (*ReceiveRequest) ProtoMessage() {}
 
 func (x *ReceiveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[3]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -203,7 +294,7 @@ func (x *ReceiveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReceiveRequest.ProtoReflect.Descriptor instead.
 func (*ReceiveRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{3}
+	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ReceiveRequest) GetMaxBatch() uint32 {
@@ -225,7 +316,7 @@ type Delivery struct {
 
 func (x *Delivery) Reset() {
 	*x = Delivery{}
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[4]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -237,7 +328,7 @@ func (x *Delivery) String() string {
 func (*Delivery) ProtoMessage() {}
 
 func (x *Delivery) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[4]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -250,7 +341,7 @@ func (x *Delivery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Delivery.ProtoReflect.Descriptor instead.
 func (*Delivery) Descriptor() ([]byte, []int) {
-	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{4}
+	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Delivery) GetDeliveryId() uint64 {
@@ -284,7 +375,7 @@ type ReceiveResponse struct {
 
 func (x *ReceiveResponse) Reset() {
 	*x = ReceiveResponse{}
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[5]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -296,7 +387,7 @@ func (x *ReceiveResponse) String() string {
 func (*ReceiveResponse) ProtoMessage() {}
 
 func (x *ReceiveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[5]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -309,7 +400,7 @@ func (x *ReceiveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReceiveResponse.ProtoReflect.Descriptor instead.
 func (*ReceiveResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{5}
+	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ReceiveResponse) GetDeliveries() []*Delivery {
@@ -329,7 +420,7 @@ type AckRequest struct {
 
 func (x *AckRequest) Reset() {
 	*x = AckRequest{}
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[6]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -341,7 +432,7 @@ func (x *AckRequest) String() string {
 func (*AckRequest) ProtoMessage() {}
 
 func (x *AckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[6]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -354,7 +445,7 @@ func (x *AckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckRequest.ProtoReflect.Descriptor instead.
 func (*AckRequest) Descriptor() ([]byte, []int) {
-	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{6}
+	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AckRequest) GetDeliveryIds() []uint64 {
@@ -373,7 +464,7 @@ type AckResponse struct {
 
 func (x *AckResponse) Reset() {
 	*x = AckResponse{}
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[7]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -385,7 +476,7 @@ func (x *AckResponse) String() string {
 func (*AckResponse) ProtoMessage() {}
 
 func (x *AckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[7]
+	mi := &file_atoom_transport_v1alpha1_transport_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -398,14 +489,18 @@ func (x *AckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckResponse.ProtoReflect.Descriptor instead.
 func (*AckResponse) Descriptor() ([]byte, []int) {
-	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{7}
+	return file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP(), []int{9}
 }
 
 var File_atoom_transport_v1alpha1_transport_proto protoreflect.FileDescriptor
 
 const file_atoom_transport_v1alpha1_transport_proto_rawDesc = "" +
 	"\n" +
-	"(atoom/transport/v1alpha1/transport.proto\x12\x18atoom.transport.v1alpha1\"@\n" +
+	"(atoom/transport/v1alpha1/transport.proto\x12\x18atoom.transport.v1alpha1\"\x15\n" +
+	"\x13CapabilitiesRequest\"\\\n" +
+	"\x14CapabilitiesResponse\x12\x18\n" +
+	"\aemitter\x18\x01 \x01(\tR\aemitter\x12*\n" +
+	"\x11max_message_bytes\x18\x02 \x01(\rR\x0fmaxMessageBytes\"@\n" +
 	"\aMessage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\apayload\x18\x02 \x01(\fR\apayloadJ\x04\b\x03\x10\x04R\x05usage\"f\n" +
@@ -427,11 +522,12 @@ const file_atoom_transport_v1alpha1_transport_proto_rawDesc = "" +
 	"\n" +
 	"AckRequest\x12!\n" +
 	"\fdelivery_ids\x18\x01 \x03(\x04R\vdeliveryIds\"\r\n" +
-	"\vAckResponse2\x9f\x02\n" +
+	"\vAckResponse2\x8e\x03\n" +
 	"\x10TransportService\x12U\n" +
 	"\x04Emit\x12%.atoom.transport.v1alpha1.EmitRequest\x1a&.atoom.transport.v1alpha1.EmitResponse\x12`\n" +
 	"\aReceive\x12(.atoom.transport.v1alpha1.ReceiveRequest\x1a).atoom.transport.v1alpha1.ReceiveResponse0\x01\x12R\n" +
-	"\x03Ack\x12$.atoom.transport.v1alpha1.AckRequest\x1a%.atoom.transport.v1alpha1.AckResponseB\xf3\x01\n" +
+	"\x03Ack\x12$.atoom.transport.v1alpha1.AckRequest\x1a%.atoom.transport.v1alpha1.AckResponse\x12m\n" +
+	"\fCapabilities\x12-.atoom.transport.v1alpha1.CapabilitiesRequest\x1a..atoom.transport.v1alpha1.CapabilitiesResponseB\xf3\x01\n" +
 	"\x1ccom.atoom.transport.v1alpha1B\x0eTransportProtoP\x01ZAatoom.id/transport/gen/atoom/transport/v1alpha1;transportv1alpha1\xa2\x02\x03ATX\xaa\x02\x18Atoom.Transport.V1alpha1\xca\x02\x18Atoom\\Transport\\V1alpha1\xe2\x02$Atoom\\Transport\\V1alpha1\\GPBMetadata\xea\x02\x1aAtoom::Transport::V1alpha1b\x06proto3"
 
 var (
@@ -446,29 +542,33 @@ func file_atoom_transport_v1alpha1_transport_proto_rawDescGZIP() []byte {
 	return file_atoom_transport_v1alpha1_transport_proto_rawDescData
 }
 
-var file_atoom_transport_v1alpha1_transport_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_atoom_transport_v1alpha1_transport_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_atoom_transport_v1alpha1_transport_proto_goTypes = []any{
-	(*Message)(nil),         // 0: atoom.transport.v1alpha1.Message
-	(*EmitRequest)(nil),     // 1: atoom.transport.v1alpha1.EmitRequest
-	(*EmitResponse)(nil),    // 2: atoom.transport.v1alpha1.EmitResponse
-	(*ReceiveRequest)(nil),  // 3: atoom.transport.v1alpha1.ReceiveRequest
-	(*Delivery)(nil),        // 4: atoom.transport.v1alpha1.Delivery
-	(*ReceiveResponse)(nil), // 5: atoom.transport.v1alpha1.ReceiveResponse
-	(*AckRequest)(nil),      // 6: atoom.transport.v1alpha1.AckRequest
-	(*AckResponse)(nil),     // 7: atoom.transport.v1alpha1.AckResponse
+	(*CapabilitiesRequest)(nil),  // 0: atoom.transport.v1alpha1.CapabilitiesRequest
+	(*CapabilitiesResponse)(nil), // 1: atoom.transport.v1alpha1.CapabilitiesResponse
+	(*Message)(nil),              // 2: atoom.transport.v1alpha1.Message
+	(*EmitRequest)(nil),          // 3: atoom.transport.v1alpha1.EmitRequest
+	(*EmitResponse)(nil),         // 4: atoom.transport.v1alpha1.EmitResponse
+	(*ReceiveRequest)(nil),       // 5: atoom.transport.v1alpha1.ReceiveRequest
+	(*Delivery)(nil),             // 6: atoom.transport.v1alpha1.Delivery
+	(*ReceiveResponse)(nil),      // 7: atoom.transport.v1alpha1.ReceiveResponse
+	(*AckRequest)(nil),           // 8: atoom.transport.v1alpha1.AckRequest
+	(*AckResponse)(nil),          // 9: atoom.transport.v1alpha1.AckResponse
 }
 var file_atoom_transport_v1alpha1_transport_proto_depIdxs = []int32{
-	0, // 0: atoom.transport.v1alpha1.EmitRequest.message:type_name -> atoom.transport.v1alpha1.Message
-	0, // 1: atoom.transport.v1alpha1.Delivery.message:type_name -> atoom.transport.v1alpha1.Message
-	4, // 2: atoom.transport.v1alpha1.ReceiveResponse.deliveries:type_name -> atoom.transport.v1alpha1.Delivery
-	1, // 3: atoom.transport.v1alpha1.TransportService.Emit:input_type -> atoom.transport.v1alpha1.EmitRequest
-	3, // 4: atoom.transport.v1alpha1.TransportService.Receive:input_type -> atoom.transport.v1alpha1.ReceiveRequest
-	6, // 5: atoom.transport.v1alpha1.TransportService.Ack:input_type -> atoom.transport.v1alpha1.AckRequest
-	2, // 6: atoom.transport.v1alpha1.TransportService.Emit:output_type -> atoom.transport.v1alpha1.EmitResponse
-	5, // 7: atoom.transport.v1alpha1.TransportService.Receive:output_type -> atoom.transport.v1alpha1.ReceiveResponse
-	7, // 8: atoom.transport.v1alpha1.TransportService.Ack:output_type -> atoom.transport.v1alpha1.AckResponse
-	6, // [6:9] is the sub-list for method output_type
-	3, // [3:6] is the sub-list for method input_type
+	2, // 0: atoom.transport.v1alpha1.EmitRequest.message:type_name -> atoom.transport.v1alpha1.Message
+	2, // 1: atoom.transport.v1alpha1.Delivery.message:type_name -> atoom.transport.v1alpha1.Message
+	6, // 2: atoom.transport.v1alpha1.ReceiveResponse.deliveries:type_name -> atoom.transport.v1alpha1.Delivery
+	3, // 3: atoom.transport.v1alpha1.TransportService.Emit:input_type -> atoom.transport.v1alpha1.EmitRequest
+	5, // 4: atoom.transport.v1alpha1.TransportService.Receive:input_type -> atoom.transport.v1alpha1.ReceiveRequest
+	8, // 5: atoom.transport.v1alpha1.TransportService.Ack:input_type -> atoom.transport.v1alpha1.AckRequest
+	0, // 6: atoom.transport.v1alpha1.TransportService.Capabilities:input_type -> atoom.transport.v1alpha1.CapabilitiesRequest
+	4, // 7: atoom.transport.v1alpha1.TransportService.Emit:output_type -> atoom.transport.v1alpha1.EmitResponse
+	7, // 8: atoom.transport.v1alpha1.TransportService.Receive:output_type -> atoom.transport.v1alpha1.ReceiveResponse
+	9, // 9: atoom.transport.v1alpha1.TransportService.Ack:output_type -> atoom.transport.v1alpha1.AckResponse
+	1, // 10: atoom.transport.v1alpha1.TransportService.Capabilities:output_type -> atoom.transport.v1alpha1.CapabilitiesResponse
+	7, // [7:11] is the sub-list for method output_type
+	3, // [3:7] is the sub-list for method input_type
 	3, // [3:3] is the sub-list for extension type_name
 	3, // [3:3] is the sub-list for extension extendee
 	0, // [0:3] is the sub-list for field type_name
@@ -485,7 +585,7 @@ func file_atoom_transport_v1alpha1_transport_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atoom_transport_v1alpha1_transport_proto_rawDesc), len(file_atoom_transport_v1alpha1_transport_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
