@@ -14,7 +14,7 @@ use connectrpc::error::ErrorCode;
 use futures::{StreamExt, TryStreamExt};
 
 use super::restore::kept;
-use super::{Suite, absent, del, expect_refusal, index, put};
+use super::{Suite, absent, del, expect_refusal, index, put, refusal_of};
 use crate::rules::{MAX_EXPORT_PREFIXES, MAX_RESTORE, ms_to_ts, now_ms};
 use crate::{Case, boxed, run_case, skip_case};
 
@@ -471,12 +471,20 @@ impl Suite {
             "address",
             Some("prefixes[1]"),
         )?;
+        // A server that refuses unknown names (record 0104) answers before the driver does, with its own reason.
+        let res = self
+            .export(vec![prefix], buffa::EnumValue::from(99))
+            .await
+            .map(|_| ());
+        let unknown = res
+            .as_ref()
+            .err()
+            .and_then(refusal_of)
+            .is_some_and(|r| r.reason == "unknown_name");
         expect_refusal(
-            self.export(vec![prefix], buffa::EnumValue::from(99))
-                .await
-                .map(|_| ()),
+            res,
             ErrorCode::InvalidArgument,
-            "guarantee",
+            if unknown { "unknown_name" } else { "guarantee" },
             Some("at_least"),
         )?;
         Ok(())
