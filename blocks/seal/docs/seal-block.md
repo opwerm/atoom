@@ -138,16 +138,16 @@ Every answer of `Mac` says in `proven_wraps` whether the data key is one of [pro
 
 ### What a writer of the store can still do
 
-Proven wraps stop a writer from choosing a key. They do not make the store harmless. With `WrapsProven`, somebody who writes the store and holds no listed wrapping key can still:
+Proven wraps stop a writer from choosing a key. They do not make the store harmless. With `WrapsProven`, somebody who writes the store and holds no listed wrapping key can still do this, among other things:
 
-- **Remove items.** A key whose wraps are gone is gone, with what it sealed. A removed mark lets a compromised generation seal again, unless the least generation is above it. A removed counter lets a generation seal past its limit.
+- **Remove or damage items.** A key with no good wrap left is lost, with what it sealed, once no instance holds it in memory. With a compromised mark and the newer generations removed, an instance that is started again can seal under the compromised generation, unless the least generation is above it. A removed counter lets a generation seal past its limit.
 - **Put back old items.** A proven wrap that was removed or erased is still genuine: put back, it opens again. An instance that has just started, with no least generation, has only the store to go by, so with the newer items gone it seals under an older generation.
-- **Make a number again.** With the newest generation removed, an instance that never saw it makes that number again at its next rotation, with another key.
+- **Make a number again.** With the newest generation removed, an instance that has not used it since its start makes that number again at its next rotation, with another key.
 - **Make a value that `Open` accepts, until `Options.OpenFirstFormUntil`.** Until then `Open` uses a wrap of the first form, which anybody with a recipient's public key can make ([the move](#moving-to-proven-wraps)).
-- **Stop the service.** A line that has no usable key yet waits at items that do not open, at whatever number. On a line in use, removing or garbling the generation in use refuses seals until a `Rotate` or a repair. Filling the numbers above it refuses a rotation. A planted counter or mark rotates early, or stops seals.
-- **Garble the wrap of another recipient.** A `Rewrap` sees that a wrap is there, not that it opens. That node reports `wrap.untrusted`; the repair is below.
+- **Stop the service.** A line that has no usable key and no least generation waits at items that do not open, at whatever number. With a least generation, `Rotate` ends it. On a line in use, a running instance can refuse seals until a `Rotate` or a repair when the generation in use is removed or damaged. Filling the numbers above it refuses a rotation. A planted counter or mark rotates early, or stops seals.
+- **Damage a wrap.** The node that the wrap is for cannot use it and reports `wrap.untrusted` when it reads it; the repair is below.
 
-A holder of a listed wrapping key, a recipient or a former maker, can do more: it can make wraps that the others accept, up to 1024 generations above the current one at each step. With `WrapsFirstForm`, none of the above is the limit: a public key is enough to plant a key. For [data keys under the root](#data-keys-under-the-root), that section says what a writer can do.
+A holder of a listed wrapping key, a recipient or a former maker, and who writes the store, can do more: it can make wraps that the others accept. On a line that has a key, each is at most 1024 generations above the current one; on a line that has none, at any number. With `WrapsFirstForm` a recipient's public key is enough to plant a key. For [data keys under the root](#data-keys-under-the-root), that section says what a writer can do.
 
 ### What the store still needs
 

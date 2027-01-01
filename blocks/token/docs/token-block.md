@@ -164,17 +164,19 @@ In `EntriesProven` an entry that is not believed stays in the item as it was, so
 
 Steps 3 and 5 cannot be made at once. A block in `EntriesProven` makes no data key for a ring in use, so between them the ring is **reconciled once in `EntriesUnproven` over the seal block with proven wraps**: a run of a few seconds, an instance that starts and calls `Reconcile`. It puts new proofs on the keys that its slots hold, on the pairs with a blob and on the revocations. A block that is switched without that run does not start, or answers `unavailable`, reason `seal`, and its error says so. A host that can let every token signed so far go removes the ring's item in its place, and names the kids it had revoked in `Options.Revoked`.
 
-**What a writer of the item can still do**, also in `EntriesProven`:
+The rights to write the store stay as narrow as before. Keep a list of the kids that must never be used again in `Options.Revoked`; it holds whatever the item says.
+
+**What a writer of the store can still do**, also in `EntriesProven`, among other things:
 
 - remove entries, or the item. Revocations go with them (`Options.Revoked` holds), and a key that joins again may sign before every copy of the key set has it;
-- take the item out, so that the next call starts a new ring, and put it back: if the data key was garbled too, the revocations in it no longer prove anything. It is the same as taking them out;
+- take out the item and the data key of its proofs, so that the next call starts a new ring with a new key, and then put the item back: its revocations no longer prove anything. It is the same as taking them out;
 - put back an entry as it was before, with the proof it had: a key that was retiring or active is taken as such again, and a revocation that was made later is gone. For a wrapped pair, only within the time of its generation; a pair's blob and state are not covered, so a writer can also stop it from signing;
-- add entries that are not believed, up to the size of the item, and make the block ask the seal block about them;
-- change what no entry holds, the ring's recorded interval, and have the ring refused;
-- **stop the ring** by taking away or garbling the data key of the proofs, where the seal block keeps it: every call that needs a proof is then `unavailable`, reason `seal`, and no other key is made over the entries. The remedy is the operator's: note the revoked kids for `Options.Revoked` and remove the ring's item, or stop every instance and run the ring once in `EntriesUnproven` as in [the move](#the-proof-of-an-entry), which replaces the key and keeps the revocations in the item, but believes what the writer put there for that run;
+- add entries that are not believed, and make the block ask the seal block about them;
+- in a ring of wrapped pairs, change the recorded interval, which no proof covers, and have the ring refused;
+- **stop the ring** by taking away or garbling the data key of the proofs, where the seal block keeps it: every call that needs a proof is then `unavailable`, reason `seal`, and no other key is made over the entries. The remedy is the operator's: note the revoked kids for `Options.Revoked` and remove the ring's item, or stop every instance and run the ring once in `EntriesUnproven` as in [the move](#the-proof-of-an-entry). That run keeps the revocations that are still in the item, and it also believes what the writer put there;
 - against a **minter**, which opens nothing and believes the item: an entry for a generation can keep it from making that generation, and signing then stops. The minter does not count an entry whose kid is revoked in the item, or that cannot be a pair (no valid kid, no blob, no public key, a kid that is not the key's thumbprint). **A `Revoke` of the kid made on a server**, whose seal block is there to prove it, ends an entry that can.
 
-In `EntriesUnproven` a writer can do what it could before there were proofs.
+In `EntriesUnproven` a writer can also add a public key whose tokens verify, as before there were proofs.
 
 ## The wrapped-pair ring
 

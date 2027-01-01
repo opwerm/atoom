@@ -1,6 +1,6 @@
 # 0050. Working keys are wrapped, and the token block's ring mints its own generations
 
-Status: accepted, 2026-12-16 (owner decision). Amends [0020](0020-the-token-block-is-stateless.md) (the token block signs through the seal block; under a wrapped source the private key is opened in memory) and [0024](0024-the-rotation-ring-of-the-token-block.md) ("a rotation is a new KMS key and a restart" no longer holds for a wrapped source: the ring mints). [Record 0016](0016-the-key-port-signs-digests.md) is unaffected for keys that are not extractable. Amended by [0096](0096-what-the-store-holds-is-data-never-a-proof.md): a pair of a ring is believed when it has a proof.
+Status: accepted, 2026-12-16 (owner decision). Amends [0020](0020-the-token-block-is-stateless.md) (the token block signs through the seal block; under a wrapped source the private key is opened in memory) and [0024](0024-the-rotation-ring-of-the-token-block.md) ("a rotation is a new KMS key and a restart" no longer holds for a wrapped source: the ring mints). [Record 0016](0016-the-key-port-signs-digests.md) is unaffected for keys that are not extractable. Amended by [0096](0096-what-the-store-holds-is-data-never-a-proof.md): in `EntriesProven` a pair of a ring is believed when it has a proof, or when the seal block opens its blob.
 
 ## Context
 
