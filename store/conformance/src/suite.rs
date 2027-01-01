@@ -1799,6 +1799,8 @@ impl Suite {
             let got = self.get(&k, true).await;
             // On a busy machine the answers can come after the expiry: such a run says nothing about a live counter.
             if now_ms() >= expires && run < TIMELY_RUNS {
+                // Its item is past its expiry, so the cleanup at the end, which lists what is live, would not meet it.
+                self.transact(vec![], vec![], vec![del(&k)]).await?;
                 run += 1;
                 continue;
             }
