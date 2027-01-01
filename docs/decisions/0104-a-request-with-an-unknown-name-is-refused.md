@@ -35,7 +35,7 @@ In a request stream the host's interceptor has wrapped the stream before a messa
 - `codec.HandlerOptions` has it. `codec.CoreHandlerOptions` is for the handlers of the key and seal contracts. `codec.RefuseUnknown()` switches it on and `codec.IgnoreUnknown()` off.
 - connect-go reads a request with a codec before any interceptor, and wraps an error of the codec so that a `Refusal` is lost. So the codec does not fail: for JSON it reads strictly first, and on a failure reads as before and notes the place of the unknown name in the message, under a field number that Protobuf reserves, with a value that only this process knows. The interceptor refuses, or walks the decoded message for unknown fields and enum numbers. The switches are codecs, so the last one wins however a host nests its options.
 - The observer is told: `Outcome.Reason` is `unknown_name`, and `Outcome.UnknownField` is the place, on the server's side. The OpenTelemetry library of atoom counts the reason and not the place, because a caller chooses the names.
-- `codec.CheckUnknownName` is the case of the conformance kits: a name at the top in JSON, a field in binary, and a name inside a nested message where the service has one. It is in the kits of the ports whose drivers are all in Go, and of the token block.
+- `codec.CheckUnknownName` is the case of the conformance kits: a name at the top in JSON, a field in binary, and a name inside a nested message where the service has one. It is in the kits of the ports whose drivers are all in Go, and of the token block. The kits written in Rust have the same case (`atoom_socket::check_unknown_name`). The kits of key and seal have none.
 
 ### How it is built in Rust
 
