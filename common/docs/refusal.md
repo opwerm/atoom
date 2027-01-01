@@ -39,11 +39,13 @@ s.Handler(codec.RefuseUnknown())      // key and seal: switched on
 s.Handler(codec.IgnoreUnknown())      // the others: switched off
 ```
 
-A handler of a host's own is built with `codec.HandlerOptions` (or `codec.CoreHandlerOptions` for a handler of the key or seal contract). A Rust server does not refuse yet.
+A handler of a host's own is built with `codec.HandlerOptions` (or `codec.CoreHandlerOptions` for a handler of the key or seal contract).
+
+In Rust `serve`, `serve_tls` and `in_process` refuse by themselves; the switches and a host's own contracts are in [what a host adds](../../socket/docs/host.md#unknown-names-in-a-request).
 
 ### What is tested
 
-The tests are in `common/codec`.
+The tests of Go are in `common/codec`.
 
 | Case | What happens | Test |
 | --- | --- | --- |
@@ -62,6 +64,22 @@ The tests are in `common/codec`.
 | the observer | told the reason and the place on the server's side | `TestTheObserverIsToldOfAnUnknownName` |
 | a handler made without the rule | the test fails | `TestEveryHandlerOfTheRepositoryHasTheRule` |
 | the case of the conformance kits | passes a server with the rule, fails one without | `TestCheckUnknownName` |
+
+The tests of Rust are in `socket/src/unknown/tests.rs`, and those of the thin mains beside the drivers.
+
+| Case | What happens | Test |
+| --- | --- | --- |
+| a field at the top, nested, in a list, in a map's value, in a oneof; both spellings; map keys | refused with its place, or served when declared | `a_name_in_json_is_found_at_every_place`, `what_the_contract_declares_passes_in_json`, `a_field_number_in_binary_is_found_at_every_place` |
+| an unknown enum word or number | refused with the place of the field | `an_enum_value_that_is_not_declared_is_refused` |
+| a name that does not look like one | only the place is said | `a_name_is_repeated_only_when_it_looks_like_one` |
+| 100,000 unknown names, deep nesting | refused with a short answer | `hostile_requests_are_refused_with_a_short_answer` |
+| a host's own contract, a list of enums, a long place | refused once the descriptor set is given | `a_host_gives_the_descriptions_of_its_own_contracts` |
+| key and seal, as they are and switched on | served, then refused | `key_and_seal_are_lenient_until_the_host_says_otherwise` |
+| a unary call, compressed too, and over gRPC | the handler does not run | `a_unary_call_with_an_unknown_name_never_reaches_the_handler` |
+| a later message of a request stream, a handler that ignores the error | the call ends with the refusal | `a_request_stream_is_refused_at_any_message` |
+| the switch off; a host's interceptor | served; the interceptor sees no refused call | `the_switch_turns_it_off_and_the_hosts_layers_come_after` |
+| a contract with no description, a service made without the rule | the test fails | `every_contract_of_the_repository_is_described`, `no_service_is_made_without_the_rule` |
+| a thin main over a real socket | refused, and nothing is written | `a_request_with_an_unknown_name_is_refused_and_writes_nothing` (`blob/fs`), `a_request_with_an_unknown_name_is_refused` (`destination/dir`) |
 
 ## Go
 
