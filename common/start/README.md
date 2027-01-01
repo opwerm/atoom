@@ -68,13 +68,19 @@ return err
 - **An error that `again` answers with nothing is returned as it is,** with its own text, and so is an `again` that is nil: then there is one attempt.
 - **The check of `Ready` answers in its own words:** its error's text goes into the log. It heeds its context: a check that does not holds the probe open.
 - **`Temporary` reads Connect errors and deadlines.** For a database or another client, pass a function of your own as `again`. [`key/sealed`](../../key/sealed) has a longer list, for a program that only opens keys.
-- **`connection lost` is every `unavailable` that the client made itself,** so also a TLS handshake that fails (a wrong certificate authority too) and an HTTP 429, 502, 503 or 504 of a proxy with no Connect error in it. A connection that breaks in the middle of an answer can be `unknown` instead, which is not temporary.
+- **`connection lost` is every `unavailable` that the client made itself,** so also a TLS handshake that fails (a wrong certificate authority too) and an HTTP 429, 502, 503 or 504 of a proxy with no Connect error in it. A reset connection and a broken pipe are `connection lost` too, although Connect gives them the code `canceled`, also in the middle of an answer. A connection that is closed, not reset, in the middle of an answer can be `unknown`, which is not temporary.
+- **A setting that is wrong can read as `connection lost`:** a URL with no scheme does, and so does a wrong certificate authority, and `Wait` then tries until `Max`.
+- **`locked` can last for years** when it comes from the large-file port, where it is a file that a retention rule holds.
 - **The store drivers of atoom (DynamoDB, PostgreSQL) answer `unavailable` also for a denied access or a missing table,** so that `Temporary` then waits the whole `Max` for something no wait repairs. Their journal says what it was.
+- **Nothing answers the health paths while `Wait` waits,** as no listener is served yet: a liveness probe must allow for `Max`.
+- **`Ready` is for the inside only:** do not put a health path where the public reaches it, as every request runs the check.
 - **After the limit of `socket.WaitFor`** a program may go on, and let its one call say what is wrong. It asks `errors.Is(err, socket.ErrNotListening)`.
 - **`Run` cuts nothing off.** Each `Stop` gets a context that ends after `grace`, and decides what to do then. `HTTP` calls `Shutdown` only: a handler that still runs then ends with the process. A long-lived stream of your own is yours to end.
-- **A stop that did not finish is not a failed unit.** When a `Stop` returns `context.DeadlineExceeded` and nothing else failed, the error of `Run` answers to `errors.Is(err, start.ErrStopUnfinished)`. A program that restarts with one slow request still open logs it and ends with exit code 0.
+- **A stop that did not finish is not a failed unit.** When a `Stop` returns after its context ended, with `context.DeadlineExceeded` and nothing joined to it, and nothing else failed, the error of `Run` answers to `errors.Is(err, start.ErrStopUnfinished)`. A program that restarts with one slow request still open logs it and ends with exit code 0. A `Stop` that fails by a shorter time limit of its own is a failure. A unit that is itself a `Run`, and says that a stop of its own did not finish, counts the same way.
+- **A `grace` under about 6 seconds often gives `ErrStopUnfinished`,** because `http.Server` holds a connection that sent nothing for 5 seconds.
+- **The first failure is returned,** and each later one is logged to `slog.Default()` with the name of its unit.
 - **A `Serve` that does not end.** `Run` returns once every `Stop` and every `Serve` has returned. A `Serve` whose `Stop` returned an error is the exception: it is waited for one second after the last `Stop` returned, and then left running, to end with the process. A `Stop` that never returns holds `Run`.
-- **A `Unit` of your own:** `Stop` may be called before `Serve` has begun, and `Serve` then returns at once. After its `Stop`, `Serve` returns nil or `http.ErrServerClosed`; any other error is a failure.
+- **A `Unit` of your own:** `Stop` may be called before `Serve` has begun, and `Serve` then returns at once. After its `Stop`, `Serve` returns nil or `http.ErrServerClosed`; any other error is a failure, also one that is joined to `http.ErrServerClosed`. A unit with no `Serve` or no `Stop` is an error before anything is served.
 
 ## A second signal
 
@@ -84,7 +90,7 @@ return err
 
 - **Wait:** `Max` 0, one try. A cold start has seconds, and the platform starts the function again.
 - **`Run`, `Live` and `Ready`** work as anywhere else, for a web server behind an adapter. A function that has no listener calls none of them.
-- **Signals:** only an extension gets a `SIGTERM`.
+- **Signals:** in the extension mode of a thin main (`socket.LambdaMain`), a `SHUTDOWN` of Lambda sends the process a `SIGTERM`, and the program stops as on that signal ([record 0038](../../docs/decisions/0038-how-a-driver-runs-as-a-lambda-extension.md)).
 
 ## Test cases
 
@@ -93,7 +99,7 @@ return err
 | A dependency is away at the start | `Wait` tries again; at `Max` it returns one error |
 | A dependency refuses (a wrong key, no right) | one try, its error at once |
 | A call that hangs | the limit that `try` set ends it; `Max` does not |
-| A stop during the start | `Wait.Do` and `socket.WaitFor` return `context.Canceled` at once |
+| A stop during the start | `Wait.Do` and `socket.WaitFor` return `context.Canceled`, at once for a `try` that heeds its context |
 | A port is taken | the second `net.Listen` fails, before anything is served |
 | A listener fails while serving | all are stopped, its error is returned |
 | A handler outlasts `grace` | it is not cut off; `Run` returns `ErrStopUnfinished`, which wraps the deadline of its stop |
