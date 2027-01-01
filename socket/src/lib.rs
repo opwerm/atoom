@@ -21,6 +21,9 @@
 //!   on every call.
 //! - [`NoEcho`] keeps the values of a request out of the error of a JSON message that cannot be read: [`serve`], [`serve_tls`] and
 //!   [`in_process`] add it. [`check_no_echo`] is the case of the conformance kits for it.
+//! - [`UnknownNames`] refuses a request that holds a field or an enum value its contract does not have (record 0104), with the
+//!   reason [`REASON_UNKNOWN_NAME`]: [`serve`], [`serve_tls`] and [`in_process`] add it, and a setting of their configuration turns
+//!   it off.
 //! - [`restart`] is the restart back-off of a program run by systemd: the sleep before an exit with a failure, by the count of
 //!   failures in a row kept in a small file.
 //! - [`call`] is the deadline and the correlation id of a call, handed down to the calls it makes: [`serve`] reads them from each call it
@@ -61,6 +64,7 @@ pub mod satoken;
 mod server;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod unknown;
 
 pub use call::{Call, HEADER_CORRELATION};
 pub use check::check_no_echo;
@@ -83,6 +87,7 @@ pub use net::{
 };
 pub use noecho::NoEcho;
 pub use server::{DEFAULT_READ_MAX_BYTES, ServerConfig, serve};
+pub use unknown::{REASON_UNKNOWN_NAME, UnknownNames};
 
 /// The version of this build: the version stamped at build time through the environment variable `ATOOM_VERSION` (a release build
 /// sets it), and the version of the workspace otherwise. What the `version` command of a thin main prints.
