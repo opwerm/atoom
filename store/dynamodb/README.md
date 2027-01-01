@@ -28,7 +28,7 @@ mux.Handle(svc.Handler())
 client := storev1alpha1connect.NewItemServiceClient(inMemoryHTTPClient(mux), "http://store")
 ```
 
-The role needs `dynamodb:GetItem`, `BatchGetItem`, `Query`, `PutItem`, `UpdateItem` (for `Add`), `DeleteItem` and `TransactWriteItems` (which needs the item-level actions it carries) on the table, and nothing on any index: there is none. The table is made by the deployment (Terraform, CloudFormation) in the shape of [docs/layout.md](docs/layout.md), "The table", or by `atoom-aws create-table` / `EnsureTable` for a test or a first start; the driver never makes a table by itself.
+The role needs `dynamodb:GetItem`, `BatchGetItem`, `Query`, `PutItem`, `UpdateItem` (for `Add`), `DeleteItem`, `ConditionCheckItem` and `TransactWriteItems` on the table, and nothing on any index: there is none. A transaction needs the right of each action that it carries, and `dynamodb:ConditionCheckItem` is that of a condition on an item that the transaction does not write ([AWS: IAM for transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html)). The table is made by the deployment (Terraform, CloudFormation) in the shape of [docs/layout.md](docs/layout.md), "The table", or by `atoom-aws create-table` / `EnsureTable` for a test or a first start; the driver never makes a table by itself.
 
 ## What it keeps
 
