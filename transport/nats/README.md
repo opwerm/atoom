@@ -32,7 +32,7 @@ path, h := svc.Handler()
 ```go
 svc, err := nats.New(nats.Options{
     JetStream: js,
-    Role:      nats.RoleReceive, // Receive and Ack only; Emit is refused with unimplemented / unsupported
+    Role:      nats.RoleReceive, // Receive and Ack only; Emit and Capabilities are refused with unimplemented / unsupported
     Stream:    "EXAMPLE",
     Consumer:  "consumer",
 })

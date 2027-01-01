@@ -1,6 +1,6 @@
 # transport
 
-The transport port: a durable queue that carries messages from many emitters to one consumer, in order and at least once. As a ConnectRPC contract (`atoom.transport.v1alpha1.TransportService`: `Emit`, `Receive`, `Ack`), its stubs in Go and Rust, its documentation, and a conformance kit.
+The transport port: a durable queue that carries messages from many emitters to one consumer, in order and at least once. As a ConnectRPC contract (`atoom.transport.v1alpha1.TransportService`: `Capabilities`, `Emit`, `Receive`, `Ack`), its stubs in Go and Rust, its documentation, and a conformance kit.
 
 | | Go | Rust |
 | --- | --- | --- |
