@@ -185,7 +185,7 @@ The value is already ciphertext. A host gives the block a namespace of its own o
 
 ### While a store is imported
 
-[`wrapsfile.Import`](wraps-file.md#import) keeps one item, the marker `<prefix>import`, in the store from before its first wrap until the store holds exactly what the file gives. The block looks for it, so that it does not serve from a half-imported store.
+[`wrapsfile.Import`](wraps-file.md#import) keeps the marker `<prefix>import` in the store, and an item of its own run under it, from before its first wrap until the store holds exactly what the file gives. The block looks for the marker, so that it does not serve from a half-imported store.
 
 **Stop every instance before the store is emptied, also when `Erase` empties it. Wait until no call of theirs can still be on its way. Start none until `Import` has ended without an error, or `Abort` has.** Update every instance that shares the store before an import: a release before this one does not look for the marker.
 
