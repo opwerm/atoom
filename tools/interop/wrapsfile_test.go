@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"maps"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -98,11 +99,14 @@ func TestWrapsFileOverMemory(t *testing.T) {
 	t.Cleanup(bstop)
 	client := sealv1alpha1connect.NewSealServiceClient(bhc, "http://seal", call.ClientOptions()...)
 
+	var sealed []*sealv1alpha1.OpenItem
 	sealUnder := func(scope string) {
 		t.Helper()
-		if _, err := client.Seal(ctx, connect.NewRequest(&sealv1alpha1.SealRequest{Purpose: "data", Scope: scope, Address: []string{"a"}, Plaintext: []byte("v")})); err != nil {
+		res, err := client.Seal(ctx, connect.NewRequest(&sealv1alpha1.SealRequest{Purpose: "data", Scope: scope, Address: []string{"a"}, Plaintext: []byte("v")}))
+		if err != nil {
 			t.Fatal(err)
 		}
+		sealed = append(sealed, &sealv1alpha1.OpenItem{Purpose: "data", Scope: scope, Address: []string{"a"}, Envelope: res.Msg.GetEnvelope()})
 	}
 	rotate := func(scope string) {
 		t.Helper()
@@ -143,6 +147,36 @@ func TestWrapsFileOverMemory(t *testing.T) {
 	}
 	if read.Report.Wraps != 5 || read.Report.Marks != 1 || read.Report.Skipped.Unlisted != 5 {
 		t.Fatalf("read %+v", read.Report)
+	}
+
+	// Imported into an empty store, the block with the same key opens there what was sealed, and the mark stays.
+	whole, err := wrapsfile.Read(bytes.NewReader(file), wrapsfile.Expect{Installation: "site-1", Recipients: []*ecdh.PublicKey{main, recovery}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := memoryItems(t)
+	if _, err := doImport(target, whole); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"seal/wrap2/", "seal/mark2/"} {
+		if !maps.Equal(dump(t, target, prefix), dump(t, items, prefix)) {
+			t.Fatalf("other items under %s", prefix)
+		}
+	}
+	restored, err := seal.New(ctx, seal.Options{
+		Keys:  keyv1alpha1connect.NewKeyStoreServiceClient(khc, "http://key", call.ClientOptions()...),
+		Items: target, Installation: "site-1", Purposes: purposes, Rules: seal.AllowAll(), Wraps: seal.WrapsProven,
+		Recipients: func(context.Context) ([]*ecdh.PublicKey, error) { return []*ecdh.PublicKey{main, recovery}, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restored.Close)
+	rhc, rstop := socket.InProcess(restored.Handler())
+	t.Cleanup(rstop)
+	opened, err := sealv1alpha1connect.NewSealServiceClient(rhc, "http://seal", call.ClientOptions()...).Open(ctx, connect.NewRequest(&sealv1alpha1.OpenRequest{Items: sealed}))
+	if err != nil || len(opened.Msg.GetPlaintexts()) != len(sealed) {
+		t.Fatalf("open after the import: %v", err)
 	}
 
 	// The same file from two passes, where nothing changes.

@@ -6,7 +6,7 @@ The `seal` block ([record 0008](../../docs/decisions/0008-blocks.md)): data keys
 | --- | --- |
 | Contract | `atoom.seal.v1alpha1.SealService` ([seal.proto](proto/atoom/seal/v1alpha1/seal.proto)): `Capabilities`, `Seal`, `Open` (batched), `Mac`, `Sign`, `SignWrapped`, `RevokeWrapped`, `PublicKey`, `Rotate`, `Erase`, `Rewrap`, `MarkCompromised`; Go stubs in `gen/` |
 | Library | Go module `atoom.id/blocks/seal`: `seal.New(ctx, seal.Options{Keys, Items, Purposes, Rules, Installation, ...})` returns the block; `Block.Handler()` is the ConnectRPC handler, to mount in-process (`socket.InProcess`) or on a socket (`socket.Serve`); `seal.KeyPurposes` is the block's declaration to its key driver |
-| File of the wraps | package `wrapsfile`: `Export` writes the proven wraps and marks of a store to a file, `Read` checks it with no private key and no store; no import yet ([docs/wraps-file.md](docs/wraps-file.md)) |
+| File of the wraps | package `wrapsfile`: `Export` writes the proven wraps and marks of a store to a file, `Read` checks it with no private key and no store, `Import` loads it into an empty store and `Abort` takes that back; the block does not read the import's marker yet ([docs/wraps-file.md](docs/wraps-file.md)) |
 | Kit | package `conformance` (`conformance.Run(ctx, client, out)`, with the kit's `Purposes()` and `Rules()`), and the command `seal-conformance` (`--key-socket K --store-socket S` hosts the block over two drivers and runs the kit in-process; `--socket P` runs it against a block that another host serves; `--print-declaration`) |
 
 ```go
