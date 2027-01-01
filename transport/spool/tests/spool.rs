@@ -457,7 +457,10 @@ async fn a_stored_message_with_no_emitter_holds_its_segment_until_it_is_acknowle
     };
     ack(vec![2, 3]).await.unwrap();
     assert_eq!(u.spool.depth(), 1);
-    assert!(first.exists(), "the segment of the nameless message is gone");
+    assert!(
+        first.exists(),
+        "the segment of the nameless message is gone"
+    );
     ack(vec![1]).await.unwrap();
     assert_eq!(u.spool.depth(), 0);
     assert!(!first.exists(), "the acknowledged segment stays");
