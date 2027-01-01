@@ -56,10 +56,10 @@ func TestExport(t *testing.T) {
 		first string // the first call that reads items
 	}{
 		{"a snapshot", filled(snapshot), false, "export"},
-		{"an interval", filled(interval), false, "query seal/wrap2/"},
-		{"no export", filled(none), false, "query seal/wrap2/"},
-		{"pages asked for", filled(snapshot), true, "query seal/wrap2/"},
-		{"pages of one item", filled(none), false, "query seal/wrap2/"},
+		{"an interval", filled(interval), false, "query seal/import"},
+		{"no export", filled(none), false, "query seal/import"},
+		{"pages asked for", filled(snapshot), true, "query seal/import"},
+		{"pages of one item", filled(none), false, "query seal/import"},
 	}
 	cases[4].items.page = 1
 	for _, c := range cases {
@@ -125,6 +125,8 @@ func TestExportRefusals(t *testing.T) {
 			{name: "nothing", reason: "nothing", items: func(s *items) { clear(s.all) }},
 			{name: "marks alone", reason: "nothing", items: func(s *items) { clear(s.all); s.mark("-", "data", 1) }},
 			{name: "the first form", reason: "first_form", items: func(s *items) { s.put("seal/wrap/-/data/1/x", nil) }},
+			{name: "an unfinished import", reason: "importing", items: func(s *items) { s.put("seal/import", []byte("{}")) }},
+			{name: "the marker alone", reason: "importing", items: func(s *items) { clear(s.all); s.put("seal/import", nil) }},
 			{name: "a recipient with no key", reason: "unknown_label", options: func(o *wrapsfile.ExportOptions) { o.Require = []*ecdh.PublicKey{otherKey} }},
 			{name: "a maker with no key", reason: "unknown_label", options: func(o *wrapsfile.ExportOptions) { o.Keys = nil }},
 			{name: "no wrap for a required key", reason: "uncovered", items: func(s *items) { s.delete(wrapKey("t-17", "data", 2, recoveryKey)) }},
@@ -234,6 +236,14 @@ func TestExportSkipsTheFirstForm(t *testing.T) {
 			t.Fatal(report, err)
 		}
 	}
+}
+
+// An import that begins while the two passes run is seen at their end.
+func TestExportSeesAnImportThatBeganMeanwhile(t *testing.T) {
+	s := filled(none)
+	between(s, func() { s.put("seal/import", []byte("{}")) })
+	_, _, err := run(t, s, exportOptions(t))
+	wantReason(t, err, wrapsfile.ReasonImporting)
 }
 
 // between runs change once, when the first pass is over and before the second reads its first page.

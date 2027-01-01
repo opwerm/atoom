@@ -144,7 +144,7 @@ type hooked struct {
 
 var errStopped = connect.NewError(connect.CodeUnavailable, errors.New("stopped"))
 
-func (h *hooked) gate() (make, answer bool) {
+func (h *hooked) gate() (run, answer bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls++
@@ -466,6 +466,17 @@ func TestWrapsImportOtherFileAndMarker(t *testing.T) {
 	if m == nil || !m.Checked || m.File != s.read(t).Report.Sum || m.Wraps != 320 || m.Marks != 3 {
 		t.Fatalf("marker %+v", m)
 	}
+	// A half-imported store is no backup: no export of it, from a snapshot or from pages.
+	for _, pages := range []bool{false, true} {
+		var w bytes.Buffer
+		_, err := wrapsfile.Export(context.Background(), items, &w, wrapsfile.ExportOptions{
+			Installation: "site-1", Keys: keys, Require: keys[1:], NoChanges: true, Pages: pages,
+		})
+		wantRefusal(t, err, wrapsfile.ReasonImporting)
+		if w.Len() != 0 {
+			t.Fatal("something was handed out")
+		}
+	}
 	before := dump(t, items, "seal/")
 	_, err := doImport(items, other.read(t))
 	wantRefusal(t, err, wrapsfile.ReasonOtherFile)
@@ -496,7 +507,7 @@ func TestWrapsImportLostAnswer(t *testing.T) {
 		wantRefusal(t, err, wrapsfile.ReasonStore)
 		there := len(withoutMarker(t, items))
 		report, err := doImport(items, f)
-		if err != nil || int(report.WrapsThere+report.MarksThere) != there || there == 0 {
+		if err != nil || report.WrapsThere+report.MarksThere != uint64(there) || there == 0 {
 			t.Fatalf("%d there, report %+v, %v", there, report, err)
 		}
 		holds(t, items, s.items)
