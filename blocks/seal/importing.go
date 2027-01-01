@@ -42,6 +42,12 @@ const (
 	gateLooks = 3
 )
 
+func (b *Block) isSettled() bool { return b.settled.Load()&1 != 0 }
+
+// settle makes the block settled, unless it was taken back since before was read: what a call saw or wrote before that says nothing of
+// the store as it is after.
+func (b *Block) settle(before uint64) { b.settled.CompareAndSwap(before, before|1) }
+
 // emptyKey is the key of the context value of a call that found the store empty. The value is the block's flag of that call, which is
 // taken back when a write of the call meets an item.
 type emptyKey struct{ b *Block }
@@ -50,7 +56,7 @@ type emptyKey struct{ b *Block }
 // has since written an item, nor has a write of it met one.
 func (b *Block) onEmpty(ctx context.Context) bool {
 	f, _ := ctx.Value(emptyKey{b}).(*atomic.Bool)
-	return f != nil && f.Load() && !b.settled.Load()
+	return f != nil && f.Load() && !b.isSettled()
 }
 
 // notEmpty takes back that the call found the store empty: a write of it met an item.
@@ -64,7 +70,8 @@ func (b *Block) notEmpty(ctx context.Context) {
 // one it was given). Once the block is settled it makes no store call. Until then it makes a Query for an item and a Get of the marker,
 // and where it found one and no marker, a Get of that item.
 func (b *Block) gate(ctx context.Context) (context.Context, error) {
-	if b.settled.Load() {
+	before := b.settled.Load()
+	if before&1 != 0 {
 		return ctx, nil
 	}
 	bounded, cancel := context.WithTimeoutCause(ctx, b.bound, errOwnTimeout)
@@ -78,7 +85,7 @@ func (b *Block) gate(ctx context.Context) (context.Context, error) {
 	case importing:
 		return ctx, errImporting
 	case found:
-		b.settled.Store(true)
+		b.settle(before)
 		return ctx, nil
 	}
 	empty := &atomic.Bool{}
@@ -136,7 +143,12 @@ func (b *Block) findItem(ctx context.Context) ([]byte, error) {
 // and the block keeps no data key, no current generation and nothing of an open or a make under way. It waits for no call that is using a
 // key: the caller may be one.
 func (b *Block) unsettle() {
-	b.settled.Store(false)
+	for {
+		// The next count, not settled.
+		if v := b.settled.Load(); b.settled.CompareAndSwap(v, (v|1)+1) {
+			break
+		}
+	}
 	b.staleKeys(func(keyRef) bool { return true })
 	b.cache.discardAll()
 }
@@ -145,7 +157,7 @@ func (b *Block) unsettle() {
 // marker and writes with no condition on it; a marker that appears between the two, in a store that was emptied while the instance ran,
 // is not seen: every instance is stopped before a store is emptied.
 func (b *Block) create(ctx context.Context, req *storev1alpha1.TransactRequest) (*connect.Response[storev1alpha1.TransactResponse], error) {
-	if !b.settled.Load() {
+	if !b.isSettled() {
 		return b.transact(ctx, req)
 	}
 	importing, err := marker.Present(ctx, b.opts.Items, b.opts.KeyPrefix)
@@ -170,12 +182,13 @@ func (b *Block) create(ctx context.Context, req *storev1alpha1.TransactRequest) 
 func (b *Block) transact(ctx context.Context, req *storev1alpha1.TransactRequest) (*connect.Response[storev1alpha1.TransactResponse], error) {
 	own := len(req.Conditions)
 	req.Conditions = append(req.Conditions, &storev1alpha1.Condition{Key: marker.Key(b.opts.KeyPrefix), Expect: &storev1alpha1.Condition_Absent{Absent: true}})
+	before := b.settled.Load()
 	res, err := b.opts.Items.Transact(ctx, connect.NewRequest(req))
 	switch {
 	case err == nil:
 		if len(req.GetPuts()) > 0 {
 			// There was no marker when the item was written, and with the item there no import starts any more.
-			b.settled.Store(true)
+			b.settle(before)
 		}
 		return res, nil
 	case !aborted(err):

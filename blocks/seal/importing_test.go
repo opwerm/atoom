@@ -791,6 +791,40 @@ func TestImportAWriteThatMeetsTheMarkerDropsTheKeys(t *testing.T) {
 	}
 }
 
+// A write that was on its way when another call met the marker does not settle the block again when it succeeds.
+func TestImportAWriteUnderWayDoesNotSettleAgain(t *testing.T) {
+	ctx := context.Background()
+	f := writeFixtures(t)
+	e := f.listed(t, false, true)
+	met := false
+	hook := func(r *storev1alpha1.TransactRequest) {
+		if met || !writesTo(r, false, "/wrap2/") {
+			return
+		}
+		met = true
+		e.items.set(importMarker)
+		_, err := e.client.MarkCompromised(ctx, connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{Purpose: conformance.PurposeSeal, Scope: "t-1", Generation: 1}))
+		wantImporting(t, "mark", err)
+		e.items.remove(importMarker)
+	}
+	e.items.beforeTransact.Store(&hook)
+	err := f.rewrapOnce(e, false)
+	e.items.beforeTransact.Store(nil)
+	if err != nil || !met {
+		t.Fatalf("rewrap: %v, the marker was met: %v", err, met)
+	}
+	// The gate alone lists the whole prefix in a seal.
+	looked := false
+	look := func(prefix string) { looked = looked || prefix == "seal/" }
+	e.items.beforeQuery.Store(&look)
+	if err := f.sealNew(e); err != nil {
+		t.Fatal(err)
+	}
+	if !looked {
+		t.Error("the block is settled: it did not look at the store again")
+	}
+}
+
 // The block settles only on an item of the store that is still there after it has read that there is no marker. An Abort that ends
 // between those reads leaves an empty store, and the block remembers nothing.
 func TestImportAbortBetweenTheGatesReads(t *testing.T) {
