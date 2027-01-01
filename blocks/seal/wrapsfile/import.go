@@ -98,7 +98,7 @@ func Import(ctx context.Context, items storev1alpha1connect.ItemServiceClient, f
 	if err := im.begin(ctx, f); err != nil {
 		return Report{}, err
 	}
-	report := Report{Skipped: f.Report.Skipped, Omitted: f.Report.Omitted, Sum: f.Report.Sum}
+	report := Report{Skipped: f.Report.Skipped, FirstForm: f.Report.FirstForm, Unreadable: f.Report.Unreadable, Sum: f.Report.Sum}
 	w := &writer{im: im, report: &report}
 	err = f.again(func(e entry) error {
 		if !e.taken {

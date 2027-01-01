@@ -44,12 +44,14 @@ type ExportOptions struct {
 	// Require are keys that every data key must have a wrap for, as a recovery key. They count among Keys.
 	Require []*ecdh.PublicKey
 	Limits  Limits
-	// NoChanges states that no Erase, Rewrap or MarkCompromised runs until Export returns. A store with no snapshot is read only with it.
+	// NoChanges states that no Erase, Rewrap or MarkCompromised, and no Import or Abort, runs until Export returns. A store with no
+	// snapshot is read only with it.
 	NoChanges bool
-	// SkipFirstForm leaves out the wraps of the first form, which would not open after an import. The report and the file count them.
+	// SkipFirstForm leaves out the wraps of the first form, which would not open after an import. The report and the file count them
+	// (Report.FirstForm).
 	SkipFirstForm bool
-	// SkipUnreadable leaves out the items that Export cannot read whole (Skipped.NoWrap), which the report and the file then count; without
-	// it they are refused (unreadable).
+	// SkipUnreadable leaves out the items that Export cannot read whole, which the report and the file then count (Report.Unreadable); a
+	// mark that the block takes for one stays in the file (Report.MarksNotWhole). Without it such items are refused (unreadable).
 	SkipUnreadable bool
 	// Pages reads in two passes by Query even where the store gives a snapshot: for a job that may only read, over an engine whose export
 	// writes.
@@ -62,6 +64,7 @@ const (
 	kindMark      = "mark2/"
 	kindWrap      = "wrap2/"
 	kindFirstForm = "wrap/"
+	kindUnderRoot = "rootkey/" // data keys under the root: blobs that a line of the file cannot hold
 
 	pageSize = 500
 )
@@ -72,8 +75,9 @@ var errNoSnapshot = errors.New("wrapsfile: no snapshot")
 // Export writes the file of the proven wraps and marks under the block's prefix to w. It reads the store's snapshot export where there is
 // one, and else the items twice by Query (ExportOptions.NoChanges and Require). The file is written to temporary files first and checked
 // by Read, under the same limits; w gets it only when it is whole. While the marker of an unfinished import is there, it refuses
-// (importing). An item that it cannot read whole refuses it (unreadable), unless the options leave such items out. It needs no private key
-// and writes nothing to the store. A refusal is a *Refusal; the report is empty with any error.
+// (importing). An item that it cannot read whole refuses it (unreadable), unless the options leave such items out. A store with a data key
+// under the root is refused (under_root). It needs no private key and writes nothing to the store. A refusal is a *Refusal; the report is
+// empty with any error.
 func Export(ctx context.Context, items storev1alpha1connect.ItemServiceClient, w io.Writer, o ExportOptions) (Report, error) {
 	c, err := newCollector(o)
 	if err != nil {
@@ -201,7 +205,8 @@ func storeError(ctx context.Context, cause error) error {
 func (c *collector) snapshot(ctx context.Context, items storev1alpha1connect.ItemServiceClient) error {
 	// The marker of an import is read in the same snapshot as the items.
 	prefixes := [][]byte{
-		marker.Key(c.o.KeyPrefix), []byte(c.o.KeyPrefix + kindMark), []byte(c.o.KeyPrefix + kindWrap), []byte(c.o.KeyPrefix + kindFirstForm),
+		marker.Key(c.o.KeyPrefix), []byte(c.o.KeyPrefix + kindUnderRoot), []byte(c.o.KeyPrefix + kindMark), []byte(c.o.KeyPrefix + kindWrap),
+		[]byte(c.o.KeyPrefix + kindFirstForm),
 	}
 	stream, err := items.Export(ctx, connect.NewRequest(&storev1alpha1.ExportRequest{
 		Prefixes: prefixes, AtLeast: storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_SNAPSHOT,
@@ -338,15 +343,19 @@ func (c *collector) twoPasses(ctx context.Context, items storev1alpha1connect.It
 			return err
 		}
 	}
-	// A store in the middle of an import is no backup: the marker is looked for after the first pass and after all reads. An item, and then
-	// no marker, says that no import is under way, and none can begin while that item is there, which the second pass checks. An empty first
-	// pass says nothing of the kind: an import could begin and end before the last look, and the second pass would read a part of it.
+	// A store in the middle of an import is no backup: the marker is looked for after the first pass and after all reads. With the statement
+	// that no Import and no Abort runs, an item and then no marker says that no import is under way, and none can begin while that item is
+	// there, which the second pass checks. An empty first pass says nothing of the kind: an import could begin and end before the last look,
+	// and the second pass would read a part of it.
 	if err := noMarker(ctx, items, c.o.KeyPrefix); err != nil {
+		return err
+	}
+	if err := noneUnder(ctx, items, c.o.KeyPrefix+kindUnderRoot, ReasonUnderRoot); err != nil {
 		return err
 	}
 	if !found {
 		if !c.o.SkipFirstForm {
-			if err := noFirstForm(ctx, items, c.o.KeyPrefix); err != nil {
+			if err := noneUnder(ctx, items, c.o.KeyPrefix+kindFirstForm, ReasonFirstForm); err != nil {
 				return err
 			}
 		}
@@ -385,12 +394,16 @@ func (c *collector) twoPasses(ctx context.Context, items storev1alpha1connect.It
 	if c.o.SkipFirstForm {
 		// They are counted.
 		if err := walk(ctx, items, c.o.KeyPrefix+kindFirstForm, func(*storev1alpha1.DriverItem) error {
-			c.report.Skipped.FirstForm++
+			c.report.FirstForm++
 			return nil
 		}); err != nil {
 			return err
 		}
-	} else if err := noFirstForm(ctx, items, c.o.KeyPrefix); err != nil {
+	} else if err := noneUnder(ctx, items, c.o.KeyPrefix+kindFirstForm, ReasonFirstForm); err != nil {
+		return err
+	}
+	// A data key under the root may have been made while the passes ran.
+	if err := noneUnder(ctx, items, c.o.KeyPrefix+kindUnderRoot, ReasonUnderRoot); err != nil {
 		return err
 	}
 	return noMarker(ctx, items, c.o.KeyPrefix)
@@ -412,15 +425,14 @@ func noMarker(ctx context.Context, items storev1alpha1connect.ItemServiceClient,
 	return nil
 }
 
-func noFirstForm(ctx context.Context, items storev1alpha1connect.ItemServiceClient, prefix string) error {
-	res, err := items.Query(ctx, connect.NewRequest(&storev1alpha1.QueryRequest{
-		Prefix: []byte(prefix + kindFirstForm), PageSize: 1, Linearizable: true,
-	}))
+// noneUnder refuses with reason where an item is under the prefix.
+func noneUnder(ctx context.Context, items storev1alpha1connect.ItemServiceClient, prefix string, reason Reason) error {
+	res, err := items.Query(ctx, connect.NewRequest(&storev1alpha1.QueryRequest{Prefix: []byte(prefix), PageSize: 1, Linearizable: true}))
 	if err != nil {
 		return storeError(ctx, err)
 	}
 	if len(res.Msg.GetItems()) > 0 || len(res.Msg.GetNextPageToken()) > 0 {
-		return &Refusal{Reason: ReasonFirstForm}
+		return &Refusal{Reason: reason}
 	}
 	return nil
 }
@@ -448,16 +460,18 @@ func (c *collector) add(key string, value []byte) error {
 		if !c.o.SkipFirstForm {
 			return &Refusal{Reason: ReasonFirstForm}
 		}
-		c.report.Skipped.FirstForm++
+		c.report.FirstForm++
 		return nil
+	}
+	if strings.HasPrefix(rest, kindUnderRoot) {
+		return &Refusal{Reason: ReasonUnderRoot}
 	}
 	return &Refusal{Reason: ReasonStore} // an item that was not asked for
 }
 
-// unread counts an item that cannot be read whole, and notes its data key when the key of the item gave one. The items of a data key
-// stand together.
+// unread notes the data key of an item that cannot be read whole, when the key of the item gave one; the caller counts the item. The items
+// of a data key stand together.
 func (c *collector) unread(k DataKey, ok bool) {
-	c.report.Skipped.NoWrap++
 	if ok && len(c.unreadable) < maxNamed && (len(c.unreadable) == 0 || c.unreadable[len(c.unreadable)-1] != k) {
 		c.unreadable = append(c.unreadable, k)
 	}
@@ -506,18 +520,21 @@ func (c *collector) addMark(rest string, value []byte) error {
 		k, ok = parseAddress(parts)
 	}
 	if !ok {
+		c.report.Unreadable++
 		c.unread(k, false)
 		return nil
 	}
 	// A value that does not decode is a mark, as the block reads it: its line is kept, also where items that cannot be read are left out,
-	// and it is counted as one of them.
+	// and it is not counted among those left out.
 	m := &sealv1alpha1.GenerationMark{}
 	decodes := proto.Unmarshal(value, m) == nil
 	if !whole(value, m) || !m.GetCompromised() {
 		c.unread(k, true)
 		if decodes && !m.GetCompromised() {
+			c.report.Unreadable++
 			return nil
 		}
+		c.report.MarksNotWhole++
 	}
 	c.report.Marks++
 	if c.report.Marks > c.limits.Marks {
@@ -543,6 +560,7 @@ func (c *collector) addWrap(rest string, value []byte) error {
 		ok = err == nil
 	}
 	if !ok {
+		c.report.Unreadable++
 		c.unread(k, named)
 		return nil
 	}
@@ -597,13 +615,12 @@ func (c *collector) line(s *spool, v any) error {
 // deliver puts the file together, has Read check it, and copies it to w.
 func (c *collector) deliver(w io.Writer) (Report, error) {
 	c.closeKey()
-	if c.report.Skipped.NoWrap > 0 && !c.o.SkipUnreadable {
-		return Report{}, &Refusal{Reason: ReasonUnreadable, Keys: c.unreadable, Count: c.report.Skipped.NoWrap}
+	if notWhole := c.report.Unreadable + c.report.MarksNotWhole; notWhole > 0 && !c.o.SkipUnreadable {
+		return Report{}, &Refusal{Reason: ReasonUnreadable, Keys: c.unreadable, Count: notWhole}
 	}
 	if c.report.Wraps == 0 {
 		return Report{}, &Refusal{Reason: ReasonNothing}
 	}
-	c.report.Omitted = c.report.Skipped.NoWrap + c.report.Skipped.FirstForm
 	if len(c.bare) > 0 {
 		return Report{}, &Refusal{Reason: ReasonUncovered, Keys: c.bare}
 	}
@@ -613,7 +630,7 @@ func (c *collector) deliver(w io.Writer) (Report, error) {
 	}
 	head := header{
 		Format: Format, Installation: c.o.Installation, Domain: c.o.Domain, Wraps: c.report.Wraps, Marks: c.report.Marks,
-		Omitted: c.report.Omitted,
+		FirstForm: c.report.FirstForm, Unreadable: c.report.Unreadable,
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.used)) {
 		head.Keys = append(head.Keys, headerKey{Label: name, Public: base64.RawURLEncoding.EncodeToString(c.known[name].Bytes())})
@@ -645,7 +662,7 @@ func (c *collector) deliver(w io.Writer) (Report, error) {
 	}
 	if _, err := Read(whole.f, Expect{
 		Installation: c.o.Installation, Domain: c.o.Domain, Recipients: slices.Collect(maps.Values(c.known)),
-		Sum: c.report.Sum, Limits: c.limits, AcceptOmitted: true,
+		Sum: c.report.Sum, Limits: c.limits, AcceptFirstForm: true, AcceptUnreadable: true,
 	}); err != nil {
 		return Report{}, err
 	}

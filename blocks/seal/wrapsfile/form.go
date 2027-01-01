@@ -38,14 +38,15 @@ const (
 	ReasonKey          Reason = "key"          // not a point of P-384
 	ReasonMaker        Reason = "maker"        // an empty maker, or one neither trusted nor revoked
 	ReasonUncovered    Reason = "uncovered"    // a data key without a wrap that it needs
-	ReasonOmitted      Reason = "omitted"      // the file says that items were left out of it, and the caller has not accepted that
 )
 
-// The reasons of Export beside ReasonLimit and ReasonUncovered.
+// The reasons of Export beside ReasonLimit and ReasonUncovered. With unreadable and first_form, Read refuses too: the file says that items
+// of that kind were left out of it, and the caller has not accepted that.
 const (
-	ReasonUnreadable   Reason = "unreadable"    // there are items that Export cannot read whole, and the options do not leave them out
+	ReasonUnreadable   Reason = "unreadable"    // there are items that cannot be read whole
 	ReasonNothing      Reason = "nothing"       // no wrap to write
 	ReasonFirstForm    Reason = "first_form"    // there are wraps of the first form, which would not open after an import
+	ReasonUnderRoot    Reason = "under_root"    // there are data keys under the root, which this file cannot hold
 	ReasonUnknownLabel Reason = "unknown_label" // a wrap names a label with no public key in the options
 	ReasonExport       Reason = "export"        // no snapshot, and the options of a read in two passes are not set
 	ReasonChanged      Reason = "changed"       // between the two passes something was written over or deleted
@@ -85,10 +86,11 @@ type DataKey struct {
 type Refusal struct {
 	Reason Reason
 	Line   int // the line of the file, from 1; 0 when no line is at fault
-	// Keys are up to 100 data keys at fault, with uncovered, unknown_label and unreadable (those whose item's key can be read).
+	// Keys are up to 100 data keys at fault, with uncovered, unknown_label and unreadable from Export (those whose item's key can be read).
 	Keys []DataKey
-	// Count is how many items: with unreadable and omitted those left out, with foreign those too many and the lines that are missing (0
-	// when an item changed under an Abort). With foreign, Keys are the data keys of those items and lines, where an item's key can be read.
+	// Count is how many items: with unreadable, those that Export cannot read whole, or those that the file given to Read says were left
+	// out; with first_form from Read, those left out; with foreign, those too many and the lines that are missing (0 when an item changed
+	// under an Abort). With foreign, Keys are the data keys of those items and lines, where an item's key can be read.
 	Count uint64
 	cause error // with store: the error of the store call
 }
@@ -142,16 +144,12 @@ func (l Limits) withDefaults() Limits {
 	return l
 }
 
-// Skipped counts what is left out.
+// Skipped counts what Read, and so Import, does not take of a file.
 type Skipped struct {
-	Erased   uint64 // Read: wraps and marks of an erased line
-	Revoked  uint64 // Read: wraps of a revoked maker
-	Unlisted uint64 // Read: wraps for a recipient that is not configured
-	Missing  uint64 // Read: data keys that are left with no wrap, as Expect.Missing allows
-	// NoWrap counts, in Export, the items that it cannot read whole: no proven wrap and no mark, or one with a field that this release does
-	// not know. A mark that the block would take for one keeps its line in the file, and is counted too.
-	NoWrap    uint64
-	FirstForm uint64 // Export: wraps of the first form, left out with SkipFirstForm
+	Erased   uint64 // wraps and marks of an erased line
+	Revoked  uint64 // wraps of a revoked maker
+	Unlisted uint64 // wraps for a recipient that is not configured
+	Missing  uint64 // data keys that are left with no wrap, as Expect.Missing allows
 }
 
 // Report counts what a call took.
@@ -161,8 +159,14 @@ type Report struct {
 	WrapsThere uint64 // Import: wraps that were in the store already, from an earlier call
 	MarksThere uint64 // the same for marks
 	Skipped    Skipped
-	Omitted    uint64 // the items that the export left out of the file on purpose, as the file says it; 0 for a whole file
-	Sum        string // the SHA-256 of the file, as its end line has it
+	// FirstForm and Unreadable count the items of the store that the export left out of the file on purpose, as the file's header says it:
+	// both 0 for a whole file. An item is one wrap of one data key for one recipient, or one mark; none of them is a count of data keys.
+	FirstForm  uint64 // items of the first form (under wrap/), left out with ExportOptions.SkipFirstForm
+	Unreadable uint64 // items under wrap2/ and mark2/ that Export cannot read whole and did not put in the file (SkipUnreadable)
+	// MarksNotWhole counts, in Export with SkipUnreadable, the marks that it cannot read whole and that are in the file all the same, as the
+	// block takes them for marks. They are not left out, and the file does not count them.
+	MarksNotWhole uint64
+	Sum           string // the SHA-256 of the file, as its end line has it
 }
 
 func p384(keys []*ecdh.PublicKey) error {
@@ -188,7 +192,8 @@ type header struct {
 	Keys         []headerKey `json:"keys"`
 	Wraps        uint64      `json:"wraps"`
 	Marks        uint64      `json:"marks"`
-	Omitted      uint64      `json:"omitted"`
+	FirstForm    uint64      `json:"first_form"`
+	Unreadable   uint64      `json:"unreadable"`
 }
 
 type markBody struct {

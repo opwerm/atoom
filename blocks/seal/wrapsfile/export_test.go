@@ -125,6 +125,12 @@ func TestExportRefusals(t *testing.T) {
 			{name: "nothing", reason: "nothing", items: func(s *items) { clear(s.all) }},
 			{name: "marks alone", reason: "nothing", items: func(s *items) { clear(s.all); s.mark("-", "data", 1) }},
 			{name: "the first form", reason: "first_form", items: func(s *items) { s.put("seal/wrap/-/data/1/x", nil) }},
+			{name: "a data key under the root", reason: "under_root", items: func(s *items) { s.put("seal/rootkey/t-17/data/3", []byte{1}) }},
+			{name: "a data key under the root and no wrap", reason: "under_root",
+				items: func(s *items) { clear(s.all); s.put("seal/rootkey/-/data/1", []byte{1}) }},
+			{name: "a data key under the root, the first form skipped", reason: "under_root",
+				items:   func(s *items) { clear(s.all); s.put("seal/rootkey/-/data/1", []byte{1}) },
+				options: func(o *wrapsfile.ExportOptions) { o.SkipFirstForm, o.SkipUnreadable = true, true }},
 			{name: "an unfinished import", reason: "importing", items: func(s *items) { s.put("seal/import", []byte("{}")) }},
 			{name: "the marker alone", reason: "importing", items: func(s *items) { clear(s.all); s.put("seal/import", nil) }},
 			{name: "a recipient with no key", reason: "unknown_label", options: func(o *wrapsfile.ExportOptions) { o.Require = []*ecdh.PublicKey{otherKey} }},
@@ -187,7 +193,7 @@ func TestExportWithoutTheStatement(t *testing.T) {
 }
 
 func TestExportStoreFails(t *testing.T) {
-	for _, prefix := range []string{"wrap2/", "mark2/", "wrap/"} {
+	for _, prefix := range []string{"wrap2/", "mark2/", "wrap/", "rootkey/"} {
 		s := filled(none)
 		s.failQuery = prefix
 		_, _, err := run(t, s, exportOptions(t))
@@ -264,21 +270,50 @@ func TestExportLeavesOutWhatIsNoWrap(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The mark that does not decode has its line, and is counted with the rest.
-		if report.Wraps != 6 || report.Marks != 2 || report.Skipped.NoWrap != 8 || report.Omitted != 8 {
+		// The mark that does not decode has its line: it is not left out, and the file does not count it.
+		if report.Wraps != 6 || report.Marks != 2 || report.Unreadable != 7 || report.MarksNotWhole != 1 || report.FirstForm != 0 {
 			t.Fatalf("report %+v", report)
 		}
 		_, err = read(file, expectation())
-		if r := refused(t, err, wrapsfile.ReasonOmitted); r.Count != 8 {
+		if r := refused(t, err, wrapsfile.ReasonUnreadable); r.Count != 7 {
 			t.Fatalf("count %d", r.Count)
 		}
 		x := expectation()
-		x.AcceptOmitted = true
+		x.AcceptUnreadable = true
 		f, err := read(file, x)
-		if err != nil || f.Report.Omitted != 8 {
+		if err != nil || f.Report.Unreadable != 7 || f.Report.FirstForm != 0 || f.Report.MarksNotWhole != 0 {
 			t.Fatal(err)
 		}
 	}
+}
+
+// A mark that cannot be read whole and that the block takes for one is in the file: nothing is left out, and Read needs no word for it.
+func TestExportKeepsAMarkNotWhole(t *testing.T) {
+	for _, s := range []*items{filled(snapshot), filled(none)} {
+		s.put("seal/mark2/t-17/data/2", []byte{0xff})
+		_, _, err := run(t, s, exportOptions(t))
+		var r *wrapsfile.Refusal
+		if !errors.As(err, &r) || r.Reason != wrapsfile.ReasonUnreadable || r.Count != 1 {
+			t.Fatal(err)
+		}
+		o := exportOptions(t)
+		o.SkipUnreadable = true
+		file, report, err := run(t, s, o)
+		if err != nil || report.Marks != 2 || report.Unreadable != 0 || report.MarksNotWhole != 1 {
+			t.Fatal(report, err)
+		}
+		if _, err := read(file, expectation()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A data key under the root that is made while the two passes run is seen at their end.
+func TestExportSeesAKeyUnderTheRootMadeMeanwhile(t *testing.T) {
+	s := filled(none)
+	between(s, func() { s.put("seal/rootkey/t-17/data/3", []byte{1}) })
+	_, _, err := run(t, s, exportOptions(t))
+	wantReason(t, err, wrapsfile.ReasonUnderRoot)
 }
 
 // A data key without a required wrap is also seen when SkipFirstForm leaves the first form out.
@@ -288,11 +323,18 @@ func TestExportSkipsTheFirstForm(t *testing.T) {
 		o := exportOptions(t)
 		o.SkipFirstForm = true
 		file, report, err := run(t, s, o)
-		if err != nil || report.Wraps != 6 || report.Skipped.FirstForm != 1 || report.Omitted != 1 {
+		if err != nil || report.Wraps != 6 || report.FirstForm != 1 || report.Unreadable != 0 {
 			t.Fatal(report, err)
 		}
 		_, err = read(file, expectation())
-		wantReason(t, err, wrapsfile.ReasonOmitted)
+		if r := refused(t, err, wrapsfile.ReasonFirstForm); r.Count != 1 {
+			t.Fatalf("count %d", r.Count)
+		}
+		x := expectation()
+		x.AcceptFirstForm = true
+		if f, err := read(file, x); err != nil || f.Report.FirstForm != 1 || f.Report.Unreadable != 0 {
+			t.Fatal(err)
+		}
 	}
 }
 
