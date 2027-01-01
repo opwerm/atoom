@@ -248,8 +248,8 @@ const (
 	// generation, never the blob or the key.
 	EventRevokePair = "wrapped_pair.revoke"
 	EventRefuse     = "refusal"
-	// EventUntrusted is a proven wrap for this instance that does not prove its maker, and is not used: the store holds an item that no
-	// trusted key made. A host alarms on it. It names the purpose, the scope, the generation and the recipient, and is told at most once
+	// EventUntrusted is a wrap for this instance that is not used: a proven wrap that does not prove its maker, or a wrap of the first
+	// form that a Rewrap finds does not open. A host alarms on it. It names the purpose, the scope, the generation and the recipient, and is told at most once
 	// for a key in each CacheTTL. With DataKeysUnderRoot it is a stored data key that the root does not open; it names no recipient.
 	EventUntrusted = "wrap.untrusted"
 	// EventWarning is something unusual in the generations of a line. It names the purpose, the scope, a generation and a Reason.
