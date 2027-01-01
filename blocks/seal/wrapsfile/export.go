@@ -46,8 +46,11 @@ type ExportOptions struct {
 	Limits  Limits
 	// NoChanges states that no Erase, Rewrap or MarkCompromised runs until Export returns. A store with no snapshot is read only with it.
 	NoChanges bool
-	// SkipFirstForm leaves out the wraps of the first form, which would not open after an import.
+	// SkipFirstForm leaves out the wraps of the first form, which would not open after an import. The report and the file count them.
 	SkipFirstForm bool
+	// SkipUnreadable leaves out the items that Export cannot read whole (Skipped.NoWrap), which the report and the file then count; without
+	// it they are refused (unreadable).
+	SkipUnreadable bool
 	// Pages reads in two passes by Query even where the store gives a snapshot: for a job that may only read, over an engine whose export
 	// writes.
 	Pages bool
@@ -69,8 +72,8 @@ var errNoSnapshot = errors.New("wrapsfile: no snapshot")
 // Export writes the file of the proven wraps and marks under the block's prefix to w. It reads the store's snapshot export where there is
 // one, and else the items twice by Query (ExportOptions.NoChanges and Require). The file is written to temporary files first and checked
 // by Read, under the same limits; w gets it only when it is whole. While the marker of an unfinished import is there, it refuses
-// (importing). It needs no private key and writes nothing to the store. A refusal is a
-// *Refusal; the report is empty with any error.
+// (importing). An item that it cannot read whole refuses it (unreadable), unless the options leave such items out. It needs no private key
+// and writes nothing to the store. A refusal is a *Refusal; the report is empty with any error.
 func Export(ctx context.Context, items storev1alpha1connect.ItemServiceClient, w io.Writer, o ExportOptions) (Report, error) {
 	c, err := newCollector(o)
 	if err != nil {
@@ -125,6 +128,8 @@ type collector struct {
 	open    bool
 	has     map[string]bool // the recipients of the data key being read
 	bare    []DataKey
+
+	unreadable []DataKey // of the items that cannot be read whole
 }
 
 func newCollector(o ExportOptions) (*collector, error) {
@@ -194,9 +199,8 @@ func storeError(ctx context.Context) error {
 // snapshot reads the items from one snapshot export. errNoSnapshot when the store gives none, before any item.
 func (c *collector) snapshot(ctx context.Context, items storev1alpha1connect.ItemServiceClient) error {
 	// The marker of an import is read in the same snapshot as the items.
-	prefixes := [][]byte{marker.Key(c.o.KeyPrefix), []byte(c.o.KeyPrefix + kindMark), []byte(c.o.KeyPrefix + kindWrap)}
-	if !c.o.SkipFirstForm {
-		prefixes = append(prefixes, []byte(c.o.KeyPrefix+kindFirstForm))
+	prefixes := [][]byte{
+		marker.Key(c.o.KeyPrefix), []byte(c.o.KeyPrefix + kindMark), []byte(c.o.KeyPrefix + kindWrap), []byte(c.o.KeyPrefix + kindFirstForm),
 	}
 	stream, err := items.Export(ctx, connect.NewRequest(&storev1alpha1.ExportRequest{
 		Prefixes: prefixes, AtLeast: storev1alpha1.ExportGuarantee_EXPORT_GUARANTEE_SNAPSHOT,
@@ -377,10 +381,16 @@ func (c *collector) twoPasses(ctx context.Context, items storev1alpha1connect.It
 			return &Refusal{Reason: ReasonChanged}
 		}
 	}
-	if !c.o.SkipFirstForm {
-		if err := noFirstForm(ctx, items, c.o.KeyPrefix); err != nil {
+	if c.o.SkipFirstForm {
+		// They are counted.
+		if err := walk(ctx, items, c.o.KeyPrefix+kindFirstForm, func(*storev1alpha1.DriverItem) error {
+			c.report.Skipped.FirstForm++
+			return nil
+		}); err != nil {
 			return err
 		}
+	} else if err := noFirstForm(ctx, items, c.o.KeyPrefix); err != nil {
+		return err
 	}
 	return noMarker(ctx, items, c.o.KeyPrefix)
 }
@@ -434,9 +444,27 @@ func (c *collector) add(key string, value []byte) error {
 		return c.addWrap(parts, value)
 	}
 	if strings.HasPrefix(rest, kindFirstForm) {
-		return &Refusal{Reason: ReasonFirstForm}
+		if !c.o.SkipFirstForm {
+			return &Refusal{Reason: ReasonFirstForm}
+		}
+		c.report.Skipped.FirstForm++
+		return nil
 	}
 	return &Refusal{Reason: ReasonStore} // an item that was not asked for
+}
+
+// unread counts an item that cannot be read whole, and notes its data key when the key of the item gave one. The items of a data key
+// stand together.
+func (c *collector) unread(k DataKey, ok bool) {
+	c.report.Skipped.NoWrap++
+	if ok && len(c.unreadable) < maxNamed && (len(c.unreadable) == 0 || c.unreadable[len(c.unreadable)-1] != k) {
+		c.unreadable = append(c.unreadable, k)
+	}
+}
+
+// whole says whether a stored value decodes into m with no field that this release does not know.
+func whole(value []byte, m proto.Message) bool {
+	return proto.Unmarshal(value, m) == nil && len(m.ProtoReflect().GetUnknown()) == 0
 }
 
 // parseAddress reads the scope, purpose and generation of the parts of a key, each written in one way only, as the block reads them.
@@ -476,11 +504,19 @@ func (c *collector) addMark(rest string, value []byte) error {
 	if ok {
 		k, ok = parseAddress(parts)
 	}
-	// A value that does not decode is a mark, as the block reads it.
-	m := &sealv1alpha1.GenerationMark{}
-	if !ok || proto.Unmarshal(value, m) == nil && !m.GetCompromised() {
-		c.report.Skipped.NoWrap++
+	if !ok {
+		c.unread(k, false)
 		return nil
+	}
+	// A value that does not decode is a mark, as the block reads it: its line is kept, also where items that cannot be read are left out,
+	// and it is counted as one of them.
+	m := &sealv1alpha1.GenerationMark{}
+	decodes := proto.Unmarshal(value, m) == nil
+	if !whole(value, m) || !m.GetCompromised() {
+		c.unread(k, true)
+		if decodes && !m.GetCompromised() {
+			return nil
+		}
 	}
 	c.report.Marks++
 	if c.report.Marks > c.limits.Marks {
@@ -496,8 +532,9 @@ func (c *collector) addWrap(rest string, value []byte) error {
 	if ok {
 		k, ok = parseAddress(parts[:3])
 	}
+	named := ok // the key of the item gives a data key
 	w := &sealv1alpha1.DataKeyWrap{}
-	ok = ok && proto.Unmarshal(value, w) == nil && w.GetPurpose() == k.Purpose && w.GetGeneration() == k.Generation &&
+	ok = ok && whole(value, w) && w.GetPurpose() == k.Purpose && w.GetGeneration() == k.Generation &&
 		w.GetRecipient() == parts[3] && labelPattern.MatchString(parts[3]) && labelPattern.MatchString(w.GetMaker()) &&
 		len(w.GetWrappedKey()) == wrappedLen
 	if ok {
@@ -505,7 +542,7 @@ func (c *collector) addWrap(rest string, value []byte) error {
 		ok = err == nil
 	}
 	if !ok {
-		c.report.Skipped.NoWrap++
+		c.unread(k, named)
 		return nil
 	}
 	for _, name := range []string{w.GetRecipient(), w.GetMaker()} {
@@ -559,9 +596,13 @@ func (c *collector) line(s *spool, v any) error {
 // deliver puts the file together, has Read check it, and copies it to w.
 func (c *collector) deliver(w io.Writer) (Report, error) {
 	c.closeKey()
+	if c.report.Skipped.NoWrap > 0 && !c.o.SkipUnreadable {
+		return Report{}, &Refusal{Reason: ReasonUnreadable, Keys: c.unreadable, Count: c.report.Skipped.NoWrap}
+	}
 	if c.report.Wraps == 0 {
 		return Report{}, &Refusal{Reason: ReasonNothing}
 	}
+	c.report.Omitted = c.report.Skipped.NoWrap + c.report.Skipped.FirstForm
 	if len(c.bare) > 0 {
 		return Report{}, &Refusal{Reason: ReasonUncovered, Keys: c.bare}
 	}
@@ -569,7 +610,10 @@ func (c *collector) deliver(w io.Writer) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	head := header{Format: Format, Installation: c.o.Installation, Domain: c.o.Domain, Wraps: c.report.Wraps, Marks: c.report.Marks}
+	head := header{
+		Format: Format, Installation: c.o.Installation, Domain: c.o.Domain, Wraps: c.report.Wraps, Marks: c.report.Marks,
+		Omitted: c.report.Omitted,
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.used)) {
 		head.Keys = append(head.Keys, headerKey{Label: name, Public: base64.RawURLEncoding.EncodeToString(c.known[name].Bytes())})
 	}
@@ -600,7 +644,7 @@ func (c *collector) deliver(w io.Writer) (Report, error) {
 	}
 	if _, err := Read(whole.f, Expect{
 		Installation: c.o.Installation, Domain: c.o.Domain, Recipients: slices.Collect(maps.Values(c.known)),
-		Sum: c.report.Sum, Limits: c.limits,
+		Sum: c.report.Sum, Limits: c.limits, AcceptOmitted: true,
 	}); err != nil {
 		return Report{}, err
 	}

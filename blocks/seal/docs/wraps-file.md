@@ -12,7 +12,7 @@ UTF-8, one JSON object on each line, each line ends with `\n`. The order is: the
 
 | Line | Members (all required unless said) |
 | --- | --- |
-| header | `format` = `atoom.seal.wraps.v1`; `installation`; `domain` (the domain of the proven wraps); `keys`: a list of `{label, public}` (97 octets, SEC1), one for each label that a wrap names; `wraps`, `marks`: the counts |
+| header | `format` = `atoom.seal.wraps.v1`; `installation`; `domain` (the domain of the proven wraps); `keys`: a list of `{label, public}` (97 octets, SEC1), one for each label that a wrap names; `wraps`, `marks`: the counts; `omitted`: the number of items of the store that were left out of the file on purpose, 0 in a whole file |
 | mark | `{"mark":{scope, purpose, generation}}` |
 | wrap | `{"wrap":{scope, purpose, generation, recipient, maker, ephemeral (97 octets), wrapped (40 octets)}}` |
 | end | `{"end":"<SHA-256, lower-case hex, of all octets before this line>"}` |
@@ -20,7 +20,7 @@ UTF-8, one JSON object on each line, each line ends with `\n`. The order is: the
 An example with made-up values, long strings cut:
 
 ```text
-{"format":"atoom.seal.wraps.v1","installation":"demo-1","domain":"atoom-wrap-v2","keys":[{"label":"aaaa…","public":"BAx1…"},{"label":"bbbb…","public":"BJ9q…"}],"wraps":1,"marks":1}
+{"format":"atoom.seal.wraps.v1","installation":"demo-1","domain":"atoom-wrap-v2","keys":[{"label":"aaaa…","public":"BAx1…"},{"label":"bbbb…","public":"BJ9q…"}],"wraps":1,"marks":1,"omitted":0}
 {"mark":{"scope":"t-17","purpose":"data","generation":1}}
 {"wrap":{"scope":"t-17","purpose":"data","generation":2,"recipient":"bbbb…","maker":"aaaa…","ephemeral":"BKc0…","wrapped":"n3Vh…"}}
 {"end":"5f1c…"}
@@ -70,6 +70,7 @@ A refusal is a `*wrapsfile.Refusal`: a reason, the line, and never a value in it
 | `key` | not a point of P-384 |
 | `maker` | empty (the first form), or neither trusted nor revoked |
 | `uncovered` | a data key is left with no wrap for any configured recipient; `Refusal.Keys` names up to 100 |
+| `omitted` | the header says that items were left out of the file, and `Expect.AcceptOmitted` is not set; `Refusal.Count` |
 
 ## Who is trusted
 
@@ -87,12 +88,15 @@ The installation, the domain, the recipients, the former and the revoked makers,
 
 The header needs a public key for each label that a wrap names, as recipient or as maker, removed ones included: give them in `Keys` (and `Require`). The items hold labels only.
 
-An item under `wrap2/` or `mark2/` that is not what the block writes there (another key form, a value that does not decode or does not match its key) is left out and counted (`Skipped.NoWrap`). An item under `mark2/` that does not decode counts as a mark, as the block reads it.
+**An item that cannot be read whole refuses the export** (`unreadable`): one under `wrap2/` or `mark2/` with another key form, a value that does not decode or does not match its key, a mark that marks nothing, or a field that this release does not know. A field of a later release may be needed to open a wrap, so an older job must not drop it in silence: update the job. `Refusal.Keys` names up to 100 data keys, those whose item's key can be read. With `SkipUnreadable` such items are left out and counted (`Skipped.NoWrap`); a mark that the block would take for one (it does not decode, or has an unknown field beside `compromised`) keeps its line, and is counted too. A data key of which every wrap is left out is not in the file at all, which `Require` cannot see.
+
+What the options leave out on purpose, these items and, with `SkipFirstForm`, the wraps of the first form (`Skipped.FirstForm`), is counted in the report (`Omitted`) and in the header. `Read` refuses such a file unless the caller accepts it.
 
 | Reason | When |
 | --- | --- |
 | `nothing` | there is no wrap to write |
-| `first_form` | there are items under `wrap/`; with `SkipFirstForm` they are left out |
+| `first_form` | there are items under `wrap/`; with `SkipFirstForm` they are left out, and counted |
+| `unreadable` | an item cannot be read whole; with `SkipUnreadable` it is left out, and counted |
 | `unknown_label` | a wrap names a label with no key in `Keys` or `Require` |
 | `uncovered` | a data key lacks a wrap for a key of `Require` |
 | `export` | the store gives no snapshot, and `NoChanges` or `Require` is missing |

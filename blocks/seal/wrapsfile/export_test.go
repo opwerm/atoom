@@ -201,7 +201,50 @@ func TestExportStoreFails(t *testing.T) {
 	}
 }
 
-// What the block does not read as a wrap or a mark is left out and counted; a mark that does not decode is a mark, as the block reads it.
+// unknownField is a field that no release of these messages has.
+var unknownField = []byte{0x3a, 0x01, 'x'}
+
+// An item that Export cannot read whole refuses it, and the refusal names the data keys.
+func TestExportRefusesWhatItCannotReadWhole(t *testing.T) {
+	wrapOf := func(s *items) []byte { return s.all[wrapKey("t-17", "data", 2, mainKey)].GetValue() }
+	cases := []struct {
+		name   string
+		change func(*items)
+	}{
+		{"a wrap with an unknown field", func(s *items) {
+			s.put(wrapKey("t-17", "data", 2, mainKey), append(bytes.Clone(wrapOf(s)), unknownField...))
+		}},
+		{"a wrap that does not decode", func(s *items) { s.put(wrapKey("t-17", "data", 2, mainKey), []byte{0xff}) }},
+		{"all wraps of a data key damaged", func(s *items) {
+			for _, k := range []*ecdh.PublicKey{mainKey, recoveryKey} {
+				s.put(wrapKey("t-17", "data", 2, k), wrapOf(s)[:8])
+			}
+		}},
+		{"a mark with an unknown field", func(s *items) {
+			s.put("seal/mark2/t-17/data/2", append([]byte{0x08, 0x01}, unknownField...))
+		}},
+		{"a mark that does not decode", func(s *items) { s.put("seal/mark2/t-17/data/2", []byte{0xff}) }},
+		{"a mark that is none", func(s *items) { s.put("seal/mark2/t-17/data/2", nil) }},
+	}
+	for _, c := range cases {
+		for _, gives := range []func() *items{func() *items { return filled(snapshot) }, func() *items { return filled(none) }} {
+			t.Run(c.name, func(t *testing.T) {
+				s := gives()
+				c.change(s)
+				_, _, err := run(t, s, exportOptions(t))
+				var r *wrapsfile.Refusal
+				if !errors.As(err, &r) || r.Reason != wrapsfile.ReasonUnreadable || r.Count == 0 {
+					t.Fatal(err)
+				}
+				if want := (wrapsfile.DataKey{Scope: "t-17", Purpose: "data", Generation: 2}); len(r.Keys) != 1 || r.Keys[0] != want {
+					t.Fatalf("keys %v", r.Keys)
+				}
+			})
+		}
+	}
+}
+
+// With SkipUnreadable such items are left out and counted, in the report and in the file; a mark that the block takes for one stays.
 func TestExportLeavesOutWhatIsNoWrap(t *testing.T) {
 	for _, s := range []*items{filled(snapshot), filled(none)} {
 		good := wrapValue("data", 3, mainKey, mainKey)
@@ -213,14 +256,26 @@ func TestExportLeavesOutWhatIsNoWrap(t *testing.T) {
 		s.put("seal/mark2/t-17/data/0", nil)                            // no generation
 		s.put("seal/mark2/t-17/data/7", nil)                            // not compromised
 		s.put("seal/mark2/t-17/data/8", []byte{0xff})                   // does not decode: a mark
-		file, report, err := run(t, s, exportOptions(t))
+		_, _, err := run(t, s, exportOptions(t))
+		wantReason(t, err, wrapsfile.ReasonUnreadable)
+		o := exportOptions(t)
+		o.SkipUnreadable = true
+		file, report, err := run(t, s, o)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if report.Wraps != 6 || report.Marks != 2 || report.Skipped.NoWrap != 7 {
+		// The mark that does not decode has its line, and is counted with the rest.
+		if report.Wraps != 6 || report.Marks != 2 || report.Skipped.NoWrap != 8 || report.Omitted != 8 {
 			t.Fatalf("report %+v", report)
 		}
-		if _, err := read(file, expectation()); err != nil {
+		_, err = read(file, expectation())
+		if r := refused(t, err, wrapsfile.ReasonOmitted); r.Count != 8 {
+			t.Fatalf("count %d", r.Count)
+		}
+		x := expectation()
+		x.AcceptOmitted = true
+		f, err := read(file, x)
+		if err != nil || f.Report.Omitted != 8 {
 			t.Fatal(err)
 		}
 	}
@@ -232,9 +287,12 @@ func TestExportSkipsTheFirstForm(t *testing.T) {
 		s.put("seal/wrap/-/data/1/x", nil)
 		o := exportOptions(t)
 		o.SkipFirstForm = true
-		if _, report, err := run(t, s, o); err != nil || report.Wraps != 6 {
+		file, report, err := run(t, s, o)
+		if err != nil || report.Wraps != 6 || report.Skipped.FirstForm != 1 || report.Omitted != 1 {
 			t.Fatal(report, err)
 		}
+		_, err = read(file, expectation())
+		wantReason(t, err, wrapsfile.ReasonOmitted)
 	}
 }
 
