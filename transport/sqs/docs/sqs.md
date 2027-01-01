@@ -7,7 +7,7 @@ How the [transport port](../../docs/transport-port.md) maps to an Amazon SQS FIF
 | Port | SQS |
 | --- | --- |
 | The transport | one FIFO queue (its URL ends in `.fifo`), made by the deployment with its visibility timeout, its redrive policy and its encryption; the driver makes nothing |
-| `Emit` | `SendMessage` in the one message group of the host (`MessageGroupID`), with the deduplication id SHA-256(id) in hex; the body is the message in its Protobuf encoding, in base64 (a body is text); the emitter is the message attribute `atoom-emitter`. SQS answers once the message is stored, so a blocking emit and another are answered alike |
+| `Emit` | `SendMessage` in the one message group of the host (`MessageGroupID`), with the deduplication id SHA-256(id) in hex; the body is the message in its Protobuf encoding, in base64 (a body is text); the emitter is the message attribute `atoom-emitter`. SQS answers once the message is stored, so a blocking emit and another are answered alike. What an answer has to show is [below](#the-answer-to-an-emit) |
 | The emitter | the host's name for the caller, carried unchanged: a name that is not UTF-8, or holds a character that a message attribute does not (a control character other than tab, CR and LF, U+FFFE, U+FFFF) is `invalid_argument` / `schema` at `emitter`, and nothing is sent. A fixed `Emitter` (the setting `emitter`) of that kind is refused at the start: `New` returns an error and the program does not start |
 | `Capabilities` | the caller's name and `MessageMax`, with the refusals of `Emit`; no call to SQS |
 | The bounds | the encoded message at most 196 401 octets by default (`MessageMax`), up to 786 225 (`MessageMaxLimit`) for a queue that takes 1 MiB; the emitter 255 bytes. SQS counts the attribute (its name, data type and value) in a message's size, so each bound is what is left of the queue's 256 KiB or 1 MiB beside the longest attribute, in base64. ElasticMQ counts no attribute and does not apply a queue's `MaximumMessageSize`, so a test against it does not check these bounds; a test of the module holds the sum |
@@ -15,6 +15,12 @@ How the [transport port](../../docs/transport-port.md) maps to an Amazon SQS FIF
 | The delivery id | a number the driver gives a message when it first takes it: from the time of its start in nanoseconds, one more for each message, so the ids increase across restarts as the clock does |
 | `Ack` | `DeleteMessageBatch` by the latest receipt handle of each message; a handle SQS no longer takes (`ReceiptHandleIsInvalid`) is let go: the message comes again under a new id |
 | A message the driver did not write | left in the queue and logged; it comes again until the queue's redrive policy moves it to the dead-letter queue, and until then it holds back the rest of its group |
+
+## The answer to an emit
+
+An `Emit` is answered as done only when the answer to `SendMessage` has a message id and the MD5 of the body, equal to the driver's own. Anything else, an empty answer with status 200 too, leaves it unknown whether the queue holds the message, as a lost answer does: `unavailable` / `engine`, and the caller may emit again under the same id. Within five minutes SQS drops the second message by its deduplication id; after that the consumer may get it twice, as [at least once](#at-least-once-and-one-message) says. The MD5 is a checksum of the transport, not a security function.
+
+The driver does this check itself, and turns off the one of the AWS library for `SendMessage`: the library compares only when the answer has an MD5, does not ask for a message id, and names the message in its error. The MD5 of the message attributes is not checked: the library has no way to compute it.
 
 ## The window of a FIFO queue
 

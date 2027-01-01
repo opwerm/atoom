@@ -6,7 +6,8 @@
 //   - Emit is one SendMessage to the FIFO queue, in the one message group the host names, so that the queue keeps the order of the emits.
 //     The body is the message in its Protobuf encoding, in base64; the emitter, as the host names the caller, is a message attribute. The
 //     deduplication id is the SHA-256 of the message's id, so that an emit made again with the same id (a retry) within SQS's five
-//     minutes is one message. SQS answers once the message is stored, so a blocking emit and another are answered alike.
+//     minutes is one message. SQS answers once the message is stored, so a blocking emit and another are answered alike. An answer that
+//     has no message id, or not the MD5 of the body, is no proof of that: the emit is refused as unavailable, reason engine.
 //   - Receive long-polls the queue and hands each message on as a delivery. The driver gives each message a delivery id when it first
 //     takes it and holds it until it is acknowledged: a message that comes again (a stream that ended, a visibility timeout that passed)
 //     comes under the same id, first on the next stream. One stream at a time.
@@ -20,6 +21,7 @@ package sqs
 
 import (
 	"context"
+	"crypto/md5" //nolint:gosec // SQS's checksum of a body as it travels, not a security function
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -337,19 +339,47 @@ func (s *Service) Emit(ctx context.Context, req *connect.Request[transportv1alph
 	if len(raw) > s.max {
 		return nil, refusal.New(connect.CodeInvalidArgument, "bound", "message")
 	}
-	_, err = s.api.SendMessage(ctx, &awssqs.SendMessageInput{
+	body := base64.StdEncoding.EncodeToString(raw)
+	out, err := s.api.SendMessage(ctx, &awssqs.SendMessageInput{
 		QueueUrl:               aws.String(s.queue),
-		MessageBody:            aws.String(base64.StdEncoding.EncodeToString(raw)),
+		MessageBody:            aws.String(body),
 		MessageGroupId:         aws.String(s.group),
 		MessageDeduplicationId: aws.String(DeduplicationID(m.GetId())),
 		MessageAttributes: map[string]types.MessageAttributeValue{
 			EmitterAttribute: {DataType: aws.String(attributeType), StringValue: aws.String(emitter)},
 		},
-	})
+	}, ownChecksum)
+	if err == nil {
+		err = stored(out, body)
+	}
 	if err != nil {
 		return nil, s.engine("SendMessage", err)
 	}
 	return connect.NewResponse(&transportv1alpha1.EmitResponse{}), nil
+}
+
+// ownChecksum turns off the checksum step of the AWS library for one call, because [stored] does more. The library compares the MD5 of the
+// body only when the answer has one, and its error names the message, which would then be in the log.
+func ownChecksum(o *awssqs.Options) { o.DisableMessageChecksumValidation = true }
+
+// What is missing from an answer to SendMessage that does not show that the message is stored. The texts are fixed: they go to the log.
+var (
+	errNoMessageID = errors.New("the answer has no message id")
+	errBodyMD5     = errors.New("the answer has no MD5 of the body, or another one")
+)
+
+// stored says whether the answer to a SendMessage of body shows that SQS holds it: it names the message and repeats the MD5 of the body.
+// An answer that does neither leaves it unknown whether the message is stored, as a lost answer does. The MD5 of the message attributes is
+// not checked: the AWS library has no way to compute it.
+func stored(out *awssqs.SendMessageOutput, body string) error {
+	if out == nil || aws.ToString(out.MessageId) == "" {
+		return errNoMessageID
+	}
+	sum := md5.Sum([]byte(body)) //nolint:gosec // see the import
+	if aws.ToString(out.MD5OfMessageBody) != hex.EncodeToString(sum[:]) {
+		return errBodyMD5
+	}
+	return nil
 }
 
 // decode turns a message of the queue into a delivery, or false for one the driver did not write.
