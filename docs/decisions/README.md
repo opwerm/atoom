@@ -108,6 +108,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0100](0100-which-generation-of-a-data-key-is-current.md) | Which generation of a data key is the current one: near enough to the ones below it, and a rotation that says whether it is finished | 2026-12-30 |
 | [0101](0101-the-transcribe-port-says-where-speech-has-no-text.md) | The transcribe port says where speech was heard and has no text, and whether the engine reports it at all | 2026-12-30 |
 | [0102](0102-a-key-in-a-file-that-a-passphrase-locks.md) | A software key in a file that only a passphrase opens: an age file with one scrypt stanza, one key per file, the package `key/software/lockedfile` | 2026-12-30 |
+| [0103](0103-the-wraps-of-a-store-in-a-file.md) | The wraps of a store in a file: its own form, checked with no private key and no store; an export beside a running host; an import into an empty store only, behind a marker (proposed; reading and export built) | 2027-01-01 |
 
 0039 is not used.
 

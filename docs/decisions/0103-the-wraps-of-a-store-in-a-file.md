@@ -1,0 +1,46 @@
+# 0103. The wraps of a store in a file
+
+Status: proposed, 2027-01-01. The reading and the export are built; the import, the marker and the block's part of it are not. The form and its rules are on [the page of the file](../../blocks/seal/docs/wraps-file.md).
+
+## Context
+
+The [`seal`](../../blocks/seal/README.md) block keeps each data key as wraps in the store, one item for each recipient. Whoever loses the store loses the data keys, and with them everything sealed under them. A copy of the engine's own belongs to that engine, cannot be checked without it, and does not move to another driver. A host wants a copy of the wraps that it can keep, check with no private key and no store, and load into an empty store of any driver, where a recovery key then opens every value.
+
+## Decision
+
+1. **A file of its own form, `atoom.seal.wraps.v1`:** one JSON object on each line: a header with the installation, the domain and the public keys; the marks of compromised generations; the wraps; and an end line with the SHA-256 of what stands before it. Lines are in the byte order of the store keys, so a file of any length is checked as a stream. Only proven wraps are in it. A change of the form takes a new `format` value: an unknown member is refused, so nothing is added to `v1`.
+2. **A Go package `blocks/seal/wrapsfile`, in the module of the block.** `Export` writes the file, `Read` checks it. A host compiles it only when it imports it.
+3. **A file is handed out only after `Read` has taken it**, under the same limits. No backup is made that cannot be read.
+4. **A copy beside a running host.** Where the store gives a snapshot export, the export reads that. Where it does not, it reads the items twice through `Query`: every item of the first pass must be in the second with the same version and value, else it fails and is run again; new items are taken in. The caller states that no `Erase`, `Rewrap` or `MarkCompromised` runs meanwhile, and names the recipients that every data key must have a wrap for.
+5. **Trust comes from the host's configuration, never from the file.** `Read` is told the installation, the domain, the recipients, the former and the revoked makers, the erased lines and the expected sum. A public key in the file only names a configured key. Nothing is opened, and no private key is needed.
+6. **An import goes into an empty store only** (not built). A marker item is written first, then the store is looked at; while the marker is there, the block refuses every call that opens, makes, rotates, rewraps or erases a key. The marker carries the file's sum: the same file goes on after a stop, another is refused. `Abort` removes only what equals a line of the file.
+7. **The block reads the marker at its first contact with the store** (not built), not at its start, so that a host still starts without its store. A host that wants to refuse its start asks for the marker itself. The block remembers "no marker" only after it has found an item and then read no marker, and every write that makes or deletes a key holds the condition that there is no marker.
+
+## Consequences
+
+- All wraps and the names of all scopes are in one file. It should be kept inside a sealed file. Alone it opens nothing; with a recipient's private key, or the use of it, it opens every data key in it, also erased ones, until the file is destroyed. It is wrapped with P-384 only, which a future quantum computer can break.
+- The sum finds damage, not a change: who can write the file can compute it again. A host records the sum outside the file and gives it to `Read`.
+- Who can write the file can remove lines, put older genuine wraps in, and add or remove marks. A changed wrap is found at its first use; a removed mark brings a marked key back.
+- What was lost since the copy stays lost, and some of it silently: a keyed hash whose key is made again differs without an error. The page says what a host does after an import, and nothing forces it.
+- Releases before the marker ignore it. Every instance is updated before a first import.
+- Where the store gives no snapshot, a copy costs two reads and temporary space, and a change made after the second pass has read an item is missed, as in any copy.
+
+## Roads not taken
+
+| Road | Why not |
+| --- | --- |
+| the engine's `Restore` for the import | off until a host turns it on, and it takes no condition, so no marker can fence it |
+| the whole import in one transaction | a transaction takes about a hundred items |
+| keys or members added to `v1` later | unknown members are refused; a new form takes a new `format` |
+| a fresh key prefix for each import instead of a marker | older releases would be safe, but it leaves a step by hand in the configuration and the old items behind |
+| the block reads the marker at its start | the store would have to answer for a service to start, which it need not today |
+| the marker read at every read of a line, instead of remembered | one more read each time, and a race remains |
+| writers stopped during an export without a snapshot | an outage at each copy, and a broken promise would not be seen |
+| a way to say "this store must not be empty" | another option; a least generation above 1 already refuses seals on an empty store |
+| a module of its own for the package | one more module to release, and it needs the block's own rules for names |
+
+## Open
+
+- The marker, `Import`, `Abort`, `State`, and the block's part (points 6 and 7).
+- The test over every driver: seal under several scopes and generations, export, import into an empty store, and open with the recovery key alone.
+- Recipients beside the host's own kind of key (a card kept offline, a form against quantum computers): a new `format`.
