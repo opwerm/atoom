@@ -11,7 +11,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	sealv1alpha1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
-	"atoom.id/common/refusal"
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
 )
 
@@ -31,8 +30,9 @@ var errChanged = errors.New("seal: the wrap changed")
 // errStore is a store call that failed for another reason than the contract's answers.
 var errStore = errors.New("seal: the store failed")
 
-// maxDeletes is the most deletes the block puts in one Transact: the strictest driver of the port (DynamoDB) takes 100 writes.
-const maxDeletes = 100
+// maxDeletes is the most deletes the block puts in one Transact: the strictest driver of the port (DynamoDB) takes 100 writes, and the
+// condition on the marker of an import (transact) is one of them.
+const maxDeletes = 99
 
 func scopePart(scope string) string {
 	if scope == "" {
@@ -104,7 +104,7 @@ func parseRef(parts []string, proven bool) (keyRef, bool) {
 // getWrap reads the wrap of ref for a recipient; found is false when there is none. An item of a proven wrap that does not decode is
 // answered as an empty wrap, which proves no maker.
 func (b *Block) getWrap(ctx context.Context, ref keyRef, recipient string) (item wrapItem, found bool, err error) {
-	res, err := b.opts.Items.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: []byte(b.wrapKey(ref, recipient)), Linearizable: true}))
+	res, err := b.items.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: []byte(b.wrapKey(ref, recipient)), Linearizable: true}))
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return wrapItem{}, false, nil
@@ -127,7 +127,7 @@ func (b *Block) listWraps(ctx context.Context, proven bool, prefix string) ([]wr
 	var out []wrapItem
 	var token []byte
 	for range 100_000 {
-		res, err := b.opts.Items.Query(ctx, connect.NewRequest(&storev1alpha1.QueryRequest{
+		res, err := b.items.Query(ctx, connect.NewRequest(&storev1alpha1.QueryRequest{
 			Prefix: []byte(prefix), PageSize: 500, PageToken: token, Linearizable: true,
 		}))
 		if err != nil {
@@ -167,9 +167,14 @@ func (b *Block) createWraps(ctx context.Context, items []wrapItem) error {
 		req.Conditions = append(req.Conditions, &storev1alpha1.Condition{Key: k, Expect: &storev1alpha1.Condition_Absent{Absent: true}})
 		req.Puts = append(req.Puts, &storev1alpha1.Put{Key: k, Value: v})
 	}
-	if _, err := b.opts.Items.Transact(ctx, connect.NewRequest(req)); err != nil {
-		if r, ok := refusal.Reason(err); ok && r == "version" && connect.CodeOf(err) == connect.CodeAborted {
+	if _, err := b.transact(ctx, req); err != nil {
+		switch {
+		case errors.Is(err, errImporting):
+			return err
+		case aborted(err):
 			return errTaken
+		case tooLarge(err):
+			return errBatch
 		}
 		return errStore
 	}
@@ -201,10 +206,15 @@ func (b *Block) createGuarded(ctx context.Context, own wrapItem, again *wrapItem
 		req.Conditions = append(req.Conditions, &storev1alpha1.Condition{Key: k, Expect: &storev1alpha1.Condition_Absent{Absent: true}})
 		req.Puts = append(req.Puts, &storev1alpha1.Put{Key: k, Value: v})
 	}
-	res, err := b.opts.Items.Transact(ctx, connect.NewRequest(req))
+	res, err := b.transact(ctx, req)
 	if err != nil {
-		if r, ok := refusal.Reason(err); ok && r == "version" && connect.CodeOf(err) == connect.CodeAborted {
+		switch {
+		case errors.Is(err, errImporting):
+			return 0, err
+		case aborted(err):
 			return 0, errTaken
+		case tooLarge(err):
+			return 0, errBatch
 		}
 		return 0, errStore
 	}
@@ -228,7 +238,10 @@ func (b *Block) deleteWraps(ctx context.Context, items []wrapItem) (int, error) 
 		for _, it := range batch {
 			req.Deletes = append(req.Deletes, &storev1alpha1.Delete{Key: []byte(b.wrapKey(it.ref, it.recipient))})
 		}
-		if _, err := b.opts.Items.Transact(ctx, connect.NewRequest(req)); err != nil {
+		if _, err := b.transact(ctx, req); err != nil {
+			if errors.Is(err, errImporting) {
+				return done, err
+			}
 			return done, errStore
 		}
 		done += len(batch)
@@ -306,8 +319,11 @@ func (b *Block) deleteGuarded(ctx context.Context, groups []foreign) ([]wrapItem
 			gone = append(gone, v)
 		}
 	}
-	if _, err := b.opts.Items.Transact(ctx, connect.NewRequest(req)); err != nil {
-		if r, ok := refusal.Reason(err); ok && r == "version" && connect.CodeOf(err) == connect.CodeAborted {
+	if _, err := b.transact(ctx, req); err != nil {
+		switch {
+		case errors.Is(err, errImporting):
+			return nil, err
+		case aborted(err):
 			return nil, errChanged
 		}
 		return nil, errStore

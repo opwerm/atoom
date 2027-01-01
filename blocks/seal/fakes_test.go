@@ -211,6 +211,8 @@ type fakeItems struct {
 	// then applied, as one that reaches the store late, and lateWrite is closed. The call is answered with the context's error.
 	loseTransact atomic.Pointer[string]
 	lateWrite    chan struct{}
+	// gets, queries and transacts count the calls.
+	gets, queries, transacts atomic.Int64
 }
 
 func newFakeItems() *fakeItems { return &fakeItems{items: map[string]*storev1alpha1.DriverItem{}} }
@@ -218,6 +220,7 @@ func newFakeItems() *fakeItems { return &fakeItems{items: map[string]*storev1alp
 func (f *fakeItems) down() error { return refusal.New(connect.CodeUnavailable, "engine", "") }
 
 func (f *fakeItems) Get(ctx context.Context, req *connect.Request[storev1alpha1.ItemGetRequest]) (*connect.Response[storev1alpha1.ItemGetResponse], error) {
+	f.gets.Add(1)
 	if f.fail.Load() {
 		return nil, f.down()
 	}
@@ -239,6 +242,7 @@ func (f *fakeItems) Get(ctx context.Context, req *connect.Request[storev1alpha1.
 }
 
 func (f *fakeItems) Query(_ context.Context, req *connect.Request[storev1alpha1.QueryRequest]) (*connect.Response[storev1alpha1.QueryResponse], error) {
+	f.queries.Add(1)
 	if f.fail.Load() {
 		return nil, f.down()
 	}
@@ -281,6 +285,7 @@ func (f *fakeItems) Transact(ctx context.Context, req *connect.Request[storev1al
 		}
 		return nil, ctx.Err()
 	}
+	f.transacts.Add(1)
 	if f.fail.Load() {
 		return nil, f.down()
 	}

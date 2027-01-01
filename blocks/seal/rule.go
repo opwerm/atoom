@@ -744,7 +744,7 @@ func (b *Block) queryAll(ctx context.Context, prefix string) ([]*storev1alpha1.D
 	var out []*storev1alpha1.DriverItem
 	var token []byte
 	for range 100_000 {
-		res, err := b.opts.Items.Query(ctx, connect.NewRequest(&storev1alpha1.QueryRequest{Prefix: []byte(prefix), PageSize: 500, PageToken: token, Linearizable: true}))
+		res, err := b.items.Query(ctx, connect.NewRequest(&storev1alpha1.QueryRequest{Prefix: []byte(prefix), PageSize: 500, PageToken: token, Linearizable: true}))
 		if err != nil {
 			return nil, errStore
 		}

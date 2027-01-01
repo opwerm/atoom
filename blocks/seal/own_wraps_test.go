@@ -875,7 +875,8 @@ func TestOwnWrapsNoKeyAfterTheLastLook(t *testing.T) {
 				t.Fatalf("%v", err)
 			}
 			// Three listings for a look: that of the line, and that of each of the two opens.
-			if q := n.store.queries.Load(); q != 3*c.looks || n.store.puts.Load() != 0 {
+			// One more is the block's first look at the store, which asks whether it holds any item.
+			if q := n.store.queries.Load(); q != 3*c.looks+1 || n.store.puts.Load() != 0 {
 				t.Fatalf("%d listings, %d puts", q, n.store.puts.Load())
 			}
 		})

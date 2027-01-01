@@ -12,7 +12,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"atoom.id/blocks/seal/internal/wrap"
-	"atoom.id/common/refusal"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
 )
@@ -201,13 +200,16 @@ func (b *Block) replaceUntrusted(ctx context.Context, ref keyRef) error {
 			return err
 		}
 		k := []byte(b.wrapKey(ref, b.recipient))
-		_, err = b.opts.Items.Transact(ctx, connect.NewRequest(&storev1alpha1.TransactRequest{
+		_, err = b.transact(ctx, &storev1alpha1.TransactRequest{
 			Conditions: []*storev1alpha1.Condition{{Key: k, Expect: &storev1alpha1.Condition_Version{Version: there.version}}},
 			Puts:       []*storev1alpha1.Put{{Key: k, Value: v}},
-		}))
+		})
 		if err != nil {
 			clear(key)
-			if r, _ := refusal.Reason(err); connect.CodeOf(err) == connect.CodeAborted && r == "version" {
+			switch {
+			case errors.Is(err, errImporting):
+				return err
+			case aborted(err):
 				continue
 			}
 			return errStore

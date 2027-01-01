@@ -181,7 +181,29 @@ Each wrap is one item of the store port, under the host's prefix (`Options.KeyPr
 
 These are the items of the first form. Proven wraps and the counters and marks of their generations are items of their own, under `wrap2/`, `count2/` and `mark2/`.
 
-The value is already ciphertext. A host gives the block a namespace of its own or a prefix that nothing else writes under. The block reads at `linearizable: true`, so a wrap that another instance has just written is seen, and deletes in transactions of at most 100 writes, which every store driver takes.
+The value is already ciphertext. A host gives the block a namespace of its own or a prefix that nothing else writes under. The block reads at `linearizable: true`, so a wrap that another instance has just written is seen, and deletes in transactions of at most 99 deletes and a [condition](#while-a-store-is-imported), which every store driver takes.
+
+### While a store is imported
+
+[`wrapsfile.Import`](wraps-file.md#import) keeps one item, the marker `<prefix>import`, in the store from before its first wrap until the store holds exactly what the file gives. The block looks for it, so that it does not serve from a half-imported store.
+
+**Before an import, update every instance that shares the store, or stop it. Stop every one that has already used the store.** A release before this one does not look for the marker. An instance that has found an item once does not look again.
+
+- **While the marker is there**, an instance that still looks for it answers `unavailable`, reason `importing`, to a call that opens, makes, rotates, rewraps, marks or erases a data key, and changes nothing. A host ends the import with `Import` of the same file, or takes it back with `Abort`, and the next call answers again; no restart is needed. A host that would rather not start then calls [`wrapsfile.State`](wraps-file.md#import).
+- **Every write and every delete** of a wrap, a mark or a seal counter holds the condition that there is no marker, also in an instance that does not look any more: such a call is `importing` too, a `Seal` whose reserved budget has run out among them. What that instance holds in its cache, and what it only reads, it serves as before.
+- **`New` makes no store call.** The first call that needs a data key looks for an item under the prefix and then reads the marker: two store calls. When there is an item and no marker, the instance does not look again, and a call costs what it did before; it does not look again either once it has written an item. On an empty store it remembers nothing: such a call reads the store as holding no data key, whatever a later read shows, and may only make one (marks and counters it reads as they are), so every call looks until the store holds an item.
+- **The condition is one operation of each transaction**, which leaves fewer for the wraps of one key: see [the most recipients](#the-most-recipients). Over DynamoDB it also makes a transaction of a write that was one conditional write before, as the write of a seal counter, once for each `SealReservation` (1024 by default) seals under a key: a transactional write costs twice a plain one and the condition is charged as a write too.
+
+### The most recipients
+
+The wraps of one data key are written in one transaction, so the store's limit of a transaction bounds the recipients. The store port does not say its limit, so `New` cannot refuse a list that is too long: the call that would write the wraps is `failed_precondition`, reason `recipients`, and writes nothing.
+
+| Store | A first make | A `Rewrap` pass, recipients of one key |
+|---|---|---|
+| DynamoDB (100 writes) | 99 | 99 |
+| a driver with the port's 256 operations | 127 | 128, and 127 where it also writes its own wrap again |
+
+A `Rewrap` counts the wraps it writes, so a key that has many of them already may have more recipients than the table says. A list that is too long for a first make leaves the keys that exist as they are and serves them: take recipients out of the list, or use a store that takes more.
 
 ## Data keys under the root
 
@@ -380,7 +402,7 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../../
 | `permission_denied` | `rule` | the host's rules refused (or the rules' own refusal, as they gave it) |
 | `permission_denied` | `create` | the key does not exist and the rules did not allow the call to make it |
 | `failed_precondition` | `compromised` | the current generation is marked compromised and no newer one exists, or a caller names a marked number that has no key |
-| `failed_precondition` | `recipients` | a `Rewrap` that removes wraps, and the host gave the block no list of recipients |
+| `failed_precondition` | `recipients` | a `Rewrap` that removes wraps, and the host gave the block no list of recipients; or a first make or a `Rewrap` for more recipients than the store writes at once ([the most recipients](#the-most-recipients)) |
 | `failed_precondition` | `under_root` | a `Rewrap` of a block whose [data keys are under the root](#data-keys-under-the-root) |
 | `failed_precondition` | `blob` | data keys under the root: a stored data key that the call needs does not open under its context (or is longer than the port takes), the generation that [the rule](#which-generation-is-the-current-one) names does not open, or a new blob did not open to the key it was made with |
 | `unavailable` | `root` | data keys under the root: the root of the data keys did not answer, or not in time |
@@ -393,6 +415,7 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../../
 | `failed_precondition` | `create` | a `Mac` with `existing`, and the key is not there |
 | `unavailable` | `wrap` | the key is not wrapped for this instance yet, this instance is not among the recipients, or the wrap for it is untrusted |
 | `unavailable` | `store`, `key` | the store port or the key port did not answer; `store` also for an `Erase` whose wraps kept coming back for 8 rounds ([Generations, rotation and erasure](#generations-rotation-and-erasure)) |
+| `unavailable` | `importing` | an import of a file of wraps into the store is not finished ([While a store is imported](#while-a-store-is-imported)): end it with `wrapsfile.Import` of the same file, or take it back with `wrapsfile.Abort`, then call again |
 | `unavailable` | `root` | `SignWrapped`: the root layer of the key port did not answer (down, or the key policy refused the block's role, or the host declared no root for decrypt) |
 | `failed_precondition` | `root` | `SignWrapped`: the root answered with the id of another key than the block's (`Options.RootKeyID`, or the first id it saw) |
 | `unavailable` | `stale` | `SignWrapped`: a `Forget`, an `Erase` of the scope, a `RevokeWrapped` of the pair or a `Close` came while the pair was being opened; the calls of data keys: a drop of the cache came while the key was being opened or made, on each of the call's three attempts ([The cache](#the-cache)), or `Seal` or `Mac`, where the rules let the call make a key, found no key at the generation it read, at every look; nothing is kept, and the call may be made again |

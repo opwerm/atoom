@@ -211,6 +211,9 @@ func (b *Block) withEntry(ctx context.Context, ref keyRef, create bool, fn func(
 // under Options.OpenTimeout, so a caller that goes away does not fail the others. Every caller waits for the open or for its own context. The
 // flight is registered before it reads the store, so a drop that lands while it runs marks it (staleKeys).
 func (b *Block) openShared(ctx context.Context, ref keyRef) (*entry, error) {
+	if b.onEmpty(ctx) {
+		return nil, errNoKey // and no flight, which another call may join that does not take the store as empty
+	}
 	b.flightMu.Lock()
 	f, ok := b.flights[ref]
 	if !ok {

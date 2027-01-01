@@ -96,7 +96,7 @@ func (b *Block) rootRef(l line, prefix, key string) (keyRef, bool) {
 
 // rootItemID is the identity (entry.from) of the stored data key of ref as the store holds it now, or nil when there is none.
 func (b *Block) rootItemID(ctx context.Context, ref keyRef) ([]byte, error) {
-	res, err := b.opts.Items.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: []byte(b.rootKey(ref)), Linearizable: true}))
+	res, err := b.items.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: []byte(b.rootKey(ref)), Linearizable: true}))
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return nil, nil
@@ -110,7 +110,7 @@ func (b *Block) rootItemID(ctx context.Context, ref keyRef) ([]byte, error) {
 // openRoot reads the data key of ref and has the root open it, and returns the digest of the item as the key's identity: errNoKey when
 // there is no item, errRootBlob (told to the host) when the item does not open.
 func (b *Block) openRoot(ctx context.Context, ref keyRef) (key, from []byte, err error) {
-	res, err := b.opts.Items.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: []byte(b.rootKey(ref)), Linearizable: true}))
+	res, err := b.items.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: []byte(b.rootKey(ref)), Linearizable: true}))
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return nil, nil, errNoKey
@@ -216,13 +216,16 @@ func (b *Block) makeRoot(ctx context.Context, ref keyRef, stale func() bool) (*e
 		return nil, fmt.Errorf("seal: the data key: %w", err)
 	}
 	k := []byte(b.rootKey(ref))
-	_, err = b.opts.Items.Transact(ctx, connect.NewRequest(&storev1alpha1.TransactRequest{
+	_, err = b.transact(ctx, &storev1alpha1.TransactRequest{
 		Conditions: []*storev1alpha1.Condition{{Key: k, Expect: &storev1alpha1.Condition_Absent{Absent: true}}},
 		Puts:       []*storev1alpha1.Put{{Key: k, Value: value}},
-	}))
+	})
 	if err != nil {
 		clear(key)
-		if r, ok := refusal.Reason(err); !ok || r != "version" || connect.CodeOf(err) != connect.CodeAborted {
+		switch {
+		case errors.Is(err, errImporting):
+			return nil, err
+		case !aborted(err):
 			return nil, errStore
 		}
 		winner, from, err := b.openRoot(ctx, ref)

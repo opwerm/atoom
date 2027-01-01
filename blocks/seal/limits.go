@@ -11,7 +11,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	sealv1alpha1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
-	"atoom.id/common/refusal"
 	storev1alpha1 "atoom.id/store/gen/atoom/store/v1alpha1"
 )
 
@@ -145,14 +144,16 @@ func (b *Block) reserve(ctx context.Context, ref keyRef) (uint64, error) {
 		if version != 0 {
 			cond.Expect = &storev1alpha1.Condition_Version{Version: version}
 		}
-		_, err = b.opts.Items.Transact(ctx, connect.NewRequest(&storev1alpha1.TransactRequest{
+		_, err = b.transact(ctx, &storev1alpha1.TransactRequest{
 			Conditions: []*storev1alpha1.Condition{cond},
 			Puts:       []*storev1alpha1.Put{{Key: key, Value: v}},
-		}))
-		if err == nil {
+		})
+		switch {
+		case err == nil:
 			return n, nil
-		}
-		if r, _ := refusal.Reason(err); connect.CodeOf(err) != connect.CodeAborted || r != "version" {
+		case errors.Is(err, errImporting):
+			return 0, err
+		case !aborted(err):
 			return 0, errStore
 		}
 		// Another instance reserved in between: read the counter again.
@@ -190,10 +191,13 @@ func (b *Block) writeMark(ctx context.Context, ref keyRef) error {
 	if err != nil {
 		return err
 	}
-	_, err = b.opts.Items.Transact(ctx, connect.NewRequest(&storev1alpha1.TransactRequest{
+	_, err = b.transact(ctx, &storev1alpha1.TransactRequest{
 		Puts: []*storev1alpha1.Put{{Key: []byte(b.stateKey("mark", ref)), Value: v}},
-	}))
+	})
 	if err != nil {
+		if errors.Is(err, errImporting) {
+			return err
+		}
 		return errStore
 	}
 	return nil
@@ -239,7 +243,10 @@ func (b *Block) deleteKeys(ctx context.Context, keys []string) error {
 		for _, k := range keys[start:min(start+maxDeletes, len(keys))] {
 			req.Deletes = append(req.Deletes, &storev1alpha1.Delete{Key: []byte(k)})
 		}
-		if _, err := b.opts.Items.Transact(ctx, connect.NewRequest(req)); err != nil {
+		if _, err := b.transact(ctx, req); err != nil {
+			if errors.Is(err, errImporting) {
+				return err
+			}
 			return errStore
 		}
 	}
