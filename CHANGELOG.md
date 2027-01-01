@@ -54,6 +54,15 @@ Libraries that changed since v0.45.0:
 - `transport/spool`: the thin main does not start with an `--emitter` so long that every message would have a name over 255 bytes. Before, it started and refused every `Emit`.
 - `transport/spool`: a message too large to fit the bound of the directory at all (`--limit-bytes`, `Config::limit`) is `bound` at `message`. Before, it was `engine`, as when the spool is full, though no retry could succeed.
 
+### Changed
+
+- **Breaking for every caller and every Go host: a request with a name that the contract does not declare is refused** ([record 0104](docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)). A field or an enum value that the contract does not have, at any depth, in JSON and binary, in unary calls and request streams, is `invalid_argument`, reason `unknown_name`, with the place in `field_path` and never a value; before, it was dropped and the request served. **Update the server before the caller.** It holds for every contract but `atoom.key.v1alpha1` and `atoom.seal.v1alpha1`, which stay as they were until the host switches it on with `codec.RefuseUnknown()`; `codec.IgnoreUnknown()` switches it off for the others. A host's own handler built with `codec.HandlerOptions` becomes strict. Clients read answers as before. Rust servers do not refuse yet. See [refusals](common/docs/refusal.md#a-name-that-the-contract-does-not-declare).
+
+### Added
+
+- **`codec.CoreHandlerOptions`, `codec.RefuseUnknown`, `codec.IgnoreUnknown` and `codec.ReasonUnknownName`**, and `observe.Outcome.UnknownField`: the place of a refused name, for a host that counts them.
+- **`codec.CheckUnknownName`, a case of the conformance kits** of `ask`, `convert`, `describe`, `embed`, `largefile`, `notify`, `rerank`, `search` and `transcribe`: run your own driver's kit again.
+
 ### Documentation
 
 - A page explains the security repairs of 0.38.0, 0.40.1 and 0.42.0 in `blocks/seal` and `blocks/token`: [who was touched, what to do and what stays possible](docs/security-0.38-0.42.md).
