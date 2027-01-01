@@ -5,18 +5,18 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/blob/copies v0.45.0
-	atoom.id/largefile v0.45.0
-	atoom.id/largefile/conformance v0.45.0
-	atoom.id/largefile/keep v0.45.0
-	atoom.id/socket v0.45.0
+	atoom.id/blob/copies v0.46.0
+	atoom.id/largefile v0.46.0
+	atoom.id/largefile/conformance v0.46.0
+	atoom.id/largefile/keep v0.46.0
+	atoom.id/socket v0.46.0
 	connectrpc.com/connect v1.21.1
 	github.com/jackc/pgx/v5 v5.13.0
 )
 
 require (
-	atoom.id/blob v0.45.0 // indirect
-	atoom.id/common v0.45.0 // indirect
+	atoom.id/blob v0.46.0 // indirect
+	atoom.id/common v0.46.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect

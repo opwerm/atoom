@@ -5,7 +5,25 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.46.0 - 2027-01-02
+
+One version for the whole repository: every library is tagged 0.46.0, changed or not.
+
+Libraries that changed since v0.45.0:
+- `blocks/seal`
+- `blocks/token`
+- `driver`
+- `embed/conformance`
+- `key/pair`
+- `otel`
+- `programs/aws`
+- `source/file`
+- `store/dynamodb`
+- `transport`
+- `transport/conformance`
+- `transport/nats`
+- `transport/spool`
+- `transport/sqs`
 
 ### Security
 
