@@ -63,6 +63,7 @@ return err
 
 ## What to know
 
+- **`MemoryLimit` starts at `/proc/self/cgroup`:** when that file cannot be read, no limit is found, also when the mount has one.
 - **`Max` says when an attempt may begin.** It never cuts one off, so a start takes up to `Max` and the time of the last attempt. A `try` that can hang sets a limit of its own on the context.
 - **The text of the other side stays out.** `what` and the reason are the program's words, and no line of `Wait` and no final error of it holds the error of `try`. `errors.Is` still finds it.
 - **An error that `again` answers with nothing is returned as it is,** with its own text, and so is an `again` that is nil: then there is one attempt.
