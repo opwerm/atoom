@@ -230,6 +230,9 @@ fn a_name_is_repeated_only_when_it_looks_like_one() {
         "a-b".to_owned(),
         "\u{e9}".to_owned(),
         String::new(),
+        // A value in the wrong place, and what would look like the number of a field.
+        "1234".to_owned(),
+        "9a".to_owned(),
         "\\u0000\\nforged".to_owned(),
         "\\u001b[2J".to_owned(),
     ] {
@@ -350,6 +353,8 @@ fn a_host_gives_the_descriptions_of_its_own_contracts() {
         &Payload::new(node.into(), CodecFormat::Proto),
     )
     .expect_err("too deep");
+    assert_eq!(refusal::reason(&e).as_deref(), Some("schema"));
+    assert_eq!(refusal::detail(&e).expect("a detail").field_path, "");
     assert_eq!(e.code, ErrorCode::InvalidArgument);
     assert!(
         rule.method(Some("/host.v1.Tree/Talk"))

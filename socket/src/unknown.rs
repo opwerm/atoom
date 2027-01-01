@@ -158,9 +158,8 @@ fn check(
             REASON_UNKNOWN_NAME,
             &path,
         )),
-        Verdict::Deep => Err(ConnectError::invalid_argument(
-            "the message is nested too deep",
-        )),
+        // Deeper than any contract goes: a request that is not of its schema.
+        Verdict::Deep => Err(refusal::new(ErrorCode::InvalidArgument, "schema", "")),
     }
 }
 
