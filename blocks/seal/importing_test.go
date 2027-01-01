@@ -178,7 +178,7 @@ func TestImportStoppedAfterEveryCall(t *testing.T) {
 		if err == nil {
 			break
 		}
-		m, err := wrapsfile.State(context.Background(), client, "")
+		m, err := wrapsfile.State(context.Background(), client, wrapsfile.StateOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,7 +207,7 @@ func TestImportStoppedAfterEveryCall(t *testing.T) {
 		e = x.block(t, target)
 		_, err = e.open("t-1", x.sealed["t-1"])
 		wantImporting(t, "open", err)
-		if _, err := wrapsfile.Abort(context.Background(), client, x.file, ""); err != nil {
+		if _, err := wrapsfile.Abort(context.Background(), client, x.file, wrapsfile.AbortOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := values(target); got != "" {
@@ -229,7 +229,7 @@ func TestImportStoppedOnAFullStore(t *testing.T) {
 		target.set("seal/count2/x")
 		client := itemsClient(t, target)
 		err := x.tryImport(&stopping{ItemServiceClient: client, left: n})
-		m, serr := wrapsfile.State(context.Background(), client, "")
+		m, serr := wrapsfile.State(context.Background(), client, wrapsfile.StateOptions{})
 		if serr != nil {
 			t.Fatal(serr)
 		}
@@ -248,7 +248,7 @@ func TestImportStoppedOnAFullStore(t *testing.T) {
 		}
 		e := x.block(t, target)
 		refusesAll(t, e, x.sealed["t-1"])
-		if _, err := wrapsfile.Abort(context.Background(), client, x.file, ""); err != nil {
+		if _, err := wrapsfile.Abort(context.Background(), client, x.file, wrapsfile.AbortOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.Join(target.keysWith(""), " "); got != "seal/count2/x" {
@@ -356,8 +356,8 @@ func TestImportBetweenTheBlocksCalls(t *testing.T) {
 				}
 				if name == "started" {
 					wantImporting(t, "seal", err)
-					if got := strings.Join(target.keysWith(""), " "); got != importMarker {
-						t.Errorf("written beside the marker: %s", got)
+					if got := target.keysWith(""); len(got) != len(target.keysWith(importMarker)) {
+						t.Errorf("written beside the import's items: %v", got)
 					}
 					return
 				}
@@ -825,37 +825,85 @@ func TestImportAWriteUnderWayDoesNotSettleAgain(t *testing.T) {
 	}
 }
 
+// stoppedImport is a store where an import stopped after the first of its calls that leave it as wanted says.
+func (x *imported) stoppedImport(t *testing.T, wanted func(*fakeItems) bool) *fakeItems {
+	t.Helper()
+	for n := 0; ; n++ {
+		items := newFakeItems()
+		if err := x.tryImport(&stopping{ItemServiceClient: itemsClient(t, items), left: n}); err == nil {
+			t.Fatal("no stop leaves the store as wanted")
+		}
+		if wanted(items) {
+			return items
+		}
+	}
+}
+
+// fenceOnly says that an import has written its marker and fence, and no line yet.
+func fenceOnly(items *fakeItems) bool {
+	return len(items.keysWith(importMarker)) == 2 && len(items.keysWith("")) == 2
+}
+
+// linesToo says that an import has written a line beside its marker and fence.
+func linesToo(items *fakeItems) bool {
+	return len(items.keysWith(importMarker)) == 2 && len(items.keysWith("")) > 2
+}
+
+func (x *imported) abort(t *testing.T, items *fakeItems) {
+	t.Helper()
+	if _, err := wrapsfile.Abort(context.Background(), itemsClient(t, items), x.file, wrapsfile.AbortOptions{}); err != nil {
+		t.Errorf("abort: %v", err)
+	}
+}
+
+// The whole course: an export, an empty store, an import that stops in the middle, a block that refuses, an Abort, the import again, and
+// the block opens.
+func TestImportStoppedAbortedAndDoneAgain(t *testing.T) {
+	x := exported(t)
+	items := x.stoppedImport(t, linesToo)
+	e := x.block(t, items)
+	refusesAll(t, e, x.sealed["t-1"])
+	x.abort(t, items)
+	if got := values(items); got != "" {
+		t.Fatalf("after the Abort:\n%s", got)
+	}
+	x.importInto(t, itemsClient(t, items))
+	if got := values(items); got != x.want {
+		t.Errorf("imported again:\n%s\nwant:\n%s", got, x.want)
+	}
+	x.opensAll(t, e)
+}
+
 // The block settles only on an item of the store that is still there after it has read that there is no marker. An Abort that ends
-// between those reads leaves an empty store, and the block remembers nothing.
+// between those reads leaves an empty store, and the block remembers nothing. A fence item that is there without its marker, removed by
+// hand, is not an item of the store either.
 func TestImportAbortBetweenTheGatesReads(t *testing.T) {
-	made := start(t, setup{wraps: seal.WrapsProven})
-	envl := made.seal(t, "t-1", "p")
-	fence := importMarker + "/0123456789abcdef"
+	x := exported(t)
 	for name, c := range map[string]struct {
-		line string
-		left bool
+		stop   func(*fakeItems) bool
+		byHand bool
 	}{
-		"it takes the items of the import with the marker": {line: fence},
-		"an item of the import is left":                    {line: fence, left: true},
-		"it takes the last lines and the marker":           {line: "seal/count2/x"},
+		"it takes the items of the import with the marker": {stop: fenceOnly},
+		"it takes the last lines and the marker":           {stop: linesToo},
+		"the marker is removed by hand":                    {stop: fenceOnly, byHand: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			items := newFakeItems()
-			items.set(importMarker)
-			items.set(c.line)
-			e := start(t, setup{wraps: seal.WrapsProven, items: items, keys: made.keys})
+			items := x.stoppedImport(t, c.stop)
+			e := x.block(t, items)
 			ran := false
 			abort := func(key string) {
-				if key == importMarker && !ran {
-					ran = true
-					if !c.left {
-						items.remove(c.line)
-					}
+				if key != importMarker || ran {
+					return
+				}
+				ran = true // the Abort reads the marker too
+				if c.byHand {
 					items.remove(importMarker)
+				} else {
+					x.abort(t, items)
 				}
 			}
 			items.beforeGet.Store(&abort)
-			if _, err := e.open("t-1", envl); reasonOf(err) != seal.ReasonOpen {
+			if _, err := e.open("t-1", x.sealed["t-1"]); reasonOf(err) != seal.ReasonOpen {
 				t.Fatalf("open on the emptied store: %v", err)
 			}
 			if !ran {
@@ -863,7 +911,7 @@ func TestImportAbortBetweenTheGatesReads(t *testing.T) {
 			}
 			// The next import: a block that had settled would not look for its marker.
 			items.set(importMarker)
-			_, err := e.open("t-1", envl)
+			_, err := e.open("t-1", x.sealed["t-1"])
 			wantImporting(t, "open", err)
 		})
 	}
