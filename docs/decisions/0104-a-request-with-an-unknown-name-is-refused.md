@@ -59,7 +59,7 @@ Where Rust differs from Go: it does not open an `Any`, in JSON or binary, as no 
 - A server that is rolled back after its callers have moved refuses them until it is rolled forward.
 - A field removed from a contract is refused from then on: the removal says so in the changelog.
 - A host's own service built with `codec.HandlerOptions`, and a Rust server of a contract of atoom, become strict at the update.
-- The cost is one walk over the message. It grows in proportion to the request, which the read limit bounds. For a 4 MiB request of ordinary content it added about 13 % in binary. The worst case is a 4 MiB request made of very many empty elements: 2.3 to 2.6 times the time of reading it without the rule (binary 658 against 286 ms, JSON 896 against 404 ms; one run on a busy machine, 2027-01-01). One big value costs nothing.
+- The cost is one walk over the message. It grows in proportion to the request, which the read limit bounds. For a 4 MiB request of ordinary content it added about 13 % in binary. The worst case is a 4 MiB request made of very many empty elements: 2.2 to 2.6 times the time of reading it without the rule (binary 658 against 286 ms, JSON 896 against 404 ms; one run on a busy machine, 2027-01-01). One big value costs nothing.
 
 ## Roads not taken
 

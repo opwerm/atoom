@@ -65,6 +65,7 @@ Libraries that changed since v0.45.0:
 - **`codec.CoreHandlerOptions`, `codec.RefuseUnknown`, `codec.IgnoreUnknown` and `codec.ReasonUnknownName`**, and `observe.Outcome.UnknownField`: the place of a refused name, for a host that counts them.
 - **`codec.CheckUnknownName`, a case of the conformance kits** of `ask`, `convert`, `describe`, `directory`, `embed`, `largefile`, `notify`, `rerank`, `search`, `transcribe` and the token block: run your own driver's kit again.
 - **The kits in Rust hold a driver to it too** (blob, destination, index, source, transport, store, and the thin main of the state block; `atoom_socket::check_unknown_name`): run your own driver's kit again.
+- **For authors of store drivers:** `store/conformance` has `export_refuses_an_unknown_guarantee`, for a driver's own test of its refusal of a guarantee the contract does not name, which the server now refuses first as `unknown_name`.
 
 ### Documentation
 
