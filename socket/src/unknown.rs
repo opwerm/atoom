@@ -52,10 +52,20 @@ enum Mode {
 /// The default refuses them in every contract of atoom but `atoom.key.v1alpha1` and `atoom.seal.v1alpha1`. It knows a method by
 /// its description: a contract of the host's own is checked only when the host gives its descriptor set
 /// ([`UnknownNames::with_contracts`]), and a method with no description is left as it is.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct UnknownNames {
     mode: Mode,
     own: Vec<Arc<DescriptorPool>>,
+}
+
+/// The mode, and how many sets of the host's own: not the descriptions, which are long.
+impl std::fmt::Debug for UnknownNames {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnknownNames")
+            .field("mode", &self.mode)
+            .field("own_contracts", &self.own.len())
+            .finish()
+    }
 }
 
 impl UnknownNames {
