@@ -376,6 +376,8 @@ The block's own tests cover what the kit cannot:
 - with both blocks in the kit's process;
 - against the thin main of the block, over the same drivers, with `--without-rules`, because the thin main's rules are its socket guard.
 
+`token-conformance` also sends names that the contract does not declare (`codec.CheckUnknownName`, [record 0104](../../../docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)): a block behind a host that switched the rule off does not pass.
+
 ## Hosting the block
 
 - **In a Go process** (session): build a seal block with the block's `SealPurposes` among its purposes. Call `token.New` with seal's client and serve `Block.Handler()` through `socket.InProcess`.

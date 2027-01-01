@@ -52,3 +52,5 @@ Every answer in a case is also held to the kit's model. The rules the cases hold
 `conformance.RunEveryLanguage` is one more check, for a driver started under another declaration (`conformance.EveryLanguage()`, 23 languages): the largest query, grant and filters, the cut by bytes and the fullest rows, with the largest budgets beside them, where they weigh most. A driver's tests call it.
 
 What the suite cannot see through the contract, each driver tests on its own: that `Erase` leaves no word in the files, that a restart keeps what was answered, and that a build of another declaration is refused.
+
+`search-conformance` also sends names that the contract does not declare (`codec.CheckUnknownName`, [record 0104](../../../docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)), and an order that is not one is `invalid_argument` `unknown_name`: a driver behind a host that switched the rule off does not pass.

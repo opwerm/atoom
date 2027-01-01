@@ -17,6 +17,6 @@ The rules the cases hold a driver to are on the [port's page](../../docs/describ
 | `a_call_that_is_given_up_leaves_the_driver_working` | calls cancelled after the source, more than the places |
 | `a_refusal_holds_nothing_of_the_request` | a marker in the bytes, the hints, the language and the media type is in no refusal |
 
-`describe-conformance` adds one check of its own: a malformed request is not echoed.
+`describe-conformance` adds two checks of its own: a malformed request is not echoed, and a name that the contract does not declare is refused (`codec.CheckUnknownName`, [record 0104](../../../docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)): a driver behind a host that switched the rule off does not pass.
 
 What the model does (`declined`, `unfit`, `cut`, `slow`, `quota`, `denied`, `engine`) cannot be ordered through the contract. A driver's own tests hold it.
