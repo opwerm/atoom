@@ -75,6 +75,13 @@ type Purpose struct {
 	// CallerGeneration says that the caller of Mac names the generation of a UseMac purpose's key, at least 1 (sluis's pseudonym key,
 	// whose generation is an epoch). Without it Mac uses the current generation, as Seal does.
 	CallerGeneration bool
+	// ReplaceUntrusted lets a Mac of a purpose with CallerGeneration, which has no other generation to move to, write a new key over a
+	// proven wrap of this instance that it does not trust: when this instance is the only recipient, the rules allow the call to make a
+	// key, the number is not marked compromised and the request does not set existing. Without it, the default, such a call is refused
+	// (unavailable, reason wrap) and the item stays. The old key is lost with it, and a wrong setting of the block (a maker that is not
+	// listed, another installation name) also makes a good wrap untrusted (docs/seal-block.md, "Proven wraps"). It is refused without
+	// CallerGeneration.
+	ReplaceUntrusted bool
 	// MinGeneration, when not 0, is the least generation of a UseSeal purpose, or a UseMac purpose without CallerGeneration, that the
 	// block seals or hashes under, in every scope: at most MaxMinGeneration. It is a base of the rule of the current generation
 	// (docs/seal-block.md, "Which generation is the current one"): while the current generation of a line is below it, Seal and Mac are
@@ -543,6 +550,9 @@ func (o Options) withDefaults() (Options, map[string]Purpose, error) {
 			if _, dup := byName[p.Name]; dup {
 				add("%s.Name: declared twice", where)
 			}
+		}
+		if p.ReplaceUntrusted && (p.Use != UseMac || !p.CallerGeneration) {
+			add("%s.ReplaceUntrusted: only a mac purpose whose caller names the generation has it", where)
 		}
 		if p.MinGeneration != 0 && (!p.dataKey() || p.CallerGeneration) {
 			add("%s.MinGeneration: only a seal purpose, or a mac purpose whose caller does not name the generation, has one", where)

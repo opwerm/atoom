@@ -679,8 +679,9 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 				b.cache.forgetGeneration(l)
 				continue
 			}
-			// The caller names the generation, so there is no other to move to.
-			if create {
+			// The caller names the generation, so there is no other to move to. The item is written over only for a purpose that says so:
+			// a wrong setting of this block also makes a good wrap untrusted, and what is written over does not come back.
+			if create && p.ReplaceUntrusted {
 				if err = b.replaceUntrusted(ctx, ref); err == nil {
 					err = errUntrusted // should the loop end here: the replaced key was not read
 					continue
