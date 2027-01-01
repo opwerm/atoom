@@ -96,7 +96,7 @@ fn call_with(socket: &Path, procedure: &str, body: &str) -> (u16, String) {
             std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
         )
     };
-    for part in [head.as_bytes(), &body[..]] {
+    for part in [head.as_bytes(), body] {
         if let Err(e) = s.write_all(part) {
             assert!(closed(&e), "{e}");
             break;
