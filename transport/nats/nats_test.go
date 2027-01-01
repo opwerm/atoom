@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"google.golang.org/protobuf/proto"
 
 	"atoom.id/common/call"
 	transportv1alpha1 "atoom.id/transport/gen/atoom/transport/v1alpha1"
@@ -253,6 +254,30 @@ func TestAMessageTheDriverDidNotWriteIsNotDelivered(t *testing.T) {
 	k := receive(t, c)
 	ack(t, c, k.take(t, 1)...)
 	if _, err := js.Publish(context.Background(), "log.records", []byte("not a message")); err != nil {
+		t.Fatal(err)
+	}
+	emit(t, c, msg("a"))
+	if got := k.take(t, 1); got[0].GetMessage().GetId() != "a" {
+		t.Fatalf("%v", uids(got))
+	}
+}
+
+// A stored message whose name is not UTF-8 (possible from an earlier version) is not one the driver writes: a delivery cannot hold it. It is
+// terminated like any other such message, and the stream goes on to the message behind it.
+func TestAStoredNameThatIsNotUTF8DoesNotEndTheStream(t *testing.T) {
+	js, _, _ := server(t, "")
+	c, _ := mount(t, natsOpts(js))
+	emit(t, c, msg("first")) // makes the stream
+	k := receive(t, c)
+	ack(t, c, k.take(t, 1)...)
+	raw, err := proto.Marshal(msg("old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := natsgo.NewMsg("log.records")
+	stored.Data = raw
+	stored.Header.Set(nats.EmitterHeader, "a\xffb")
+	if _, err := js.PublishMsg(context.Background(), stored); err != nil {
 		t.Fatal(err)
 	}
 	emit(t, c, msg("a"))
