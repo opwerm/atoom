@@ -517,7 +517,8 @@ impl Suite {
             };
             ensure!(
                 d.message.id == next.id,
-                "the message {:?} was delivered, and only Capabilities calls came before {}",
+                "the message {:?} was delivered, and only Capabilities calls came before {} (a message that another sender emitted \
+                 meanwhile fails this case too)",
                 d.message.id,
                 next.id
             );
@@ -549,8 +550,9 @@ impl Suite {
         let Some((_, max)) = self.capabilities().await? else {
             return Ok(Some(NOT_OFFERED));
         };
+        // 0 is "not told", which a driver with the call may answer: there is nothing to hold it to, and nothing was skipped.
         if max == 0 {
-            return Ok(Some("the driver tells no size"));
+            return Ok(None);
         }
         let max = usize::try_from(max)?;
         let exact = self

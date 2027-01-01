@@ -16,7 +16,9 @@ use atoom_transport::atoom::transport::v1alpha1::{
     AckRequest, AckResponse, CapabilitiesRequest, CapabilitiesResponse, Delivery, EmitRequest,
     EmitResponse, Message, ReceiveRequest, ReceiveResponse, TransportService, TransportServiceExt,
 };
-use atoom_transport_conformance::{Case, empty_name_case, report, transport_suite};
+use atoom_transport_conformance::{
+    Case, empty_name_case, report, require_every_case, transport_suite,
+};
 use buffa::Message as _;
 use connectrpc::error::ErrorCode;
 use connectrpc::{
@@ -70,6 +72,8 @@ struct Queue {
     capabilities_stores: bool,
     /// What the size told by Capabilities is off by.
     size_off: i32,
+    /// Capabilities tells no size (0).
+    tells_no_size: bool,
     /// The host names every caller by an empty string.
     empty_host_name: bool,
     /// Takes a caller named by an empty string, and delivers under it.
@@ -125,9 +129,13 @@ impl TransportService for Queue {
             } else {
                 name.into()
             },
-            max_message_bytes: u32::try_from(MAX)
-                .unwrap()
-                .saturating_add_signed(self.size_off),
+            max_message_bytes: if self.tells_no_size {
+                0
+            } else {
+                u32::try_from(MAX)
+                    .unwrap()
+                    .saturating_add_signed(self.size_off)
+            },
             ..CapabilitiesResponse::default()
         })
     }
@@ -365,6 +373,18 @@ async fn a_driver_without_capabilities_passes_with_its_cases_skipped() {
             "the_size_told_is_accepted"
         ]
     );
+}
+
+/// A size of 0 is "not told", which the port allows: it passes also where the driver is required to have the call.
+#[tokio::test]
+async fn a_driver_that_tells_no_size_passes_where_capabilities_is_required() {
+    let mut cases = judge(Queue {
+        tells_no_size: true,
+        ..Queue::default()
+    })
+    .await;
+    require_every_case(&mut cases);
+    assert!(failed(&cases).is_empty(), "{cases:?}");
 }
 
 #[tokio::test]
