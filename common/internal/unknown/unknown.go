@@ -138,7 +138,8 @@ func walk(m protoreflect.Message, anys int) *where {
 	if m.Descriptor().FullName() == anyName {
 		return walkAny(m, anys)
 	}
-	// The fields are walked in the order of the contract, so that the same request is refused with the same place.
+	// The fields are walked in the order of the contract, so that the same request is refused with the same place; only the entries
+	// of a map have no order.
 	fields := m.Descriptor().Fields()
 	for i := range fields.Len() {
 		fd := fields.Get(i)
