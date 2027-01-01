@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"regexp"
@@ -407,21 +408,58 @@ func (r *run) start(wg *sync.WaitGroup, req *embedv1alpha1.EmbedRequest) *later 
 	return c
 }
 
+// questionTries is how often questionFirst needs one outcome before it judges: one measurement on a machine that stops for a moment
+// says nothing.
+const questionTries = 2
+
+// questionFirst times the largest call of documents alone, then sends a question a quarter of that time into another one. Which
+// answer is read first says nothing when the two arrive close together, so a question that passes is answered while at least a third
+// of what was left of the documents is still to come. The driver passes or fails by two of three such calls.
 func questionFirst(r *run) {
-	var wg sync.WaitGroup
-	docs := r.start(&wg, r.bulk(document))
-	time.Sleep(overlap)
-	q := r.start(&wg, r.request(question, "a question"))
-	wg.Wait()
-	switch {
-	case docs.err != nil:
-		r.errorf("the documents: %v", docs.err)
-	case q.err != nil:
-		r.errorf("a question while documents are embedded: %v", q.err)
-	case docs.took < tooShort:
-		r.skipf("the documents took %v: too short to tell whether a question passes them", docs.took)
-	case q.end.After(docs.end):
-		r.errorf("a question was answered after all the documents before it")
+	docs := r.bulk(document)
+	// The faster of two: the quarter must not be one of a call that was held up.
+	alone := time.Duration(math.MaxInt64)
+	for range questionTries {
+		start := time.Now()
+		if _, err := r.send(docs); err != nil {
+			r.errorf("the documents: %v", err)
+			return
+		}
+		alone = min(alone, time.Since(start))
+	}
+	if alone < tooShort {
+		r.skipf("the documents took %v: too short to tell whether a question passes them", alone)
+	}
+	end := time.Now().Add(r.o.BusyWait)
+	for passed, late := 0, 0; passed < questionTries; {
+		var wg sync.WaitGroup
+		beside := r.start(&wg, docs)
+		// Long enough that the documents are at the model before the question, also on a slow machine.
+		time.Sleep(max(overlap, alone/4))
+		sent := time.Now()
+		q := r.start(&wg, r.request(question, "a question"))
+		wg.Wait()
+		if bad := cmp.Or(beside.err, q.err); bad != nil {
+			// A place may still be taken by the call before.
+			if _, reason := embed.Classify(bad); reason == embed.ReasonBusy && time.Now().Before(end) {
+				time.Sleep(20 * time.Millisecond)
+				continue
+			}
+			r.errorf("a question while documents are embedded: %v", bad)
+			return
+		}
+		left, still := beside.end.Sub(sent), beside.end.Sub(q.end)
+		switch {
+		case left < tooShort/2:
+			r.skipf("%v of the documents were left when the question was sent: too short to tell whether it passes them", left)
+		case still >= left/3:
+			passed++
+		default:
+			if late++; late == questionTries {
+				r.errorf("a question waited for the documents before it: answered %v before their end, sent %v before it", still, left)
+				return
+			}
+		}
 	}
 }
 

@@ -13,7 +13,7 @@ The rules the cases hold a driver to are on the [port's page](../../docs/embed-p
 | `a_call_over_a_limit_is_bound` | one text over `texts`, a byte over `call_bytes` |
 | `a_wrong_request_is_schema` | no texts, no role, an unknown role, no reach |
 | `a_wider_reach_than_allowed_is_refused` | `reach`, and other regions for a hosted driver (skipped for a driver of the machine) |
-| `a_question_passes_the_bulk_work` | a question sent while the largest call of documents runs is answered first (skipped when that call takes under 100 ms) |
+| `a_question_passes_the_bulk_work` | the kit times the largest call of documents alone, then sends a question a quarter of that time into a second one: it is answered while at least a third of what was left of the documents is still to come, so it may wait for about half of them and not for all. Two of three such tries decide (skipped when the call of documents takes under 100 ms) |
 | `a_call_over_the_places_is_busy` | every place of both roles at once, so each has its own; one more of each is `busy` (skipped over 8 places, or when the calls are too short) |
 | `a_call_that_is_given_up_leaves_the_driver_working` | calls cancelled, more than the places |
 | `a_refusal_holds_nothing_of_the_request` | a marker in the texts is in no refusal |
