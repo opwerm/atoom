@@ -47,9 +47,10 @@ fn written(place: &[Step<'_>], last: Option<&str>) -> String {
     out
 }
 
-/// Whether an error may repeat an unknown name: a name that looks like one cannot carry much else.
+/// Whether an error may repeat an unknown name: a name that looks like one cannot carry much else. One that begins with a digit is
+/// not repeated: it may be a value in the wrong place, and it looks like the number of a field in binary.
 fn looks_like_a_name(name: &str) -> bool {
-    !name.is_empty()
+    name.bytes().next().is_some_and(|b| !b.is_ascii_digit())
         && name.len() <= NAME_MAX
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
