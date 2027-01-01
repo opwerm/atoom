@@ -1,6 +1,6 @@
 # 0053. A block moves in at its second consumer, its origin adopts it, and an unused piece leaves the release table
 
-Status: accepted, 2026-12-17. Amends [0008](0008-blocks.md): its line "a block moves into atoom at its second consumer" gets two more rules, one for what happens to the copy it leaves behind and one for a helper, and a third rule covers a piece with no consumer. Follows the way [0034](0034-step-b10-store-valkey-is-dropped.md) dropped `store/valkey`. Amended 2026-12-31 (to be confirmed by the owner): a written, named need counts as a user.
+Status: accepted, 2026-12-17. Amends [0008](0008-blocks.md): its line "a block moves into atoom at its second consumer" gets two more rules, one for what happens to the copy it leaves behind and one for a helper, and a third rule covers a piece with no consumer. Follows the way [0034](0034-step-b10-store-valkey-is-dropped.md) dropped `store/valkey`. Amended 2026-12-31 (owner decision): a written, named need counts as a user.
 
 ## Context
 
@@ -62,7 +62,7 @@ The one earlier case is Valkey. [Record 0034](0034-step-b10-store-valkey-is-drop
 - **The candidates** (`source/ssm`, `socket/spiffe`, the Rust `policy` crate, `Count`) are read at the next two releases, 0.21.0 and 0.22.0. A candidate with no consumer at both is marked with 0.22.0, and its row, if it has one, leaves with that release.
 - **No removal is decided here,** except the Lambda zip of `store/memory`: its zip leaves the release table, and the `lambda` column of its row becomes `-`.
 
-**A written, named need counts as a user** (2026-12-31, to be confirmed by the owner; it amends what "no consumer" means in section 3). A piece that no product runs today, and that a planned user is written down to need, stays published: it is not marked, and it keeps its row where it has one. The need names the piece and the kind of program that will use it. These stay published on that ground:
+**A written, named need counts as a user** (2026-12-31; it amends what "no consumer" means in section 3). A piece that no product runs today, and that a planned user is written down to need, stays published: it is not marked, and it keeps its row where it has one. The need names the piece and the kind of program that will use it. These stay published on that ground:
 
 | Pieces with no user today | The planned user |
 | --- | --- |
