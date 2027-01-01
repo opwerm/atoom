@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -80,6 +81,20 @@ func TestWaitForNobody(t *testing.T) {
 					if took != max(limit, 0) {
 						t.Fatalf("limit %s: took %s", limit, took)
 					}
+				}
+			})
+		})
+	}
+}
+
+// A path that no wait repairs is an error at once, and not "nothing is listening".
+func TestWaitForBadPath(t *testing.T) {
+	for name, path := range map[string]string{"empty": "", "too long": "/tmp/" + strings.Repeat("s", 200)} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				took, err := looked(t, path, time.Minute)
+				if err == nil || errors.Is(err, socket.ErrNotListening) || took != 0 {
+					t.Fatalf("%v after %s", err, took)
 				}
 			})
 		})
