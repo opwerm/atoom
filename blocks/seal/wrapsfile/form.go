@@ -34,7 +34,7 @@ const (
 	ReasonSum          Reason = "sum"          // another sum than the end line names
 	ReasonTrailing     Reason = "trailing"     // octets after the end line
 	ReasonExpectedSum  Reason = "expected_sum" // not the sum that the caller recorded
-	ReasonLabel        Reason = "label"        // a label that is not its key's, or one with no key
+	ReasonLabel        Reason = "label"        // a label that is not its key's, one with no key, or a key that no wrap names
 	ReasonKey          Reason = "key"          // not a point of P-384
 	ReasonMaker        Reason = "maker"        // an empty maker, or one neither trusted nor revoked
 	ReasonUncovered    Reason = "uncovered"    // a data key without a wrap that it needs

@@ -9,6 +9,7 @@ import (
 	"crypto/ecdh"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,8 +62,8 @@ type instance struct {
 	c sealv1alpha1connect.SealServiceClient
 }
 
-// startInstance starts a block. With others, its recipients are itself and they; else itself alone.
-func startInstance(t *testing.T, keys keyv1alpha1connect.KeyStoreServiceClient, items storev1alpha1connect.ItemServiceClient, replace bool, others, former []*ecdh.PublicKey) instance {
+// startInstance starts a block. With others, its recipients are itself and they; else itself alone. set changes its options.
+func startInstance(t *testing.T, keys keyv1alpha1connect.KeyStoreServiceClient, items storev1alpha1connect.ItemServiceClient, replace bool, others, former []*ecdh.PublicKey, set ...func(*seal.Options)) instance {
 	t.Helper()
 	var own *ecdh.PublicKey
 	o := seal.Options{
@@ -73,6 +74,9 @@ func startInstance(t *testing.T, keys keyv1alpha1connect.KeyStoreServiceClient, 
 		o.Recipients = func(context.Context) ([]*ecdh.PublicKey, error) {
 			return append([]*ecdh.PublicKey{own}, others...), nil
 		}
+	}
+	for _, change := range set {
+		change(&o)
 	}
 	b, err := seal.New(context.Background(), o)
 	if err != nil {
@@ -306,3 +310,158 @@ func restoreCourse(t *testing.T, target func(*testing.T) storev1alpha1connect.It
 }
 
 func TestWrapsRestoreOverMemory(t *testing.T) { restoreCourse(t, memoryItems) }
+
+// Where only the main key is lost, the recovery key works on the store as it is, with no import: a value sealed after the copy opens under
+// the new main key, which the copy could not give.
+func TestWrapsRestoreMainKeyLostStoreThere(t *testing.T) {
+	ctx := context.Background()
+	mainKeys, recoveryKeys, newKeys := oneMachine(t), oneMachine(t), oneMachine(t)
+	recovery := startInstance(t, recoveryKeys, memoryItems(t), false, nil, nil).WrappingKey()
+	newMain := startInstance(t, newKeys, memoryItems(t), false, nil, nil).WrappingKey()
+	items := memoryItems(t)
+	a := startInstance(t, mainKeys, items, false, []*ecdh.PublicKey{recovery}, nil)
+	main := a.WrappingKey()
+	old := a.sealIn(t, "t-1")
+	var file bytes.Buffer
+	if _, err := wrapsfile.Export(ctx, items, &file, wrapsfile.ExportOptions{
+		Installation: "site-1", Keys: []*ecdh.PublicKey{main}, Require: []*ecdh.PublicKey{recovery},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	since := a.sealIn(t, "t-9") // under a data key made since the copy
+	a.Close()
+
+	f, err := wrapsfile.Read(bytes.NewReader(file.Bytes()), wrapsfile.Expect{
+		Installation: "site-1", Recipients: []*ecdh.PublicKey{recovery}, FormerMakers: []*ecdh.PublicKey{main},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := memoryItems(t)
+	if _, err := doImport(copied, f); err != nil {
+		t.Fatal(err)
+	}
+	c := startInstance(t, recoveryKeys, copied, false, []*ecdh.PublicKey{newMain}, []*ecdh.PublicKey{main})
+	if err := c.open(old); err != nil {
+		t.Fatalf("from the copy: %v", err)
+	}
+	if err := c.open(since); err == nil {
+		t.Fatal("the copy opens a value of a data key made after it")
+	}
+
+	r := startInstance(t, recoveryKeys, items, false, []*ecdh.PublicKey{newMain}, []*ecdh.PublicKey{main})
+	if err := r.open(old, since); err != nil {
+		t.Fatalf("the recovery key on the store: %v", err)
+	}
+	if _, err := r.c.Rewrap(ctx, connect.NewRequest(&sealv1alpha1.RewrapRequest{RemoveUnlisted: true})); err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	n := startInstance(t, newKeys, items, false, []*ecdh.PublicKey{recovery}, nil)
+	if err := n.open(old, since); err != nil {
+		t.Fatalf("the new main key: %v", err)
+	}
+}
+
+// Where the wrap of the current generation does not prove and an older one does, Seal and Mac go on under the older one without an error,
+// also with existing; the fact wrap.untrusted is the only sign, and a Rewrap neither mends the wrap nor fails over it.
+func TestWrapsRestoreOneWrapThatDoesNotProve(t *testing.T) {
+	ctx := context.Background()
+	keys := oneMachine(t)
+	items := memoryItems(t)
+	other := []*ecdh.PublicKey{newPublic(t)}
+	a := startInstance(t, keys, items, false, other, nil)
+	a.sealIn(t, "t-1")
+	first, err := a.mac("idx", "t-1", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"data", "idx"} {
+		if _, err := a.c.Rotate(ctx, connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: p, Scope: "t-1"})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second := a.sealIn(t, "t-1")
+	a.Close()
+	// The last octet of each wrap of generation 2 for this instance is changed.
+	damaged := map[string]string{}
+	for _, p := range []string{"data", "idx"} {
+		k := "seal/wrap2/t-1/" + p + "/2/" + a.Recipient()
+		v := []byte(dump(t, items, k)[k])
+		v[len(v)-1] ^= 1
+		putItem(t, items, k, v)
+		damaged[k] = string(v)
+	}
+
+	var untrusted []string
+	b := startInstance(t, keys, items, false, other, nil, func(o *seal.Options) {
+		o.Observe = func(_ context.Context, e seal.Event) {
+			if e.Action == seal.EventUntrusted && e.Generation == 2 {
+				untrusted = append(untrusted, e.Purpose)
+			}
+		}
+	})
+	for _, existing := range []bool{false, true} {
+		got, err := b.mac("idx", "t-1", 0, existing)
+		if err != nil || !bytes.Equal(got, first) {
+			t.Fatalf("mac, existing %v: not the hash of generation 1: %v", existing, err)
+		}
+	}
+	under := b.sealIn(t, "t-1")
+	if err := b.open(under); err != nil {
+		t.Fatalf("seal under the older generation: %v", err)
+	}
+	if err := b.open(second); err == nil {
+		t.Fatal("a value of generation 2 opens")
+	}
+	slices.Sort(untrusted)
+	if got := slices.Compact(untrusted); !slices.Equal(got, []string{"data", "idx"}) {
+		t.Fatalf("facts for %v", got)
+	}
+	if _, err := b.c.Rewrap(ctx, connect.NewRequest(&sealv1alpha1.RewrapRequest{})); err != nil {
+		t.Fatalf("rewrap: %v", err)
+	}
+	for k, v := range damaged {
+		if dump(t, items, k)[k] != v {
+			t.Fatalf("%s was written over", k)
+		}
+	}
+}
+
+// A data key of Mac that was rotated after the copy is lost by an import of it: Mac with existing answers without an error, under the
+// generation before, and the hash is not the one of the lost key.
+func TestWrapsRestoreMacKeyLostSinceTheCopy(t *testing.T) {
+	ctx := context.Background()
+	keys := oneMachine(t)
+	items := memoryItems(t)
+	a := startInstance(t, keys, items, false, nil, nil)
+	first, err := a.mac("idx", "t-1", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file bytes.Buffer
+	main := []*ecdh.PublicKey{a.WrappingKey()}
+	if _, err := wrapsfile.Export(ctx, items, &file, wrapsfile.ExportOptions{Installation: "site-1", Keys: main}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.c.Rotate(ctx, connect.NewRequest(&sealv1alpha1.RotateRequest{Purpose: "idx", Scope: "t-1"})); err != nil {
+		t.Fatal(err)
+	}
+	last, err := a.mac("idx", "t-1", 0, false)
+	if err != nil || bytes.Equal(last, first) {
+		t.Fatalf("no new hash after the rotation: %v", err)
+	}
+	f, err := wrapsfile.Read(bytes.NewReader(file.Bytes()), wrapsfile.Expect{Installation: "site-1", Recipients: main})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := memoryItems(t)
+	if _, err := doImport(restored, f); err != nil {
+		t.Fatal(err)
+	}
+	b := startInstance(t, keys, restored, false, nil, nil)
+	got, err := b.mac("idx", "t-1", 0, true)
+	if err != nil || !bytes.Equal(got, first) {
+		t.Fatalf("not the hash of the generation before: %v", err)
+	}
+}

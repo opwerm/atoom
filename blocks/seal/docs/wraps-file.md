@@ -14,7 +14,7 @@ UTF-8, one JSON object on each line, each line ends with `\n`. The order is: the
 
 | Line | Members (all required unless said) |
 | --- | --- |
-| header | `format` = `atoom.seal.wraps.v1`; `installation`; `domain` (the domain of the proven wraps); `keys`: a list of `{label, public}` (97 octets, SEC1), one for each label that a wrap names; `wraps`, `marks`: the counts of the lines of each kind; `first_form`, `unreadable`: the items of the store that were left out of the file on purpose ([below](#what-was-left-out)), both 0 in a whole file |
+| header | `format` = `atoom.seal.wraps.v1`; `installation`; `domain` (the domain of the proven wraps); `keys`: a list of `{label, public}` (97 octets, SEC1), one for each label that a wrap names, as recipient or maker, and no other, in strictly rising byte order of the labels; `wraps`, `marks`: the counts of the lines of each kind; `first_form`, `unreadable`: the items of the store that were left out of the file on purpose ([below](#what-was-left-out)), both 0 in a whole file |
 | mark | `{"mark":{scope, purpose, generation}}` |
 | wrap | `{"wrap":{scope, purpose, generation, recipient, maker, ephemeral (97 octets), wrapped (40 octets)}}` |
 | end | `{"end":"<SHA-256, lower-case hex, of all octets before this line>"}` |
@@ -31,7 +31,7 @@ An example with made-up values, long strings cut:
 A label is that of the block: the lower-case base32 of the RFC 7638 thumbprint of the key. `scope` and `purpose` pass the block's own rules for them, so no line names a key outside `wrap2/` and `mark2/`. `generation` is a plain integer, 1 to 4294967295.
 A member is never added to this form. Another form takes another `format`, which a reader of this one refuses.
 
-**The file holds no time.** Put the time of the export into the name of the file, and beside the sum that you record. The same store gives the same octets, so two exports with no change between them have one sum.
+**The file holds no time.** Put the time of the export into the name of the file, and beside the sum that you record. Put the version of the program that wrote it there too: the file does not hold that either. The same store gives the same octets, so two exports with no change between them have one sum.
 
 ### What was left out
 
@@ -78,13 +78,13 @@ A refusal is a `*wrapsfile.Refusal`: a reason, the line, and never a value in it
 | `value` | a type, a length, a pattern, base64 |
 | `limit` | a line, a count or the file is beyond its limit |
 | `installation`, `domain` | not the configured one |
-| `order` | lines not sorted, or a line twice |
+| `order` | lines or the labels of `keys` not sorted, or one of them twice |
 | `count` | another number of wraps or marks than the header says |
 | `cut` | no end line, or no last `\n` |
 | `sum` | the end line has another sum than the lines before it |
 | `trailing` | octets after the end line |
 | `expected_sum` | not the sum that the caller recorded |
-| `label` | a label that is not the thumbprint of its key, or one that `keys` lacks |
+| `label` | a label that is not the thumbprint of its key, one that `keys` lacks, or a key of `keys` that no wrap names |
 | `key` | not a point of P-384 |
 | `maker` | empty (the first form), or neither trusted nor revoked |
 | `uncovered` | a data key is left with no wrap for any configured recipient; `Refusal.Keys` names up to 100 |
