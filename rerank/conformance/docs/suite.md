@@ -22,6 +22,6 @@ Two scores of one pair are the same when they differ by at most a hundredth of t
 | `a_refusal_holds_nothing_of_the_request` | a marker in the question and the candidates is in no refusal |
 | `a_failed_score_check_denies_every_call` | only with `--failed-check`: `score_check` failed, and every call `denied` with an `Attempt`, also again and also with nothing to send |
 
-`rerank-conformance` adds one check of its own: a malformed request is not echoed.
+`rerank-conformance` adds two checks of its own: a malformed request is not echoed, and a name that the contract does not declare is refused (`codec.CheckUnknownName`, [record 0104](../../../docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)). A driver behind a host that switched the rule off does not pass, neither these nor the case of the unknown reach.
 
 What the server does (a failed request, loading, quota, a score that is no number, the wall time) cannot be ordered through the contract. The tests of the library `atoom.id/rerank` and a driver's own tests hold it.

@@ -37,6 +37,6 @@ These cases are skipped when `picture_types` is empty. The kit draws its own pic
 
 `a_failed_space_check_denies_every_call` also holds that a picture is `denied`.
 
-`embed-conformance` adds one check of its own: a malformed request is not echoed.
+`embed-conformance` adds two checks of its own: a malformed request is not echoed, and a name that the contract does not declare is refused (`codec.CheckUnknownName`, [record 0104](../../../docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)). A driver behind a host that switched the rule off does not pass, neither these nor the case of the unknown role.
 
 What the server does (a failed request, loading, quota, another length of vector, a vector of zeros, the wall time) cannot be ordered through the contract. The tests of the library `atoom.id/embed` and a driver's own tests hold it.

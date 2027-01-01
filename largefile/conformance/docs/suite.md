@@ -47,6 +47,6 @@ The cases of deleting:
 | `a_refused_delete_holds_no_value` | with it | no refusal holds the path |
 | `a_locked_file_is_locked_and_stays` | with it, and a lock | `locked`, twice; the file is read; the refusal holds no value |
 
-`largefile-conformance` adds one check of its own: a malformed request is not echoed.
+`largefile-conformance` adds two checks of its own: a malformed request is not echoed, and a name that the contract does not declare is refused (`codec.CheckUnknownName`, [record 0104](../../../docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)): a driver behind a host that switched the rule off does not pass.
 
 What cannot be ordered through the contract (a process that is killed in a write, the memory, the times, what a backend answers) is held by a driver's own tests.

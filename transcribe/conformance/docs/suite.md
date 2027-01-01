@@ -30,6 +30,6 @@ The rules the cases hold a driver to are on the [port's page](../../docs/transcr
 | `a_large_answer_arrives_whole` | more than 4 MiB of text, the client's limit raised (only when `text_bytes` allows it) |
 | `a_recording_is_not_sent_further_than_allowed` | a driver that leaves its machine refuses a source with no reach or a narrower one (`reach`); skipped for a driver that stays on its machine or does not say |
 
-The cases that need a place to be held know it as the convert suite does: a driver that says `busy` while its places are held. `transcribe-conformance` adds one check of its own: a malformed request is not echoed.
+The cases that need a place to be held know it as the convert suite does: a driver that says `busy` while its places are held. `transcribe-conformance` adds two checks of its own: a malformed request is not echoed, and a name that the contract does not declare is refused (`codec.CheckUnknownName`, [record 0104](../../../docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)): a driver behind a host that switched the rule off does not pass.
 
 `slow`, `killed` and `engine` cannot be ordered through the contract. A driver's own tests hold them.

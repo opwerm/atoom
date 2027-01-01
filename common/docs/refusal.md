@@ -24,7 +24,7 @@ A request that holds a field or an enum value that the contract does not declare
 
 | What is unknown | JSON | Binary |
 | --- | --- | --- |
-| a field | the place of the message and the name, `items.1.filtr`; the name only when it is letters, digits and `_`, at most 64 | the place of the message and the number, `items.1.9` |
+| a field | the place of the message and the name, `items.1.filtr`; the name only when it is letters, digits and `_`, does not begin with a digit and is at most 64 | the place of the message and the number, `items.1.9` |
 | an enum value | the place of the field, `op` | the same |
 
 The key of a map is `*` in a place. Answers are read as before: a client ignores what it does not know.
@@ -64,6 +64,9 @@ The tests of Go are in `common/codec`.
 | the observer | told the reason and the place on the server's side | `TestTheObserverIsToldOfAnUnknownName` |
 | a handler made without the rule | the test fails | `TestEveryHandlerOfTheRepositoryHasTheRule` |
 | the case of the conformance kits | passes a server with the rule, fails one without | `TestCheckUnknownName` |
+| the same case, a name inside a nested message and a field in binary | fails a server that leaves either aside | `TestCheckUnknownNameLooksInANestedMessage` |
+| a name that begins with a digit | only its place is said | `TestANameThatBeginsWithADigitIsNotRepeated` |
+| a refused message | reaches no handler, and the octets of its bytes fields are zeroed | `TestARefusedMessageHoldsNoOctets` |
 
 The tests of Rust are in `socket/src/unknown/tests.rs`, and those of the thin mains beside the drivers.
 

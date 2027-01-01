@@ -64,7 +64,7 @@ Libraries that changed since v0.45.0:
 ### Added
 
 - **`codec.CoreHandlerOptions`, `codec.RefuseUnknown`, `codec.IgnoreUnknown` and `codec.ReasonUnknownName`**, and `observe.Outcome.UnknownField`: the place of a refused name, for a host that counts them.
-- **`codec.CheckUnknownName`, a case of the conformance kits** of `ask`, `convert`, `describe`, `embed`, `largefile`, `notify`, `rerank`, `search` and `transcribe`: run your own driver's kit again.
+- **`codec.CheckUnknownName`, a case of the conformance kits** of `ask`, `convert`, `describe`, `directory`, `embed`, `largefile`, `notify`, `rerank`, `search`, `transcribe` and the token block: run your own driver's kit again.
 
 ### Documentation
 

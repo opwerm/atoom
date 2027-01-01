@@ -71,6 +71,6 @@ Three things stay open:
 - **A driver with more than 64 places is not filled.** For it these cases give the driver 100 ms where they would see it busy, and can miss a fault.
 - **A driver that fails only on one very long page is not caught.** The kit spreads its long texts over the pages of a file, about 64 KiB on each, so that a driver is judged with its default settings. A driver tests one long page itself.
 
-`convert-conformance` adds one check of its own: a malformed request is not echoed.
+`convert-conformance` adds two checks of its own: a malformed request is not echoed, and a name that the contract does not declare is refused (`codec.CheckUnknownName`, [record 0104](../../../docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)): a driver behind a host that switched the rule off does not pass.
 
 `slow`, `killed` and `engine` cannot be ordered through the contract. A driver's own tests hold them, and its isolation tests.

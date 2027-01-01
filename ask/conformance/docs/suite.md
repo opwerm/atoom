@@ -22,3 +22,5 @@ In the order they run. Each name is what a driver must do.
 - `a_quota_of_the_provider_says_how_long_to_wait`
 - `a_limit_of_a_destination_says_how_long_to_wait`
 - `too_many_open_questions_is_busy`
+
+`ask-conformance` also sends names that the contract does not declare (`codec.CheckUnknownName`, [record 0104](../../../docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)): a driver behind a host that switched the rule off does not pass.
