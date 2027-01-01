@@ -89,6 +89,7 @@ func dynamodbItems(t *testing.T) storev1alpha1connect.ItemServiceClient {
 // overEngine holds an engine to what the import needs of it: the conditions and the size of its transactions, and its pages.
 func overEngine(t *testing.T, target func(*testing.T) storev1alpha1connect.ItemServiceClient) {
 	target(t) // skips here when the engine is not there
+	t.Run("restore", func(t *testing.T) { restoreCourse(t, target) })
 	// 620 data keys of two wraps and three marks: more than two pages of 500 items.
 	large := newSource(t, 620, keysOfTests(t)...)
 	t.Run("import, lost answer and abort", func(t *testing.T) {
