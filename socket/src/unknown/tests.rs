@@ -82,32 +82,32 @@ fn a_name_in_json_is_found_at_every_place() {
         (
             TRANSACT,
             r#"{"puts":[{"key":"aw==","valeu":""}]}"#,
-            "puts[0].valeu",
+            "puts.0.valeu",
         ),
         (
             TRANSACT,
             r#"{"puts":[{},{"key":"aw==","lgo":true}]}"#,
-            "puts[1].lgo",
+            "puts.1.lgo",
         ),
         (
             TRANSACT,
             r#"{"conditions":[{"key":"aw==","versoin":"1"}]}"#,
-            "conditions[0].versoin",
+            "conditions.0.versoin",
         ),
         (APPLY, r#"{"log":{"scpoe":"a"}}"#, "log.scpoe"),
         (
             APPLY,
             r#"{"rows":[{"columns":{"a key!":{"tex":"a"}}}]}"#,
-            "rows[0].columns[].tex",
+            "rows.0.columns.*.tex",
         ),
         (CREATE, r#"{"header":{"paht":"a"}}"#, "header.paht"),
         (
             TRANSACT,
             r#"{"puts":[{"expires_At":"2027-01-01T00:00:00Z"}]}"#,
-            "puts[0].expires_At",
+            "puts.0.expires_At",
         ),
         // After a known member, and twice the same member.
-        (TRANSACT, r#"{"puts":[],"puts":[{"x_1":1}]}"#, "puts[0].x_1"),
+        (TRANSACT, r#"{"puts":[],"puts":[{"x_1":1}]}"#, "puts.0.x_1"),
     ] {
         assert_eq!(json(path, body).as_deref(), Some(at), "{body}");
     }
@@ -172,22 +172,22 @@ fn a_field_number_in_binary_is_found_at_every_place() {
     for (path, body, at) in [
         (TRANSACT, len(9, b""), "9"),
         (TRANSACT, num(9, 1), "9"),
-        (TRANSACT, put(&num(99, 1)), "puts[0].99"),
+        (TRANSACT, put(&num(99, 1)), "puts.0.99"),
         (
             TRANSACT,
             [put(&len(1, b"a")), num(1, 0), put(&num(12, 1))].concat(),
-            "puts[1].12",
+            "puts.1.12",
         ),
-        (TRANSACT, len(1, &num(9, 1)), "conditions[0].9"),
+        (TRANSACT, len(1, &num(9, 1)), "conditions.0.9"),
         // A field inside a Timestamp.
-        (TRANSACT, put(&len(3, &num(5, 1))), "puts[0].expires_at.5"),
+        (TRANSACT, put(&len(3, &num(5, 1))), "puts.0.expires_at.5"),
         // The value of a map entry, and a field of the entry itself.
         (
             APPLY,
             len(4, &len(7, &[len(1, b"k"), len(2, &num(7, 1))].concat())),
-            "rows[0].columns[].7",
+            "rows.0.columns.*.7",
         ),
-        (APPLY, len(4, &len(7, &num(3, 1))), "rows[0].columns[].3"),
+        (APPLY, len(4, &len(7, &num(3, 1))), "rows.0.columns.*.3"),
         (CREATE, len(1, &num(9, 0)), "header.9"),
     ] {
         assert_eq!(binary(path, &body).as_deref(), Some(at), "{body:?}");
@@ -239,7 +239,7 @@ fn a_name_is_repeated_only_when_it_looks_like_one() {
         );
         assert_eq!(
             json(TRANSACT, &format!(r#"{{"puts":[{{"{name}":1}}]}}"#)).as_deref(),
-            Some("puts[0]")
+            Some("puts.0")
         );
     }
 }
@@ -304,21 +304,40 @@ fn a_host_gives_the_descriptions_of_its_own_contracts() {
     let at = |format, body: &[u8]| said(&rule, path, format, body);
     assert_eq!(
         at(CodecFormat::Json, br#"{"by":{"k":{"child":{"x":1}}}}"#).as_deref(),
-        Some("by[].child.x")
+        Some("by.*.child.x")
     );
     assert_eq!(
         at(CodecFormat::Json, br#"{"colours":["COLOUR_RED","BLUE"]}"#).as_deref(),
-        Some("colours[1]")
+        Some("colours.1")
     );
     assert_eq!(
         at(CodecFormat::Proto, &len(2, &[1, 7])).as_deref(),
-        Some("colours")
+        Some("colours.1")
     );
     assert_eq!(
         at(CodecFormat::Proto, &num(2, 7)).as_deref(),
-        Some("colours")
+        Some("colours.0")
+    );
+    // Packed and not, before the one that is not declared.
+    assert_eq!(
+        at(
+            CodecFormat::Proto,
+            &[len(2, &[1, 0]), num(2, 1), len(2, &[0, 7])].concat()
+        )
+        .as_deref(),
+        Some("colours.4")
     );
     assert_eq!(at(CodecFormat::Proto, &len(2, &[1, 0])), None);
+    // A long place is cut at a step, from the outside in, at 256 bytes.
+    let deep = format!(
+        "{}{}{}",
+        r#"{"child":"#.repeat(60),
+        r#"{"x":1}"#,
+        "}".repeat(60)
+    );
+    let long = at(CodecFormat::Json, deep.as_bytes()).expect("refused");
+    assert_eq!(long, vec!["child"; 42].join("."));
+    assert!(long.len() <= 256);
     // Deeper than the decoder reads: refused, without a walk to the end.
     let mut node = Vec::new();
     for _ in 0..10_000 {
@@ -471,7 +490,7 @@ async fn a_unary_call_with_an_unknown_name_never_reaches_the_handler() {
         // Twice: nothing changed the first time.
         for _ in 0..2 {
             let answer = send(&client, TRANSACT, &headers, body.clone()).await;
-            assert_eq!(field_path(&answer), "puts[0].valeu");
+            assert_eq!(field_path(&answer), "puts.0.valeu");
             assert!(!answer.contains("secret"), "{answer}");
         }
     }
@@ -546,7 +565,7 @@ async fn a_request_stream_is_refused_at_any_message() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_switch_turns_it_off_and_the_hosts_rule_comes_first() {
+async fn the_switch_turns_it_off_and_the_hosts_layers_come_after() {
     struct Deny;
     #[async_trait]
     impl Interceptor for Deny {
@@ -567,16 +586,16 @@ async fn the_switch_turns_it_off_and_the_hosts_rule_comes_first() {
     let answer = send(&client, TRANSACT, &headers, br#"{"x":1}"#.to_vec()).await;
     assert!(answer.starts_with("200"), "{answer}");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    // A caller the host turns away learns nothing of the contract.
+    // A host's layer sees no request that is refused, and every other.
     let client = in_process_with(
         router(&calls, false),
         InProcessConfig::new().with_interceptor(Deny),
     );
     let answer = send(&client, TRANSACT, &headers, br#"{"x":1}"#.to_vec()).await;
-    assert!(
-        answer.contains("permission_denied") && !answer.contains("unknown"),
-        "{answer}"
-    );
+    assert!(answer.contains(REASON_UNKNOWN_NAME), "{answer}");
+    let answer = send(&client, TRANSACT, &headers, b"{}".to_vec()).await;
+    assert!(answer.contains("permission_denied"), "{answer}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
 fn repository() -> PathBuf {

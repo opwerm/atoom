@@ -473,14 +473,13 @@ pub async fn serve_tls(
         .with_interceptor(NoEcho)
         .with_interceptor(Refuser)
         // Before the host's own: a call they answer was admitted, and its answer is not that of a refusal.
-        .with_interceptor(Mark);
+        .with_interceptor(Mark)
+        // The rule on unknown names: after the guard, before the host's own, as in `serve`.
+        .with_interceptor(cfg.unknown_names);
     for i in cfg.interceptors {
         service = service.with_interceptor_arc(i);
     }
-    service = service
-        .with_interceptor(Inherit)
-        .with_interceptor(cfg.unknown_names)
-        .with_interceptor(NoEcho);
+    service = service.with_interceptor(Inherit).with_interceptor(NoEcho);
     let guard = Arc::new(NetGuard {
         auth,
         rule,

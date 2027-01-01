@@ -2,7 +2,7 @@
 //! but an enum's, keeps none, and copies nothing of the message while all its names are known.
 
 use std::borrow::Cow;
-use std::fmt::{self, Write as _};
+use std::fmt;
 
 use buffa_descriptor::{DescriptorPool, EnumIndex, FieldKind, MessageIndex, SingularKind};
 use serde::Deserialize;
@@ -22,28 +22,27 @@ enum Step<'p> {
     Value,
 }
 
-/// The way to a place, written as the `field_path` of a refusal, with `last` after it.
+/// The longest `field_path` that a refusal says.
+const PATH_MAX: usize = 256;
+
+/// The way to a place, written as the `field_path` of a refusal, with `last` after it: the steps from the outside in, joined by
+/// dots, as many of them as fit in [`PATH_MAX`].
 fn written(place: &[Step<'_>], last: Option<&str>) -> String {
     let mut out = String::new();
-    for step in place {
-        match step {
-            Step::Field(name) => {
-                if !out.is_empty() {
-                    out.push('.');
-                }
-                out.push_str(name);
-            }
-            Step::Index(i) => {
-                let _ = write!(out, "[{i}]");
-            }
-            Step::Value => out.push_str("[]"),
+    let steps = place.iter().map(|step| match step {
+        Step::Field(name) => Cow::Borrowed(*name),
+        Step::Index(i) => Cow::Owned(i.to_string()),
+        // A key of a map is data, and so it is not said.
+        Step::Value => Cow::Borrowed("*"),
+    });
+    for segment in steps.chain(last.map(Cow::Borrowed)) {
+        if out.len() + segment.len() + 1 > PATH_MAX {
+            break;
         }
-    }
-    if let Some(last) = last {
         if !out.is_empty() {
             out.push('.');
         }
-        out.push_str(last);
+        out.push_str(&segment);
     }
     out
 }
@@ -258,7 +257,8 @@ pub(super) fn json(pool: &DescriptorPool, input: MessageIndex, bytes: &[u8]) -> 
 
 /// Why a walk of a binary message stopped.
 enum Stop {
-    Unknown(String),
+    /// An unknown name: a field number, or `None` for an enum value. The way to it is left as it stood.
+    Unknown(Option<u32>),
     Deep,
     /// The bytes are no message: the decoder says so.
     Unreadable,
@@ -313,13 +313,24 @@ fn field<'a>(buf: &mut &'a [u8]) -> Result<(u32, Wire<'a>), Stop> {
     Ok((number, value))
 }
 
-/// How many fields of `number` stand in `buf`: the index of a list element, counted only for a refusal.
-fn count(mut buf: &[u8], number: u32) -> usize {
+/// How many elements of the list of field `number` stand in `buf`: the index of the next one, counted only for a refusal. Where
+/// `packed`, one field with a length holds several numbers.
+fn count(mut buf: &[u8], number: u32, packed: bool) -> usize {
     let mut n = 0;
-    while let Ok((found, _)) = field(&mut buf) {
-        n += usize::from(found == number);
+    while let Ok((found, value)) = field(&mut buf) {
+        if found == number {
+            n += match value {
+                Wire::Bytes(b) if packed => varints(b),
+                _ => 1,
+            };
+        }
     }
     n
+}
+
+/// How many varints end in `buf`.
+fn varints(buf: &[u8]) -> usize {
+    buf.iter().filter(|b| **b < 0x80).count()
 }
 
 struct Binary<'p> {
@@ -329,17 +340,13 @@ struct Binary<'p> {
 }
 
 impl<'p> Binary<'p> {
-    fn unknown_number(&self, number: u32) -> Stop {
-        Stop::Unknown(written(&self.place, Some(&number.to_string())))
-    }
-
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
     fn enumeration(&self, e: EnumIndex, v: u64) -> Result<(), Stop> {
         // As the decoder reads an int32: the low 32 bits.
         if self.pool.enumeration(e).value(v as i32).is_some() {
             Ok(())
         } else {
-            Err(Stop::Unknown(written(&self.place, None)))
+            Err(Stop::Unknown(None))
         }
     }
 
@@ -360,7 +367,7 @@ impl<'p> Binary<'p> {
             match field(&mut buf)? {
                 (1, _) => {}
                 (2, v) => self.one(value, &v)?,
-                (n, _) => return Err(self.unknown_number(n)),
+                (n, _) => return Err(Stop::Unknown(Some(n))),
             }
         }
         self.place.pop();
@@ -379,7 +386,7 @@ impl<'p> Binary<'p> {
             let before = whole.len() - buf.len();
             let (number, value) = field(&mut buf)?;
             let Some(f) = message.field(number) else {
-                return Err(self.unknown_number(number));
+                return Err(Stop::Unknown(Some(number)));
             };
             if matches!(value, Wire::Group) {
                 return Err(Stop::Unreadable);
@@ -391,29 +398,33 @@ impl<'p> Binary<'p> {
                     let at = self.place.len();
                     self.place.push(Step::Index(0));
                     if let Err(stop) = self.one(k, &value) {
-                        // The way was written with index 0; write it again with the right one.
-                        return Err(match stop {
-                            Stop::Unknown(path) => {
-                                let head = written(&self.place[..at], None);
-                                let tail = path.get(head.len() + "[0]".len()..).unwrap_or("");
-                                Stop::Unknown(format!(
-                                    "{head}[{}]{tail}",
-                                    count(&whole[..before], number)
-                                ))
-                            }
-                            other => other,
-                        });
+                        // The index is counted only now.
+                        self.place[at] = Step::Index(count(&whole[..before], number, false));
+                        return Err(stop);
                     }
                     self.place.pop();
                 }
                 FieldKind::List(k @ SingularKind::Enum(e)) => {
-                    if let Wire::Bytes(mut packed) = value {
-                        while !packed.is_empty() {
-                            let v = varint(&mut packed)?;
-                            self.enumeration(e, v)?;
+                    let (found, within) = match value {
+                        Wire::Bytes(mut packed) => {
+                            let mut within = 0;
+                            loop {
+                                if packed.is_empty() {
+                                    break (Ok(()), within);
+                                }
+                                let found = self.enumeration(e, varint(&mut packed)?);
+                                if found.is_err() {
+                                    break (found, within);
+                                }
+                                within += 1;
+                            }
                         }
-                    } else {
-                        self.one(k, &value)?;
+                        _ => (self.one(k, &value), 0),
+                    };
+                    if let Err(stop) = found {
+                        let index = count(&whole[..before], number, true) + within;
+                        self.place.push(Step::Index(index));
+                        return Err(stop);
                     }
                 }
                 FieldKind::List(SingularKind::Scalar(_)) => {}
@@ -439,7 +450,10 @@ pub(super) fn binary(pool: &DescriptorPool, input: MessageIndex, bytes: &[u8]) -
     };
     match walk.message(input, bytes) {
         Ok(()) | Err(Stop::Unreadable) => Verdict::Pass,
-        Err(Stop::Unknown(path)) => Verdict::Unknown(path),
+        Err(Stop::Unknown(number)) => {
+            let number = number.map(|n| n.to_string());
+            Verdict::Unknown(written(&walk.place, number.as_deref()))
+        }
         Err(Stop::Deep) => Verdict::Deep,
     }
 }

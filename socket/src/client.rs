@@ -153,16 +153,14 @@ pub fn in_process(router: Router) -> Client {
 pub fn in_process_with(router: Router, cfg: InProcessConfig) -> Client {
     let mut service = ConnectRpcService::new(router)
         .with_deadline_policy(DeadlinePolicy::new().with_default_timeout(cfg.default_deadline))
-        .with_interceptor(NoEcho);
+        .with_interceptor(NoEcho)
+        // Before the host's own, as in `serve`: they see no request that is refused for an unknown name.
+        .with_interceptor(cfg.unknown_names);
     for i in cfg.interceptors {
         service = service.with_interceptor_arc(i);
     }
-    // Last but for NoEcho, as in `serve`: the host's rules see a call before its headers are read, and before its message is
-    // checked for unknown names.
-    service = service
-        .with_interceptor(Inherit)
-        .with_interceptor(cfg.unknown_names)
-        .with_interceptor(NoEcho);
+    // Last but for NoEcho, as in `serve`: the host's rules see a call before its headers are read.
+    service = service.with_interceptor(Inherit).with_interceptor(NoEcho);
     Client {
         transport: Transport {
             inner: Inner::InProcess(ServiceTransport::new(service)),
