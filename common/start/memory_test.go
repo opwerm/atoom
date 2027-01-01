@@ -82,8 +82,16 @@ func TestMemoryLimit(t *testing.T) {
 			files: map[string]string{self2: "4:memory:/a\n", v1 + "a/memory.limit_in_bytes/": "", v1 + "memory.limit_in_bytes": "4294967296"},
 			bytes: 3 * gib, source: "/" + v1 + "memory.limit_in_bytes",
 		},
-		"a path that leaves the mount": {
-			files: map[string]string{self2: "0::/../..\n", v2 + "memory.max": "4294967296"},
+		"a path that leaves the mount": {files: map[string]string{self2: "0::/../..\n", v2 + "memory.max": "4294967296"}},
+		"a sibling outside the namespace": {
+			files: map[string]string{self2: "4:memory:/../a\n", v1 + "memory.limit_in_bytes": "4294967296"},
+		},
+		"a group whose name begins with dots": {
+			files: map[string]string{self2: "0::/..a\n", v2 + "..a/memory.max": "4294967296"},
+			bytes: 3 * gib, source: "/" + v2 + "..a/memory.max",
+		},
+		"0 is no limit": {
+			files: map[string]string{self2: "0::/a\n", v2 + "a/memory.max": "0\n", v2 + "memory.max": "4294967296"},
 			bytes: 3 * gib, source: "/" + v2 + "memory.max",
 		},
 		"both versions at once": {

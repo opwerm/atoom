@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -35,6 +40,9 @@ func TestTemporary(t *testing.T) {
 		"locked":                       {refusal.New(connect.CodeFailedPrecondition, "locked", ""), "locked"},
 		"busy under another code":      {refusal.New(connect.CodeFailedPrecondition, "busy", ""), ""},
 		"locked under another code":    {refusal.New(connect.CodePermissionDenied, "locked", ""), ""},
+		"a reset connection":           {connect.NewError(connect.CodeCanceled, fmt.Errorf("read: %w", syscall.ECONNRESET)), "connection lost"},
+		"a broken pipe":                {connect.NewError(connect.CodeCanceled, fmt.Errorf("write: %w", syscall.EPIPE)), "connection lost"},
+		"cancelled by the other side":  {connect.NewWireError(connect.CodeCanceled, syscall.ECONNRESET), ""},
 		"too large":                    {connect.NewWireError(connect.CodeResourceExhausted, text), ""},
 		"another refusal":              {refusal.New(connect.CodeFailedPrecondition, "no_key", ""), ""},
 		"denied":                       {connect.NewWireError(connect.CodePermissionDenied, text), ""},
@@ -45,6 +53,50 @@ func TestTemporary(t *testing.T) {
 		if got := start.Temporary(c.err); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+// A server that resets two connections and then answers: the program waits for it.
+func TestTemporaryOfAReset(t *testing.T) {
+	var calls atomic.Int32
+	answers := connect.NewUnaryHandler("/t.S/M",
+		func(context.Context, *connect.Request[emptypb.Empty]) (*connect.Response[emptypb.Empty], error) {
+			return connect.NewResponse(&emptypb.Empty{}), nil
+		})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 2 {
+			answers.ServeHTTP(w, r)
+			return
+		}
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		// With no time to linger, Close sends a reset and no orderly end.
+		if err := conn.(*net.TCPConn).SetLinger(0); err != nil {
+			t.Error(err)
+		}
+		_ = conn.Close()
+	}))
+	defer server.Close()
+	transport := &http.Transport{DisableKeepAlives: true}
+	client := connect.NewClient[emptypb.Empty, emptypb.Empty](&http.Client{Transport: transport}, server.URL+"/t.S/M")
+
+	var reasons []string
+	err := start.Wait{Max: time.Minute, Cap: time.Millisecond, Log: quiet()}.Do(t.Context(), "the server",
+		func(ctx context.Context) error {
+			_, err := client.CallUnary(ctx, connect.NewRequest(&emptypb.Empty{}))
+			if err != nil && !errors.Is(err, syscall.ECONNRESET) {
+				t.Errorf("not a reset: %v", err)
+			}
+			return err
+		}, func(err error) string {
+			reasons = append(reasons, start.Temporary(err))
+			return start.Temporary(err)
+		})
+	if err != nil || !slices.Equal(reasons, []string{"connection lost", "connection lost"}) {
+		t.Fatalf("%v, reasons %q", err, reasons)
 	}
 }
 

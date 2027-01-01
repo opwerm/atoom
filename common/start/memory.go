@@ -77,6 +77,11 @@ func smallestLimit(root fs.FS) (smallest int64, file string, found bool) {
 		default:
 			continue
 		}
+		// A path that begins with "/.." is a group outside the namespace of this process: where it lies under the mount cannot be
+		// said, and a limit that is too high is worse than none.
+		if field[2] == "/.." || strings.HasPrefix(field[2], "/../") {
+			continue
+		}
 		// Inside a container the path may be the host's and not be there under the mount. The walk then finds nothing until it
 		// reaches the mount, which is the group.
 		for group := path.Clean("/" + field[2]); ; group = path.Dir(group) {
@@ -92,15 +97,15 @@ func smallestLimit(root fs.FS) (smallest int64, file string, found bool) {
 	return smallest, file, found
 }
 
-// readLimit is the limit that a file holds. A file that is not there or cannot be read, and one that holds "max", a number of 2^50 or
-// more or no number at all, is no limit.
+// readLimit is the limit that a file holds. A file that is not there or cannot be read, and one that holds "max", 0, a number of
+// 2^50 or more or no number at all, is no limit.
 func readLimit(root fs.FS, name string) (int64, bool) {
 	raw, err := fs.ReadFile(root, name)
 	if err != nil {
 		return 0, false
 	}
 	n, err := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 64)
-	if err != nil || n >= unlimited {
+	if err != nil || n == 0 || n >= unlimited {
 		return 0, false
 	}
 	return int64(n), true

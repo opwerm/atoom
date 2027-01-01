@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -17,8 +18,12 @@ const serveAfterStop = time.Second
 // restarted with one slow request still open has not failed: it may log this and end with exit code 0.
 var ErrStopUnfinished = errors.New("a stop did not finish within its grace")
 
-// errEnded is the failure of a Serve that returned nil with no stop: a listener that is gone.
-var errEnded = errors.New("ended with no stop")
+var (
+	// errEnded is the failure of a Serve that returned with no stop: a listener that is gone.
+	errEnded = errors.New("ended with no stop")
+	// errIncomplete refuses a unit that Run could not serve or could not end.
+	errIncomplete = errors.New("a unit needs a Serve and a Stop")
+)
 
 // Unit is one thing that a program serves, with the way to end it.
 type Unit struct {
@@ -43,6 +48,7 @@ type outcome struct {
 	unit     int
 	stop     bool // of Stop, else of Serve
 	err      error
+	expired  bool // a Stop that returned when its own context had ended
 	byItself bool // a Serve that returned before any stop
 }
 
@@ -54,14 +60,24 @@ type outcome struct {
 // second after the last Stop returned. Then Run returns and leaves it running, to end with the process.
 //
 // The result is nil after a clean stop. Else it is the first failure, with the name of its unit: an error of a Serve, a Serve that
-// ended with no stop, or an error of a Stop. A Stop that returned context.DeadlineExceeded is not such a failure: when there is no
-// other, the result wraps it and errors.Is finds [ErrStopUnfinished].
+// ended with no stop, or an error of a Stop. Each later failure is logged to slog.Default() with the name of its unit.
 //
-// With no unit, Run waits for the end of ctx.
+// A Stop that did not finish is not a failure: one that returned when its context had ended, with an error that is
+// context.DeadlineExceeded and nothing else. When there is no failure, the result wraps it and errors.Is finds
+// [ErrStopUnfinished]; a failure never answers to that. An error that is joined of the deadline and something else is a failure, and
+// so is http.ErrServerClosed joined with something else. A unit that is itself a Run, and returns its ErrStopUnfinished after a
+// stop, counts as a stop that did not finish.
+//
+// A unit with no Serve or no Stop is an error at once, before anything is served. With no unit, Run waits for the end of ctx.
 func Run(ctx context.Context, grace time.Duration, units ...Unit) error {
 	if len(units) == 0 {
 		<-ctx.Done()
 		return nil
+	}
+	for _, u := range units {
+		if u.Serve == nil || u.Stop == nil {
+			return fmt.Errorf("%s: %w", u.Name, errIncomplete)
+		}
 	}
 	var stopping atomic.Bool
 	// Room for every result: a Serve that Run leaves behind is never blocked.
@@ -78,18 +94,19 @@ func Run(ctx context.Context, grace time.Duration, units ...Unit) error {
 			go func() {
 				within, cancel := context.WithTimeout(context.Background(), grace) // ctx has ended: not from it
 				defer cancel()
-				outcomes <- outcome{unit: i, stop: true, err: u.Stop(within)}
+				err := u.Stop(within)
+				outcomes <- outcome{unit: i, stop: true, err: err, expired: within.Err() != nil}
 			}()
 		}
 	}
 
 	var (
-		failure, unfinished error
-		served              = make([]bool, len(units)) // its Serve returned, or is waited for no longer
-		stopFailed          = make([]bool, len(units))
-		serves, stops       = len(units), len(units) // still awaited
-		giveUp              <-chan time.Time
-		done                = ctx.Done()
+		found         verdict
+		served        = make([]bool, len(units)) // its Serve returned, or is waited for no longer
+		stopFailed    = make([]bool, len(units))
+		serves, stops = len(units), len(units) // still awaited
+		giveUp        <-chan time.Time
+		done          = ctx.Done()
 	)
 	begin := func() {
 		if !stopping.Load() {
@@ -97,47 +114,38 @@ func Run(ctx context.Context, grace time.Duration, units ...Unit) error {
 			stopAll()
 		}
 	}
-	fail := func(err error) {
-		if failure == nil {
-			failure = err
+	take := func(o outcome) {
+		found.note(units[o.unit].Name, o)
+		if o.stop {
+			stops--
+			stopFailed[o.unit] = o.err != nil
+			if stops == 0 {
+				giveUp = time.After(serveAfterStop)
+			}
+			return
 		}
+		if !served[o.unit] {
+			served[o.unit] = true
+			serves--
+		}
+		begin()
 	}
 	for serves > 0 || stops > 0 {
 		select {
 		case <-done:
 			begin()
 		case o := <-outcomes:
-			name := units[o.unit].Name
-			if o.stop {
-				stops--
-				if o.err != nil {
-					stopFailed[o.unit] = true
-					switch {
-					case !errors.Is(o.err, context.DeadlineExceeded):
-						fail(fmt.Errorf("%s: stop: %w", name, o.err))
-					case unfinished == nil:
-						unfinished = fmt.Errorf("%s: %w: %w", name, ErrStopUnfinished, o.err)
-					}
-				}
-				if stops == 0 {
-					giveUp = time.After(serveAfterStop)
-				}
-				continue
-			}
-			switch {
-			case o.err != nil && !errors.Is(o.err, http.ErrServerClosed):
-				fail(fmt.Errorf("%s: %w", name, o.err))
-			case o.byItself && o.err != nil:
-				fail(fmt.Errorf("%s: %w: %w", name, errEnded, o.err))
-			case o.byItself:
-				fail(fmt.Errorf("%s: %w", name, errEnded))
-			}
-			if !served[o.unit] {
-				served[o.unit] = true
-				serves--
-			}
-			begin()
+			take(o)
 		case <-giveUp:
+			// What has arrived meanwhile is taken first, so that no failure is dropped.
+			for waiting := true; waiting; {
+				select {
+				case o := <-outcomes:
+					take(o)
+				default:
+					waiting = false
+				}
+			}
 			for i := range units {
 				if stopFailed[i] && !served[i] {
 					served[i] = true
@@ -146,8 +154,90 @@ func Run(ctx context.Context, grace time.Duration, units ...Unit) error {
 			}
 		}
 	}
-	if failure != nil {
-		return failure
+	if found.failure != nil {
+		return found.failure
 	}
-	return unfinished
+	return found.unfinished
+}
+
+// verdict is what Run has learnt from the outcomes so far.
+type verdict struct{ failure, unfinished error }
+
+// note sorts one outcome of the unit of that name.
+func (v *verdict) note(name string, o outcome) {
+	// The result of a Run inside the unit that says only that a stop of its own did not finish.
+	nested := errors.Is(o.err, ErrStopUnfinished) && onlyOf(o.err, ErrStopUnfinished, context.DeadlineExceeded)
+	switch {
+	case nested && !o.byItself:
+		v.notFinished(fmt.Errorf("%s: %w", name, o.err))
+	case o.stop && o.err == nil:
+	case o.stop && o.expired && onlyOf(o.err, context.DeadlineExceeded):
+		v.notFinished(fmt.Errorf("%s: %w: %w", name, ErrStopUnfinished, o.err))
+	case o.stop:
+		v.fail(name, fmt.Errorf("%s: stop: %w", name, o.err))
+	case o.err != nil && !onlyOf(o.err, http.ErrServerClosed):
+		v.fail(name, fmt.Errorf("%s: %w", name, o.err))
+	case o.byItself && o.err != nil:
+		v.fail(name, fmt.Errorf("%s: %w: %w", name, errEnded, o.err))
+	case o.byItself:
+		v.fail(name, fmt.Errorf("%s: %w", name, errEnded))
+	}
+}
+
+func (v *verdict) notFinished(err error) {
+	if v.unfinished == nil {
+		v.unfinished = err
+	}
+}
+
+// fail keeps the first failure and logs each later one.
+func (v *verdict) fail(name string, err error) {
+	if errors.Is(err, ErrStopUnfinished) {
+		// A Run inside the unit put it there beside a failure, and a failure must not answer to it.
+		kept := slices.DeleteFunc(leaves(err), func(leaf error) bool { return errors.Is(leaf, ErrStopUnfinished) })
+		err = &hidden{text: err.Error(), leaves: kept}
+	}
+	if v.failure == nil {
+		v.failure = err
+		return
+	}
+	logger(nil).Error("another unit failed", "unit", name, "error", err.Error())
+}
+
+// hidden is a failure with the text of an error and only some of what it wrapped.
+type hidden struct {
+	text   string
+	leaves []error
+}
+
+func (e *hidden) Error() string   { return e.text }
+func (e *hidden) Unwrap() []error { return e.leaves }
+
+// leaves are the errors at the ends of the tree of err: those that wrap nothing.
+func leaves(err error) []error {
+	switch e := err.(type) { //nolint:errorlint // the tree itself is walked here
+	case interface{ Unwrap() []error }:
+		var all []error
+		for _, inner := range e.Unwrap() {
+			all = append(all, leaves(inner)...)
+		}
+		if all != nil {
+			return all
+		}
+	case interface{ Unwrap() error }:
+		if inner := e.Unwrap(); inner != nil {
+			return leaves(inner)
+		}
+	}
+	return []error{err}
+}
+
+// onlyOf says whether err is made of the targets alone: errors.Is would also find one that is joined with something else.
+func onlyOf(err error, targets ...error) bool {
+	for _, leaf := range leaves(err) {
+		if !slices.ContainsFunc(targets, func(target error) bool { return errors.Is(leaf, target) }) {
+			return false
+		}
+	}
+	return true
 }

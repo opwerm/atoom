@@ -36,11 +36,13 @@ type readiness struct {
 	check func(context.Context) error
 	log   *slog.Logger
 
-	mu     sync.Mutex
-	begun  uint64 // probes that began
-	seen   uint64 // the newest probe whose result was looked at
-	logged bool   // a line was written
-	ready  bool   // what that line said
+	mu      sync.Mutex
+	begun   uint64  // probes that began
+	seen    uint64  // the newest probe whose result was looked at
+	logged  bool    // a change was noted
+	ready   bool    // what the last one said
+	lines   []error // the changes not yet written, in their order; nil is "ready"
+	writing bool    // a probe is writing them
 }
 
 func (s *readiness) serve(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +70,9 @@ func (s *readiness) serve(w http.ResponseWriter, r *http.Request) {
 
 // note logs the result of a probe when it changes what the log said. A result that arrives after that of a later probe is old, and
 // says nothing: else a slow check would log a change that did not happen.
+//
+// No lock is held while a line is written, so a log that is slow does not hold up the probes. The order of the lines is kept by one
+// writer at a time: the probe that finds none writes what there is, also what others add meanwhile.
 func (s *readiness) note(number uint64, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -79,6 +84,23 @@ func (s *readiness) note(number uint64, err error) {
 		return
 	}
 	s.logged, s.ready = true, err == nil
+	s.lines = append(s.lines, err)
+	if s.writing {
+		return
+	}
+	s.writing = true
+	for len(s.lines) > 0 {
+		next := s.lines[0]
+		s.lines = s.lines[1:]
+		s.mu.Unlock()
+		s.write(next)
+		s.mu.Lock()
+	}
+	s.writing = false
+}
+
+// write writes the line of one change.
+func (s *readiness) write(err error) {
 	if err != nil {
 		logger(s.log).Warn("not ready", "error", err.Error())
 		return

@@ -107,6 +107,42 @@ func TestWaitGivesUp(t *testing.T) {
 	})
 }
 
+// slowLog is a log that takes its time for each line.
+type slowLog struct {
+	slog.Handler
+	takes time.Duration
+}
+
+func (l slowLog) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l slowLog) Handle(context.Context, slog.Record) error {
+	time.Sleep(l.takes)
+	return nil
+}
+
+// A log that is slow does not move an attempt past Max.
+func TestWaitSlowLog(t *testing.T) {
+	const s = time.Second
+	for name, c := range map[string]struct {
+		takes time.Duration
+		last  time.Duration
+	}{
+		"the last pause is shortened": {3 * s / 2, 5 * s},
+		"the log passes Max":          {10 * s, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				log := slog.New(slowLog{slog.DiscardHandler, c.takes})
+				at, err := attempts(t, start.Wait{Max: 5 * s, Log: log}, 1000)
+				var other *otherSide
+				if at[len(at)-1] != c.last || !errors.As(err, &other) || strings.Contains(err.Error(), secret) {
+					t.Errorf("attempts at %v, %v", at, err)
+				}
+			})
+		})
+	}
+}
+
 func TestWaitOneAttempt(t *testing.T) {
 	for _, limit := range []time.Duration{0, -time.Second} {
 		synctest.Test(t, func(t *testing.T) {
