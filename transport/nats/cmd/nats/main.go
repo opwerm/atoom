@@ -1,5 +1,5 @@
 // Command nats is the thin main of the NATS JetStream driver of the transport port: it serves the transport over one JetStream stream and
-// durable consumer, both sides (Emit, Receive and Ack) on one UNIX socket, and does nothing else. The library
+// durable consumer, both sides (Capabilities, Emit, Receive and Ack) on one UNIX socket, and does nothing else. The library
 // (atoom.id/transport/nats) is the driver; a program that needs the driver inside its own process links the library instead
 // and needs no socket.
 //
@@ -14,8 +14,8 @@
 // The connection is the deployment's: --creds names a NATS credentials file (a user JWT and its seed), --token-file a file that holds a
 // token (one the broker maps to a NATS user, a workload's identity token for one); the driver reads them and knows nothing of how they were
 // made. Every message emitted through the socket carries the --emitter name, which has no default. --role receive serves Receive and Ack only,
-// for a host that only consumes: it takes no --emitter, needs --subject only for --create to make the stream, and refuses Emit with
-// unimplemented and the reason unsupported. The socket is guarded
+// for a host that only consumes: it takes no --emitter, needs --subject only for --create to make the stream, and refuses Emit and
+// Capabilities with unimplemented and the reason unsupported. The socket is guarded
 // (atoom.id/socket, docs/socket-guard.md): mode 0600 and the uid of the process by default; --allow-uid names the callers,
 // and a caller outside the set is refused with the reason caller. The exit status is 0 on success, 1 on a failure, 2 on a usage error.
 //

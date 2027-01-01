@@ -11,6 +11,7 @@
 //     takes it and holds it until it is acknowledged: a message that comes again (a stream that ended, a visibility timeout that passed)
 //     comes under the same id, first on the next stream. One stream at a time.
 //   - Ack deletes the messages by their latest receipt handles. An id the driver does not hold is ignored.
+//   - Capabilities answers the emitter name of the caller and the bound of a message, with the refusals of Emit, and calls nothing.
 //
 // SQS delivers at least once, so a message may come twice; it is the consumer that makes it one, by the message's id (its
 // dedup, docs/sqs.md). A FIFO queue hands out no message of a group while an earlier one of it is in flight, so the driver delivers at most
@@ -254,6 +255,29 @@ func DeduplicationID(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// emitter names the caller, with the refusals of Emit: a caller the host cannot name, and one it names by an empty string, is refused
+// as caller; a name over [EmitterMax] is over its bound.
+func (s *Service) emitter(ctx context.Context) (string, error) {
+	name, ok := s.identify(ctx)
+	if !ok || name == "" {
+		return "", refusal.New(connect.CodePermissionDenied, "caller", "")
+	}
+	if len(name) > EmitterMax {
+		return "", refusal.New(connect.CodeInvalidArgument, "bound", "emitter")
+	}
+	return name, nil
+}
+
+// Capabilities says under which name this caller's messages are delivered and how large one may be. It makes no call to SQS.
+func (s *Service) Capabilities(ctx context.Context, _ *connect.Request[transportv1alpha1.CapabilitiesRequest]) (*connect.Response[transportv1alpha1.CapabilitiesResponse], error) {
+	name, err := s.emitter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// New holds max to MessageMaxLimit, so it fits.
+	return connect.NewResponse(&transportv1alpha1.CapabilitiesResponse{Emitter: name, MaxMessageBytes: uint32(s.max)}), nil //nolint:gosec // at most MessageMaxLimit
+}
+
 // Emit sends one message to the queue.
 func (s *Service) Emit(ctx context.Context, req *connect.Request[transportv1alpha1.EmitRequest]) (*connect.Response[transportv1alpha1.EmitResponse], error) {
 	m := req.Msg.GetMessage()
@@ -265,12 +289,9 @@ func (s *Service) Emit(ctx context.Context, req *connect.Request[transportv1alph
 	case len(m.GetPayload()) == 0:
 		return nil, refusal.New(connect.CodeInvalidArgument, "schema", "message.payload")
 	}
-	emitter, ok := s.identify(ctx)
-	if !ok || emitter == "" {
-		return nil, refusal.New(connect.CodePermissionDenied, "caller", "")
-	}
-	if len(emitter) > EmitterMax {
-		return nil, refusal.New(connect.CodeInvalidArgument, "bound", "emitter")
+	emitter, err := s.emitter(ctx)
+	if err != nil {
+		return nil, err
 	}
 	raw, err := proto.Marshal(m)
 	if err != nil {

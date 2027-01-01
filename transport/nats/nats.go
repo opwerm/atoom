@@ -12,10 +12,11 @@
 //     the publishes. The driver holds every message it delivered until it is acknowledged; what it holds comes first on the next stream.
 //     One stream at a time.
 //   - Ack acknowledges the messages to JetStream and waits for its answer. An id the driver does not hold is ignored.
+//   - Capabilities answers the emitter name of the caller and the bound of a message, with the refusals of Emit, and calls nothing.
 //
-// The host states the driver's role ([Options.Role]). The default, [RoleBoth], serves the three calls. A host that only consumes (a
-// writer) states [RoleReceive]: it names no subject to publish to and no emitter, and its Emit is refused with unimplemented and the
-// reason unsupported, as the port refuses a call that a server does not serve.
+// The host states the driver's role ([Options.Role]). The default, [RoleBoth], serves every call. A host that only consumes (a
+// writer) states [RoleReceive]: it names no subject to publish to and no emitter, and its Emit and Capabilities are refused with
+// unimplemented and the reason unsupported, as the port refuses a call that a server does not serve.
 //
 // JetStream delivers at least once: a message that is not acknowledged within the consumer's ack wait is delivered again. It is the
 // consumer that makes one of it, by the message's id (its dedup, docs/nats.md).
@@ -28,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -70,10 +72,10 @@ const (
 type Role int
 
 const (
-	// RoleBoth serves Emit, Receive and Ack: the default (the zero value), for a host that emits, consumes or does both.
+	// RoleBoth serves every call: the default (the zero value), for a host that emits, consumes or does both.
 	RoleBoth Role = iota
 	// RoleReceive serves Receive and Ack only, for a host that only consumes (a writer). It needs no subject and no emitter, and refuses
-	// Emit with unimplemented and the reason unsupported.
+	// Emit and Capabilities with unimplemented and the reason unsupported.
 	RoleReceive
 )
 
@@ -305,6 +307,32 @@ func (s *Service) pullConsumer(ctx context.Context) (jetstream.Consumer, error) 
 	return c, err
 }
 
+// emitter names the caller, with the refusals of Emit: a caller the host cannot name, and one it names by an empty string, is refused
+// as caller; a name over [EmitterMax] is over its bound.
+func (s *Service) emitter(ctx context.Context) (string, error) {
+	name, ok := s.identify(ctx)
+	if !ok || name == "" {
+		return "", refusal.New(connect.CodePermissionDenied, "caller", "")
+	}
+	if len(name) > EmitterMax {
+		return "", refusal.New(connect.CodeInvalidArgument, "bound", "emitter")
+	}
+	return name, nil
+}
+
+// Capabilities says under which name this caller's messages are delivered and how large one may be. It makes no call to NATS. A
+// receive-only driver refuses it as it refuses Emit.
+func (s *Service) Capabilities(ctx context.Context, _ *connect.Request[transportv1alpha1.CapabilitiesRequest]) (*connect.Response[transportv1alpha1.CapabilitiesResponse], error) {
+	if s.role == RoleReceive {
+		return nil, refusal.New(connect.CodeUnimplemented, "unsupported", "")
+	}
+	name, err := s.emitter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&transportv1alpha1.CapabilitiesResponse{Emitter: name, MaxMessageBytes: uint32(min(uint64(s.max), math.MaxUint32))}), nil
+}
+
 // Emit publishes one message and waits for JetStream to store it.
 func (s *Service) Emit(ctx context.Context, req *connect.Request[transportv1alpha1.EmitRequest]) (*connect.Response[transportv1alpha1.EmitResponse], error) {
 	if s.role == RoleReceive {
@@ -319,12 +347,9 @@ func (s *Service) Emit(ctx context.Context, req *connect.Request[transportv1alph
 	case len(m.GetPayload()) == 0:
 		return nil, refusal.New(connect.CodeInvalidArgument, "schema", "message.payload")
 	}
-	emitter, ok := s.identify(ctx)
-	if !ok || emitter == "" {
-		return nil, refusal.New(connect.CodePermissionDenied, "caller", "")
-	}
-	if len(emitter) > EmitterMax {
-		return nil, refusal.New(connect.CodeInvalidArgument, "bound", "emitter")
+	emitter, err := s.emitter(ctx)
+	if err != nil {
+		return nil, err
 	}
 	raw, err := proto.Marshal(m)
 	if err != nil {

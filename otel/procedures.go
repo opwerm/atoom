@@ -32,7 +32,7 @@ var services = map[string]string{
 	"atoom.store.v1alpha1.ItemService":                "Add Capabilities Export Get Query Restore TailLog Transact",
 	"atoom.token.v1alpha1.TokenService":               "Capabilities ConfirmPublished KeySet Reconcile Revoke Ring Sign Verify",
 	"atoom.transcribe.v1alpha1.TranscribeService":     "Capabilities Transcribe",
-	"atoom.transport.v1alpha1.TransportService":       "Ack Emit Receive",
+	"atoom.transport.v1alpha1.TransportService":       "Ack Capabilities Emit Receive",
 }
 
 // atoomProcedures is every procedure of services, such as atoom.store.v1alpha1.ItemService/Get.

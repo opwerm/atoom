@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use atoom_common::refusal::reason as refusal_reason;
+use atoom_common::refusal::{detail as refusal_detail, reason as refusal_reason};
 use atoom_socket::{ServerConfig, dial};
 use atoom_transport::atoom::transport::v1alpha1::{
-    AckRequest, EmitRequest, Message, ReceiveRequest, TransportServiceClient,
+    AckRequest, CapabilitiesRequest, EmitRequest, Message, ReceiveRequest, TransportServiceClient,
 };
 use atoom_transport_spool::service::{Consume, Emit};
 use atoom_transport_spool::{Config, Spool};
@@ -316,4 +316,101 @@ async fn the_conformance_kit_passes_through_the_sockets() {
     print!("{}", String::from_utf8_lossy(&out));
     u.down();
     verdict.unwrap();
+    assert!(cases.iter().all(|c| !c.skipped), "{cases:?}");
+    assert!(
+        cases.iter().any(|c| c.name == "the_consumer_side_refuses"),
+        "{cases:?}"
+    );
+}
+
+/// A spool whose host names every caller `name`, or nobody.
+async fn up_named(r: &Path, s: &Path, name: Option<String>) -> Up {
+    let spool = Spool::open(r, Config::default()).unwrap();
+    let router = Emit::new(spool.clone(), move |_| name.clone()).router();
+    up_with(spool, s, router).await
+}
+
+#[tokio::test]
+async fn capabilities_says_the_emitter_and_the_bound_and_stores_nothing() {
+    let (r, s) = (root(), tempfile::tempdir().unwrap());
+    let u = up(r.path(), s.path(), Config::default()).await;
+    let got = client(&u.emit)
+        .capabilities(CapabilitiesRequest::default())
+        .await
+        .unwrap()
+        .into_owned();
+    assert_eq!(got.emitter, "entry@dev");
+    assert_eq!(
+        usize::try_from(got.max_message_bytes).unwrap(),
+        atoom_transport_spool::MAX_MESSAGE
+    );
+    assert_eq!(u.spool.depth(), 0);
+    assert_eq!(u.spool.bytes(), 0);
+    u.down();
+}
+
+/// The refusals of `Capabilities` are those of `Emit`, and nothing is kept.
+#[tokio::test]
+async fn capabilities_and_emit_refuse_the_same_callers() {
+    let long = "a".repeat(atoom_transport_spool::MAX_EMITTER + 1);
+    for (name, code, reason, field) in [
+        (None, ErrorCode::PermissionDenied, "caller", ""),
+        (
+            Some(String::new()),
+            ErrorCode::PermissionDenied,
+            "caller",
+            "",
+        ),
+        (Some(long), ErrorCode::InvalidArgument, "bound", "emitter"),
+    ] {
+        let (r, s) = (root(), tempfile::tempdir().unwrap());
+        let u = up_named(r.path(), s.path(), name).await;
+        let emit = client(&u.emit);
+        let errors = [
+            emit.capabilities(CapabilitiesRequest::default())
+                .await
+                .map(|_| ())
+                .unwrap_err(),
+            emit.emit(msg("u1", b"{}")).await.map(|_| ()).unwrap_err(),
+        ];
+        for e in errors {
+            assert_eq!(e.code, code, "{reason}");
+            let said = refusal_detail(&e).unwrap();
+            assert_eq!(
+                (said.reason.as_str(), said.field_path.as_str()),
+                (reason, field)
+            );
+        }
+        assert_eq!(u.spool.depth(), 0);
+        u.down();
+    }
+}
+
+#[tokio::test]
+async fn the_kit_passes_a_host_that_names_callers_by_an_empty_string() {
+    let (r, s) = (root(), tempfile::tempdir().unwrap());
+    let u = up_named(r.path(), s.path(), Some(String::new())).await;
+    let case = atoom_transport_conformance::empty_name_case(dial(&u.emit), dial(&u.receive)).await;
+    u.down();
+    assert!(case.passed, "{case:?}");
+}
+
+/// A spool written before an empty name was refused may hold a message under one: it is not delivered, and the next one is.
+#[tokio::test]
+async fn a_stored_message_with_no_emitter_is_not_delivered() {
+    let (r, s) = (root(), tempfile::tempdir().unwrap());
+    let u = up(r.path(), s.path(), Config::default()).await;
+    // The message `Message { id: "old" }` in its Protobuf encoding, under no name.
+    u.spool.append("", b"\x0a\x03old").unwrap();
+    client(&u.emit).emit(msg("new", b"{}")).await.unwrap();
+    let mut st = client(&u.receive)
+        .receive(ReceiveRequest {
+            max_batch: 1,
+            ..ReceiveRequest::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(next!(st), vec![(2, "entry@dev".into(), "new".into())]);
+    assert_eq!(u.spool.depth(), 2, "the message is kept on the disk");
+    u.down();
 }

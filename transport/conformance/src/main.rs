@@ -22,16 +22,22 @@ struct Args {
     /// The UNIX socket the driver serves Receive and Ack on.
     #[arg(long, value_name = "PATH")]
     receive_socket: PathBuf,
+    /// The driver must offer every optional call (Capabilities), so that its cases run and are not skipped.
+    #[arg(long)]
+    require_capabilities: bool,
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let args = Args::parse();
-    let cases = atoom_transport_conformance::transport_suite(
+    let mut cases = atoom_transport_conformance::transport_suite(
         atoom_socket::dial(&args.emit_socket),
         atoom_socket::dial(&args.receive_socket),
     )
     .await;
+    if args.require_capabilities {
+        atoom_transport_conformance::require_every_case(&mut cases);
+    }
     match atoom_transport_conformance::report(&cases, &mut std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
