@@ -361,6 +361,7 @@ fn request(id: u32, token: bool, pad: usize, body: &[u8], end: bool) -> Vec<u8> 
     out
 }
 
+#[cfg(target_os = "linux")]
 fn resident_mib() -> usize {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
     let kib = status
@@ -372,6 +373,7 @@ fn resident_mib() -> usize {
 }
 
 /// Runs in a process of its own, so that the memory it measures is its own.
+#[cfg(target_os = "linux")] // /proc
 #[test]
 fn refused_streams_are_bounded() {
     const ALONE: &str = "ATOOM_LIMITS_ALONE";
@@ -1151,6 +1153,7 @@ fn acceptance(places: i32, time: Duration) -> TlsConfig {
     TlsConfig::new("", "", "").with_acceptance_limits(places, time)
 }
 
+#[cfg(target_os = "linux")] // the other loopback addresses
 #[tokio::test]
 async fn places_are_shared_between_addresses() {
     let hold = Duration::from_millis(200);
@@ -1213,6 +1216,7 @@ async fn hundreds_of_newcomers_can_connect_while_no_place_is_free() {
 }
 
 /// Places are shared between addresses: each time within a few times the time a place is held.
+#[cfg(target_os = "linux")] // the other loopback addresses
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn every_address_gets_a_turn() {
     let mut cfg = acceptance(4, Duration::from_secs(60));
@@ -1241,6 +1245,7 @@ async fn every_address_gets_a_turn() {
 }
 
 /// A listener whose one place is held by a connection whose call is being checked, so that all others wait in the line.
+#[cfg(target_os = "linux")]
 async fn held(accept_timeout: Duration) -> (Net, Peer2) {
     let cfg = acceptance(1, accept_timeout);
     let (n, counts) = serve_timed(cfg, Duration::from_secs(600)).await;
@@ -1252,6 +1257,7 @@ async fn held(accept_timeout: Duration) -> (Net, Peer2) {
 }
 
 /// The line of one place holds 16 connections. When it is full, the newest one of the address with the most in it goes.
+#[cfg(target_os = "linux")] // the other loopback addresses
 #[tokio::test]
 async fn a_full_line_is_shared_between_addresses() {
     let (n, _holder) = held(Duration::from_secs(60)).await;
@@ -1271,6 +1277,7 @@ async fn a_full_line_is_shared_between_addresses() {
     }
 }
 
+#[cfg(target_os = "linux")] // the other loopback addresses
 #[tokio::test]
 async fn a_connection_waits_in_the_line_no_longer_than_the_accept_timeout() {
     let time = Duration::from_secs(1);
@@ -1308,6 +1315,7 @@ async fn the_time_to_be_accepted_starts_with_the_place() {
 }
 
 /// A shutdown closes the connections of the line at once, before the grace period of the calls; none of them had a task.
+#[cfg(target_os = "linux")] // the other loopback addresses
 #[tokio::test]
 async fn a_shutdown_closes_the_line_at_once() {
     let ca = Ca::new("atoom test CA");
