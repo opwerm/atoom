@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -67,6 +68,64 @@ func TestReadyLogsEachChangeOnce(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `msg="not ready" error="the database is away"`) {
 		t.Errorf("the log does not say why: %s", out.String())
+	}
+}
+
+// heldLog holds up the first line until it is released, and keeps the messages in the order they were written.
+type heldLog struct {
+	slog.Handler
+	entered, release chan struct{}
+	mu               sync.Mutex
+	messages         []string
+}
+
+func (l *heldLog) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *heldLog) Handle(_ context.Context, r slog.Record) error {
+	l.mu.Lock()
+	first := len(l.messages) == 0
+	l.messages = append(l.messages, r.Message)
+	l.mu.Unlock()
+	if first {
+		close(l.entered)
+		<-l.release
+	}
+	return nil
+}
+
+// A log that hangs holds up one probe and no other, and the lines of the changes made meanwhile follow in their order.
+func TestReadySlowLog(t *testing.T) {
+	log := &heldLog{Handler: slog.DiscardHandler, entered: make(chan struct{}), release: make(chan struct{})}
+	var away atomic.Bool
+	h := start.Ready(func(context.Context) error {
+		if away.Load() {
+			return errors.New("away")
+		}
+		return nil
+	}, slog.New(log))
+	probed := func() <-chan struct{} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			get(h, http.MethodGet)
+		}()
+		return done
+	}
+	writer := probed()
+	<-log.entered
+	for _, state := range []bool{false, true, false} { // no change, then two
+		away.Store(state)
+		select {
+		case <-probed():
+		case <-time.After(10 * time.Second):
+			close(log.release)
+			t.Fatal("a probe waits for the log")
+		}
+	}
+	close(log.release)
+	<-writer
+	if want := []string{"ready", "not ready", "ready"}; !slices.Equal(log.messages, want) {
+		t.Errorf("%q, want %q", log.messages, want)
 	}
 }
 

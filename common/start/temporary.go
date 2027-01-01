@@ -3,6 +3,7 @@ package start
 import (
 	"context"
 	"errors"
+	"syscall"
 
 	"connectrpc.com/connect"
 
@@ -16,6 +17,7 @@ import (
 //   - "no answer in time": the code deadline_exceeded, or context.DeadlineExceeded.
 //   - "connection lost": the code unavailable made by the client itself (connect.IsWireError is false), as when no connection came or
 //     it broke. A failed TLS handshake is one of these, and so is an HTTP 429, 502, 503 or 504 without a Connect error in it.
+//     So is a reset connection or a broken pipe (ECONNRESET, EPIPE), which Connect gives the code canceled, also on the client.
 //   - "busy": the refusal "busy" of an atoom port, with the code resource_exhausted.
 //   - "locked": the refusal "locked", with the code failed_precondition.
 //
@@ -31,6 +33,9 @@ func Temporary(err error) string {
 		return reason
 	case code == connect.CodeDeadlineExceeded || errors.Is(err, context.DeadlineExceeded):
 		return "no answer in time"
+	case code == connect.CodeCanceled && !connect.IsWireError(err) &&
+		(errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)):
+		return "connection lost"
 	case code != connect.CodeUnavailable:
 		return ""
 	// A refusal is an answer, also one that a driver in the same process gave; a transport error never carries one.
