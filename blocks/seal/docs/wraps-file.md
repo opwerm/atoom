@@ -6,7 +6,7 @@ The [`seal` block](seal-block.md) keeps each data key as wraps in the store. Pac
 
 Only [proven wraps](seal-block.md#proven-wraps) are in the file. Wraps of the first form stay out: they would not open after an import.
 
-**This file cannot hold [data keys under the root](seal-block.md#data-keys-under-the-root).** Such a data key is a blob under a root, not a wrap for a recipient. `Export` refuses a store that has one (`under_root`), also where wraps from before a move to the root still stand beside it and also where there is no wrap at all. No option leaves them out: a file of the old wraps would look whole and hold none of the keys in use.
+**This file cannot hold [data keys under the root](seal-block.md#data-keys-under-the-root).** Such a data key is a blob under a root, not a wrap for a recipient. `Export` refuses a store that has one (`under_root`), also where wraps from before a move to the root still stand beside it and also where there is no wrap at all. No option leaves them out: a file of the old wraps would look whole and hold none of the keys in use. A host that went back from the root to wraps removes the items under `rootkey/` with the engine's own tool, once it needs nothing that was sealed under them; `Erase` removes the wraps of the scope too.
 
 ## The form
 
@@ -220,13 +220,15 @@ All wraps and the names of all scopes are in it: keep it inside a sealed file. A
 
 ## To restore
 
-The course for the day when the store or the main key is lost. Do the steps in this order.
+The course for the day when the store is lost, alone or with the main key. Do the steps in this order.
+
+**Is the store still there, and only the main key lost? Do not empty it and do not import.** It holds the keys made since the copy, with their wraps for the recovery key. Stop every instance, take a copy of the store with the engine's own tool, and do steps 5 to 8 on the store as it is. Keep every machine that goes on in `Recipients`: step 6 removes the wraps of all others.
 
 **Before that day.** The package is a library: build the small program that calls `Read`, `Import`, `Abort` and `State`, and rehearse the steps into a spare store. Keep, outside the store: the file and its sum, the installation and the domain, the public keys of every recipient and maker, the erased lines, and the highest numbers that were used.
 
 1. **Stop every instance** that uses the store, and update each to the release of the program. None starts until a step below says so.
-2. **Take an empty store:** a new table, schema or database, or remove every item under the prefix with the engine's own tool. `Erase` of every scope, the installation's own included, also leaves nothing, but it takes a running instance, which is stopped again after it. Keep a copy of what was there.
-3. **Read the file** with `Sum`, `Erased`, and `Recipients` = the recovery key alone, `FormerMakers` = the old main key and every other key that made a wrap. Look at the report. A refusal `unreadable` or `first_form` says how many items the file does not have: accept it only when you know why. (Where the main key is not lost, take `Recipients` = the main key and the recovery key, import, start one instance as before, open a value of every purpose, and go on at step 8.)
+2. **Keep a copy of what is there. Then take an empty store:** best a new table, schema or database; else remove every item under the prefix with the engine's own tool. `Erase` of every scope, the installation's own included, also leaves nothing, but it takes a running instance, which is stopped again after it.
+3. **Read the file** with `Sum`, `Erased`, and `Recipients` = the recovery key alone, `FormerMakers` = the old main key and every other key that made a wrap. Look at the report. A refusal `unreadable` or `first_form` says how many items the file does not have: accept it only when you know why. (Where the main key is not lost, take `Recipients` = every machine that goes on and the recovery key, `FormerMakers` = the makers that left, import, start one instance as before, open a value of every purpose, and go on at step 8.)
 4. **Import** with `InstancesStopped`. After an error, call it again with the same file, or `Abort`.
 5. **Start one instance with the recovery key as its wrapping key,** before any service calls it: `Recipients` = itself and the new main key's public key, `FormerMakers` as in step 3, no purpose with `ReplaceUntrusted`. It declares the data-key purposes; the file holds no signing key. **Open a value of every seal purpose, and make a hash of every `Mac` purpose with `existing`** and compare it with a known one.
 6. **`Rewrap` with `remove_unlisted`** on that instance. It writes the wraps for the new main key, writes the recovery key's own wraps again as its maker, and removes those of the old main key. It must answer without an error, and no `wrap.untrusted` fact may be told. Stop the instance.
