@@ -16,6 +16,7 @@
 //     call that carries no deadline one.
 //   - The package atoom.id/socket/restart is the restart back-off of a program run by systemd.
 //   - [PeerFromContext] is the caller of the call that a handler is serving.
+//   - [WaitFor] waits until something listens on a UNIX socket, for a program that starts beside the one that serves it.
 //   - [ServeTLS] is the network listener (record 0027): TCP with TLS 1.3, the server certificate reloaded from its files, and the same
 //     guard behind an [Authenticator] that says, for every request before its message is decoded, which workload called. A refusal of
 //     it is unauthenticated with the reason "token" (unavailable, "keys", while it cannot verify; unavailable, "not_examined", for a
