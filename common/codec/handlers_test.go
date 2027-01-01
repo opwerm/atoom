@@ -75,7 +75,8 @@ func TestEveryHandlerOfTheRepositoryHasTheRule(t *testing.T) {
 				return true
 			}
 			generated := strings.HasSuffix(pkg.Name, "connect") && pkg.Name != "connect" && generatedHandler.MatchString(selector.Sel.Name)
-			if !generated && !(pkg.Name == "connect" && connectHandler.MatchString(selector.Sel.Name)) {
+			byHand := pkg.Name == "connect" && connectHandler.MatchString(selector.Sel.Name)
+			if !generated && !byHand {
 				return true
 			}
 			made++

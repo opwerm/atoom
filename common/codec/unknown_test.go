@@ -398,7 +398,8 @@ func TestALeftAsideMessageIsAsItWasRead(t *testing.T) {
 			t.Fatalf("%s: %v %q", contentType, code, reason)
 		}
 		unknown := s.last.ProtoReflect().GetUnknown()
-		if (want == 0) != (len(unknown) == 0) || want == 1 && !bytes.HasSuffix(body, unknown) {
+		// The order of the fields in a marshalled dynamic message is not fixed, so the unknown one may stand anywhere.
+		if (want == 0) != (len(unknown) == 0) || want == 1 && !bytes.Contains(body, unknown) {
 			t.Errorf("%s: the handler got the unknown fields %x of %x", contentType, unknown, body)
 		}
 	}
