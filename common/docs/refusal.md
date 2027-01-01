@@ -66,7 +66,7 @@ The tests of Go are in `common/codec`.
 | the case of the conformance kits | passes a server with the rule, fails one without | `TestCheckUnknownName` |
 | the same case, a name inside a nested message and a field in binary | fails a server that leaves either aside | `TestCheckUnknownNameLooksInANestedMessage` |
 | a name that begins with a digit | only its place is said | `TestANameThatBeginsWithADigitIsNotRepeated` |
-| a refused message | reaches no handler, and the octets of its bytes fields are zeroed | `TestARefusedMessageHoldsNoOctets` |
+| a refused message | reaches no handler, and the octets of the bytes fields it holds are zeroed; a list element or map value that the reading gave up on, and the buffer of the request, are not | `TestARefusedMessageHoldsNoOctets` |
 
 The tests of Rust are in `socket/src/unknown/tests.rs`, and those of the thin mains beside the drivers.
 
