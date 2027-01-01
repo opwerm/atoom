@@ -11,4 +11,14 @@
 
 - **In process, the same list is shorter and the host's rule is an interceptor.** A host that links a driver in its own process ([in process](in-process.md)) has no socket and no peer: it adds its rule of who may call to `in_process_with` as an interceptor, and gives the deadline of a call that carries none with `InProcessConfig::with_default_deadline`.
 
+## Unknown names in a request
+
+`serve`, `serve_tls` and `in_process` refuse a request that holds a field or an enum value the contract does not have: `invalid_argument`, reason `unknown_name` (record 0104). The handler does not run, and the caller learns where the name stands, in `field_path`, and no value. It holds at any depth, in JSON and binary, and for every message of a stream. Map keys are data, both spellings of a field are known (`time_ms`, `timeMs`), and clients go on ignoring what they do not know in an answer.
+
+- **The switch.** `ServerConfig::with_unknown_names(UnknownNames::accept())` turns it off; `TlsConfig` and `InProcessConfig` have the same setting. `atoom.key.v1alpha1` and `atoom.seal.v1alpha1` are lenient until the host asks for `UnknownNames::refuse_in_every_contract()`.
+- **A `ConnectRpcService` of your own** adds it, as it adds `NoEcho`: `.with_interceptor(UnknownNames::default())`, after the interceptors that decide who may call.
+- **A contract of your own** is checked when you give its descriptor set: `UnknownNames::default().with_contracts(&set)?`, where `set` is what `protoc --include_imports --descriptor_set_out` writes. Without it, its calls are not checked.
+- **Update the server before the caller.** A server refuses a field that is newer than its contract.
+- **A request stream.** The first message of a call that the caller sends before it hears is checked before the handler starts. A later message reaches the handler as an error of its stream: the handler must not commit what it got so far. The call ends with the refusal even if the handler drops that error.
+
 The driver library does not change: its `router()` is the same value either way. That is the host seam: what a consumer adds around a driver is listed in [provenance](../../docs/provenance.md).
