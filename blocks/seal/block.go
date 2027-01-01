@@ -28,6 +28,7 @@ import (
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/purpose"
 	"atoom.id/key/signature"
+	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 )
 
 // The reasons of the block's refusals: a closed list (docs/seal-block.md, "Refusals").
@@ -45,12 +46,13 @@ const (
 	ReasonWrap        = "wrap"        // the key exists and is not wrapped for this instance yet, or this instance is not a recipient
 	ReasonStore       = "store"       // the store port did not answer
 	ReasonKey         = "key"         // the key port did not answer
-	ReasonRecipients  = "recipients"  // the host's list of recipients did not answer in time, or a Rewrap that removes wraps has none
+	ReasonRecipients  = "recipients"  // the host's list of recipients did not answer in time, has more than the store writes at once, or a Rewrap that removes wraps has none
 	ReasonCompromised = "compromised" // the current generation is marked compromised and no newer one exists
 	ReasonUnderRoot   = "under_root"  // a Rewrap of a block whose data keys lie under the root: it has no wraps (DataKeysUnderRoot)
 	ReasonDenied      = "denied"      // the key store refuses the block a call to the root of the data keys: its sign-in or its policy
 	ReasonRotate      = "rotate"      // a generation that the line needs is missing: a Rotate ends it, or the generation coming back
 	ReasonHeld        = "held"        // the line is already above the generation that a Rotate asked for
+	ReasonImporting   = "importing"   // an import of a file of wraps into the store is not finished: end it with wrapsfile.Import or Abort
 )
 
 // The limits of a call.
@@ -72,6 +74,11 @@ type Block struct {
 	startID   string // names this start of the block: a caller sees by it that the revoked pairs held in memory were lost
 	cache     *cache
 	pairs     *pairCache
+
+	// items is Options.Items as the block reads it (reads), and settled says that the block found an item in it and no marker of an
+	// unfinished import (gate, importing.go).
+	items   storev1alpha1connect.ItemServiceClient
+	settled atomic.Bool
 
 	flightMu    sync.Mutex
 	flights     map[keyRef]*flight
@@ -181,6 +188,7 @@ func New(ctx context.Context, opts Options) (*Block, error) {
 		makes:     map[keyRef]*atomic.Bool{},
 		untrusted: untrusted{told: map[keyRef]time.Time{}, warned: map[warning]time.Time{}, closed: map[found]time.Time{}},
 	}
+	b.items = keyReads{opts.Items, b} // New makes no store call: the first call that needs a key looks (gate)
 	b.sweeper = startSweeper(b.cache, b.pairs)
 	// A block that its host drops without Close is still collected: the sweeper holds the two caches and not the block, and the
 	// cleanup stops it.
@@ -311,6 +319,10 @@ func (b *Block) failure(ctx context.Context, op Op, p string, err error, forOpen
 	switch {
 	case errors.As(err, &ce):
 		return ce
+	case errors.Is(err, errImporting):
+		return b.refuse(ctx, op, p, connect.CodeUnavailable, ReasonImporting, "")
+	case errors.Is(err, errBatch):
+		return b.refuse(ctx, op, p, connect.CodeFailedPrecondition, ReasonRecipients, "")
 	case errors.Is(err, envelope.ErrOpen), forOpen && errors.Is(err, errNoKey):
 		return b.refuse(ctx, op, p, connect.CodePermissionDenied, ReasonOpen, "")
 	case errors.Is(err, errNoKey):
@@ -419,6 +431,9 @@ func (b *Block) Seal(ctx context.Context, req *connect.Request[sealv1alpha1.Seal
 		return nil, err
 	}
 	l := line{scope: m.GetScope(), purpose: p.Name, proven: b.proven()}
+	if ctx, err = b.gate(ctx); err != nil {
+		return nil, b.failure(ctx, OpSeal, p.Name, err, false)
+	}
 	ctx = withAsks(ctx)
 	var refused uint32 // the generation whose wrap did not prove its maker at the look before
 	var last error     // of the key at the round before
@@ -533,6 +548,10 @@ func (b *Block) Open(ctx context.Context, req *connect.Request[sealv1alpha1.Open
 		}
 		jobs = append(jobs, opening{ref: keyRef{scope: it.GetScope(), purpose: p.Name, generation: h.Generation}, address: it.GetAddress(), env: it.GetEnvelope()})
 	}
+	ctx, err := b.gate(ctx)
+	if err != nil {
+		return nil, b.failure(ctx, OpOpen, jobs[0].ref.purpose, err, true)
+	}
 	plaintexts := make([][]byte, 0, len(jobs))
 	for _, j := range jobs {
 		pt, err := b.openValue(ctx, j)
@@ -624,6 +643,9 @@ func (b *Block) Mac(ctx context.Context, req *connect.Request[sealv1alpha1.MacRe
 	l := line{scope: m.GetScope(), purpose: p.Name, proven: b.proven()}
 	// With existing, the call makes no key and writes over none, whatever the rules allow.
 	create := d.MayCreate && !m.GetExisting()
+	if ctx, err = b.gate(ctx); err != nil {
+		return nil, b.failure(ctx, OpMac, p.Name, err, false)
+	}
 	var tag []byte
 	ctx = withAsks(ctx)
 	var refused uint32 // as in Seal
@@ -775,6 +797,10 @@ func (b *Block) Rotate(ctx context.Context, req *connect.Request[sealv1alpha1.Ro
 	if _, err := b.decide(ctx, Request{Op: OpRotate, Purpose: p.Name, Scope: m.GetScope(), Authorization: m.GetAuthorization()}, "purpose"); err != nil {
 		return nil, err
 	}
+	ctx, err := b.gate(ctx)
+	if err != nil {
+		return nil, b.failure(ctx, OpRotate, p.Name, err, false)
+	}
 	r, err := b.rotate(ctx, line{scope: m.GetScope(), purpose: p.Name, proven: b.proven()}, m.GetGeneration())
 	if err != nil {
 		return nil, b.failure(ctx, OpRotate, p.Name, err, false)
@@ -837,6 +863,12 @@ func (b *Block) Erase(ctx context.Context, req *connect.Request[sealv1alpha1.Era
 		}
 	}
 	b.dropPairs(m.GetScope(), wrapped)
+	if slices.ContainsFunc(names, func(n string) bool { _, ok := b.purposeOf(n, UseSeal, UseMac); return ok }) {
+		var err error
+		if ctx, err = b.gate(ctx); err != nil {
+			return nil, b.failure(ctx, OpErase, "", err, false)
+		}
+	}
 	total := 0
 	for _, n := range names {
 		if _, ok := b.purposeOf(n, UseSeal, UseMac); !ok {
@@ -872,6 +904,10 @@ func (b *Block) MarkCompromised(ctx context.Context, req *connect.Request[sealv1
 	l := line{scope: m.GetScope(), purpose: p.Name, proven: b.proven()}
 	ref := l.at(m.GetGeneration())
 	// Against the listing and not the current generation, which takes the key port to prove: a mark is written while that port is down.
+	ctx, err := b.gate(ctx)
+	if err != nil {
+		return nil, b.failure(ctx, OpMark, p.Name, err, false)
+	}
 	highest, err := b.highest(ctx, l)
 	if err != nil {
 		return nil, b.failure(ctx, OpMark, p.Name, err, false)
@@ -925,6 +961,10 @@ func (b *Block) Rewrap(ctx context.Context, req *connect.Request[sealv1alpha1.Re
 		if _, err := b.decide(ctx, Request{Op: OpRewrapRemove}, "remove_unlisted"); err != nil {
 			return nil, err
 		}
+	}
+	ctx, err := b.gate(ctx)
+	if err != nil {
+		return nil, b.failure(ctx, OpRewrap, "", err, false)
 	}
 	written, removed, err := b.rewrap(ctx, remove)
 	if err != nil {
