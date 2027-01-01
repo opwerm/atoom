@@ -4,7 +4,9 @@ The [`seal` block](seal-block.md) keeps each data key as wraps in the store. Pac
 
 `Export`, `Read`, `Import`, `Abort` and `State` are the package's calls. While an import is not finished, [the block refuses](seal-block.md#while-a-store-is-imported) to serve from the store.
 
-Only [proven wraps](seal-block.md#proven-wraps) are in the file. Wraps of the first form stay out: they would not open after an import. With [data keys under the root](seal-block.md#data-keys-under-the-root) there are no wraps, and `Export` answers `nothing`.
+Only [proven wraps](seal-block.md#proven-wraps) are in the file. Wraps of the first form stay out: they would not open after an import.
+
+**This file cannot hold [data keys under the root](seal-block.md#data-keys-under-the-root).** Such a data key is a blob under a root, not a wrap for a recipient. `Export` refuses a store that has one (`under_root`), also where wraps from before a move to the root still stand beside it and also where there is no wrap at all. No option leaves them out: a file of the old wraps would look whole and hold none of the keys in use.
 
 ## The form
 
@@ -12,7 +14,7 @@ UTF-8, one JSON object on each line, each line ends with `\n`. The order is: the
 
 | Line | Members (all required unless said) |
 | --- | --- |
-| header | `format` = `atoom.seal.wraps.v1`; `installation`; `domain` (the domain of the proven wraps); `keys`: a list of `{label, public}` (97 octets, SEC1), one for each label that a wrap names; `wraps`, `marks`: the counts; `omitted`: the number of items of the store that were left out of the file on purpose, 0 in a whole file |
+| header | `format` = `atoom.seal.wraps.v1`; `installation`; `domain` (the domain of the proven wraps); `keys`: a list of `{label, public}` (97 octets, SEC1), one for each label that a wrap names; `wraps`, `marks`: the counts of the lines of each kind; `first_form`, `unreadable`: the items of the store that were left out of the file on purpose ([below](#what-was-left-out)), both 0 in a whole file |
 | mark | `{"mark":{scope, purpose, generation}}` |
 | wrap | `{"wrap":{scope, purpose, generation, recipient, maker, ephemeral (97 octets), wrapped (40 octets)}}` |
 | end | `{"end":"<SHA-256, lower-case hex, of all octets before this line>"}` |
@@ -20,7 +22,7 @@ UTF-8, one JSON object on each line, each line ends with `\n`. The order is: the
 An example with made-up values, long strings cut:
 
 ```text
-{"format":"atoom.seal.wraps.v1","installation":"demo-1","domain":"atoom-wrap-v2","keys":[{"label":"aaaa…","public":"BAx1…"},{"label":"bbbb…","public":"BJ9q…"}],"wraps":1,"marks":1,"omitted":0}
+{"format":"atoom.seal.wraps.v1","installation":"demo-1","domain":"atoom-wrap-v2","keys":[{"label":"aaaa…","public":"BAx1…"},{"label":"bbbb…","public":"BJ9q…"}],"wraps":1,"marks":1,"first_form":0,"unreadable":0}
 {"mark":{"scope":"t-17","purpose":"data","generation":1}}
 {"wrap":{"scope":"t-17","purpose":"data","generation":2,"recipient":"bbbb…","maker":"aaaa…","ephemeral":"BKc0…","wrapped":"n3Vh…"}}
 {"end":"5f1c…"}
@@ -28,6 +30,17 @@ An example with made-up values, long strings cut:
 
 A label is that of the block: the lower-case base32 of the RFC 7638 thumbprint of the key. `scope` and `purpose` pass the block's own rules for them, so no line names a key outside `wrap2/` and `mark2/`. `generation` is a plain integer, 1 to 4294967295.
 A member is never added to this form. Another form takes another `format`, which a reader of this one refuses.
+
+**The file holds no time.** Put the time of the export into the name of the file, and beside the sum that you record. The same store gives the same octets, so two exports with no change between them have one sum.
+
+### What was left out
+
+| Header member | What it counts | `Export` leaves them out with | `Read` takes such a file with |
+| --- | --- | --- | --- |
+| `first_form` | items under `wrap/`, each one wrap of the first form | `SkipFirstForm` | `AcceptFirstForm` |
+| `unreadable` | items under `wrap2/` and `mark2/` that `Export` cannot read whole and did not put in the file | `SkipUnreadable` | `AcceptUnreadable` |
+
+Both count items, not data keys: one data key has an item for each recipient. A mark that `Export` cannot read whole and that the block takes for a mark has its line in the file, so it is not left out and not counted here (`Report.MarksNotWhole` counts it at the export). The two are apart because they mean different things. A store that still has wraps of the first form gives `first_form` at every export; `unreadable` says that something in the store is damaged, or was written by a later release.
 
 ## Limits
 
@@ -41,6 +54,10 @@ A member is never added to this form. Another form takes another `format`, which
 | keys in the header | 256, fixed |
 | installation | 1 to 1024 octets, fixed |
 | wrap lines of one data key | 99, fixed |
+
+The keys in the header are the recipients and the makers that wraps name, former ones included. A `Rewrap` with `remove_unlisted` takes recipients and former makers out of the store.
+
+A store over a driver with the port's 256 operations, as `store/postgres`, takes up to 128 recipients of one data key ([the most recipients](seal-block.md#the-most-recipients)). With 100 or more of them it cannot be exported (`limit`).
 
 An import writes the wraps of one data key in one transaction, and 99 items with a condition on one more are what the strictest driver of the port takes. So a file with more lines for one data key is refused (`limit`), by `Read` and by `Export` alike, before anything is written anywhere.
 
@@ -70,7 +87,8 @@ A refusal is a `*wrapsfile.Refusal`: a reason, the line, and never a value in it
 | `key` | not a point of P-384 |
 | `maker` | empty (the first form), or neither trusted nor revoked |
 | `uncovered` | a data key is left with no wrap for any configured recipient; `Refusal.Keys` names up to 100 |
-| `omitted` | the header says that items were left out of the file, and `Expect.AcceptOmitted` is not set; `Refusal.Count` |
+| `unreadable` | the header says that items that could not be read whole were left out, and `Expect.AcceptUnreadable` is not set; `Refusal.Count` |
+| `first_form` | the header says that items of the first form were left out, and `Expect.AcceptFirstForm` is not set; `Refusal.Count` |
 
 ## Who is trusted
 
@@ -93,15 +111,18 @@ The installation, the domain, the recipients, the former and the revoked makers,
 
 The header needs a public key for each label that a wrap names, as recipient or as maker, removed ones included: give them in `Keys` (and `Require`). The items hold labels only.
 
-**An item that cannot be read whole refuses the export** (`unreadable`): one under `wrap2/` or `mark2/` with another key form, a value that does not decode or does not match its key, a mark that marks nothing, or a field that this release does not know. A field of a later release may be needed to open a wrap, so an older job must not drop it in silence: update the job. `Refusal.Keys` names up to 100 data keys, those whose item's key can be read. With `SkipUnreadable` such items are left out and counted (`Skipped.NoWrap`); a mark that the block would take for one (it does not decode, or has an unknown field beside `compromised`) keeps its line, and is counted too. A data key of which every wrap is left out is not in the file at all, which `Require` cannot see.
+**An item that cannot be read whole refuses the export** (`unreadable`): one under `wrap2/` or `mark2/` with another key form, a value that does not decode or does not match its key, a mark that marks nothing, or a field that this release does not know. A field of a later release may be needed to open a wrap, so an older job must not drop it in silence: update the job. `Refusal.Keys` names up to 100 data keys, those whose item's key can be read. With `SkipUnreadable` such items are left out and counted (`Report.Unreadable`); a mark that the block would take for one (it does not decode, or has an unknown field beside `compromised`) keeps its line (`Report.MarksNotWhole`). A data key of which every wrap is left out is not in the file at all, which `Require` cannot see.
 
-What the options leave out on purpose, these items and, with `SkipFirstForm`, the wraps of the first form (`Skipped.FirstForm`), is counted in the report (`Omitted`) and in the header. `Read` refuses such a file unless the caller accepts it.
+**Update the export job together with the block.** A later release may keep items of a new kind under the prefix, which an older job does not ask for and leaves out without a word.
+
+What the options leave out on purpose, these items and, with `SkipFirstForm`, the wraps of the first form (`Report.FirstForm`), is counted in the report and in the header ([what was left out](#what-was-left-out)). `Read` refuses such a file unless the caller accepts it.
 
 | Reason | When |
 | --- | --- |
 | `nothing` | there is no wrap to write |
 | `first_form` | there are items under `wrap/`; with `SkipFirstForm` they are left out, and counted |
 | `unreadable` | an item cannot be read whole; with `SkipUnreadable` it is left out, and counted |
+| `under_root` | there is an item under `rootkey/`: a data key under the root |
 | `unknown_label` | a wrap names a label with no key in `Keys` or `Require` |
 | `uncovered` | a data key lacks a wrap for a key of `Require` |
 | `export` | the store gives no snapshot, and `NoChanges` or `Require` is missing |
@@ -116,10 +137,10 @@ Where the store gives a snapshot export (`store/memory`, `store/postgres`, `stor
 
 Where it does not (`store/dynamodb`, whose export is an `INTERVAL`; a handler that serves no `Export`), or where the caller sets `Pages`, the items are read twice through `Query`, and the second pass reads the wraps and then the marks. Every item of the first pass must be in the second with the same version and value; new items are taken in. For this the caller sets:
 
-- `NoChanges`: no `Erase`, `Rewrap` or `MarkCompromised` runs meanwhile. A host pauses its `Rewrap` timer.
+- `NoChanges`: no `Erase`, `Rewrap` or `MarkCompromised`, and no `Import` or `Abort`, runs meanwhile. A host pauses its `Rewrap` timer.
 - `Require`: the recipients that every data key must have a wrap for, as a recovery key.
 
-So every item of the first pass was there at the moment between the passes, and the file is a state that existed, plus later keys. The marker of an [import](#import) is looked for after the first pass: an item, and then no marker, says that no import is under way, and none can begin while that item is there. **A first pass that reads no wrap and no mark gives no file** (`nothing`), whatever the second would read: an import that begins and ends in between would be read in part. It finds a broken promise of `NoChanges`, and the one write over a wrap that a call makes by itself (a `Mac` of a purpose with `ReplaceUntrusted`, over an untrusted wrap). **It does not find** a change after the second pass has read the item, as no copy does (give erased lines to `Erased`), or a new key that was read in part, for a recipient that `Require` does not name (a `Rewrap` mends it).
+So every item of the first pass was there at the moment between the passes, and the file is a state that existed, plus later keys. The marker of an [import](#import) is looked for after the first pass and after the last read. With no `Import` and no `Abort` running, as `NoChanges` states, an item and then no marker says that no import is under way, and none can begin while that item is there. **A first pass that reads no wrap and no mark gives no file** (`nothing`), whatever the second would read: an import that begins and ends in between would be read in part. It finds a broken promise of `NoChanges`, and the one write over a wrap that a call makes by itself (a `Mac` of a purpose with `ReplaceUntrusted`, over an untrusted wrap). **It does not find** a change after the second pass has read the item, as no copy does (give erased lines to `Erased`), or a new key that was read in part, for a recipient that `Require` does not name (a `Rewrap` mends it).
 
 ### The rights of the job
 
@@ -155,6 +176,8 @@ While an import is not finished, two more items are under the prefix. **The mark
 **A fence item with no marker** is what is left when somebody removes a marker by hand. It blocks nothing, and `Export` leaves it aside. The next `Import` of an otherwise empty store deletes it.
 
 **A marker with no fence item** is left when somebody removes the fence item by hand. Every `Import` and `Abort` then answers `fenced`: nothing shows which call holds the marker. A person removes the marker too. `State` says before that whether the store had been found empty (`Checked`): only then is everything else under the prefix of the import, and the prefix is emptied.
+
+**A second export proves a whole import.** Where the file's `first_form` and `unreadable` are 0 and the import skipped nothing, an export of the store directly after it, with the same installation, domain and keys, gives the same octets. Compare its sum with the recorded one.
 
 **With any error but `not_empty` the marker stays,** once it is there. Call `Import` again with the same file, and it goes on; the report counts what was there already. Or call `Abort`. One case ends with no marker and an error: when the answer of the removal of the marker is lost, the import is whole, `State` answers nil, and a further `Import` answers `not_empty`.
 
@@ -194,19 +217,34 @@ All wraps and the names of all scopes are in it: keep it inside a sealed file. A
 
 `Read` and `Import` seek in the file, so the sealed file is opened first. Put the opened copy in memory, or in a folder that only this job reads and that is wiped afterwards.
 
+## To restore
+
+The course for the day when the store or the main key is lost. Do the steps in this order.
+
+**Before that day.** The package is a library: build the small program that calls `Read`, `Import`, `Abort` and `State`, and rehearse the steps into a spare store. Keep, outside the store: the file and its sum, the installation and the domain, the public keys of every recipient and maker, the erased lines, and the highest numbers that were used.
+
+1. **Stop every instance** that uses the store, and update each to the release of the program. None starts until a step below says so.
+2. **Take an empty store:** a new table, schema or database, or remove every item under the prefix with the engine's own tool. `Erase` of every scope, the installation's own included, also leaves nothing, but it takes a running instance, which is stopped again after it. Keep a copy of what was there.
+3. **Read the file** with `Sum`, `Erased`, and `Recipients` = the recovery key alone, `FormerMakers` = the old main key and every other key that made a wrap. Look at the report. A refusal `unreadable` or `first_form` says how many items the file does not have: accept it only when you know why. (Where the main key is not lost, take `Recipients` = the main key and the recovery key, import, and start the instances as before: the steps 5 to 7 are not needed.)
+4. **Import** with `InstancesStopped`. After an error, call it again with the same file, or `Abort`.
+5. **Start one instance with the recovery key as its wrapping key,** before any service calls it: `Recipients` = itself and the new main key's public key, `FormerMakers` as in step 3, no purpose with `ReplaceUntrusted`. It declares the data-key purposes; the file holds no signing key. **Open a value of every seal purpose, and make a hash of every `Mac` purpose with `existing`** and compare it with a known one.
+6. **`Rewrap` with `remove_unlisted`** on that instance. It writes the wraps for the new main key, writes the recovery key's own wraps again as its maker, and removes those of the old main key. It must answer without an error, and no `wrap.untrusted` fact may be told. Stop the instance.
+7. **Take the recovery key out again:** start an instance with the new main key, with `Recipients` = itself and the recovery key and no former maker, and open the same values. The recovery key then goes back to where it is kept: no running instance holds it, and it stays in `Recipients`.
+8. **Before the services start,** do what the table under [After an import](#after-an-import) says for what was lost since the copy: floors, marks and rotations. Then start the services, and take a new export.
+
 ## After an import
 
 What a host does after an import, and what it should know when it plans its backups:
 
 - **Stop the services first**, and update every instance before the first import.
 - **To open with the recovery key alone:** run the block with it as the wrapping key, with the old main key's public key in `FormerMakers`. Set `FormerMakers` before the first call. `Rewrap` then writes wraps for a new main key.
-- **A wrap that does not prove is refused** (`unavailable`, reason `wrap`), and stays as it is. Without `FormerMakers`, every wrap of the old main key is such a wrap for a block that runs with the recovery key alone. **The exception is a purpose with [`ReplaceUntrusted`](seal-block.md#proven-wraps):** there a `Mac` of a number that the caller names, by a caller who may make keys, writes a new key over the wrap without an error, where this instance is the only recipient, and the hash then differs from before. Take that option out of the configuration until the first `Rewrap` has run, or ask with `existing`.
+- **A wrap that does not prove is never used, and stays as it is.** Without `FormerMakers`, every wrap of the old main key is such a wrap for a block that runs with the recovery key alone, and every call is refused (`unavailable`, reason `wrap`). Where an older generation of the line does prove, `Seal` goes on under that, and a `Mac` that names no generation answers a hash under it without an error, also with `existing`: the only sign is the fact `wrap.untrusted`. A `Rewrap` does not mend such a wrap, and does not fail over it. **A purpose with [`ReplaceUntrusted`](seal-block.md#proven-wraps)** is worse: there a `Mac` of a number that the caller names, by a caller who may make keys, writes a new key over the wrap without an error, where this instance is the only recipient, and the hash then differs from before. Take that option out of the configuration until `FormerMakers` is set and a value of every purpose has opened, or ask with `existing`.
 - **What was lost since the copy stays lost**, and before the first seal the host acts:
 
 | Lost | What happens | What the host does |
 | --- | --- | --- |
 | a data key, sealed values | they do not open; nothing wrong opens | keeps the highest number used in its own records, and sets `ScopeMinGeneration` to it, so `Seal` refuses until a `Rotate` |
-| a data key of `Mac` | **no error:** the number is made again and the hash differs | uses `existing` where a hash must not start again; raising the floor also changes hashes from then on |
+| a data key of `Mac` | **no error:** the line goes on under an older generation, or the number is made again, and the hash differs | sets `ScopeMinGeneration` to the highest number it used, so `Mac` refuses until a `Rotate`; `existing` refuses only where the line has no key. A new generation gives other hashes than the lost one |
 | a number that the caller names (a month) | made again, silently | uses `existing` for old periods; there is no floor for it. For a period still running only the host's records say whether a key was there |
 | counters | the seal limit starts at zero | rotates each seal purpose once |
 | a mark | that generation can be current again | sets a floor above it, or marks it again |
