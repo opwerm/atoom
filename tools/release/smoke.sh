@@ -101,11 +101,12 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
 files=""
 for pkg in $SMOKE_PKGS; do files="$files /pkg/${pkg}_${SMOKE_VERSION}-1_${SMOKE_ARCH}.deb"; done
+set -- $SMOKE_PKGS # in the order of the ids
 for id in $SMOKE_IDS; do
-    pkg=atoom-driver-$id
-    case "$id" in block-*) pkg=atoom-$id ;; esac
-    ! is_program "$id" || pkg=atoom-$id
+    pkg=$1
+    shift
     f=/pkg/${pkg}_${SMOKE_VERSION}-1_${SMOKE_ARCH}.deb
+    [ -f "$f" ] || die "there is no $f"
     paths=$(dpkg-deb -c "$f" | awk "{ print \$NF }" | grep -v "/\$" | grep -v -e "^./usr/bin/atoom-" -e "^./usr/share/doc/" || true)
     if is_program "$id"; then
         [ "$paths" = "./usr/lib/systemd/system/atoom-$id@.service" ] || die "$f holds other files than its unit outside /usr/bin and /usr/share/doc: $paths"
@@ -127,11 +128,12 @@ check_kept
 rpm_script="$common"'
 files=""
 for pkg in $SMOKE_PKGS; do files="$files /pkg/${pkg}-${SMOKE_VERSION}-1.${SMOKE_RPMARCH}.rpm"; done
+set -- $SMOKE_PKGS # in the order of the ids
 for id in $SMOKE_IDS; do
-    pkg=atoom-driver-$id
-    case "$id" in block-*) pkg=atoom-$id ;; esac
-    ! is_program "$id" || pkg=atoom-$id
+    pkg=$1
+    shift
     f=/pkg/${pkg}-${SMOKE_VERSION}-1.${SMOKE_RPMARCH}.rpm
+    [ -f "$f" ] || die "there is no $f"
     paths=$(rpm -qpl "$f" | grep -v -e "^/usr/bin/atoom-" -e "^/usr/share/doc/" -e "^/usr/share/licenses/" || true)
     if is_program "$id"; then
         [ "$paths" = "$(printf "/etc/atoom/$id\n/usr/lib/systemd/system/atoom-$id@.service")" ] || die "$f holds other paths than its unit and settings directory: $paths"
@@ -142,6 +144,12 @@ for id in $SMOKE_IDS; do
     fi
 done
 ok "only a program'\''s rpm has a unit and scriptlets"
+# The list of mirrors of Rocky Linux can be empty for a while: then its packages come from the first server of the project, over https. The
+# signatures are checked either way.
+if [ -f /etc/yum.repos.d/rocky.repo ] && ! dnf -q makecache >/dev/null 2>&1; then
+    sed -i -e "s|^mirrorlist=|#&|" -e "s|^#baseurl=http://dl.rockylinux.org/|baseurl=https://dl.rockylinux.org/|" /etc/yum.repos.d/rocky*.repo
+    echo "note the list of mirrors does not answer: the packages of the system come from dl.rockylinux.org"
+fi
 dnf install -y -q --setopt=install_weak_deps=False $files >/dev/null
 ok "dnf installed every package of the drivers, blocks and programs"
 for id in $SMOKE_PROGRAMS; do mkdir -p /pkgroot/usr/share/doc; cp -r "/usr/share/doc/atoom-$id" /pkgroot/usr/share/doc/; done
