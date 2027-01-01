@@ -38,10 +38,12 @@ const (
 	ReasonKey          Reason = "key"          // not a point of P-384
 	ReasonMaker        Reason = "maker"        // an empty maker, or one neither trusted nor revoked
 	ReasonUncovered    Reason = "uncovered"    // a data key without a wrap that it needs
+	ReasonOmitted      Reason = "omitted"      // the file says that items were left out of it, and the caller has not accepted that
 )
 
 // The reasons of Export beside ReasonLimit and ReasonUncovered.
 const (
+	ReasonUnreadable   Reason = "unreadable"    // there are items that Export cannot read whole, and the options do not leave them out
 	ReasonNothing      Reason = "nothing"       // no wrap to write
 	ReasonFirstForm    Reason = "first_form"    // there are wraps of the first form, which would not open after an import
 	ReasonUnknownLabel Reason = "unknown_label" // a wrap names a label with no public key in the options
@@ -82,8 +84,10 @@ type DataKey struct {
 // Refusal is a file, or an export, that is not taken. Its text holds no value of the file or of the store.
 type Refusal struct {
 	Reason Reason
-	Line   int       // the line of the file, from 1; 0 when no line is at fault
-	Keys   []DataKey // with uncovered and unknown_label, up to 100 data keys at fault
+	Line   int // the line of the file, from 1; 0 when no line is at fault
+	// Keys are up to 100 data keys at fault, with uncovered, unknown_label and unreadable (those whose item's key can be read).
+	Keys  []DataKey
+	Count uint64 // with unreadable and omitted: how many items
 }
 
 func (r *Refusal) Error() string {
@@ -135,7 +139,10 @@ type Skipped struct {
 	Erased   uint64 // Read: wraps and marks of an erased line
 	Revoked  uint64 // Read: wraps of a revoked maker
 	Unlisted uint64 // Read: wraps for a recipient that is not configured
-	NoWrap   uint64 // Export: items that are no proven wrap and no mark
+	// NoWrap counts, in Export, the items that it cannot read whole: no proven wrap and no mark, or one with a field that this release does
+	// not know. A mark that the block would take for one keeps its line in the file, and is counted too.
+	NoWrap    uint64
+	FirstForm uint64 // Export: wraps of the first form, left out with SkipFirstForm
 }
 
 // Report counts what a call took.
@@ -145,6 +152,7 @@ type Report struct {
 	WrapsThere uint64 // Import: wraps that were in the store already, from an earlier call
 	MarksThere uint64 // the same for marks
 	Skipped    Skipped
+	Omitted    uint64 // the items that the export left out of the file on purpose, as the file says it; 0 for a whole file
 	Sum        string // the SHA-256 of the file, as its end line has it
 }
 
@@ -171,6 +179,7 @@ type header struct {
 	Keys         []headerKey `json:"keys"`
 	Wraps        uint64      `json:"wraps"`
 	Marks        uint64      `json:"marks"`
+	Omitted      uint64      `json:"omitted"`
 }
 
 type markBody struct {

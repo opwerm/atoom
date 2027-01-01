@@ -36,7 +36,10 @@ type Expect struct {
 	RevokedKeys []*ecdh.PublicKey
 	Erased      []Line // lines that are skipped in every generation, with their marks
 	Sum         string // the sum recorded at the export, in hex; empty compares nothing
-	Limits      Limits
+	// AcceptOmitted takes a file that says that items were left out of it (Report.Omitted, ExportOptions). Without it such a file is
+	// refused (omitted).
+	AcceptOmitted bool
+	Limits        Limits
 }
 
 // File is a file that Read has taken. It keeps the reader it was read from, which Import and Abort read again: it stays open and is not
@@ -165,10 +168,14 @@ func scan(r io.Reader, x Expect, emit func(entry) error) (Report, error) {
 	if x.Sum != "" && !strings.EqualFold(x.Sum, sum) {
 		return Report{}, st.refuse(ReasonExpectedSum)
 	}
+	if head.Omitted > 0 && !x.AcceptOmitted {
+		return Report{}, &Refusal{Reason: ReasonOmitted, Count: head.Omitted}
+	}
 	st.closeKey()
 	if len(st.bare) > 0 {
 		return Report{}, &Refusal{Reason: ReasonUncovered, Keys: st.bare}
 	}
+	st.report.Omitted = head.Omitted
 	st.report.Sum = sum
 	return st.report, nil
 }
@@ -263,7 +270,7 @@ func (st *reading) header(x Expect) (header, error) {
 	if format != Format {
 		return head, st.refuse(ReasonFormat)
 	}
-	if !o.Exactly("format", "installation", "domain", "keys", "wraps", "marks") {
+	if !o.Exactly("format", "installation", "domain", "keys", "wraps", "marks", "omitted") {
 		return head, st.refuse(ReasonMember)
 	}
 	if head.Installation, err = st.str(o, "installation"); err != nil {
@@ -292,6 +299,9 @@ func (st *reading) header(x Expect) (header, error) {
 		return head, err
 	}
 	if head.Marks, err = st.number(o, "marks", any64); err != nil {
+		return head, err
+	}
+	if head.Omitted, err = st.number(o, "omitted", any64); err != nil {
 		return head, err
 	}
 	if head.Wraps > st.limits.Wraps || head.Marks > st.limits.Marks {

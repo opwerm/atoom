@@ -53,7 +53,7 @@ func headerLine(wraps, marks int, keys ...*ecdh.PublicKey) string {
 	for i, k := range keys {
 		entries[i] = keyEntry(k)
 	}
-	return fmt.Sprintf(`{"format":%q,"installation":%q,"domain":%q,"keys":[%s],"wraps":%d,"marks":%d}`,
+	return fmt.Sprintf(`{"format":%q,"installation":%q,"domain":%q,"keys":[%s],"wraps":%d,"marks":%d,"omitted":0}`,
 		wrapsfile.Format, installation, domain, strings.Join(entries, ","), wraps, marks)
 }
 
@@ -271,6 +271,9 @@ func TestRefusals(t *testing.T) {
 
 		{name: "an empty maker, the first form", reason: "maker", line: 3, lines: value(2, "maker", "")},
 		{name: "a maker that is not trusted", reason: "maker", line: -1, expect: func(x *wrapsfile.Expect) { x.Recipients = []*ecdh.PublicKey{recoveryKey} }},
+
+		{name: "items left out, not accepted", reason: "omitted", line: 0, lines: change(0, `"omitted":0`, `"omitted":2`)},
+		{name: "no count of the items left out", reason: "member", line: 1, lines: change(0, `,"omitted":0`, ``)},
 
 		{name: "no wrap for the recovery key", reason: "uncovered", line: 0,
 			lines: func(l []string) []string {
