@@ -111,7 +111,7 @@ func overEngine(t *testing.T, target func(*testing.T) storev1alpha1connect.ItemS
 		}
 		holds(t, items, map[string]string{})
 	})
-	// 99 wraps of one data key and the condition on the marker: the most one transaction of the strictest driver takes.
+	// 99 wraps of one data key and the condition on the fence item: the most one transaction of the strictest driver takes.
 	t.Run("99 recipients", func(t *testing.T) {
 		s := newSource(t, 3, manyKeys(t, 99)...)
 		items := target(t)
@@ -130,6 +130,7 @@ func overEngine(t *testing.T, target func(*testing.T) storev1alpha1connect.ItemS
 	t.Run("stopped", func(t *testing.T) { importStops(t, target, small) })
 	t.Run("full store", func(t *testing.T) { fullStops(t, target, small) })
 	t.Run("abort stopped", func(t *testing.T) { abortStops(t, target, small) })
+	t.Run("late calls", func(t *testing.T) { lateCallsOver(t, target) })
 }
 
 func TestWrapsImportOverPostgres(t *testing.T) { overEngine(t, postgresItems) }

@@ -239,12 +239,22 @@ func holds(t *testing.T, items storev1alpha1connect.ItemServiceClient, want map[
 	}
 }
 
-// withoutMarker is what the store holds beside the marker.
+// withoutMarker is what the store holds beside the marker and its fence item.
 func withoutMarker(t *testing.T, items storev1alpha1connect.ItemServiceClient) map[string]string {
 	t.Helper()
 	got := dump(t, items, "seal/")
-	delete(got, "seal/import")
+	maps.DeleteFunc(got, func(key, _ string) bool { return key == "seal/import" || strings.HasPrefix(key, "seal/import/") })
 	return got
+}
+
+// removeItem deletes an item, as a person at the store would.
+func removeItem(t *testing.T, items storev1alpha1connect.ItemServiceClient, key string) {
+	t.Helper()
+	if _, err := items.Transact(context.Background(), connect.NewRequest(&storev1alpha1.TransactRequest{
+		Deletes: []*storev1alpha1.Delete{{Key: []byte(key)}},
+	})); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // keysOfTests are the recipients of the sources: the maker and a recovery key.
@@ -545,7 +555,7 @@ func TestWrapsImportForeign(t *testing.T) {
 			_, err = doAbort(items, f)
 			wantRefusal(t, err, wrapsfile.ReasonForeign)
 			left := dump(t, items, "seal/")
-			if len(left) != 2 || left[c.key] != "foreign" || left["seal/import"] == "" {
+			if len(left) != 3 || left[c.key] != "foreign" || left["seal/import"] == "" {
 				t.Fatalf("%d items left", len(left))
 			}
 		})

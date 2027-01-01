@@ -3,8 +3,10 @@ package wrapsfile
 // The import of a file into an empty store (blocks/seal/docs/wraps-file.md, "Import").
 //
 // One item, the marker, stands under the prefix from before the store is looked at until the store holds exactly what the file gives.
-// Every transaction that writes or deletes a line holds the condition that the marker is at the version this call gave it, so a later
-// call takes an earlier one over.
+// Beside it stands the fence item of the run that wrote the marker last, <prefix>import/<run>: each write of the marker makes a new one and
+// deletes the one before, and the removal of the marker deletes it, all in one transaction. Its name is never used again. Every other
+// transaction holds the condition that the fence item of this call is there, so a later call takes an earlier one over, and a late call of
+// an import that is gone writes nothing. The marker's own version would not do: it starts at 1 again when an item is made anew.
 
 import (
 	"bytes"
@@ -61,7 +63,7 @@ func State(ctx context.Context, items storev1alpha1connect.ItemServiceClient, pr
 	if err != nil {
 		return nil, err
 	}
-	v, _, found, err := im.marker(ctx)
+	v, found, err := im.marker(ctx)
 	if err != nil || !found {
 		return nil, err
 	}
@@ -125,7 +127,7 @@ func Abort(ctx context.Context, items storev1alpha1connect.ItemServiceClient, f 
 	if f == nil || f.r == nil {
 		return Report{}, errors.New("wrapsfile: the file is not one that Read returned")
 	}
-	v, version, found, err := im.marker(ctx)
+	v, found, err := im.marker(ctx)
 	if err != nil {
 		return Report{}, err
 	}
@@ -138,10 +140,10 @@ func Abort(ctx context.Context, items storev1alpha1connect.ItemServiceClient, f 
 	case v.File != f.Report.Sum:
 		return Report{}, &Refusal{Reason: ReasonOtherFile}
 	}
-	im.version, im.value = version, v
+	im.value = v
 	if v.Checked {
-		// A new version of the marker stops a call that is still writing.
-		if err := im.take(ctx); err != nil {
+		// A new fence item stops a call that is still writing.
+		if err := im.replace(ctx, v); err != nil {
 			return Report{}, err
 		}
 		if err := im.deleteLines(ctx, f, &report); err != nil {
@@ -154,12 +156,12 @@ func Abort(ctx context.Context, items storev1alpha1connect.ItemServiceClient, f 
 	return report, nil
 }
 
-// importer holds what Import and Abort know of the store: the prefix and the marker as this call last wrote it.
+// importer holds what Import and Abort know of the store: the prefix and the marker as this call last wrote or read it. Its run names the
+// fence item of the call.
 type importer struct {
-	items   storev1alpha1connect.ItemServiceClient
-	prefix  string
-	version uint64
-	value   markerValue
+	items  storev1alpha1connect.ItemServiceClient
+	prefix string
+	value  markerValue
 }
 
 func newImporter(items storev1alpha1connect.ItemServiceClient, prefix string) (*importer, error) {
@@ -191,60 +193,34 @@ func (im *importer) get(ctx context.Context, key []byte) (*storev1alpha1.DriverI
 }
 
 // marker reads the marker. A value that does not decode is answered as an empty one, whose format is not ours.
-func (im *importer) marker(ctx context.Context) (v markerValue, version uint64, found bool, err error) {
+func (im *importer) marker(ctx context.Context) (v markerValue, found bool, err error) {
 	it, found, err := im.get(ctx, marker.Key(im.prefix))
 	if err != nil || !found {
-		return v, 0, false, err
+		return v, false, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(it.GetValue()))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&v) != nil || v.Format != markerFormat {
 		v = markerValue{}
 	}
-	return v, it.GetVersion(), true, nil
+	return v, true, nil
 }
 
-// put writes the marker under a condition and notes its version. conflict tells a condition that did not hold.
-func (im *importer) put(ctx context.Context, v markerValue, c *storev1alpha1.Condition) error {
-	v.Run = rand.Text()
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	c.Key = marker.Key(im.prefix)
-	res, err := im.items.Transact(ctx, connect.NewRequest(&storev1alpha1.TransactRequest{
-		Conditions: []*storev1alpha1.Condition{c},
-		Puts:       []*storev1alpha1.Put{{Key: marker.Key(im.prefix), Value: b}},
-	}))
-	if err != nil {
-		if conflict(err) {
-			return &Refusal{Reason: ReasonFenced}
-		}
-		return storeError(ctx)
-	}
-	for _, it := range res.Msg.GetItems() {
-		if bytes.Equal(it.GetKey(), marker.Key(im.prefix)) {
-			im.version, im.value = it.GetVersion(), v
-			return nil
-		}
-	}
-	return storeError(ctx)
+// fences is what the keys of the fence items begin with.
+func (im *importer) fences() string { return string(marker.Key(im.prefix)) + "/" }
+
+// fence is the key of the fence item of a run.
+func (im *importer) fence(run string) []byte { return []byte(im.fences() + run) }
+
+// fenced is the condition of every transaction but the first write of a marker: the fence item of this call is there. It is written once
+// and never written over, so its version is 1.
+func (im *importer) fenced() *storev1alpha1.Condition {
+	return &storev1alpha1.Condition{Key: im.fence(im.value.Run), Expect: &storev1alpha1.Condition_Version{Version: 1}}
 }
 
-func (im *importer) atVersion() *storev1alpha1.Condition {
-	return &storev1alpha1.Condition{Key: marker.Key(im.prefix), Expect: &storev1alpha1.Condition_Version{Version: im.version}}
-}
-
-// take puts the marker again, which makes this call the one that writes.
-func (im *importer) take(ctx context.Context) error { return im.put(ctx, im.value, im.atVersion()) }
-
-// remove deletes the marker, if it is still as this call left it.
-func (im *importer) remove(ctx context.Context) error {
-	c := im.atVersion()
-	_, err := im.items.Transact(ctx, connect.NewRequest(&storev1alpha1.TransactRequest{
-		Conditions: []*storev1alpha1.Condition{c},
-		Deletes:    []*storev1alpha1.Delete{{Key: c.GetKey()}},
-	}))
+// transact applies one transaction. A condition that did not hold is the refusal fenced.
+func (im *importer) transact(ctx context.Context, req *storev1alpha1.TransactRequest) error {
+	_, err := im.items.Transact(ctx, connect.NewRequest(req))
 	switch {
 	case err == nil:
 		return nil
@@ -254,14 +230,51 @@ func (im *importer) remove(ctx context.Context) error {
 	return storeError(ctx)
 }
 
+// put writes the marker with a new run and the fence item of that run, under a condition, and in the place of a fence item before.
+func (im *importer) put(ctx context.Context, v markerValue, c *storev1alpha1.Condition, before ...*storev1alpha1.Delete) error {
+	v.Run = rand.Text()
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	err = im.transact(ctx, &storev1alpha1.TransactRequest{
+		Conditions: []*storev1alpha1.Condition{c},
+		Puts:       []*storev1alpha1.Put{{Key: marker.Key(im.prefix), Value: b}, {Key: im.fence(v.Run), Value: []byte{1}}},
+		Deletes:    before,
+	})
+	if err == nil {
+		im.value = v
+	}
+	return err
+}
+
+// create writes the marker where there is none.
+func (im *importer) create(ctx context.Context, v markerValue) error {
+	return im.put(ctx, v, &storev1alpha1.Condition{Key: marker.Key(im.prefix), Expect: &storev1alpha1.Condition_Absent{Absent: true}})
+}
+
+// replace writes the marker again, if it is still as this call has it, which makes this call the one that writes.
+func (im *importer) replace(ctx context.Context, v markerValue) error {
+	return im.put(ctx, v, im.fenced(), &storev1alpha1.Delete{Key: im.fence(im.value.Run)})
+}
+
+// remove deletes the marker and its fence item, if they are still as this call has them.
+func (im *importer) remove(ctx context.Context) error {
+	c := im.fenced()
+	return im.transact(ctx, &storev1alpha1.TransactRequest{
+		Conditions: []*storev1alpha1.Condition{c},
+		Deletes:    []*storev1alpha1.Delete{{Key: marker.Key(im.prefix)}, {Key: c.GetKey()}},
+	})
+}
+
 // begin makes the marker, or takes the one of the same file over, and holds the store to be empty before anything else is written. The
 // marker comes first and the look second, so that no key comes in between.
 func (im *importer) begin(ctx context.Context, f *File) error {
 	value := markerValue{Format: markerFormat, File: f.Report.Sum, Wraps: f.Report.Wraps, Marks: f.Report.Marks}
-	err := im.put(ctx, value, &storev1alpha1.Condition{Expect: &storev1alpha1.Condition_Absent{Absent: true}})
+	err := im.create(ctx, value)
 	var r *Refusal
 	if errors.As(err, &r) && r.Reason == ReasonFenced {
-		v, version, found, err := im.marker(ctx)
+		v, found, err := im.marker(ctx)
 		switch {
 		case err != nil:
 			return err
@@ -272,35 +285,64 @@ func (im *importer) begin(ctx context.Context, f *File) error {
 		case v.File != f.Report.Sum:
 			return &Refusal{Reason: ReasonOtherFile}
 		}
-		im.version, im.value = version, v
+		im.value = v
 	} else if err != nil {
 		return err
 	}
 	if !im.value.Checked {
-		l := im.list()
-		_, found, err := l.next(ctx)
-		if err != nil {
+		if err := im.look(ctx); err != nil {
 			return err
-		}
-		if found {
-			if err := im.remove(ctx); err != nil {
-				return err
-			}
-			return &Refusal{Reason: ReasonNotEmpty}
 		}
 	}
 	value.Checked = true
-	return im.put(ctx, value, im.atVersion())
+	return im.replace(ctx, value)
 }
 
-// lister gives the items under the prefix but the marker, one at a time, in the order of the keys. Deletes between its pages do not move
-// it.
+// look holds the store to have nothing under the prefix but the marker and fence items; else it removes the marker, and the answer is
+// not_empty. A fence item that is not this call's is left over from a marker that somebody removed by hand: it is deleted, so that no call
+// of its run writes any more.
+func (im *importer) look(ctx context.Context) error {
+	own := string(im.fence(im.value.Run))
+	for {
+		l := &lister{im: im, fences: true}
+		var left []*storev1alpha1.Delete
+		for {
+			it, found, err := l.next(ctx)
+			if err != nil {
+				return err
+			}
+			if !found {
+				break
+			}
+			key := string(it.GetKey())
+			if !strings.HasPrefix(key, im.fences()) {
+				if err := im.remove(ctx); err != nil {
+					return err
+				}
+				return &Refusal{Reason: ReasonNotEmpty}
+			}
+			if key != own && len(left) < maxBatch {
+				left = append(left, &storev1alpha1.Delete{Key: it.GetKey()})
+			}
+		}
+		if len(left) == 0 {
+			return nil
+		}
+		if err := im.transact(ctx, &storev1alpha1.TransactRequest{Conditions: []*storev1alpha1.Condition{im.fenced()}, Deletes: left}); err != nil {
+			return err
+		}
+	}
+}
+
+// lister gives the items under the prefix but the marker, one at a time, in the order of the keys. The fence items are the import's own and
+// are left out unless fences is set. Deletes between its pages do not move it.
 type lister struct {
-	im    *importer
-	page  []*storev1alpha1.DriverItem
-	token []byte
-	last  string
-	ended bool
+	im     *importer
+	fences bool
+	page   []*storev1alpha1.DriverItem
+	token  []byte
+	last   string
+	ended  bool
 }
 
 func (im *importer) list() *lister { return &lister{im: im} }
@@ -315,7 +357,7 @@ func (l *lister) next(ctx context.Context) (*storev1alpha1.DriverItem, bool, err
 				return nil, false, storeError(ctx)
 			}
 			l.last = key
-			if !bytes.Equal(it.GetKey(), marker.Key(l.im.prefix)) {
+			if !bytes.Equal(it.GetKey(), marker.Key(l.im.prefix)) && (l.fences || !strings.HasPrefix(key, l.im.fences())) {
 				return it, true, nil
 			}
 		}
@@ -398,7 +440,7 @@ func (w *writer) write(ctx context.Context) error {
 	last := w.batch[len(w.batch)-1].key
 	idle := 0
 	for len(w.batch) > 0 {
-		req := &storev1alpha1.TransactRequest{Conditions: []*storev1alpha1.Condition{w.im.atVersion()}}
+		req := &storev1alpha1.TransactRequest{Conditions: []*storev1alpha1.Condition{w.im.fenced()}}
 		for _, p := range w.batch {
 			v, err := proto.Marshal(p.value)
 			if err != nil {
@@ -438,13 +480,13 @@ func (w *writer) write(ctx context.Context) error {
 	return nil
 }
 
-// held is nil while the marker is as this call left it.
+// held is nil while the fence item of this call is there.
 func (im *importer) held(ctx context.Context) error {
-	it, found, err := im.get(ctx, marker.Key(im.prefix))
+	_, found, err := im.get(ctx, im.fence(im.value.Run))
 	if err != nil {
 		return err
 	}
-	if !found || it.GetVersion() != im.version {
+	if !found {
 		return &Refusal{Reason: ReasonFenced}
 	}
 	return nil
@@ -534,7 +576,7 @@ func (im *importer) deleteLines(ctx context.Context, f *File, report *Report) er
 		if len(batch) == 0 {
 			return nil
 		}
-		req := &storev1alpha1.TransactRequest{Conditions: []*storev1alpha1.Condition{im.atVersion()}}
+		req := &storev1alpha1.TransactRequest{Conditions: []*storev1alpha1.Condition{im.fenced()}}
 		for _, it := range batch {
 			req.Conditions = append(req.Conditions, &storev1alpha1.Condition{Key: it.GetKey(), Expect: &storev1alpha1.Condition_Version{Version: it.GetVersion()}})
 			req.Deletes = append(req.Deletes, &storev1alpha1.Delete{Key: it.GetKey()})
