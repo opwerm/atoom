@@ -147,7 +147,7 @@ Proven wraps stop a writer from choosing a key. They do not make the store harml
 - **Stop the service.** A line that has no usable key and no least generation waits at items that do not open, at whatever number. With a least generation, `Rotate` ends it. On a line in use, a running instance can refuse seals until a `Rotate` or a repair when the generation in use is removed or damaged. Filling the numbers above it refuses a rotation. A planted counter or mark rotates early, or stops seals.
 - **Damage a wrap.** The node that the wrap is for cannot use it and reports `wrap.untrusted` when it reads it; the repair is below.
 
-A holder of a listed wrapping key, a recipient or a former maker, and who writes the store, can do more: it can make wraps that the others accept. On a line that has a key, each is at most 1024 generations above the current one; on a line that has none, at any number. With `WrapsFirstForm` a recipient's public key is enough to plant a key. For [data keys under the root](#data-keys-under-the-root), that section says what a writer can do.
+Somebody who writes the store and holds a listed wrapping key, as a recipient or a former maker, can do more: make wraps that the others accept. On a line that has a key, each is at most 1024 generations above the current one; on a line that has none, at any number. With `WrapsFirstForm` a recipient's public key is enough to plant a key. For [data keys under the root](#data-keys-under-the-root), that section says what a writer can do.
 
 ### What the store still needs
 
