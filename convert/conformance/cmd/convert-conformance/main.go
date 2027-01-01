@@ -44,6 +44,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "convert-conformance: a_malformed_request_is_not_echoed:", err)
 		return 1
 	}
+	if err := codec.CheckUnknownName(ctx, socket.Client(*path), "http://convert", convertv1alpha1connect.ConvertServiceCapabilitiesProcedure); err != nil {
+		_, _ = fmt.Fprintln(stderr, "convert-conformance: an_unknown_name_is_refused:", err)
+		return 1
+	}
 	code := 0
 	for _, r := range conformance.Run(ctx, conformance.Dial(*path), conformance.Options{
 		Files:    []conformance.Files{conformance.Plain(), conformance.Drawn()},

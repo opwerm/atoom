@@ -59,6 +59,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stderr, "search-conformance: a_malformed_request_is_not_echoed:", err)
 			return 1
 		}
+		if err := codec.CheckUnknownName(ctx, socket.Client(side.path), "http://search", side.procedure); err != nil {
+			_, _ = fmt.Fprintln(stderr, "search-conformance: an_unknown_name_is_refused:", err)
+			return 1
+		}
 	}
 	code := 0
 	for _, r := range conformance.Run(ctx, conformance.Dial(*write, *read), conformance.Options{Seed: *seed, Queries: *queries}) {
