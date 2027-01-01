@@ -78,15 +78,18 @@ The installation, the domain, the recipients, the former and the revoked makers,
 
 - A maker is trusted when it is among `Recipients` or `FormerMakers`. A key in `RevokedKeys` is not, whatever else lists it: its wraps are skipped. A maker that is in none of the three refuses the file.
 - A wrap for a recipient that is not configured is skipped, so a removed machine does not come back.
+- A maker is trusted because it is a configured recipient or a former one. So whoever can use the private key of one, the recovery key included, can put a data key of their own into the file or the store, and a host that holds that key opens it and `Rewrap` passes it on.
 - A line in `Erased` (a scope and a purpose) is skipped in every generation, with its marks.
 - A data key in `Missing` (a scope, a purpose and a generation) may be left with no wrap for any recipient: the rest of the file is taken. It is the way out on the day when one data key is not covered and the others are needed. Every other such key still refuses the file. The key that is let go is not in the store after an import, so read [After an import](#after-an-import) for it as for a lost one.
 - In `Erased` and `Missing` the installation's own scope is the empty one. `Read` refuses a scope `-`, and a scope or purpose that no line can have.
 
 **Check a backup** by reading it with the recovery key as the only recipient, and the public keys of the makers in `FormerMakers`: `uncovered` says that a data key in the file has no wrap for the recovery key. It cannot see a data key that has no line at all.
 
+**A check with no key does not prove that the file opens.** `Export` and `Read` compare the installation and the domain with what they are told, and open nothing. An `Installation` or `Domain` that is wrong in the job of the export gives a file that a `Read` with the same mistake takes, and no wrap of it opens. Rehearse once: import a file into a spare store and `Open` one value with the key that is to open it.
+
 ## Export
 
-`Export(ctx, items, w, options)` writes the file of the block's items under `KeyPrefix`. It writes to temporary files, checks the result with `Read`, and only then copies it to `w`. On any failure before that, `w` gets nothing; when the copy to `w` itself fails, what `w` has is not a file, and `Read` refuses it. The temporary files take about twice the size of the file, mode 0600, and are removed at the end; a process that is killed leaves them.
+`Export(ctx, items, w, options)` writes the file of the block's items under `KeyPrefix`. It writes to temporary files, checks the result with `Read`, and only then copies it to `w`. On any failure before that, `w` gets nothing; when the copy to `w` itself fails, what `w` has is not a file, and `Read` refuses it. The temporary files take about twice the size of the file, and about 2.4 times where the items are read twice, as the first pass is kept too. They have mode 0600 and are removed at the end; a process that is killed leaves them.
 
 The header needs a public key for each label that a wrap names, as recipient or as maker, removed ones included: give them in `Keys` (and `Require`). The items hold labels only.
 
@@ -151,6 +154,8 @@ While an import is not finished, two more items are under the prefix. **The mark
 
 **A fence item with no marker** is what is left when somebody removes a marker by hand. It blocks nothing, and `Export` leaves it aside. The next `Import` of an otherwise empty store deletes it.
 
+**A marker with no fence item** is left when somebody removes the fence item by hand. Every `Import` and `Abort` then answers `fenced`: nothing shows which call holds the marker. A person removes the marker too. `State` says before that whether the store had been found empty (`Checked`): only then is everything else under the prefix of the import, and the prefix is emptied.
+
 **With any error but `not_empty` the marker stays,** once it is there. Call `Import` again with the same file, and it goes on; the report counts what was there already. Or call `Abort`. One case ends with no marker and an error: when the answer of the removal of the marker is lost, the import is whole, `State` answers nil, and a further `Import` answers `not_empty`.
 
 `Abort(ctx, items, f, wrapsfile.AbortOptions{})` removes an unfinished import. Where the store was not yet found empty, it removes the marker only: the store may be a full one, even the source of the file. Else it deletes the items that equal a line of the file, also of a line that the expectation of `f` would skip, each at the version it read, and the marker last. Anything else under the prefix stays, with the marker, and the answer is `foreign`: a person looks. With no marker it does nothing. Without the file, a person empties the prefix.
@@ -187,12 +192,15 @@ if err != nil || m != nil {
 
 All wraps and the names of all scopes are in it: keep it inside a sealed file. Alone it opens nothing. With a recipient's private key, or the use of it, it opens every data key in it, also erased ones, until the file is destroyed. The sum finds damage, not a change by somebody who can write the file: record the sum outside the file and give it as `Expect.Sum`.
 
+`Read` and `Import` seek in the file, so the sealed file is opened first. Put the opened copy in memory, or in a folder that only this job reads and that is wiped afterwards.
+
 ## After an import
 
 What a host does after an import, and what it should know when it plans its backups:
 
 - **Stop the services first**, and update every instance before the first import.
 - **To open with the recovery key alone:** run the block with it as the wrapping key, with the old main key's public key in `FormerMakers`. Set `FormerMakers` before the first call. `Rewrap` then writes wraps for a new main key.
+- **A wrap that does not prove is not always found at first use.** A `Mac` of a number that the caller names, by a caller who may make keys, writes a new key over such a wrap, without an error, where this instance is the only recipient that the block is configured with: the hash then differs from before. The block run with the recovery key alone is such an instance, and without `FormerMakers` every wrap of the old main key is one that does not prove. So set `FormerMakers` before the first call, and open with both keys listed as recipients, or ask with `existing`: both refuse the call instead.
 - **What was lost since the copy stays lost**, and before the first seal the host acts:
 
 | Lost | What happens | What the host does |
