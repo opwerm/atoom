@@ -106,8 +106,8 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     ATOOM_CONFORMANCE_DYNAMODB_LOCAL=1 run_kit "store-dynamodb (DynamoDB Local)" "$tmp/dynamodb.sock" strict interval restore
     echo "conformance-store: the Go tests of the DynamoDB driver against DynamoDB Local"
     (cd store/dynamodb && ATOOM_REQUIRE_DYNAMODB_LOCAL=1 go test -count=1 ./...)
-    echo "conformance-store: the import of a file of wraps into DynamoDB Local (blocks/seal/wrapsfile)"
-    (cd tools/interop && ATOOM_REQUIRE_DYNAMODB_LOCAL=1 go test -count=1 -run '^TestWrapsImportOverDynamoDB$' .)
+    echo "conformance-store: the import of a file of wraps into DynamoDB Local (blocks/seal/wrapsfile), and the most recipients of a seal block"
+    (cd tools/interop && ATOOM_REQUIRE_DYNAMODB_LOCAL=1 go test -count=1 -run '^(TestWrapsImportOverDynamoDB|TestSealRecipientsOverDynamoDB)$' .)
 elif [ -n "${ATOOM_REQUIRE_DYNAMODB_LOCAL:-}" ]; then
     echo "::error::conformance-store: there is no container runtime and the run is required to use DynamoDB Local" >&2
     exit 1
@@ -141,8 +141,8 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     done
     echo "conformance-store: the Go tests of the PostgreSQL driver against PostgreSQL"
     (cd store/postgres && ATOOM_REQUIRE_POSTGRES=1 go test -count=1 ./...)
-    echo "conformance-store: the import of a file of wraps into PostgreSQL (blocks/seal/wrapsfile)"
-    (cd tools/interop && ATOOM_REQUIRE_POSTGRES=1 go test -count=1 -run '^TestWrapsImportOverPostgres$' .)
+    echo "conformance-store: the import of a file of wraps into PostgreSQL (blocks/seal/wrapsfile), and the most recipients of a seal block"
+    (cd tools/interop && ATOOM_REQUIRE_POSTGRES=1 go test -count=1 -run '^(TestWrapsImportOverPostgres|TestSealRecipientsOverPostgres)$' .)
     echo "conformance-store: a host that binds the PostgreSQL driver and the software key driver by name, over the sockets of their thin mains (driver, record 0037)"
     (cd driver && ATOOM_REQUIRE_POSTGRES=1 go test -count=1 -run '^TestAHostStartsOnPostgreSQL' .)
     echo "conformance-store: the crash test of the PostgreSQL driver (the container is killed and started again)"
