@@ -18,8 +18,9 @@
 //   - [PeerFromContext] is the caller of the call that a handler is serving.
 //   - [ServeTLS] is the network listener (record 0027): TCP with TLS 1.3, the server certificate reloaded from its files, and the same
 //     guard behind an [Authenticator] that says, for every request before its message is decoded, which workload called. A refusal of
-//     it is unauthenticated with the reason "token" (unavailable, "keys", while it cannot verify). [AllowCaller] is the host's rule on
-//     both listeners and [CallerFromContext] the caller of a call on either; [PeerFromContext] is false on the network listener.
+//     it is unauthenticated with the reason "token" (unavailable, "keys", while it cannot verify; unavailable, "not_examined", for a
+//     call that was not looked at). [AllowCaller] is the host's rule on both listeners and [CallerFromContext] the caller of a call
+//     on either; [PeerFromContext] is false on the network listener.
 //   - The limits of a connection are settings of Config and TLSConfig, and each has a default: MaxConcurrentStreams,
 //     MaxReadFrameSize and AnswerTimeout on both; ReceiveWindow, MaxUnaccepted and AcceptTimeout on the network listener. A host
 //     that makes its own server calls [LimitServer], and [LimitRefusal] where it refuses.

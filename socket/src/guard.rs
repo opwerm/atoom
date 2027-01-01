@@ -14,6 +14,7 @@ use tokio::net::UnixStream;
 
 use atoom_common::refusal::new as refusal;
 
+use crate::net::REASON_NOT_EXAMINED;
 use crate::observe;
 
 /// The reason of the refusal of a caller the guard does not admit (`atoom.common.v1alpha1.Refusal`).
@@ -403,11 +404,22 @@ pub(crate) struct Refuse {
 }
 
 impl Refuse {
-    /// The answer to a call that is not examined because its connection is at its end: no reason, [`NOT_EXAMINED`] as message.
+    /// The answer to a call that is not examined because its connection is at its end: the reason [`REASON_NOT_EXAMINED`],
+    /// [`NOT_EXAMINED`] as message.
     pub(crate) const NOT_EXAMINED: Self = Self {
         code: ErrorCode::Unavailable,
-        reason: "",
+        reason: REASON_NOT_EXAMINED,
     };
+
+    /// The error of the answer. Its message is the reason, but that of a call that is not examined says what to do.
+    fn error(self) -> ConnectError {
+        let mut error = refusal(self.code, self.reason, "");
+        // A host's rule refuses with `permission_denied`, so a reason of its own with the same word does not count here.
+        if self.code == ErrorCode::Unavailable && self.reason == REASON_NOT_EXAMINED {
+            error.message = Some(NOT_EXAMINED.to_owned());
+        }
+        error
+    }
 }
 
 /// The message of the answer to a call that is not examined.
@@ -497,8 +509,7 @@ pub(crate) struct Refuser;
 impl Refuser {
     fn check(ctx: &RequestContext) -> Result<(), ConnectError> {
         match ctx.extensions().get::<Refuse>() {
-            Some(r) if r.reason.is_empty() => Err(ConnectError::new(r.code, NOT_EXAMINED)),
-            Some(r) => Err(refusal(r.code, r.reason, "")),
+            Some(r) => Err(r.error()),
             None => Ok(()),
         }
     }

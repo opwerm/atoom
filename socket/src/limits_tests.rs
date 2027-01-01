@@ -1572,13 +1572,14 @@ async fn every_caller_of_a_refused_connection_is_told_why() {
             assert!(codes.contains(&error.code), "{word}: {error:?}");
             // A reset stream is `unavailable` to this client too: the message tells an answer from it.
             let message = error.message.as_deref().unwrap_or_default();
-            assert!(
-                [
-                    "keys",
-                    "token",
-                    "not examined: try again on a new connection"
-                ]
-                .contains(&message),
+            let reason = match message {
+                "keys" | "token" => message,
+                "not examined: try again on a new connection" => crate::REASON_NOT_EXAMINED,
+                _ => panic!("{word}: {error:?}"),
+            };
+            assert_eq!(
+                atoom_common::refusal::reason(&error).as_deref(),
+                Some(reason),
                 "{word}: {error:?}"
             );
         };
