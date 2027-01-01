@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"time"
 
+	"atoom.id/blocks/seal/internal/names"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/purpose"
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
@@ -387,9 +387,9 @@ const (
 )
 
 var (
-	scopePattern  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
-	prefixPattern = regexp.MustCompile(`^[!-~]{0,127}/$`)
-	namePattern   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	scopePattern  = names.Scope
+	prefixPattern = names.Prefix
+	namePattern   = names.Name
 )
 
 // validScope says whether s is a scope: empty (the installation's own), or 1 to 128 of A-Z, a-z, 0-9, '.', '_' and '-', and not "-",
