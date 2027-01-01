@@ -390,9 +390,9 @@ func (r *run) bulk(role embedv1alpha1.Role) *embedv1alpha1.EmbedRequest {
 
 // later is a call that runs beside others.
 type later struct {
-	err  error
-	took time.Duration
-	end  time.Time
+	err        error
+	took       time.Duration
+	start, end time.Time
 }
 
 func (r *run) start(wg *sync.WaitGroup, req *embedv1alpha1.EmbedRequest) *later {
@@ -400,10 +400,10 @@ func (r *run) start(wg *sync.WaitGroup, req *embedv1alpha1.EmbedRequest) *later 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		start := time.Now()
+		c.start = time.Now()
 		_, c.err = r.once(r.ctx, req)
 		c.end = time.Now()
-		c.took = c.end.Sub(start)
+		c.took = c.end.Sub(c.start)
 	}()
 	return c
 }
@@ -412,23 +412,46 @@ func (r *run) start(wg *sync.WaitGroup, req *embedv1alpha1.EmbedRequest) *later 
 // says nothing.
 const questionTries = 2
 
-// questionFirst times the largest call of documents alone, then sends a question a quarter of that time into another one. Which
-// answer is read first says nothing when the two arrive close together, so a question that passes is answered while at least a third
-// of what was left of the documents is still to come. The driver passes or fails by two of three such calls.
-func questionFirst(r *run) {
-	docs := r.bulk(document)
-	// The faster of two: the quarter must not be one of a call that was held up.
-	alone := time.Duration(math.MaxInt64)
-	for range questionTries {
+// fastest is the time of a call that runs alone: the faster of two, so that neither a call that was held up nor a first one, which
+// may load a model, is what is measured. A try that the driver answers with busy is not counted.
+func (r *run) fastest(req *embedv1alpha1.EmbedRequest) (time.Duration, error) {
+	best := time.Duration(math.MaxInt64)
+	end := time.Now().Add(r.o.BusyWait)
+	for tries := 0; tries < questionTries; {
 		start := time.Now()
-		if _, err := r.send(docs); err != nil {
-			r.errorf("the documents: %v", err)
-			return
+		_, err := r.once(r.ctx, req)
+		took := time.Since(start)
+		if err != nil {
+			if _, reason := embed.Classify(err); reason == embed.ReasonBusy && time.Now().Before(end) {
+				time.Sleep(20 * time.Millisecond)
+				continue
+			}
+			return 0, err
 		}
-		alone = min(alone, time.Since(start))
+		best = min(best, took)
+		tries++
+	}
+	return best, nil
+}
+
+// questionFirst times the largest call of documents and a question, each alone, then sends the question a quarter of the documents'
+// time into another such call. What the question takes there beyond its time alone is what it waited: a question that passes waited
+// at most two thirds of what was left of the documents. One that is held behind them waits all of it. The driver passes or fails by
+// two of three such calls.
+func questionFirst(r *run) {
+	docs, ask := r.bulk(document), r.request(question, "a question")
+	alone, err := r.fastest(docs)
+	if err != nil {
+		r.errorf("the documents: %v", err)
+		return
 	}
 	if alone < tooShort {
 		r.skipf("the documents took %v: too short to tell whether a question passes them", alone)
+	}
+	own, err := r.fastest(ask)
+	if err != nil {
+		r.errorf("a question: %v", err)
+		return
 	}
 	end := time.Now().Add(r.o.BusyWait)
 	for passed, late := 0, 0; passed < questionTries; {
@@ -436,8 +459,7 @@ func questionFirst(r *run) {
 		beside := r.start(&wg, docs)
 		// Long enough that the documents are at the model before the question, also on a slow machine.
 		time.Sleep(max(overlap, alone/4))
-		sent := time.Now()
-		q := r.start(&wg, r.request(question, "a question"))
+		q := r.start(&wg, ask)
 		wg.Wait()
 		if bad := cmp.Or(beside.err, q.err); bad != nil {
 			// A place may still be taken by the call before.
@@ -448,15 +470,16 @@ func questionFirst(r *run) {
 			r.errorf("a question while documents are embedded: %v", bad)
 			return
 		}
-		left, still := beside.end.Sub(sent), beside.end.Sub(q.end)
+		left, waited := beside.end.Sub(q.start), q.took-own
 		switch {
 		case left < tooShort/2:
 			r.skipf("%v of the documents were left when the question was sent: too short to tell whether it passes them", left)
-		case still >= left/3:
+		case waited <= left*2/3:
 			passed++
 		default:
 			if late++; late == questionTries {
-				r.errorf("a question waited for the documents before it: answered %v before their end, sent %v before it", still, left)
+				r.errorf("a question waited for the documents before it: it took %v, %v alone, and %v of them were left when it was sent",
+					q.took, own, left)
 				return
 			}
 		}
