@@ -405,6 +405,10 @@ func (c *collector) add(key string, value []byte) error {
 	if key == string(marker.Key(c.o.KeyPrefix)) {
 		return &Refusal{Reason: ReasonImporting}
 	}
+	// A fence item of an import stands under the marker's key. With no marker it is a left-over, and no wrap.
+	if strings.HasPrefix(key, string(marker.Key(c.o.KeyPrefix))+"/") {
+		return nil
+	}
 	rest, ok := strings.CutPrefix(key, c.o.KeyPrefix)
 	if !ok {
 		return &Refusal{Reason: ReasonStore}

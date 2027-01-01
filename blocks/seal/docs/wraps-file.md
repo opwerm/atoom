@@ -133,14 +133,18 @@ report, err := wrapsfile.Import(ctx, items, f, wrapsfile.ImportOptions{Instances
 
 `InstancesStopped` states that every instance of the block that uses the store is stopped. `Import` refuses without it. **Update every instance that shares the store before an import, or keep it stopped:** an older release does not look for the marker, and an instance that has used the store serves what it holds without looking ([the block's side](seal-block.md#while-a-store-is-imported)).
 
-While an import is not finished, one more item is under the prefix, **the marker** `<prefix>import`: the sum of the file, the number of wraps and marks, whether the store was found empty, and a random value of the call that wrote it. The steps:
+While an import is not finished, two more items are under the prefix. **The marker** `<prefix>import` holds the sum of the file, the number of wraps and marks, whether the store was found empty, and the run, a random value of the call that wrote it. **The fence item** `<prefix>import/<run>` stands for that run: each write of the marker makes a new one and deletes the one before, and the removal of the marker deletes it, in the same transaction. The steps:
 
-1. The marker is written, on condition that there is none. Where there is one, of the same file, the call goes on; of another file, it is refused.
-2. Unless an earlier call has done it, the whole prefix is listed. Anything but the marker: the marker is removed, and the answer is `not_empty`. The marker comes first and the look second, so that no key comes in between.
-3. The marker is written again, which gives it a new version: an earlier call that is still running is stopped by it.
-4. The marks and then the wraps are written, in transactions of at most 99 items, the wraps of one data key together. Each transaction holds the condition that the marker has the version of this call, and for each item that there is none. An item that is there with the value of its line is left as it is; another value is `differs`.
-5. The prefix is listed again, and it must be the marker and exactly what the file gives.
-6. The marker is removed.
+1. The marker and its fence item are written, on condition that there is no marker. Where there is one, of the same file, the call goes on; of another file, it is refused.
+2. Unless an earlier call has done it, the whole prefix is listed. Anything but the marker and fence items: the marker is removed, and the answer is `not_empty`. The marker comes first and the look second, so that no key comes in between.
+3. The marker is written again with a new run: an earlier call that is still running is stopped by it.
+4. The marks and then the wraps are written, in transactions of at most 99 items, the wraps of one data key together. Each transaction holds the condition that the fence item of this call is there, and for each item that there is none. An item that is there with the value of its line is left as it is; another value is `differs`.
+5. The prefix is listed again, and it must be the marker, the fence item and exactly what the file gives.
+6. The marker and the fence item are removed.
+
+**A call that is late** does nothing once another `Import` or `Abort` has written or removed the marker: its fence item is gone, and no run is used twice. This holds for lines, deletes, the writes of the marker and its removal. The marker's own version would not do it, as a version starts at 1 again when an item is made anew. One write holds no run, the first write of a marker, which holds only that there is none: one that arrives late leaves a marker that is not yet checked. It says nothing of the store, and `Abort` with its file removes it and nothing else.
+
+**A fence item with no marker** is what is left when somebody removes a marker by hand. It blocks nothing, and `Export` leaves it aside. The next `Import` of an otherwise empty store deletes it.
 
 **With any error but `not_empty` the marker stays,** once it is there. Call `Import` again with the same file, and it goes on; the report counts what was there already. Or call `Abort`. One case ends with no marker and an error: when the answer of the removal of the marker is lost, the import is whole, `State` answers nil, and a further `Import` answers `not_empty`.
 
@@ -168,8 +172,6 @@ if err != nil || m != nil {
 | `foreign` | the prefix does not hold exactly what the file gives |
 | `sum` | the file is not the one that `Read` checked |
 | `store` | a store call failed, or its answer was lost |
-
-**The fence is the marker's version, and a version starts at 1 again when an item is made anew.** A call that stalls through an `Abort` and the start of another import could find its version again. The end comparison of the new import finds what such a call wrote before that comparison, and nothing after it. Do not start an import while a call of an earlier one may still run: stop it first.
 
 ## What the file does not hold
 

@@ -106,7 +106,7 @@ const (
 	maxDomain       = 64
 
 	// maxBatch is the most items that an import writes or deletes in one transaction, and so the most wraps of one data key: with the
-	// condition on the marker it is 100 writes, what the strictest driver of the port takes.
+	// condition on the fence item it is 100 writes, what the strictest driver of the port takes.
 	maxBatch = 99
 )
 
