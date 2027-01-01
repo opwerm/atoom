@@ -1478,7 +1478,7 @@ func TestSealPurposesDeclareTheWrappedPurposes(t *testing.T) {
 	if len(sps) != 4 || sps[1].Name != "ring-a" || sps[1].Use != seal.UseSign || sps[2].Name != "ring-b" || sps[2].Use != seal.UseSign {
 		t.Fatalf("the anchor's slots: %+v", sps)
 	}
-	if e := sps[0]; e.Name != token.DefaultEntryPurpose || e.Use != seal.UseMac || !e.CallerGeneration {
+	if e := sps[0]; e.Name != token.DefaultEntryPurpose || e.Use != seal.UseMac || !e.CallerGeneration || e.ReplaceUntrusted {
 		t.Fatalf("the purpose of the proofs: %+v", e)
 	}
 	w := sps[3]
