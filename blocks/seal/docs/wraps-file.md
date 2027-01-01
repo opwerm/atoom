@@ -153,12 +153,12 @@ While an import is not finished, two more items are under the prefix. **The mark
 
 **With any error but `not_empty` the marker stays,** once it is there. Call `Import` again with the same file, and it goes on; the report counts what was there already. Or call `Abort`. One case ends with no marker and an error: when the answer of the removal of the marker is lost, the import is whole, `State` answers nil, and a further `Import` answers `not_empty`.
 
-`Abort(ctx, items, f, prefix)` removes an unfinished import. Where the store was not yet found empty, it removes the marker only: the store may be a full one, even the source of the file. Else it deletes the items that equal a line of the file, also of a line that the expectation of `f` would skip, each at the version it read, and the marker last. Anything else under the prefix stays, with the marker, and the answer is `foreign`: a person looks. With no marker it does nothing. Without the file, a person empties the prefix.
+`Abort(ctx, items, f, wrapsfile.AbortOptions{})` removes an unfinished import. Where the store was not yet found empty, it removes the marker only: the store may be a full one, even the source of the file. Else it deletes the items that equal a line of the file, also of a line that the expectation of `f` would skip, each at the version it read, and the marker last. Anything else under the prefix stays, with the marker, and the answer is `foreign`: a person looks. With no marker it does nothing. Without the file, a person empties the prefix.
 
-`State(ctx, items, prefix)` returns the marker, or nil. A host that wants to refuse its start while an import is not finished calls it:
+`State(ctx, items, wrapsfile.StateOptions{})` returns the marker, or nil. A host that wants to refuse its start while an import is not finished calls it:
 
 ```go
-m, err := wrapsfile.State(ctx, items, "seal/")
+m, err := wrapsfile.State(ctx, items, wrapsfile.StateOptions{})
 if err != nil || m != nil {
     return fmt.Errorf("the store is away, or an import is not finished (%v)", err)
 }

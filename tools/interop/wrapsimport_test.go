@@ -219,12 +219,12 @@ func doImport(items storev1alpha1connect.ItemServiceClient, f *wrapsfile.File) (
 }
 
 func doAbort(items storev1alpha1connect.ItemServiceClient, f *wrapsfile.File) (wrapsfile.Report, error) {
-	return wrapsfile.Abort(context.Background(), items, f, "")
+	return wrapsfile.Abort(context.Background(), items, f, wrapsfile.AbortOptions{})
 }
 
 func state(t *testing.T, items storev1alpha1connect.ItemServiceClient) *wrapsfile.Marker {
 	t.Helper()
-	m, err := wrapsfile.State(context.Background(), items, "")
+	m, err := wrapsfile.State(context.Background(), items, wrapsfile.StateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
