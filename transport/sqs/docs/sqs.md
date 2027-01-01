@@ -8,6 +8,7 @@ How the [transport port](../../docs/transport-port.md) maps to an Amazon SQS FIF
 | --- | --- |
 | The transport | one FIFO queue (its URL ends in `.fifo`), made by the deployment with its visibility timeout, its redrive policy and its encryption; the driver makes nothing |
 | `Emit` | `SendMessage` in the one message group of the host (`MessageGroupID`), with the deduplication id SHA-256(id) in hex; the body is the message in its Protobuf encoding, in base64 (a body is text); the emitter is the message attribute `atoom-emitter`. SQS answers once the message is stored, so a blocking emit and another are answered alike |
+| The emitter | the host's name for the caller, carried unchanged: a name that is not UTF-8, or holds a character that a message attribute does not (a control character other than tab, CR and LF, U+FFFE, U+FFFF) is `invalid_argument` / `schema` at `emitter`, and nothing is sent |
 | `Capabilities` | the caller's name and `MessageMax`, with the refusals of `Emit`; no call to SQS |
 | The bounds | the encoded message at most 192 KiB by default (`MessageMax`, so that its base64 fits a queue's 256 KiB), up to 768 KiB for a queue that takes 1 MiB; the emitter 255 bytes |
 | `Receive` | `ReceiveMessage` of up to ten messages, with a long poll of up to 20 s (`WaitTime`) or short polls (`ShortPoll`), and the same `ReceiveRequestAttemptId` again after a receive that did not return |

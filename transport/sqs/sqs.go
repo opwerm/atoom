@@ -33,6 +33,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -256,7 +257,7 @@ func DeduplicationID(id string) string {
 }
 
 // emitter names the caller, with the refusals of Emit: a caller the host cannot name, and one it names by an empty string, is refused
-// as caller; a name over [EmitterMax] is over its bound.
+// as caller; a name over [EmitterMax] is over its bound; a name the driver cannot carry unchanged is refused as schema.
 func (s *Service) emitter(ctx context.Context) (string, error) {
 	name, ok := s.identify(ctx)
 	if !ok || name == "" {
@@ -265,7 +266,18 @@ func (s *Service) emitter(ctx context.Context) (string, error) {
 	if len(name) > EmitterMax {
 		return "", refusal.New(connect.CodeInvalidArgument, "bound", "emitter")
 	}
+	if !carried(name) {
+		return "", refusal.New(connect.CodeInvalidArgument, "schema", "emitter")
+	}
 	return name, nil
+}
+
+// carried says whether a name reaches the consumer as it is: a message attribute of SQS holds UTF-8 of the characters #x9, #xA, #xD,
+// #x20 to #xD7FF, #xE000 to #xFFFD and #x10000 to #x10FFFF, and of no other.
+func carried(name string) bool {
+	return utf8.ValidString(name) && !strings.ContainsFunc(name, func(r rune) bool {
+		return (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0xFFFE || r == 0xFFFF
+	})
 }
 
 // Capabilities says under which name this caller's messages are delivered and how large one may be. It makes no call to SQS.
