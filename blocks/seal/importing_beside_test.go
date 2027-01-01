@@ -108,7 +108,7 @@ func TestImportACallUnderWayKeepsNoKeyTheStoreDoesNotHold(t *testing.T) {
 					_, err := e.client.MarkCompromised(context.Background(), connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{Purpose: conformance.PurposeSeal, Scope: "t-9", Generation: 1}))
 					wantImporting(t, "mark", err)
 					close(goOn)
-					<-done
+					t.Logf("the call under way answered %v", <-done) // the test is of what the block keeps, either answer will do
 					e.items.beforeGet.Store(nil)
 					emptyStore(e.items)
 					other := start(t, setup{wraps: seal.WrapsProven, underRoot: underRoot, items: e.items, keys: e.keys})
