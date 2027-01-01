@@ -20,6 +20,7 @@ A message is a `Message`: an `id` (its own unique id) and a `payload` (opaque by
 - **An emit that was answered is kept.** `blocking` asks for the answer only once the message is durable; a driver for which every accepted message is durable (the spool) answers the same either way.
 - **The emitter is named by the driver, never by the message.** A delivery carries `emitter`: who the driver took the caller to be, from the peer credentials of the socket or from the host's own naming. A driver does not take the name from a field the caller sends.
 - **The name is never empty.** A driver never delivers an empty emitter name. A host that names a caller by an empty string has not named it: the call is refused like that of an unknown caller (`permission_denied`/`caller`), and nothing is stored.
+- **The name arrives unchanged, or the call is refused.** A driver carries the name as it is or refuses the caller (`invalid_argument`/`schema` at `emitter`), on `Emit` and on `Capabilities` alike, and nothing is stored. What a driver cannot carry is its backend's: the spool carries every name; `nats` and `sqs` say what they refuse ([nats](../nats/docs/nats.md), [sqs](../sqs/docs/sqs.md)).
 - **Ordered.** A stream delivers the messages in the order they were emitted, and the `delivery_id`s of the deliveries increase with that order. An id is what the consumer acknowledges.
 - **At least once.** A message that was delivered and not acknowledged comes again, under the same id, to the next `Receive` (after the consumer restarted, or the driver did). A message that was acknowledged does not come again. An id the driver does not know is ignored, so a repeated acknowledgement is harmless.
 - **One consumer.** While a `Receive` stream is open, another `Receive` is refused with `already_exists`: two consumers would split the order between them. A driver learns that a consumer went away when it sees the stream end, which is some time after the consumer dropped it (the cancel travels the connection, and the driver's side of the stream ends on its own task). A consumer that opens a new stream right after dropping one may therefore be refused with `already_exists` for that while; it opens another (as after any stream that ends on an error). The refusal comes either as the answer to the call or as the first message of the stream: a Connect server stream is answered before its handler has run, so a driver's refusal is the stream's end-of-stream error, and a consumer looks at both.
@@ -39,7 +40,7 @@ Every driver offers `Emit`, `Receive` and `Ack`; a driver may serve them on sepa
 | `emitter` | exactly the `Delivery.emitter` that this caller's messages get now; never empty |
 | `max_message_bytes` | the driver's bound on the Protobuf encoding of `Message` (id and payload); 0: not told |
 
-- **The same caller, the same refusals.** The driver names and checks the caller as on `Emit`: `permission_denied`/`caller`, and `invalid_argument`/`bound` at `emitter`. The answer is for the process that asks: a helper that asks for another process gets its own name, and a host that names callers by a token is asked with the credentials of the `Emit`.
+- **The same caller, the same refusals.** The driver names and checks the caller as on `Emit`: `permission_denied`/`caller`, and `invalid_argument` at `emitter` (`bound`, or `schema` for a name it cannot carry). The answer is for the process that asks: a helper that asks for another process gets its own name, and a host that names callers by a token is asked with the credentials of the `Emit`.
 - **Nothing is sent or stored**, and the backend is not called. The transport does not judge the name: whether the consumer takes it is the consumer's rule.
 - **It holds for now.** A driver started again may answer otherwise, so it is an early check and not a promise. The size is what the driver accepts: a backend set lower still refuses.
 - **It is optional.** A driver without the call answers `unimplemented`, which a client reads by the code, and goes on without. It belongs to the emit side: a server of the consumer's side answers `unimplemented`.
@@ -58,12 +59,12 @@ Every refusal is a Connect error with the `Refusal` detail of [common](../../com
 
 | Code | Reason | When |
 | --- | --- | --- |
-| `invalid_argument` | `schema` | an emit with no message, an empty id or an empty payload; the field is `message`, `message.id` or `message.payload` |
+| `invalid_argument` | `schema` | an emit with no message, an empty id or an empty payload; the field is `message`, `message.id` or `message.payload`; a caller whose name the driver cannot carry unchanged; the field is `emitter` |
 | `invalid_argument` | `bound` | a message or an emitter name over the driver's limit; more ids in one `Ack` than the driver takes |
 | `permission_denied` | `caller` | the host could not tell who the caller is, or named it by an empty string |
 | `already_exists` | `taken` | `Receive` while another stream is open |
 | `unavailable` | `engine` | the bound is full, the disk failed, or an earlier failure left the files uncertain; the message is the reason only |
-| `unimplemented` | `unsupported` | a call that this server does not serve (a spool serves `Emit`, `Receive` and `Ack` on separate servers) |
+| `unimplemented` | `unsupported` | a call that this server does not serve (a spool serves `Emit` and `Capabilities` on one server, `Receive` and `Ack` on another) |
 
 ## Drivers
 

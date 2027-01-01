@@ -31,10 +31,14 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/textproto"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	natsgo "github.com/nats-io/nats.go"
@@ -308,7 +312,7 @@ func (s *Service) pullConsumer(ctx context.Context) (jetstream.Consumer, error) 
 }
 
 // emitter names the caller, with the refusals of Emit: a caller the host cannot name, and one it names by an empty string, is refused
-// as caller; a name over [EmitterMax] is over its bound.
+// as caller; a name over [EmitterMax] is over its bound; a name the driver cannot carry unchanged is refused as schema.
 func (s *Service) emitter(ctx context.Context) (string, error) {
 	name, ok := s.identify(ctx)
 	if !ok || name == "" {
@@ -317,7 +321,16 @@ func (s *Service) emitter(ctx context.Context) (string, error) {
 	if len(name) > EmitterMax {
 		return "", refusal.New(connect.CodeInvalidArgument, "bound", "emitter")
 	}
+	if !carried(name) {
+		return "", refusal.New(connect.CodeInvalidArgument, "schema", "emitter")
+	}
 	return name, nil
+}
+
+// carried says whether a name reaches the consumer as it is: the header of a NATS message loses white space at either end and turns CR
+// and LF into spaces, and a delivery holds UTF-8 only. Every other control character is refused with them.
+func carried(name string) bool {
+	return utf8.ValidString(name) && textproto.TrimString(name) == name && !strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // Capabilities says under which name this caller's messages are delivered and how large one may be. It makes no call to NATS. A
