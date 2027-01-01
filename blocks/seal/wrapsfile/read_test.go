@@ -316,6 +316,62 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// An expectation that names what no line has is no expectation: it would match nothing, without a word.
+func TestExpectationThatNamesNoLine(t *testing.T) {
+	for _, change := range []func(*wrapsfile.Expect){
+		func(x *wrapsfile.Expect) { x.Erased = []wrapsfile.Line{{Scope: "-", Purpose: "data"}} },
+		func(x *wrapsfile.Expect) { x.Erased = []wrapsfile.Line{{Scope: "t/17", Purpose: "data"}} },
+		func(x *wrapsfile.Expect) { x.Erased = []wrapsfile.Line{{Scope: "t-17", Purpose: "Data"}} },
+		func(x *wrapsfile.Expect) { x.Erased = []wrapsfile.Line{{Scope: "t-17"}} },
+		func(x *wrapsfile.Expect) {
+			x.Missing = []wrapsfile.DataKey{{Scope: "-", Purpose: "data", Generation: 1}}
+		},
+		func(x *wrapsfile.Expect) { x.Missing = []wrapsfile.DataKey{{Scope: "t-17", Purpose: "data"}} },
+	} {
+		x := expectation()
+		change(&x)
+		f, err := read(summed(example()), x)
+		var r *wrapsfile.Refusal
+		if err == nil || f != nil || errors.As(err, &r) {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A data key that may be missing lets the rest through; one more that is uncovered still refuses.
+func TestMissingDataKeys(t *testing.T) {
+	x := expectation()
+	x.Recipients, x.FormerMakers = []*ecdh.PublicKey{recoveryKey}, []*ecdh.PublicKey{mainKey}
+	lines := example()
+	lines[0] = strings.Replace(lines[0], `"wraps":6`, `"wraps":4`, 1)
+	// The wraps of the recovery key for the first two data keys go.
+	recovery := label.Recipient(recoveryKey)
+	gone := 0
+	lines = slices.DeleteFunc(lines, func(l string) bool {
+		if gone < 2 && strings.HasPrefix(l, `{"wrap"`) && recipientOf(l) == recovery {
+			gone++
+			return true
+		}
+		return false
+	})
+	file := summed(lines)
+	first := wrapsfile.DataKey{Purpose: "data", Generation: 1}
+	second := wrapsfile.DataKey{Scope: "t-17", Purpose: "data", Generation: 1}
+	x.Missing = []wrapsfile.DataKey{first}
+	_, err := read(file, x)
+	if r := refused(t, err, wrapsfile.ReasonUncovered); len(r.Keys) != 1 || r.Keys[0] != second {
+		t.Fatalf("keys %v", r.Keys)
+	}
+	x.Missing = []wrapsfile.DataKey{first, second}
+	f, err := read(file, x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Report.Wraps != 1 || f.Report.Skipped.Missing != 2 || f.Report.Skipped.Unlisted != 3 {
+		t.Fatalf("report %+v", f.Report)
+	}
+}
+
 func TestTaken(t *testing.T) {
 	whole := summed(example())
 	cases := []struct {
