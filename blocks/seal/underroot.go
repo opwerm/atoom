@@ -216,7 +216,7 @@ func (b *Block) makeRoot(ctx context.Context, ref keyRef, stale func() bool) (*e
 		return nil, fmt.Errorf("seal: the data key: %w", err)
 	}
 	k := []byte(b.rootKey(ref))
-	_, err = b.transact(ctx, &storev1alpha1.TransactRequest{
+	_, err = b.create(ctx, &storev1alpha1.TransactRequest{
 		Conditions: []*storev1alpha1.Condition{{Key: k, Expect: &storev1alpha1.Condition_Absent{Absent: true}}},
 		Puts:       []*storev1alpha1.Put{{Key: k, Value: value}},
 	})

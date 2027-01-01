@@ -228,6 +228,18 @@ func (c *cache) close() {
 	c.forget()
 }
 
+// discardAll removes every entry and current generation and does not wait for the users of the keys, as discard.
+func (c *cache) discardAll() {
+	c.mu.Lock()
+	all := c.m
+	c.m = map[keyRef]*entry{}
+	c.current = map[line]generationEntry{}
+	c.mu.Unlock()
+	for _, e := range all {
+		go e.wipe()
+	}
+}
+
 // forget drops and wipes every entry, and forgets the current generations.
 func (c *cache) forget() {
 	c.mu.Lock()

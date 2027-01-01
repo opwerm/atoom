@@ -1,7 +1,7 @@
 package interop
 
-// The most recipients of a seal block over a store: the wraps of a key go into one transaction, beside the condition that no import is
-// unfinished. The test is here because it needs a block and drivers, which a block may not require.
+// The most recipients of a seal block over a store: the wraps of a key go into one transaction, and on an empty store, and in a Rewrap,
+// beside the condition that no import is unfinished. The test is here because it needs a block and drivers, which a block may not require.
 
 import (
 	"context"
@@ -60,9 +60,9 @@ func recipientsBlock(t *testing.T, items storev1alpha1connect.ItemServiceClient)
 	return sealv1alpha1connect.NewSealServiceClient(bhc, "http://seal", call.ClientOptions()...), func(n int) { total = n }
 }
 
-// mostRecipients holds that a first make takes most recipients and a Rewrap that adds all the others to a key takes mostRewrap, and that
-// one more is refused with the block's reason and leaves nothing of it behind.
-func mostRecipients(t *testing.T, target func(*testing.T) storev1alpha1connect.ItemServiceClient, most, mostRewrap int) {
+// mostRecipients holds that a first make takes mostEmpty recipients on an empty store and mostHeld on a store that holds a key, and that a
+// Rewrap that adds all the others to a key takes mostRewrap; one more is refused with the block's reason and leaves nothing of it behind.
+func mostRecipients(t *testing.T, target func(*testing.T) storev1alpha1connect.ItemServiceClient, mostEmpty, mostHeld, mostRewrap int) {
 	t.Helper()
 	ctx := context.Background()
 	sealUnder := func(client sealv1alpha1connect.SealServiceClient, scope string) error {
@@ -76,16 +76,33 @@ func mostRecipients(t *testing.T, target func(*testing.T) storev1alpha1connect.I
 			t.Errorf("one recipient too many: %v", err)
 		}
 	}
-	t.Run("first make", func(t *testing.T) {
+	t.Run("first make on an empty store", func(t *testing.T) {
 		items := target(t)
 		client, count := recipientsBlock(t, items)
-		count(most + 1)
+		count(mostEmpty + 1)
 		refused(sealUnder(client, "s"))
 		if got := dump(t, items, "seal/"); len(got) != 0 {
 			t.Errorf("%d items left", len(got))
 		}
-		count(most)
+		count(mostEmpty)
 		if err := sealUnder(client, "s"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("first make beside a key", func(t *testing.T) {
+		items := target(t)
+		client, count := recipientsBlock(t, items)
+		if err := sealUnder(client, "s"); err != nil {
+			t.Fatal(err)
+		}
+		before := len(dump(t, items, "seal/"))
+		count(mostHeld + 1)
+		refused(sealUnder(client, "t"))
+		if n := len(dump(t, items, "seal/")); n != before {
+			t.Errorf("%d items after the refused make, %d before", n, before)
+		}
+		count(mostHeld)
+		if err := sealUnder(client, "t"); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -113,11 +130,11 @@ func mostRecipients(t *testing.T, target func(*testing.T) storev1alpha1connect.I
 	})
 }
 
-// The contract's 256 operations: two for each wrap that is written, a condition and a put, and the condition on the marker. A Rewrap has
-// one condition on the block's own wrap in place of the two.
-func TestSealRecipientsOverMemory(t *testing.T) { mostRecipients(t, memoryItems, 127, 128) }
+// The contract's 256 operations: two for each wrap that is written, a condition and a put, and where the marker is in the transaction one
+// for it. A Rewrap has one condition on the block's own wrap beside it.
+func TestSealRecipientsOverMemory(t *testing.T) { mostRecipients(t, memoryItems, 127, 128, 128) }
 
-func TestSealRecipientsOverPostgres(t *testing.T) { mostRecipients(t, postgresItems, 127, 128) }
+func TestSealRecipientsOverPostgres(t *testing.T) { mostRecipients(t, postgresItems, 127, 128, 128) }
 
-// DynamoDB takes 100 writes: one for each wrap and one for the condition on the marker.
-func TestSealRecipientsOverDynamoDB(t *testing.T) { mostRecipients(t, dynamodbItems, 99, 99) }
+// DynamoDB takes 100 writes: one for each wrap, one for the marker where it is in the transaction, and one for the Rewrap's condition.
+func TestSealRecipientsOverDynamoDB(t *testing.T) { mostRecipients(t, dynamodbItems, 99, 100, 99) }

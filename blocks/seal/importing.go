@@ -3,15 +3,22 @@ package seal
 // The block beside an import of a file of wraps (package wrapsfile, record 0103; docs/seal-block.md, "While a store is imported").
 //
 // The import keeps one item, the marker, under the prefix from before it looks at the store until the store holds what the file gives.
-// The block takes three steps. A call that opens, makes, rotates, rewraps, marks or erases a key first passes the gate, which refuses it
-// while the marker is there. The block remembers "no import" only when it first found an item under the prefix and then read the marker
-// as absent: an import starts on an empty store alone, so none starts on this one any more. On an empty store it remembers nothing, and
-// the call reads the store as holding no key. Every transaction that writes or deletes anything holds the condition that the marker is
-// absent.
+// A call that opens, makes, rotates, rewraps, marks or erases a key first passes the gate, which refuses it while the marker is there.
+// The block is settled, and passes the gate with no store call, once it has found an item under the prefix, read the marker as absent and
+// found the item still there, or has written an item: an import starts on an empty store alone, so none starts on this one unless the
+// store is emptied. On an empty store it remembers nothing, and the call reads the store as holding no key. The import's own items, the
+// marker and what lies under it, are not items of the store for this.
+//
+// Writes are of two kinds. One that deletes, writes over or adds to a data key, a counter or a mark that is there (transact) always holds
+// the condition that the marker is absent: an imported wrap starts at version 1, as the guard of a late write may, so nothing else would
+// stop that write from removing or replacing it. A first make, a reservation of seals and a mark (create) hold the condition while the
+// block is not settled; a settled block reads the marker just before and writes without it, because a condition names the one item in
+// every transaction, and a store may cancel transactions that name the same item.
 
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 
 	"connectrpc.com/connect"
@@ -28,8 +35,12 @@ var errImporting = errors.New("seal: an import of a file of wraps into the store
 // errBatch says that the store takes no transaction as large as a write of wraps needs.
 var errBatch = errors.New("seal: the store takes no transaction of so many wraps")
 
-// emptyPages bounds the pages that the gate reads to find one item.
-const emptyPages = 100
+// The gate reads at most gatePages pages of gatePage items to find one, and looks gateLooks times at a store whose items go as it reads.
+const (
+	gatePage  = 10
+	gatePages = 100
+	gateLooks = 3
+)
 
 // emptyKey is the key of the context value of a call that found the store empty. The value is the block's flag of that call, which is
 // taken back when a write of the call meets an item.
@@ -50,20 +61,15 @@ func (b *Block) notEmpty(ctx context.Context) {
 }
 
 // gate refuses a call while an import is not finished, and returns the context that the call reads the store under (with an error, the
-// one it was given). Once the block has found an item and no marker, or has written an item, it makes no store call. Until then it makes
-// two: a Query for an item, and then a Get of the marker.
+// one it was given). Once the block is settled it makes no store call. Until then it makes a Query for an item and a Get of the marker,
+// and where it found one and no marker, a Get of that item.
 func (b *Block) gate(ctx context.Context) (context.Context, error) {
 	if b.settled.Load() {
 		return ctx, nil
 	}
 	bounded, cancel := context.WithTimeoutCause(ctx, b.bound, errOwnTimeout)
 	defer cancel()
-	// The order is what makes remembering safe: an import that finished between the two is read whole by what follows.
-	found, err := b.holdsItem(bounded)
-	var importing bool
-	if err == nil {
-		importing, err = marker.Present(bounded, b.opts.Items, b.opts.KeyPrefix)
-	}
+	found, importing, err := b.lookAtStore(bounded)
 	switch {
 	case ctx.Err() != nil:
 		return ctx, ctx.Err()
@@ -80,31 +86,87 @@ func (b *Block) gate(ctx context.Context) (context.Context, error) {
 	return context.WithValue(ctx, emptyKey{b}, empty), nil
 }
 
-// holdsItem says whether the store holds an item under the prefix other than the marker's own. Any other counts, also one that an import
-// keeps beside its marker: the marker is read after it.
-func (b *Block) holdsItem(ctx context.Context) (bool, error) {
+// lookAtStore says whether the store holds an item and whether the marker is there. The order is what makes remembering safe: first an item,
+// then the marker, then that item again. An import that finished between the first two is read whole by what follows. An Abort that took
+// the item away before the marker was read leaves no item at the third look, and the store is looked at again.
+func (b *Block) lookAtStore(ctx context.Context) (found, importing bool, err error) {
+	for range gateLooks {
+		key, err := b.findItem(ctx)
+		if err != nil {
+			return false, false, err
+		}
+		if importing, err = marker.Present(ctx, b.opts.Items, b.opts.KeyPrefix); err != nil || importing || key == nil {
+			return false, importing, err
+		}
+		_, err = b.opts.Items.Get(ctx, connect.NewRequest(&storev1alpha1.ItemGetRequest{Key: key, Linearizable: true}))
+		switch {
+		case err == nil:
+			return true, false, nil
+		case connect.CodeOf(err) != connect.CodeNotFound:
+			return false, false, err
+		}
+	}
+	return false, false, errStore
+}
+
+// findItem is the key of an item under the prefix that is not the import's own (the marker, and what lies under it), or nil.
+func (b *Block) findItem(ctx context.Context) ([]byte, error) {
+	own := string(marker.Key(b.opts.KeyPrefix))
 	var token []byte
-	for range emptyPages {
+	for range gatePages {
 		res, err := b.opts.Items.Query(ctx, connect.NewRequest(&storev1alpha1.QueryRequest{
-			Prefix: []byte(b.opts.KeyPrefix), PageSize: 2, PageToken: token, Linearizable: true,
+			Prefix: []byte(b.opts.KeyPrefix), PageSize: gatePage, PageToken: token, Linearizable: true,
 		}))
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		for _, it := range res.Msg.GetItems() {
-			if string(it.GetKey()) != string(marker.Key(b.opts.KeyPrefix)) {
-				return true, nil
+			if k := string(it.GetKey()); k != own && !strings.HasPrefix(k, own+"/") {
+				return it.GetKey(), nil
 			}
 		}
 		if token = res.Msg.GetNextPageToken(); len(token) == 0 {
-			return false, nil
+			return nil, nil
 		}
 	}
-	return false, errStore
+	return nil, errStore
 }
 
-// transact is the one way the block writes and deletes: a Transact with the condition that no import is unfinished. The answer is
-// errImporting when one is, or when that condition was the only one and did not hold; any other error is the store's.
+// unsettle is for a write that met the marker: the store was emptied, or an import is at work on it. The next call passes the gate again,
+// and the block keeps no data key, no current generation and nothing of an open or a make under way. It waits for no call that is using a
+// key: the caller may be one.
+func (b *Block) unsettle() {
+	b.settled.Store(false)
+	b.staleKeys(func(keyRef) bool { return true })
+	b.cache.discardAll()
+}
+
+// create is the write of a first make, of a reservation of seals and of a mark. It answers as transact does. A settled block reads the
+// marker and writes with no condition on it; a marker that appears between the two, in a store that was emptied while the instance ran,
+// is not seen: every instance is stopped before a store is emptied.
+func (b *Block) create(ctx context.Context, req *storev1alpha1.TransactRequest) (*connect.Response[storev1alpha1.TransactResponse], error) {
+	if !b.settled.Load() {
+		return b.transact(ctx, req)
+	}
+	importing, err := marker.Present(ctx, b.opts.Items, b.opts.KeyPrefix)
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil:
+		return nil, errStore // not known, which is never "no marker"
+	case importing:
+		b.unsettle()
+		return nil, errImporting
+	}
+	res, err := b.opts.Items.Transact(ctx, connect.NewRequest(req))
+	if err != nil && aborted(err) {
+		b.notEmpty(ctx) // a condition met an item
+	}
+	return res, err
+}
+
+// transact is a write or a delete that holds the condition that no import is unfinished. The answer is errImporting when one is, or when
+// that condition was the only one and did not hold; any other error is the store's.
 func (b *Block) transact(ctx context.Context, req *storev1alpha1.TransactRequest) (*connect.Response[storev1alpha1.TransactResponse], error) {
 	own := len(req.Conditions)
 	req.Conditions = append(req.Conditions, &storev1alpha1.Condition{Key: marker.Key(b.opts.KeyPrefix), Expect: &storev1alpha1.Condition_Absent{Absent: true}})
@@ -124,6 +186,7 @@ func (b *Block) transact(ctx context.Context, req *storev1alpha1.TransactRequest
 	case perr != nil:
 		return nil, perr
 	case importing, own == 0:
+		b.unsettle()
 		return nil, errImporting
 	}
 	b.notEmpty(ctx) // a condition met an item

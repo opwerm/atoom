@@ -167,7 +167,7 @@ func (b *Block) createWraps(ctx context.Context, items []wrapItem) error {
 		req.Conditions = append(req.Conditions, &storev1alpha1.Condition{Key: k, Expect: &storev1alpha1.Condition_Absent{Absent: true}})
 		req.Puts = append(req.Puts, &storev1alpha1.Put{Key: k, Value: v})
 	}
-	if _, err := b.transact(ctx, req); err != nil {
+	if _, err := b.create(ctx, req); err != nil {
 		switch {
 		case errors.Is(err, errImporting):
 			return err
