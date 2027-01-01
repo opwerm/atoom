@@ -9,7 +9,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 ### Security
 
-- **`blocks/seal`, and `blocks/token` with a ring: security fix, please update** if a purpose sets `CallerGeneration`, if your token block has a ring, or if you run `Rewrap` with `remove_unlisted`. Read the two entries on them under "Changed" before you do.
+- **`blocks/seal`, and `blocks/token` with a ring: security fix, please update** if a purpose sets `CallerGeneration`, if your token block has a ring, or if you run `Rewrap` with `remove_unlisted`. Read the two entries on them under "Changed" before you do. Update every instance that shares a store: an earlier version still writes over.
 
 ### Added
 
