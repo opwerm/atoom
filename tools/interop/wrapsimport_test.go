@@ -574,6 +574,50 @@ func TestWrapsExportAcrossAnImport(t *testing.T) {
 	}
 }
 
+// An import that is half-way at both passes of an Export and ends before its last look for the marker: the look between the passes sees it.
+func TestWrapsExportBesideAnImportAtBothPasses(t *testing.T) {
+	s := newSource(t, 160, keysOfTests(t)...)
+	items := memoryItems(t)
+	partial(t, items, s.read(t))
+	q := &onQuery{ItemServiceClient: items, asked: map[string]int{}, on: func(prefix string, time int) {
+		if prefix == "seal/wrap/" && time == 1 { // after the second pass, before the last look
+			if _, err := doImport(items, s.read(t)); err != nil {
+				t.Error(err)
+			}
+		}
+	}}
+	var w bytes.Buffer
+	report, err := wrapsfile.Export(context.Background(), q, &w, wrapsfile.ExportOptions{
+		Installation: "site-1", Keys: s.keys, Require: s.keys[1:], NoChanges: true, Pages: true,
+	})
+	if err == nil {
+		t.Fatalf("a file of %d wraps of 320, without an error", report.Wraps)
+	}
+	wantRefusal(t, err, wrapsfile.ReasonImporting)
+	if w.Len() != 0 {
+		t.Fatalf("%d octets handed out", w.Len())
+	}
+}
+
+// A marker whose fence item somebody removed by hand: nothing shows which call holds it, so Import and Abort change nothing.
+func TestWrapsImportMarkerWithoutFence(t *testing.T) {
+	s := newSource(t, 160, keysOfTests(t)...)
+	items := memoryItems(t)
+	partial(t, items, s.read(t))
+	for k := range dump(t, items, "seal/import/") {
+		removeItem(t, items, k)
+	}
+	before := dump(t, items, "seal/")
+	_, err := doImport(items, s.read(t))
+	wantRefusal(t, err, wrapsfile.ReasonFenced)
+	_, err = doAbort(items, s.read(t))
+	wantRefusal(t, err, wrapsfile.ReasonFenced)
+	holds(t, items, before)
+	if m := state(t, items); m == nil || !m.Checked {
+		t.Fatalf("marker %+v", m)
+	}
+}
+
 // An answer that is lost after the store took the write: the call ends, and the next one finds the lines there.
 func TestWrapsImportLostAnswer(t *testing.T) {
 	s := newSource(t, 160, keysOfTests(t)...)
