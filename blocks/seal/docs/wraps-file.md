@@ -98,7 +98,7 @@ An item under `wrap2/` or `mark2/` that is not what the block writes there (anot
 | `uncovered` | a data key lacks a wrap for a key of `Require` |
 | `export` | the store gives no snapshot, and `NoChanges` or `Require` is missing |
 | `changed` | between the two passes something was written over or deleted |
-| `importing` | the marker of an unfinished [import](#import) is there: a half-imported store is no backup. A snapshot reads it with the items; two passes look before the first and after the last read |
+| `importing` | the marker of an unfinished [import](#import) is there: a half-imported store is no backup. A snapshot reads it with the items; two passes look after the first pass and after the last read |
 | `limit` | more than `Limits` takes |
 | `store` | a store call failed |
 
@@ -111,7 +111,7 @@ Where it does not (`store/dynamodb`, whose export is an `INTERVAL`; a handler th
 - `NoChanges`: no `Erase`, `Rewrap` or `MarkCompromised` runs meanwhile. A host pauses its `Rewrap` timer.
 - `Require`: the recipients that every data key must have a wrap for, as a recovery key.
 
-So every item of the first pass was there at the moment between the passes, and the file is a state that existed, plus later keys. It finds a broken promise of `NoChanges`, and the one write over a wrap that a call makes by itself (a `Mac` of a number that the caller names, over an untrusted wrap). **It does not find** a change after the second pass has read the item, as no copy does (give erased lines to `Erased`), or a new key that was read in part, for a recipient that `Require` does not name (a `Rewrap` mends it).
+So every item of the first pass was there at the moment between the passes, and the file is a state that existed, plus later keys. The marker of an [import](#import) is looked for after the first pass: an item, and then no marker, says that no import is under way, and none can begin while that item is there. **A first pass that reads no wrap and no mark gives no file** (`nothing`), whatever the second would read: an import that begins and ends in between would be read in part. It finds a broken promise of `NoChanges`, and the one write over a wrap that a call makes by itself (a `Mac` of a number that the caller names, over an untrusted wrap). **It does not find** a change after the second pass has read the item, as no copy does (give erased lines to `Erased`), or a new key that was read in part, for a recipient that `Require` does not name (a `Rewrap` mends it).
 
 ### The rights of the job
 

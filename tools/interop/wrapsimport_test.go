@@ -507,6 +507,73 @@ func TestWrapsImportOtherFileAndMarker(t *testing.T) {
 	holds(t, items, before)
 }
 
+// onQuery runs on before each first page of a prefix, with how often that prefix was asked for.
+type onQuery struct {
+	storev1alpha1connect.ItemServiceClient
+	asked map[string]int
+	on    func(prefix string, time int)
+}
+
+func (q *onQuery) Query(ctx context.Context, req *connect.Request[storev1alpha1.QueryRequest]) (*connect.Response[storev1alpha1.QueryResponse], error) {
+	if len(req.Msg.GetPageToken()) == 0 {
+		prefix := string(req.Msg.GetPrefix())
+		q.asked[prefix]++
+		q.on(prefix, q.asked[prefix])
+	}
+	return q.ItemServiceClient.Query(ctx, req)
+}
+
+// An import that begins while a two-pass Export runs, and ends before its last look for the marker, hands out no part of itself: with an
+// item in the first pass no import can begin, and with none there is no file.
+func TestWrapsExportAcrossAnImport(t *testing.T) {
+	s := newSource(t, 160, keysOfTests(t)...)
+	// The import begins before the first page of the first pass, stops in its middle while the first pass and the first look run, and
+	// ends before the second pass.
+	for _, beginAfter := range []string{"seal/wrap2/", "seal/mark2/"} {
+		items := memoryItems(t)
+		half, release, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		h := &hooked{ItemServiceClient: items, before: func(write int) {
+			if write == 3 {
+				close(half)
+				<-release
+			}
+		}}
+		began, done := false, false
+		finish := func() {
+			if began && !done {
+				done = true
+				close(release)
+				if err := <-ended; err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		q := &onQuery{ItemServiceClient: items, asked: map[string]int{}, on: func(prefix string, time int) {
+			switch {
+			case prefix == beginAfter && time == 1:
+				began = true
+				f := s.read(t)
+				go func() { _, err := doImport(h, f); ended <- err }()
+				<-half
+			case prefix == "seal/wrap2/" && time == 2:
+				finish()
+			}
+		}}
+		var w bytes.Buffer
+		report, err := wrapsfile.Export(context.Background(), q, &w, wrapsfile.ExportOptions{
+			Installation: "site-1", Keys: s.keys, Require: s.keys[1:], NoChanges: true, Pages: true,
+		})
+		finish()
+		if err == nil && report.Wraps != 320 {
+			t.Fatalf("a file of %d wraps of 320, without an error", report.Wraps)
+		}
+		if err != nil && (!refused(err, wrapsfile.ReasonImporting, wrapsfile.ReasonNothing) || w.Len() != 0) {
+			t.Fatal(err)
+		}
+		t.Logf("an import from the first page of %s: %v, %d wraps", beginAfter, err, report.Wraps)
+	}
+}
+
 // An answer that is lost after the store took the write: the call ends, and the next one finds the lines there.
 func TestWrapsImportLostAnswer(t *testing.T) {
 	s := newSource(t, 160, keysOfTests(t)...)

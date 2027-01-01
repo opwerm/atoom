@@ -317,21 +317,35 @@ func (c *collector) twoPasses(ctx context.Context, items storev1alpha1connect.It
 	if !c.o.NoChanges || len(c.o.Require) == 0 {
 		return &Refusal{Reason: ReasonExport}
 	}
-	// A store in the middle of an import is no backup: the marker is looked for before the first pass and after all reads.
-	if err := noMarker(ctx, items, c.o.KeyPrefix); err != nil {
-		return err
-	}
 	kinds := []string{kindWrap, kindMark}
 	first := make([]*spool, len(kinds))
+	found := false // the first pass read an item
 	for i, kind := range kinds {
 		s, err := c.spool()
 		if err != nil {
 			return err
 		}
 		first[i] = s
-		if err := walk(ctx, items, c.o.KeyPrefix+kind, func(it *storev1alpha1.DriverItem) error { return writeSeen(s.w, it) }); err != nil {
+		if err := walk(ctx, items, c.o.KeyPrefix+kind, func(it *storev1alpha1.DriverItem) error {
+			found = true
+			return writeSeen(s.w, it)
+		}); err != nil {
 			return err
 		}
+	}
+	// A store in the middle of an import is no backup: the marker is looked for after the first pass and after all reads. An item, and then
+	// no marker, says that no import is under way, and none can begin while that item is there, which the second pass checks. An empty first
+	// pass says nothing of the kind: an import could begin and end before the last look, and the second pass would read a part of it.
+	if err := noMarker(ctx, items, c.o.KeyPrefix); err != nil {
+		return err
+	}
+	if !found {
+		if !c.o.SkipFirstForm {
+			if err := noFirstForm(ctx, items, c.o.KeyPrefix); err != nil {
+				return err
+			}
+		}
+		return &Refusal{Reason: ReasonNothing}
 	}
 	for i, kind := range kinds {
 		r, err := first[i].rewind()
