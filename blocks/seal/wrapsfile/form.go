@@ -1,0 +1,178 @@
+// Package wrapsfile writes the wraps of a seal block's store to a file and checks such a file (blocks/seal/docs/wraps-file.md).
+//
+// The file holds the proven wraps and the marks of compromised generations. Nothing in it is opened: reading and writing need no private
+// key. Read checks a whole file against what the host's configuration says is trusted; Export writes a file and hands it out only after
+// Read has taken it. There is no import yet.
+package wrapsfile
+
+import (
+	"crypto/ecdh"
+	"errors"
+	"strconv"
+)
+
+// Format is the value of the header's member format.
+const Format = "atoom.seal.wraps.v1"
+
+// Reason says why a file, or an export, is refused.
+type Reason string
+
+// The reasons of Read.
+const (
+	ReasonFormat       Reason = "format"       // another or unknown format
+	ReasonEncoding     Reason = "encoding"     // not UTF-8, not one JSON object, a member twice
+	ReasonMember       Reason = "member"       // a member unknown or missing, a line of an unknown kind
+	ReasonValue        Reason = "value"        // a type, a length, a pattern, base64
+	ReasonLimit        Reason = "limit"        // a line, a count or the file is beyond its limit
+	ReasonInstallation Reason = "installation" // not the configured installation
+	ReasonDomain       Reason = "domain"       // not the configured domain
+	ReasonOrder        Reason = "order"        // not sorted, or a line twice
+	ReasonCount        Reason = "count"        // other counts than the header says
+	ReasonCut          Reason = "cut"          // no end line, or no last end of line
+	ReasonSum          Reason = "sum"          // another sum than the end line names
+	ReasonTrailing     Reason = "trailing"     // octets after the end line
+	ReasonExpectedSum  Reason = "expected_sum" // not the sum that the caller recorded
+	ReasonLabel        Reason = "label"        // a label that is not its key's, or one with no key
+	ReasonKey          Reason = "key"          // not a point of P-384
+	ReasonMaker        Reason = "maker"        // an empty maker, or one neither trusted nor revoked
+	ReasonUncovered    Reason = "uncovered"    // a data key without a wrap that it needs
+)
+
+// The reasons of Export beside ReasonLimit and ReasonUncovered.
+const (
+	ReasonNothing      Reason = "nothing"       // no wrap to write
+	ReasonFirstForm    Reason = "first_form"    // there are wraps of the first form, which would not open after an import
+	ReasonUnknownLabel Reason = "unknown_label" // a wrap names a label with no public key in the options
+	ReasonExport       Reason = "export"        // no snapshot, and the options of a read in two passes are not set
+	ReasonChanged      Reason = "changed"       // between the two passes something was written over or deleted
+	ReasonStore        Reason = "store"         // a store call failed
+)
+
+// The block's defaults (seal.DefaultProvenWrapDomain, seal.DefaultKeyPrefix), which a test holds them to: this package does not link
+// the block.
+const (
+	defaultDomain    = "atoom-wrap-v2"
+	defaultKeyPrefix = "seal/"
+)
+
+// maxNamed is the most data keys a refusal names.
+const maxNamed = 100
+
+// Line is one scope and purpose. An empty scope is the installation's own.
+type Line struct{ Scope, Purpose string }
+
+// DataKey is one generation of a line.
+type DataKey struct {
+	Scope, Purpose string
+	Generation     uint32
+}
+
+// Refusal is a file, or an export, that is not taken. Its text holds no value of the file or of the store.
+type Refusal struct {
+	Reason Reason
+	Line   int       // the line of the file, from 1; 0 when no line is at fault
+	Keys   []DataKey // with uncovered and unknown_label, up to 100 data keys at fault
+}
+
+func (r *Refusal) Error() string {
+	if r.Line == 0 {
+		return "wrapsfile: " + string(r.Reason)
+	}
+	return "wrapsfile: " + string(r.Reason) + " at line " + strconv.Itoa(r.Line)
+}
+
+// The limits that a zero field of Limits takes, and those that are fixed.
+const (
+	DefaultMaxWraps uint64 = 10_000_000
+	DefaultMaxMarks uint64 = 1_000_000
+	DefaultMaxBytes uint64 = 8 << 30
+
+	maxHeaderLine   = 128 << 10 // without its end of line
+	maxLine         = 4096      // without its end of line
+	maxKeys         = 256
+	maxInstallation = 1024
+	maxDomain       = 64
+)
+
+// Limits bound a file. The same limits go to Export and to Read. A zero field is its default.
+type Limits struct {
+	Wraps uint64
+	Marks uint64
+	Bytes uint64
+}
+
+func (l Limits) withDefaults() Limits {
+	if l.Wraps == 0 {
+		l.Wraps = DefaultMaxWraps
+	}
+	if l.Marks == 0 {
+		l.Marks = DefaultMaxMarks
+	}
+	if l.Bytes == 0 {
+		l.Bytes = DefaultMaxBytes
+	}
+	return l
+}
+
+// Skipped counts what is left out.
+type Skipped struct {
+	Erased   uint64 // Read: wraps and marks of an erased line
+	Revoked  uint64 // Read: wraps of a revoked maker
+	Unlisted uint64 // Read: wraps for a recipient that is not configured
+	NoWrap   uint64 // Export: items that are no proven wrap and no mark
+}
+
+// Report counts what a call took.
+type Report struct {
+	Wraps   uint64
+	Marks   uint64
+	Skipped Skipped
+	Sum     string // the SHA-256 of the file, as its end line has it
+}
+
+func p384(keys []*ecdh.PublicKey) error {
+	for _, k := range keys {
+		if k == nil || k.Curve() != ecdh.P384() {
+			return errors.New("wrapsfile: a public key is not a P-384 key")
+		}
+	}
+	return nil
+}
+
+// The members of the lines, in the order written.
+
+type headerKey struct {
+	Label  string `json:"label"`
+	Public string `json:"public"`
+}
+
+type header struct {
+	Format       string      `json:"format"`
+	Installation string      `json:"installation"`
+	Domain       string      `json:"domain"`
+	Keys         []headerKey `json:"keys"`
+	Wraps        uint64      `json:"wraps"`
+	Marks        uint64      `json:"marks"`
+}
+
+type markBody struct {
+	Scope      string `json:"scope"`
+	Purpose    string `json:"purpose"`
+	Generation uint32 `json:"generation"`
+}
+
+type wrapBody struct {
+	Scope      string `json:"scope"`
+	Purpose    string `json:"purpose"`
+	Generation uint32 `json:"generation"`
+	Recipient  string `json:"recipient"`
+	Maker      string `json:"maker"`
+	Ephemeral  string `json:"ephemeral"`
+	Wrapped    string `json:"wrapped"`
+}
+
+// The lengths of the binary values.
+const (
+	pointLen   = 97
+	wrappedLen = 40
+)
