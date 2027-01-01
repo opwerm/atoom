@@ -34,7 +34,7 @@ driver: store "store-dynamodb" (binding "watched") is refused: requires tail_log
 | `store` | `Durability` (`strict`, or `lossy` for any declared durability; a driver that declares none is refused), `TailLog`, `Counter`, `CounterIdempotent` (the idempotency key of an add, [record 0044](../../docs/decisions/0044-an-idempotency-key-on-add-and-count.md)). A driver that does not serve `Capabilities` is taken to offer every optional call and to declare no durability, as the [store port](../../store/docs/store-port.md#capabilities) says |
 | `key` | `Purposes` (each must be among the purposes the key store declares), `Attests` |
 | `source` | `Watch`: the modes the host accepts (`NONE`, `NOTIFY`, `POLL`) |
-| `blob`, `transport`, `index`, `destination` | nothing: the ports have no `Capabilities` call. A requirement for one is refused, so that it is never silently unchecked. The socket entry still dials at start |
+| `blob`, `transport`, `index`, `destination` | nothing: blob, index and destination have no `Capabilities` call, and `Require` has no field for what the transport's says. A requirement for one is refused, so that it is never silently unchecked. The socket entry still dials at start |
 
 A field of another port than the registry's is refused as a mistake of the host, before anything is opened. A check that fails closes the driver the entry opened. Every refusal wraps one of four errors, which a host tells apart with `errors.Is`:
 
