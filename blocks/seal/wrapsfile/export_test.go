@@ -56,10 +56,10 @@ func TestExport(t *testing.T) {
 		first string // the first call that reads items
 	}{
 		{"a snapshot", filled(snapshot), false, "export"},
-		{"an interval", filled(interval), false, "query seal/import"},
-		{"no export", filled(none), false, "query seal/import"},
-		{"pages asked for", filled(snapshot), true, "query seal/import"},
-		{"pages of one item", filled(none), false, "query seal/import"},
+		{"an interval", filled(interval), false, "query seal/wrap2/"},
+		{"no export", filled(none), false, "query seal/wrap2/"},
+		{"pages asked for", filled(snapshot), true, "query seal/wrap2/"},
+		{"pages of one item", filled(none), false, "query seal/wrap2/"},
 	}
 	cases[4].items.page = 1
 	for _, c := range cases {
@@ -244,6 +244,14 @@ func TestExportSeesAnImportThatBeganMeanwhile(t *testing.T) {
 	between(s, func() { s.put("seal/import", []byte("{}")) })
 	_, _, err := run(t, s, exportOptions(t))
 	wantReason(t, err, wrapsfile.ReasonImporting)
+}
+
+// A first pass that reads nothing is no ground for a file: an import could begin and end before the second, which would read a part of it.
+func TestExportAfterAnEmptyFirstPass(t *testing.T) {
+	s := newItems(interval)
+	between(s, func() { s.key("t-17", "data", 1) })
+	_, _, err := run(t, s, exportOptions(t))
+	wantReason(t, err, wrapsfile.ReasonNothing)
 }
 
 // between runs change once, when the first pass is over and before the second reads its first page.
