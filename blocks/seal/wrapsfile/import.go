@@ -56,10 +56,15 @@ type markerValue struct {
 	Checked bool   `json:"checked"`
 }
 
+// StateOptions are the options of State.
+type StateOptions struct {
+	KeyPrefix string // the block's Options.KeyPrefix; empty is its default, "seal/"
+}
+
 // State returns the unfinished import under the prefix, nil when there is none. A marker that this release does not read is answered as
 // an empty Marker. It is what a host that wants to refuse its start calls.
-func State(ctx context.Context, items storev1alpha1connect.ItemServiceClient, prefix string) (*Marker, error) {
-	im, err := newImporter(items, prefix)
+func State(ctx context.Context, items storev1alpha1connect.ItemServiceClient, o StateOptions) (*Marker, error) {
+	im, err := newImporter(items, o.KeyPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -115,12 +120,17 @@ func Import(ctx context.Context, items storev1alpha1connect.ItemServiceClient, f
 	return report, nil
 }
 
+// AbortOptions are the options of Abort.
+type AbortOptions struct {
+	KeyPrefix string // the block's Options.KeyPrefix; empty is its default, "seal/"
+}
+
 // Abort takes back an unfinished import of the file f. Where the store was never found empty, it removes the marker only. Else it deletes
 // the items that equal a line of the file, whatever f's expectations would take of it, and the marker last. Another item under the prefix
 // stays, with the marker, and the answer is foreign: a person looks. With no marker there is nothing to do. The report counts what was
 // deleted.
-func Abort(ctx context.Context, items storev1alpha1connect.ItemServiceClient, f *File, prefix string) (Report, error) {
-	im, err := newImporter(items, prefix)
+func Abort(ctx context.Context, items storev1alpha1connect.ItemServiceClient, f *File, o AbortOptions) (Report, error) {
+	im, err := newImporter(items, o.KeyPrefix)
 	if err != nil {
 		return Report{}, err
 	}
