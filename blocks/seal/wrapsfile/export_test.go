@@ -316,6 +316,29 @@ func TestExportSeesAKeyUnderTheRootMadeMeanwhile(t *testing.T) {
 	wantReason(t, err, wrapsfile.ReasonUnderRoot)
 }
 
+// The header holds the keys that the wraps of the file name, and no other: not one that only an item left out named, not one of the
+// options that nothing names.
+func TestExportHeaderKeysOfTheWrapsAlone(t *testing.T) {
+	for _, s := range []*items{filled(snapshot), filled(none)} {
+		s.put(wrapKey("t-18", "data", 1, otherKey), append(wrapValue("data", 1, otherKey, otherKey), unknownField...))
+		s.put("seal/wrap/-/data/1/"+labelOf(otherKey), []byte{1})
+		o := exportOptions(t)
+		o.Keys, o.SkipFirstForm, o.SkipUnreadable = []*ecdh.PublicKey{mainKey, otherKey}, true, true
+		file, report, err := run(t, s, o)
+		if err != nil || report.FirstForm != 1 || report.Unreadable != 1 {
+			t.Fatal(report, err)
+		}
+		if bytes.Contains(file, []byte(labelOf(otherKey))) {
+			t.Fatalf("the file names a key that no wrap of it names:\n%s", file)
+		}
+		x := expectation()
+		x.AcceptFirstForm, x.AcceptUnreadable = true, true
+		if _, err := read(file, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A data key without a required wrap is also seen when SkipFirstForm leaves the first form out.
 func TestExportSkipsTheFirstForm(t *testing.T) {
 	for _, s := range []*items{filled(snapshot), filled(none)} {

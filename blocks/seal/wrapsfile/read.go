@@ -79,7 +79,7 @@ type reading struct {
 	line   int
 	octets uint64
 
-	keys    map[string]bool // the labels of the header's keys
+	keys    map[string]bool // the labels of the header's keys, each true once a wrap names it
 	trusted map[string]bool
 	listed  map[string]bool
 	revoked map[string]bool
@@ -350,6 +350,7 @@ func (st *reading) headerKeys(o *strictjson.Object) error {
 	if len(keys) > maxKeys {
 		return st.refuse(ReasonLimit)
 	}
+	last := "" // the labels rise strictly, so none stands twice
 	for _, v := range keys {
 		k, ok := v.(*strictjson.Object)
 		if !ok {
@@ -362,9 +363,13 @@ func (st *reading) headerKeys(o *strictjson.Object) error {
 		if err != nil {
 			return err
 		}
-		if !labelPattern.MatchString(name) || st.keys[name] {
+		if !labelPattern.MatchString(name) {
 			return st.refuse(ReasonValue)
 		}
+		if name <= last {
+			return st.refuse(ReasonOrder)
+		}
+		last = name
 		point, err := st.binary(k, "public", pointLen)
 		if err != nil {
 			return err
@@ -376,7 +381,7 @@ func (st *reading) headerKeys(o *strictjson.Object) error {
 		if label.Recipient(pub) != name {
 			return st.refuse(ReasonLabel)
 		}
-		st.keys[name] = true
+		st.keys[name] = false // no wrap has named it yet
 	}
 	return nil
 }
@@ -431,6 +436,11 @@ func (st *reading) end(head header, o *strictjson.Object) (string, error) {
 	}
 	if st.wraps != head.Wraps || st.marks != head.Marks {
 		return "", st.refuse(ReasonCount)
+	}
+	for _, named := range st.keys {
+		if !named {
+			return "", &Refusal{Reason: ReasonLabel, Line: 1} // a key that no wrap names
+		}
 	}
 	switch _, err := st.br.ReadByte(); {
 	case err == nil:
@@ -544,8 +554,11 @@ func (st *reading) wrap(o *strictjson.Object) error {
 	if st.wraps > st.limits.Wraps {
 		return st.refuse(ReasonLimit)
 	}
-	if !st.keys[recipient] || !st.keys[maker] {
-		return st.refuse(ReasonLabel)
+	for _, name := range []string{recipient, maker} {
+		if _, ok := st.keys[name]; !ok {
+			return st.refuse(ReasonLabel)
+		}
+		st.keys[name] = true
 	}
 	if !st.trusted[maker] && !st.revoked[maker] {
 		return st.refuse(ReasonMaker)

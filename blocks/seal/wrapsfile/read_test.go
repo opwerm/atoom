@@ -221,7 +221,24 @@ func TestRefusals(t *testing.T) {
 			l[0] = before + `"keys":1,` + after
 			return l
 		}},
-		{name: "a key twice", reason: "value", line: 1, lines: change(0, `"keys":[`, `"keys":[`+keyEntry(mainKey)+`,`)},
+		{name: "the same label twice", reason: "order", line: 1, lines: func(l []string) []string {
+			first := keyEntry(mainKey)
+			if label.Recipient(recoveryKey) < label.Recipient(mainKey) {
+				first = keyEntry(recoveryKey)
+			}
+			return change(0, first, first+","+first)(l)
+		}},
+		{name: "the keys in the wrong order", reason: "order", line: 1, lines: func(l []string) []string {
+			a, b := keyEntry(mainKey), keyEntry(recoveryKey)
+			if label.Recipient(recoveryKey) < label.Recipient(mainKey) {
+				a, b = b, a
+			}
+			return change(0, a+","+b, b+","+a)(l)
+		}},
+		{name: "a key that no wrap names", reason: "label", line: 1, lines: func(l []string) []string {
+			l[0] = headerLine(6, 1, mainKey, recoveryKey, otherKey)
+			return l
+		}},
 		{name: "a sum in upper case", reason: "value", line: 9, raw: func(f []byte) []byte {
 			i := bytes.LastIndex(f, []byte(`{"end":"`)) + 8
 			return append(f[:i:i], append(bytes.ToUpper(f[i:i+64]), f[i+64:]...)...)
