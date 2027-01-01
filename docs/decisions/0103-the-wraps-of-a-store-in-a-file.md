@@ -1,6 +1,6 @@
 # 0103. The wraps of a store in a file
 
-Status: proposed, 2027-01-01. The reading and the export are built; the import, the marker and the block's part of it are not. The form and its rules are on [the page of the file](../../blocks/seal/docs/wraps-file.md).
+Status: proposed, 2027-01-01. The reading, the export, the import, its marker and `Abort` are built; the block's part (point 7) is not. The form and its rules are on [the page of the file](../../blocks/seal/docs/wraps-file.md).
 
 ## Context
 
@@ -13,7 +13,7 @@ The [`seal`](../../blocks/seal/README.md) block keeps each data key as wraps in 
 3. **A file is handed out only after `Read` has taken it**, under the same limits. No backup is made that cannot be read.
 4. **A copy beside a running host.** Where the store gives a snapshot export, the export reads that. Where it does not, it reads the items twice through `Query`: every item of the first pass must be in the second with the same version and value, else it fails and is run again; new items are taken in. The caller states that no `Erase`, `Rewrap` or `MarkCompromised` runs meanwhile, and names the recipients that every data key must have a wrap for.
 5. **Trust comes from the host's configuration, never from the file.** `Read` is told the installation, the domain, the recipients, the former and the revoked makers, the erased lines and the expected sum. A public key in the file only names a configured key. Nothing is opened, and no private key is needed.
-6. **An import goes into an empty store only** (not built). A marker item is written first, then the store is looked at; while the marker is there, the block refuses every call that opens, makes, rotates, rewraps or erases a key. The marker carries the file's sum: the same file goes on after a stop, another is refused. `Abort` removes only what equals a line of the file.
+6. **An import goes into an empty store only.** A marker item is written first, then the store is looked at. The marker carries the file's sum: the same file goes on after a stop, another is refused. Every transaction of lines holds the condition that the marker has the version the call gave it, so a later call stops an earlier one, and the wraps of one data key go in one transaction, which is why a file has at most 99 lines of one data key. Nothing is written that `Read` did not check, and the marker goes only when the store holds exactly what the file gives. `Abort` removes only what equals a line of the file. `Import` asks the caller to state that every instance is stopped. While the marker is there, the block refuses every call that opens, makes, rotates, rewraps or erases a key (the block's part is not built, point 7).
 7. **The block reads the marker at its first contact with the store** (not built), not at its start, so that a host still starts without its store. A host that wants to refuse its start asks for the marker itself. The block remembers "no marker" only after it has found an item and then read no marker, and every write that makes or deletes a key holds the condition that there is no marker.
 
 ## Consequences
@@ -41,6 +41,7 @@ The [`seal`](../../blocks/seal/README.md) block keeps each data key as wraps in 
 
 ## Open
 
-- The marker, `Import`, `Abort`, `State`, and the block's part (points 6 and 7).
+- The block's part (point 7). Until it is there, nothing but the statement of the caller keeps an instance away from a store in the middle of an import.
+- The marker is fenced by its version, and a version starts at 1 again when an item is made anew: a call that stalls through an `Abort` and a new import could find its version again.
 - The test over every driver: seal under several scopes and generations, export, import into an empty store, and open with the recovery key alone.
 - Recipients beside the host's own kind of key (a card kept offline, a form against quantum computers): a new `format`.

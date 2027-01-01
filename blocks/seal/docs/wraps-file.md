@@ -1,8 +1,8 @@
 # The file of the wraps of a store
 
-The [`seal` block](seal-block.md) keeps each data key as wraps in the store. Package `atoom.id/blocks/seal/wrapsfile` writes them to a file and checks such a file ([record 0103](../../../docs/decisions/0103-the-wraps-of-a-store-in-a-file.md), proposed).
+The [`seal` block](seal-block.md) keeps each data key as wraps in the store. Package `atoom.id/blocks/seal/wrapsfile` writes them to a file, checks such a file and loads it into an empty store ([record 0103](../../../docs/decisions/0103-the-wraps-of-a-store-in-a-file.md), proposed).
 
-**What is built, and what is not.** `Export` and `Read` are built. **There is no import yet:** nothing in this repository loads the file into a store, and the block knows nothing of the file. The [last section](#after-an-import-not-built-yet) says what will hold after an import.
+**What is built, and what is not.** `Export`, `Read`, `Import`, `Abort` and `State` are built. **The block does not read the marker of an unfinished import yet:** a block that is started on a store in the middle of an import uses it as it finds it, and makes keys where it finds none. Until the block does, keep every instance stopped from before the first `Import` until one ends without an error, or `Abort` does.
 
 Only [proven wraps](seal-block.md#proven-wraps) are in the file. Wraps of the first form stay out: they would not open after an import. With [data keys under the root](seal-block.md#data-keys-under-the-root) there are no wraps, and `Export` answers `nothing`.
 
@@ -41,12 +41,15 @@ A member is never added to this form. Another form takes another `format`, which
 | any other line | 4096 octets, fixed |
 | keys in the header | 256, fixed |
 | installation | 1 to 1024 octets, fixed |
+| wrap lines of one data key | 99, fixed |
+
+An import writes the wraps of one data key in one transaction, and 99 items with a condition on one more are what the strictest driver of the port takes. So a file with more lines for one data key is refused (`limit`), by `Read` and by `Export` alike, before anything is written anywhere.
 
 The same `Limits` go to `Export` and to `Read`. `Export` checks its file with `Read` before it hands it out, so no file is made that those limits cannot read. A caller that raises them raises both. A wrap line is about 440 octets, so five million wraps are a file of more than 2 GB. `Read` does not hold it: its memory holds the keys and counters only.
 
 ## Reading
 
-`Read(r, expect)` reads an `io.ReadSeeker` from its start, line by line, and takes the file whole or not at all. It needs no private key and no store, and it opens no wrap. What it returns is the counts of what an import would take and skip, and the file's sum.
+`Read(r, expect)` reads an `io.ReadSeeker` from its start, line by line, and takes the file whole or not at all. It needs no private key and no store, and it opens no wrap. What it returns is the counts of what an import would take and skip, and the file's sum. The `*File` keeps the reader, which `Import` and `Abort` read again.
 
 A refusal is a `*wrapsfile.Refusal`: a reason, the line, and never a value in its message.
 
@@ -118,6 +121,55 @@ The job reads only and needs no key of any kind. The store port has no rights of
 - `store/rqlite`: its `Export` writes (it copies into tables and drops them), so a job that may only read sets `Pages`.
 - `store/memory`, or any driver behind a socket of a host: who reaches the socket has every call.
 
+## Import
+
+An import goes into an **empty store only**: no item at all under `KeyPrefix`, in any driver of the port.
+
+```go
+f, err := wrapsfile.Read(file, expect)
+report, err := wrapsfile.Import(ctx, items, f, wrapsfile.ImportOptions{InstancesStopped: true})
+```
+
+`InstancesStopped` states that every instance of the block that uses the store is stopped. `Import` refuses without it.
+
+While an import is not finished, one more item is under the prefix, **the marker** `<prefix>import`: the sum of the file, the number of wraps and marks, whether the store was found empty, and a random value of the call that wrote it. The steps:
+
+1. The marker is written, on condition that there is none. Where there is one, of the same file, the call goes on; of another file, it is refused.
+2. Unless an earlier call has done it, the whole prefix is listed. Anything but the marker: the marker is removed, and the answer is `not_empty`. The marker comes first and the look second, so that no key comes in between.
+3. The marker is written again, which gives it a new version: an earlier call that is still running is stopped by it.
+4. The marks and then the wraps are written, in transactions of at most 99 items, the wraps of one data key together. Each transaction holds the condition that the marker has the version of this call, and for each item that there is none. An item that is there with the value of its line is left as it is; another value is `differs`.
+5. The prefix is listed again, and it must be the marker and exactly what the file gives.
+6. The marker is removed.
+
+**With any error but `not_empty` the marker stays,** once it is there. Call `Import` again with the same file, and it goes on; the report counts what was there already. Or call `Abort`. One case ends with no marker and an error: when the answer of the removal of the marker is lost, the import is whole, `State` answers nil, and a further `Import` answers `not_empty`.
+
+`Abort(ctx, items, f, prefix)` removes an unfinished import. Where the store was not yet found empty, it removes the marker only: the store may be a full one, even the source of the file. Else it deletes the items that equal a line of the file, also of a line that the expectation of `f` would skip, each at the version it read, and the marker last. Anything else under the prefix stays, with the marker, and the answer is `foreign`: a person looks. With no marker it does nothing. Without the file, a person empties the prefix.
+
+`State(ctx, items, prefix)` returns the marker, or nil. A host that wants to refuse its start while an import is not finished calls it:
+
+```go
+m, err := wrapsfile.State(ctx, items, "seal/")
+if err != nil || m != nil {
+    return fmt.Errorf("the store is away, or an import is not finished (%v)", err)
+}
+```
+
+**A file that changes under an import** is refused (`sum`): `Read` keeps the sum of each part of 256 KiB, and a later pass gives out nothing of a part before it has that sum again. So nothing is written that `Read` did not check. The marker stays.
+
+| Reason | When |
+| --- | --- |
+| `nothing` | the expectation takes no wrap of the file; nothing is written |
+| `not_empty` | the store holds an item under the prefix; the marker is removed |
+| `other_file` | the marker is of another file |
+| `importing` | there is a marker that this release does not read |
+| `fenced` | another `Import` or `Abort` took over, or the marker was removed |
+| `differs` | an item is there with another value than its line; `Refusal.Line` |
+| `foreign` | the prefix does not hold exactly what the file gives |
+| `sum` | the file is not the one that `Read` checked |
+| `store` | a store call failed, or its answer was lost |
+
+**The fence is the marker's version, and a version starts at 1 again when an item is made anew.** A call that stalls through an `Abort` and the start of another import could find its version again. The end comparison of the new import finds what such a call wrote before that comparison, and nothing after it. Do not start an import while a call of an earlier one may still run: stop it first.
+
 ## What the file does not hold
 
 - Values, envelopes and anything sealed: they are the host's.
@@ -127,9 +179,9 @@ The job reads only and needs no key of any kind. The store port has no rights of
 
 All wraps and the names of all scopes are in it: keep it inside a sealed file. Alone it opens nothing. With a recipient's private key, or the use of it, it opens every data key in it, also erased ones, until the file is destroyed. The sum finds damage, not a change by somebody who can write the file: record the sum outside the file and give it as `Expect.Sum`.
 
-## After an import (not built yet)
+## After an import
 
-What a host does once an import exists, and what it should already know when it plans its backups:
+What a host does after an import, and what it should know when it plans its backups:
 
 - **Stop the services first**, and update every instance before the first import.
 - **To open with the recovery key alone:** run the block with it as the wrapping key, with the old main key's public key in `FormerMakers`. Set `FormerMakers` before the first call. `Rewrap` then writes wraps for a new main key.

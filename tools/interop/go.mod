@@ -27,5 +27,7 @@ require (
 	atoom.id/store/memory v0.45.0
 	atoom.id/store/postgres v0.45.0
 	connectrpc.com/connect v1.21.1
+	github.com/aws/aws-sdk-go-v2 v1.48.0
+	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.74.1
 	google.golang.org/protobuf v1.36.12
 )
