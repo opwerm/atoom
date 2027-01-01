@@ -807,8 +807,9 @@ func (b *Block) wrapMissing(ctx context.Context, ref keyRef, recips []recipient)
 // leaves alone a key that this instance has no wrap of (it cannot tell that the key keeps a wrap that someone can open), and a key whose
 // pass of wrapping failed (the listed recipients may still lack theirs). This instance's own wrap is in recips, because recipients checks
 // that, and is never a victim. The delete of each key is guarded by the version of the own wrap (deleteForeign), so a key is not left with
-// no wrap even when it is erased at the same moment. Of proven wraps, a key is touched only when its own wrap opens: one that nobody
-// trusted made is no key that this instance keeps.
+// no wrap even when it is erased at the same moment. A key is touched only when its own wrap opens, in both forms: the others may be the
+// only wraps of it that open. A proven one that nobody trusted made is no key that this instance keeps, and is passed over; a first-form
+// one that does not open is told as untrusted and fails the pass, once the other keys are done.
 func (b *Block) removeUnlisted(ctx context.Context, have map[keyRef]map[string]wrapItem, recips []recipient, failed map[keyRef]bool) (int, error) {
 	listed := make(map[string]bool, len(recips))
 	for _, r := range recips {
@@ -827,7 +828,7 @@ func (b *Block) removeUnlisted(ctx context.Context, have map[keyRef]map[string]w
 				g.victims = append(g.victims, w)
 			}
 		}
-		if len(g.victims) > 0 && ref.proven {
+		if len(g.victims) > 0 {
 			err := b.withEntry(ctx, ref, false, func(_ []byte, _ bool, from []byte) error {
 				if !bytes.Equal(wrapID(own.wrap), from) {
 					return errChanged
@@ -841,6 +842,10 @@ func (b *Block) removeUnlisted(ctx context.Context, have map[keyRef]map[string]w
 			case errors.Is(err, errChanged):
 				b.staleKeys(func(r keyRef) bool { return r == ref })
 				b.cache.drop(ref)
+				continue
+			case errors.Is(err, errUnopened):
+				b.tellUntrusted(ctx, ref) // openOwn tells it of a proven wrap alone
+				errs = append(errs, err)
 				continue
 			default:
 				errs = append(errs, err)
