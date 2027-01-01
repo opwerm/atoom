@@ -49,7 +49,8 @@ const MADE_UP_TAG: [u8; 3] = [0xba, 0xa3, 0x09];
 /// Sends requests with a name that no contract declares to a unary procedure of the server `client` reaches, and fails unless
 /// each is refused as `invalid_argument` with the reason `unknown_name`, the `field_path` of the name and no value of the
 /// request (record 0104): in JSON at the top of the message; in JSON inside the message at `nested` (`puts.0`: a list element of
-/// `puts`), when the contract has a message inside; and in binary. A driver behind a host that switched the rule off does not
+/// `puts`), when the contract has a message inside; and in binary. `nested` names message fields and list indexes, not the key of
+/// a map: the server says `*` for a key (`columns.*.…`). A driver behind a host that switched the rule off does not
 /// pass. `procedure` is `/package.Service/Method`.
 ///
 /// # Errors
@@ -98,18 +99,30 @@ pub async fn check_unknown_name(
         let (status, answer) = post(&client, procedure, content_type, body)
             .await
             .map_err(|e| e.context(what.clone()))?;
-        anyhow::ensure!(
-            !answer.contains("made-up"),
-            "{what}: the answer holds a value of the request (status {status})"
-        );
-        let refused = serde_json::from_str::<ConnectError>(&answer).ok();
-        let said = refused.as_ref().and_then(refusal::detail);
-        anyhow::ensure!(
-            refused.is_some_and(|e| e.code == ErrorCode::InvalidArgument)
-                && said.is_some_and(|d| d.reason == REASON_UNKNOWN_NAME && d.field_path == path),
-            "{what}: status {status}, want invalid_argument/{REASON_UNKNOWN_NAME} at {path:?}: {answer}"
-        );
+        refused_at(&what, status, &answer, &path)?;
     }
+    Ok(())
+}
+
+/// Holds an answer to the refusal of record 0104 at `path`, with the status 400 and no value of the request.
+fn refused_at(
+    what: &str,
+    status: http::StatusCode,
+    answer: &str,
+    path: &str,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !answer.contains("made-up"),
+        "{what}: the answer holds a value of the request (status {status})"
+    );
+    let refused = serde_json::from_str::<ConnectError>(answer).ok();
+    let said = refused.as_ref().and_then(refusal::detail);
+    anyhow::ensure!(
+        status == http::StatusCode::BAD_REQUEST
+            && refused.is_some_and(|e| e.code == ErrorCode::InvalidArgument)
+            && said.is_some_and(|d| d.reason == REASON_UNKNOWN_NAME && d.field_path == path),
+        "{what}: status {status}, want 400, invalid_argument/{REASON_UNKNOWN_NAME} at {path:?}: {answer}"
+    );
     Ok(())
 }
 
@@ -141,4 +154,18 @@ async fn post(
         anyhow::ensure!(answer.len() <= 1 << 20, "the answer is over 1 MiB");
     }
     Ok((status, String::from_utf8_lossy(&answer).into_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refused_at;
+
+    /// The refusal of an unknown name at `x`, as the wire has it.
+    const REFUSAL: &str = r#"{"code":"invalid_argument","message":"unknown_name","details":[{"type":"atoom.common.v1alpha1.Refusal","value":"Cgx1bmtub3duX25hbWUSAXg"}]}"#;
+
+    #[test]
+    fn the_refusal_needs_the_status_400() {
+        refused_at("a case", http::StatusCode::BAD_REQUEST, REFUSAL, "x").unwrap();
+        assert!(refused_at("a case", http::StatusCode::OK, REFUSAL, "x").is_err());
+    }
 }

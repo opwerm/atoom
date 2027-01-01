@@ -56,7 +56,7 @@ func (c strictJSONCodec) Unmarshal(data []byte, message any) error {
 		return c.jsonCodec.Unmarshal(data, message)
 	}
 	// A request that the contract declares whole is read once, as before.
-	if (protojson.UnmarshalOptions{}).Unmarshal(data, m) == nil {
+	if readWhole(data, m) {
 		return nil
 	}
 	if err := c.jsonCodec.Unmarshal(data, message); err != nil {
@@ -64,6 +64,16 @@ func (c strictJSONCodec) Unmarshal(data []byte, message any) error {
 	}
 	unknown.Found(data, m)
 	return nil
+}
+
+// readWhole reads data into m when m declares all of it. When it does not, what was decoded before the reading stopped is cleared as
+// far as m holds it: the next reading starts anew, and would leave the octets of the bytes fields behind.
+func readWhole(data []byte, m proto.Message) bool {
+	if (protojson.UnmarshalOptions{}).Unmarshal(data, m) == nil {
+		return true
+	}
+	unknown.Wipe(m.ProtoReflect())
+	return false
 }
 
 // lenientJSONCodec reads as a client does, and notes that nothing is to be looked for.

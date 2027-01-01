@@ -64,6 +64,8 @@ The cases of `item_suite`, in the order they run. Each one speaks the contract a
 | `no_export_is_refused` | for a driver that declares no export: the call is `unimplemented` |
 | `cleanup` | what the suite wrote is removed, so a driver that cannot delete does not pass |
 
+`export_refuses_an_unknown_guarantee` is no case of the run: a driver's own test calls it over a client of a server with the rule on unknown names switched off, to see the driver's own refusal of a guarantee the contract does not name (`invalid_argument/guarantee` at `at_least`).
+
 A case that needs the change log (`log_order_and_from_sequence`, `sequence_expired`, `query_log_head`, `log_epoch`, `expired_delete_is_logged`, `transact_logs_atomically`) is **skipped** when `Capabilities` says `tail_log: false`, and a counter case (`counter_add_and_ceiling`, `counter_concurrent_adds`, `counter_expiry`, and the idempotent ones) when it says `counter: false` (the idempotent cases also when it says `counter_idempotent: false`), and a restore case when it says `restore: false`, and the report says `SKIP` with the reason: the kit does not fail a driver for a call it did not declare and does not pass it for the call either. A run in which every case was skipped fails.
 
 ## The move between two drivers

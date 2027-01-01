@@ -102,27 +102,27 @@ func check(m proto.Message) *connect.Error {
 		if place, ok := found(u); ok {
 			clear(u)
 			r.SetUnknown(nil)
-			wipe(r)
+			Wipe(r)
 			return refuse(place)
 		}
 	}
 	if w := walk(r, 0); w != nil {
 		place := w.String()
-		wipe(r)
+		Wipe(r)
 		return refuse(place)
 	}
 	return nil
 }
 
-// wipe zeroes the octets of the bytes fields of m, at any depth, and of the fields it does not know.
-func wipe(m protoreflect.Message) {
+// Wipe zeroes the octets of the bytes fields of m, at any depth, and of the fields it does not know.
+func Wipe(m protoreflect.Message) {
 	clear(m.GetUnknown())
 	one := func(fd protoreflect.FieldDescriptor, v protoreflect.Value) {
 		switch fd.Kind() {
 		case protoreflect.BytesKind:
 			clear(v.Bytes())
 		case protoreflect.MessageKind, protoreflect.GroupKind:
-			wipe(v.Message())
+			Wipe(v.Message())
 		}
 	}
 	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
