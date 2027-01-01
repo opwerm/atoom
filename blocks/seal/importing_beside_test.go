@@ -74,28 +74,65 @@ func TestImportARewrapThatMeetsTheMarkerKeepsNoKey(t *testing.T) {
 	}
 }
 
-// An open under way when another call meets the marker reads the store again, beside the marker, and its key is cached. Once the block
-// finds the store empty it drops that key: it does not seal under a key that the store does not hold.
-func TestImportACallUnderWayKeepsNoKeyForAnEmptyStore(t *testing.T) {
-	clock := &movableClock{}
-	e := start(t, setup{wraps: seal.WrapsProven, now: clock.now, limit: 1 << 20, reserve: 1024})
-	e.seal(t, "t-1", "p") // settled, and a reservation is held
-	clock.add(2 * time.Hour)
-	entered, release := e.keys.holdEcdh()
-	defer release()
-	done := make(chan error, 1)
-	go func() { _, err := trySeal(e, "t-1"); done <- err }()
-	<-entered
-	e.items.set(importMarker)
-	_, err := e.client.MarkCompromised(context.Background(), connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{Purpose: conformance.PurposeSeal, Scope: "t-1", Generation: 1}))
-	wantImporting(t, "mark", err)
-	release()
-	<-done
-	emptyStore(e.items)
-	envl := e.seal(t, "t-1", "p")
-	e.block.Forget()
-	if _, err := e.open("t-1", envl); err != nil {
-		t.Errorf("a value sealed on the empty store does not open after Forget: %v; the store holds %v", err, e.items.keysWith(""))
+// A Mac is under way when another call meets the marker. It writes nothing, reads the store again, beside the marker, and its key is
+// cached in a block that is not settled. The store is then emptied, and the block is called again while it is still empty, or after
+// another instance has made its keys there. The hash is one of the key that the store holds.
+func TestImportACallUnderWayKeepsNoKeyTheStoreDoesNotHold(t *testing.T) {
+	for _, c := range []struct {
+		purpose    string
+		generation uint32
+	}{{conformance.PurposeEpoch, epoch}, {conformance.PurposeMac, 0}} {
+		for _, underRoot := range []bool{false, true} {
+			for _, filled := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/root=%v/filled=%v", c.purpose, underRoot, filled), func(t *testing.T) {
+					clock := &movableClock{}
+					e := start(t, setup{wraps: seal.WrapsProven, underRoot: underRoot, now: clock.now, limit: 1 << 20, reserve: 1024})
+					if _, err := e.mac(c.purpose, "t-1", c.generation); err != nil {
+						t.Fatal(err)
+					}
+					e.seal(t, "t-9", "p") // a generation for the mark below, whose write meets the marker
+					clock.add(2 * time.Hour)
+					var once atomic.Bool
+					entered, goOn := make(chan struct{}), make(chan struct{})
+					hook := func(key string) {
+						if key != importMarker && once.CompareAndSwap(false, true) {
+							close(entered)
+							<-goOn
+						}
+					}
+					e.items.beforeGet.Store(&hook)
+					done := make(chan error, 1)
+					go func() { _, err := e.mac(c.purpose, "t-1", c.generation); done <- err }()
+					<-entered
+					e.items.set(importMarker)
+					_, err := e.client.MarkCompromised(context.Background(), connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{Purpose: conformance.PurposeSeal, Scope: "t-9", Generation: 1}))
+					wantImporting(t, "mark", err)
+					close(goOn)
+					<-done
+					e.items.beforeGet.Store(nil)
+					emptyStore(e.items)
+					other := start(t, setup{wraps: seal.WrapsProven, underRoot: underRoot, items: e.items, keys: e.keys})
+					var want []byte
+					if filled {
+						if want, err = other.mac(c.purpose, "t-1", c.generation); err != nil {
+							t.Fatal(err)
+						}
+					}
+					got, err := e.mac(c.purpose, "t-1", c.generation)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !filled {
+						if want, err = other.mac(c.purpose, "t-1", c.generation); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if !bytes.Equal(got, want) {
+						t.Error("the hash is of a key that the store does not hold")
+					}
+				})
+			}
+		}
 	}
 }
 
@@ -122,7 +159,8 @@ func TestImportASettledBlockServesAfterItsCacheEnds(t *testing.T) {
 	}
 }
 
-// A write that meets the marker drops what the block had reserved of seals: they are counted in the store as it was.
+// A write that meets the marker drops what the block had reserved of seals: they are counted in the store as it was. Here the store is
+// emptied and another instance makes the same number there: the block reserves in that counter before it seals.
 func TestImportAWriteThatMeetsTheMarkerDropsTheReservation(t *testing.T) {
 	e := start(t, setup{wraps: seal.WrapsProven, limit: 1 << 20, reserve: 1024})
 	e.seal(t, "t-1", "p")
@@ -130,9 +168,12 @@ func TestImportAWriteThatMeetsTheMarkerDropsTheReservation(t *testing.T) {
 	_, err := e.client.MarkCompromised(context.Background(), connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{Purpose: conformance.PurposeSeal, Scope: "t-1", Generation: 1}))
 	wantImporting(t, "mark", err)
 	emptyStore(e.items)
+	other := start(t, setup{wraps: seal.WrapsProven, limit: 1 << 20, reserve: 1024, items: e.items, keys: e.keys})
+	other.seal(t, "t-1", "p")
+	before := values(e.items)
 	e.seal(t, "t-1", "p")
-	if len(e.items.keysWith("seal/count2/t-1/")) == 0 {
-		t.Errorf("no seal was reserved in the store as it is now: %v", e.items.keysWith(""))
+	if values(e.items) == before {
+		t.Errorf("no seal was reserved in the store as it is now:\n%s", before)
 	}
 }
 
