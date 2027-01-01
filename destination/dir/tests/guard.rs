@@ -76,9 +76,14 @@ fn start(extra: &[&str]) -> Running {
 
 /// One Connect unary call with a JSON body of `{}` over HTTP/1.1: the status and the whole answer.
 fn call(socket: &Path, procedure: &str) -> (u16, String) {
+    call_with(socket, procedure, "{}")
+}
+
+/// [`call`] with this JSON body.
+fn call_with(socket: &Path, procedure: &str, body: &str) -> (u16, String) {
     let mut s = UnixStream::connect(socket).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    let body = b"{}";
+    let body = body.as_bytes();
     let head = format!(
         "POST {procedure} HTTP/1.1\r\nHost: unix\r\nContent-Type: application/json\r\nConnect-Protocol-Version: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
@@ -125,6 +130,23 @@ fn assert_admitted(status: u16, answer: &str) {
         status != 0 && status != 403 && !answer.contains("permission_denied"),
         "the guard refused, or closed without an answer, a caller it should admit: {answer}"
     );
+}
+
+/// A misspelled member is refused, not dropped: the answer names it and holds no value.
+#[test]
+fn a_request_with_an_unknown_name_is_refused() {
+    let r = start(&[]);
+    let (status, answer) = call_with(
+        &socket(r.dir.path()),
+        PROCEDURE,
+        r#"{"prefx":"atoom-made-up-secret"}"#,
+    );
+    assert_eq!(status, 400, "{answer}");
+    assert!(
+        answer.contains("invalid_argument") && answer.contains("unknown_name"),
+        "{answer}"
+    );
+    assert!(!answer.contains("secret"), "{answer}");
 }
 
 #[test]

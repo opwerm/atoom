@@ -118,6 +118,27 @@ fn two_serves_on_one_root_keep_each_other_s_temporary_files() {
     assert!(answer.contains(r#""data":"eA==""#), "{answer}");
 }
 
+/// A misspelled member is refused before the driver runs: nothing is written.
+#[test]
+fn a_request_with_an_unknown_name_is_refused_and_writes_nothing() {
+    let (dir, root) = scratch();
+    let sock = dir.path().join("s.sock");
+    let _running = serve(&root, &sock);
+    let (status, answer) = call(
+        &sock,
+        "Create",
+        r#"{"path":"obj","data":"eA==","ttl":"1s"}"#,
+    );
+    assert_eq!(status, 400, "{answer}");
+    assert!(
+        answer.contains("invalid_argument") && answer.contains("unknown_name"),
+        "{answer}"
+    );
+    assert!(!root.join("obj").exists(), "the refused call wrote");
+    let (status, answer) = call(&sock, "Create", r#"{"path":"obj","data":"eA=="}"#);
+    assert_eq!(status, 200, "{answer}");
+}
+
 #[test]
 fn serve_starts_when_the_removal_of_old_temporary_files_fails() {
     let (dir, root) = scratch();
