@@ -193,6 +193,7 @@ func TestRefusals(t *testing.T) {
 		{name: "an unknown member of a key", reason: "member", line: 1, lines: change(0, `{"label"`, `{"x":1,"label"`)},
 		{name: "an unknown member of a mark", reason: "member", line: 2, lines: change(1, `"scope"`, `"x":1,"scope"`)},
 		{name: "an unknown member of a wrap", reason: "member", line: 3, lines: change(2, `"scope"`, `"x":1,"scope"`)},
+		{name: "a member now, which v1 has not", reason: "member", line: 3, lines: change(2, `"}}`, `","now":true}}`)},
 		{name: "no maker", reason: "member", line: 3, lines: change(2, `"maker"`, `"made"`)},
 		{name: "an unknown kind of line", reason: "member", line: 2, lines: change(1, `"mark"`, `"note"`)},
 		{name: "two kinds on a line", reason: "member", line: 2, lines: change(1, `{"mark"`, `{"wrap":1,"mark"`)},
@@ -211,7 +212,6 @@ func TestRefusals(t *testing.T) {
 		{name: "a short ephemeral key", reason: "value", line: 3, lines: value(2, "ephemeral", b64(make([]byte, 96)))},
 		{name: "base64 with padding", reason: "value", line: 3, lines: change(2, `"}}`, `=="}}`)},
 		{name: "base64 with an end of line in it", reason: "value", line: 3, lines: value(2, "wrapped", b64(make([]byte, 39))+`\n\n`)},
-		{name: "now false", reason: "value", line: 3, lines: change(2, `"}}`, `","now":false}}`)},
 		{name: "a body that is no object", reason: "value", line: 2, lines: func(l []string) []string { l[1] = `{"mark":1}`; return l }},
 		{name: "an empty installation", reason: "value", line: 1, lines: value(0, "installation", "")},
 		{name: "a negative count", reason: "value", line: 1, lines: change(0, `"marks":1`, `"marks":-1`)},
@@ -343,7 +343,6 @@ func TestTaken(t *testing.T) {
 				return append(l[:6], last...)
 			},
 			expect: func(x *wrapsfile.Expect) { x.RevokedKeys = []*ecdh.PublicKey{otherKey} }},
-		{name: "now", wraps: 6, marks: 1, lines: change(2, `"}}`, `","now":true}}`)},
 		{name: "a recorded sum in upper case", wraps: 6, marks: 1, expect: func(x *wrapsfile.Expect) {
 			body := strings.Join(example(), "\n") + "\n"
 			sum := sha256.Sum256([]byte(body))
