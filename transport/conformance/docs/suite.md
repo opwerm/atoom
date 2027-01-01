@@ -4,6 +4,7 @@ The cases of `transport_suite`, in the order they run. Each one speaks the contr
 
 | Case | What it holds a driver to |
 | --- | --- |
+| `an_unknown_name_is_refused` | an emit with a field that the contract does not declare, in JSON at the top and inside the message, and in binary, is `invalid_argument`, reason `unknown_name`, with its place in `field_path`. A driver behind a host that switched the rule off does not pass the case for unknown names |
 | `emit_then_receive_in_order` | three messages emitted (one not blocking, two blocking) come on an open stream in the order emitted, each exactly as emitted (id and payload), each with a non-empty emitter and a delivery id other than 0, and the ids increase; each batch is acknowledged as it comes, so that a driver that holds back later messages until earlier ones are acknowledged (a window) passes |
 | `a_second_consumer_is_refused` | while a `Receive` stream is open and served (a message came on it), a second is `already_exists` (at the call or at the first message); the message is acknowledged |
 | `unacknowledged_messages_come_again` | two messages are emitted before the stream opens (so that a driver with a window has both in its first batch), delivered and not acknowledged; the stream is dropped; the next `Receive` delivers the same two under the same ids |

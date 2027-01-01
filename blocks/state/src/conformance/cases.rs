@@ -274,6 +274,8 @@ pub(super) struct Setup {
     pub(super) declare: Option<Declaration>,
     /// The scope of the host; None for a new one. A host of the scope of another is that host with another declaration.
     pub(super) scope: Option<String>,
+    /// The host switched the refusal of unknown names off (record 0104): what the block refuses, it refuses itself.
+    pub(super) accept_unknown: bool,
 }
 
 impl Default for Setup {
@@ -285,6 +287,7 @@ impl Default for Setup {
             allow_all: false,
             declare: None,
             scope: None,
+            accept_unknown: false,
         }
     }
 }
@@ -359,7 +362,12 @@ impl Host {
             block: atoom_socket::in_process_with(
                 block.router(),
                 atoom_socket::InProcessConfig::new()
-                    .with_default_deadline(Duration::from_secs(600)),
+                    .with_default_deadline(Duration::from_secs(600))
+                    .with_unknown_names(if setup.accept_unknown {
+                        atoom_socket::UnknownNames::accept()
+                    } else {
+                        atoom_socket::UnknownNames::default()
+                    }),
             ),
             store: store.clone(),
             heard,

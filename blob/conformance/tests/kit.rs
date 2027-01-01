@@ -209,7 +209,7 @@ async fn a_driver_that_does_what_the_contract_asks_passes_every_case() {
     let mut out = Vec::new();
     let verdict = report(&cases, &mut out);
     assert!(verdict.is_ok(), "{}", String::from_utf8_lossy(&out));
-    assert_eq!(cases.len(), 10);
+    assert_eq!(cases.len(), 11);
 }
 
 #[tokio::test]

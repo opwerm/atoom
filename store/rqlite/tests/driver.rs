@@ -238,6 +238,23 @@ fn rqlite_command(args: &[&str]) -> std::process::Output {
         .expect("run the store-rqlite binary")
 }
 
+/// The kit takes the server's refusal of a value that the contract does not name; the driver's own check is held here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_driver_refuses_an_unknown_guarantee_by_itself() {
+    let Some(bin) = rqlited() else { return };
+    let node = start_node(&bin, None).await;
+    let d = driver(&node, "durable");
+    d.ensure_schema().await.unwrap();
+    let client = atoom_socket::in_process_with(
+        d.router(),
+        atoom_socket::InProcessConfig::new()
+            .with_unknown_names(atoom_socket::UnknownNames::accept()),
+    );
+    atoom_store_conformance::export_refuses_an_unknown_guarantee(client)
+        .await
+        .unwrap();
+}
+
 /// The driver declares strict durability (record 0012), and the store kit cannot crash an engine behind a socket, so this test
 /// does it: what the driver acknowledged before rqlited was killed is there, at the same versions, once it has started again on
 /// the same data directory.

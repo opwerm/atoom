@@ -2,6 +2,8 @@
 
 The cases of `blob_suite` and `blob_read_suite`, in the order they run. Each one speaks the contract and nothing else, over a client of the kit.
 
+Both suites begin with `a_malformed_request_is_not_echoed` and `an_unknown_name_is_refused`: a request with a field that the contract does not declare, in JSON and in binary, is `invalid_argument`, reason `unknown_name`, with its place in `field_path` ([unknown names](../../../socket/docs/host.md#unknown-names-in-a-request)). A driver behind a host that switched the rule off does not pass the case for unknown names.
+
 ## The write suite
 
 | Case | What it holds a driver to |

@@ -36,9 +36,15 @@ pub async fn transport_suite(emit: Client, receive: Client) -> Vec<Case> {
     );
     // Two sockets that differ are two servers: the consumer's does not answer what is the emitters'.
     let split = emit.socket() != receive.socket();
+    let unknown = atoom_socket::check_unknown_name(
+        emit.clone(),
+        "/atoom.transport.v1alpha1.TransportService/Emit",
+        Some("message"),
+    );
     let s = Suite::new(emit, receive);
     let mut cases = vec![
         run_case("a_malformed_request_is_not_echoed", no_echo).await,
+        run_case("an_unknown_name_is_refused", unknown).await,
         run_case("emit_then_receive_in_order", s.in_order()).await,
         run_case("a_second_consumer_is_refused", s.one_consumer()).await,
         run_case("unacknowledged_messages_come_again", s.at_least_once()).await,

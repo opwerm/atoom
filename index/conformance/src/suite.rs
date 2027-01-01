@@ -68,10 +68,22 @@ pub async fn index_suite(write: Client, read: Client) -> Vec<Case> {
         read.clone(),
         "/atoom.index.v1alpha2.IndexReadService/Search",
     );
+    let unknown_write = atoom_socket::check_unknown_name(
+        write.clone(),
+        "/atoom.index.v1alpha2.IndexService/Apply",
+        Some("log"),
+    );
+    let unknown_read = atoom_socket::check_unknown_name(
+        read.clone(),
+        "/atoom.index.v1alpha2.IndexReadService/Search",
+        Some("partitions.0"),
+    );
     let s = Suite::new(write, read);
     vec![
         run_case("a_malformed_write_is_not_echoed", no_echo_write).await,
         run_case("a_malformed_read_is_not_echoed", no_echo_read).await,
+        run_case("an_unknown_name_in_a_write_is_refused", unknown_write).await,
+        run_case("an_unknown_name_in_a_read_is_refused", unknown_read).await,
         run_case("cursor_of_a_log_never_indexed", s.fresh_cursor()).await,
         run_case("apply_writes_rows_and_moves_the_cursor", s.apply()).await,
         run_case("a_repeat_is_not_a_second_row", s.repeat()).await,

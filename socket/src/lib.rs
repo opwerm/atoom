@@ -23,7 +23,7 @@
 //!   [`in_process`] add it. [`check_no_echo`] is the case of the conformance kits for it.
 //! - [`UnknownNames`] refuses a request that holds a field or an enum value its contract does not have (record 0104), with the
 //!   reason [`REASON_UNKNOWN_NAME`]: [`serve`], [`serve_tls`] and [`in_process`] add it, and a setting of their configuration turns
-//!   it off.
+//!   it off. [`check_unknown_name`] is the case of the conformance kits for it.
 //! - [`restart`] is the restart back-off of a program run by systemd: the sleep before an exit with a failure, by the count of
 //!   failures in a row kept in a small file.
 //! - [`call`] is the deadline and the correlation id of a call, handed down to the calls it makes: [`serve`] reads them from each call it
@@ -67,7 +67,7 @@ pub mod testing;
 mod unknown;
 
 pub use call::{Call, HEADER_CORRELATION};
-pub use check::check_no_echo;
+pub use check::{check_no_echo, check_unknown_name};
 pub use client::{
     Client, InProcessConfig, ResponseBody, Transport, dial, in_process, in_process_with,
 };

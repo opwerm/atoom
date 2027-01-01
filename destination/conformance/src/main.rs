@@ -41,11 +41,16 @@ async fn main() -> ExitCode {
         public_base: args.public_base,
         edge: args.edge,
     };
-    // Outside the suite, which speaks the `Destination` trait: this case is one of the wire.
-    let no_echo =
-        atoom_socket::check_no_echo(dial, "/atoom.destination.v1alpha1.DestinationService/Put");
+    // Outside the suite, which speaks the `Destination` trait: these cases are of the wire.
+    let put = "/atoom.destination.v1alpha1.DestinationService/Put";
+    let no_echo = atoom_socket::check_no_echo(dial.clone(), put);
     if let Err(e) = no_echo.await {
         eprintln!("destination-conformance: a_malformed_request_is_not_echoed: {e:#}");
+        return ExitCode::FAILURE;
+    }
+    // No request of the contract holds a message, so there is no nested name.
+    if let Err(e) = atoom_socket::check_unknown_name(dial, put, None).await {
+        eprintln!("destination-conformance: an_unknown_name_is_refused: {e:#}");
         return ExitCode::FAILURE;
     }
     match run(&client, &caps).await {

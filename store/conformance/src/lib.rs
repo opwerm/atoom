@@ -47,8 +47,8 @@ use std::future::Future;
 use std::io::Write;
 
 pub use suite::{
-    Claims, Survivors, durability_after_restart, durability_before_crash, item_suite,
-    item_suite_expecting, move_suite,
+    Claims, Survivors, durability_after_restart, durability_before_crash,
+    export_refuses_an_unknown_guarantee, item_suite, item_suite_expecting, move_suite,
 };
 
 /// The result of one case.

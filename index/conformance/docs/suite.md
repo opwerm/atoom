@@ -4,6 +4,7 @@ The cases of `index_suite`, in the order they run. Each one speaks the contract 
 
 | Case | What it holds a driver to |
 | --- | --- |
+| `an_unknown_name_in_a_write_is_refused`, `an_unknown_name_in_a_read_is_refused` | a request with a field that the contract does not declare, in JSON at the top and inside a message, and in binary, is `invalid_argument`, reason `unknown_name`, with its place in `field_path`. A driver behind a host that switched the rule off does not pass the case for unknown names |
 | `cursor_of_a_log_never_indexed` | `GetCursor` of a log nobody wrote has size 0 and no root |
 | `apply_writes_rows_and_moves_the_cursor` | `Apply` of five new rows with a cursor of size 5 answers 5 inserted and 0 duplicates, and `GetCursor` returns the size, the 32-byte root and the state that were written |
 | `a_repeat_is_not_a_second_row` | `Apply` of the same rows again answers 0 inserted and 5 duplicates, and a query over every tenant still finds 5 |

@@ -38,9 +38,16 @@ pub struct Fixture {
 pub async fn source_suite(client: Client, fixture: &Fixture) -> Vec<Case> {
     let no_echo =
         atoom_socket::check_no_echo(client.clone(), "/atoom.source.v1alpha1.SourceService/Read");
+    // No request of the contract holds a message, so there is no nested name.
+    let unknown = atoom_socket::check_unknown_name(
+        client.clone(),
+        "/atoom.source.v1alpha1.SourceService/Read",
+        None,
+    );
     let s = Suite::new(client, fixture);
     vec![
         run_case("a_malformed_request_is_not_echoed", no_echo).await,
+        run_case("an_unknown_name_is_refused", unknown).await,
         run_case("capabilities", s.capabilities()).await,
         run_case("read_gives_the_bytes_and_a_label", s.read_bytes()).await,
         run_case("read_if_none_match", s.if_none_match()).await,

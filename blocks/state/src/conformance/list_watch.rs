@@ -1299,28 +1299,34 @@ async fn consistency(store: &Client) -> anyhow::Result<()> {
         ensure!(qs[before] == want, "{c:?}: linearizable {}", qs[before]);
     }
     let before = rig.queries().len();
-    let answer = list(
-        &w,
-        ListRequest {
-            kind: SIGNAL.into(),
-            consistency: 99.into(),
-            ..ListRequest::default()
+    // The block's own refusal of a value the contract does not name: a host of the same store that switched the server's rule
+    // off, so that the server does not answer first.
+    let (binding, lenient_rig) = self::rig(store);
+    let lenient = Host::start_with(
+        store,
+        Setup {
+            binding: Some(binding),
+            accept_unknown: true,
+            ..Setup::default()
         },
     )
-    .await;
-    // The server refuses the value as one the contract does not have (`unknown_name`); where the host turned that off, the
-    // block refuses it itself (`schema`).
-    let said = answer
-        .as_ref()
-        .err()
-        .and_then(atoom_common::refusal::detail);
-    let reason = match said {
-        Some(d) if d.reason == "unknown_name" => "unknown_name",
-        _ => "schema",
-    };
-    refused(answer, ErrorCode::InvalidArgument, reason, "consistency")?;
+    .await?;
+    refused(
+        list(
+            &lenient.writer(),
+            ListRequest {
+                kind: SIGNAL.into(),
+                consistency: 99.into(),
+                ..ListRequest::default()
+            },
+        )
+        .await,
+        ErrorCode::InvalidArgument,
+        "schema",
+        "consistency",
+    )?;
     ensure!(
-        rig.queries().len() == before,
+        lenient_rig.queries().is_empty() && rig.queries().len() == before,
         "a refused value reached the store"
     );
     rig.set_down(true);
