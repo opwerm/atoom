@@ -188,12 +188,13 @@ func (c *collector) close() {
 	}
 }
 
-// storeError is the answer for a store call that failed: the end of the caller's context, or ReasonStore.
-func storeError(ctx context.Context) error {
+// storeError is the answer for a store call that failed: the end of the caller's context, or ReasonStore with the error of the call, nil
+// where the call answered and its answer is not usable.
+func storeError(ctx context.Context, cause error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return &Refusal{Reason: ReasonStore}
+	return &Refusal{Reason: ReasonStore, cause: cause}
 }
 
 // snapshot reads the items from one snapshot export. errNoSnapshot when the store gives none, before any item.
@@ -229,7 +230,7 @@ func (c *collector) snapshot(ctx context.Context, items storev1alpha1connect.Ite
 	case !started:
 		return noSnapshot(ctx, err)
 	}
-	return storeError(ctx)
+	return storeError(ctx, err)
 }
 
 // noSnapshot reads the error of an export that sent nothing.
@@ -238,7 +239,7 @@ func noSnapshot(ctx context.Context, err error) error {
 	if connect.CodeOf(err) == connect.CodeUnimplemented || connect.CodeOf(err) == connect.CodeFailedPrecondition && reason == "guarantee" {
 		return errNoSnapshot
 	}
-	return storeError(ctx)
+	return storeError(ctx, err)
 }
 
 // walk gives each item under a prefix to do, in the order of the keys, page by page at linearizable reads.
@@ -250,12 +251,12 @@ func walk(ctx context.Context, items storev1alpha1connect.ItemServiceClient, pre
 			Prefix: []byte(prefix), PageSize: pageSize, PageToken: token, Linearizable: true,
 		}))
 		if err != nil {
-			return storeError(ctx)
+			return storeError(ctx, err)
 		}
 		for _, it := range res.Msg.GetItems() {
 			key := string(it.GetKey())
 			if key <= last || !strings.HasPrefix(key, prefix) {
-				return storeError(ctx)
+				return storeError(ctx, nil)
 			}
 			last = key
 			if err := do(it); err != nil {
@@ -268,7 +269,7 @@ func walk(ctx context.Context, items storev1alpha1connect.ItemServiceClient, pre
 		}
 		// A token that does not rise would give the same pages for ever.
 		if string(next) <= string(token) {
-			return storeError(ctx)
+			return storeError(ctx, nil)
 		}
 		token = next
 	}
@@ -401,7 +402,7 @@ func noMarker(ctx context.Context, items storev1alpha1connect.ItemServiceClient,
 		Prefix: marker.Key(prefix), PageSize: 1, Linearizable: true,
 	}))
 	if err != nil {
-		return storeError(ctx)
+		return storeError(ctx, err)
 	}
 	for _, it := range res.Msg.GetItems() {
 		if bytes.Equal(it.GetKey(), marker.Key(prefix)) {
@@ -416,7 +417,7 @@ func noFirstForm(ctx context.Context, items storev1alpha1connect.ItemServiceClie
 		Prefix: []byte(prefix + kindFirstForm), PageSize: 1, Linearizable: true,
 	}))
 	if err != nil {
-		return storeError(ctx)
+		return storeError(ctx, err)
 	}
 	if len(res.Msg.GetItems()) > 0 || len(res.Msg.GetNextPageToken()) > 0 {
 		return &Refusal{Reason: ReasonFirstForm}

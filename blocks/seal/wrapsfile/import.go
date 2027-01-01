@@ -14,6 +14,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -197,7 +198,7 @@ func (im *importer) get(ctx context.Context, key []byte) (*storev1alpha1.DriverI
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return nil, false, nil
 		}
-		return nil, false, storeError(ctx)
+		return nil, false, storeError(ctx, err)
 	}
 	return res.Msg.GetItem(), true, nil
 }
@@ -237,7 +238,7 @@ func (im *importer) transact(ctx context.Context, req *storev1alpha1.TransactReq
 	case conflict(err):
 		return &Refusal{Reason: ReasonFenced}
 	}
-	return storeError(ctx)
+	return storeError(ctx, err)
 }
 
 // put writes the marker with a new run and the fence item of that run, under a condition, and in the place of a fence item before.
@@ -364,7 +365,7 @@ func (l *lister) next(ctx context.Context) (*storev1alpha1.DriverItem, bool, err
 			l.page = l.page[1:]
 			key := string(it.GetKey())
 			if key <= l.last || !strings.HasPrefix(key, l.im.prefix) {
-				return nil, false, storeError(ctx)
+				return nil, false, storeError(ctx, nil)
 			}
 			l.last = key
 			if !bytes.Equal(it.GetKey(), marker.Key(l.im.prefix)) && (l.fences || !strings.HasPrefix(key, l.im.fences())) {
@@ -378,12 +379,12 @@ func (l *lister) next(ctx context.Context) (*storev1alpha1.DriverItem, bool, err
 			Prefix: []byte(l.im.prefix), PageSize: pageSize, PageToken: l.token, Linearizable: true,
 		}))
 		if err != nil {
-			return nil, false, storeError(ctx)
+			return nil, false, storeError(ctx, err)
 		}
 		next := res.Msg.GetNextPageToken()
 		// A token that does not rise would give the same pages for ever.
 		if len(next) > 0 && string(next) <= string(l.token) {
-			return nil, false, storeError(ctx)
+			return nil, false, storeError(ctx, nil)
 		}
 		l.page, l.token, l.ended = res.Msg.GetItems(), next, len(next) == 0
 	}
@@ -470,8 +471,9 @@ func (w *writer) write(ctx context.Context) error {
 			}
 			break
 		}
+		refusedBy := err
 		if !conflict(err) {
-			return storeError(ctx)
+			return storeError(ctx, err)
 		}
 		if err := w.im.held(ctx); err != nil {
 			return err
@@ -482,7 +484,7 @@ func (w *writer) write(ctx context.Context) error {
 		}
 		if removed == 0 {
 			if idle++; idle == tries {
-				return storeError(ctx)
+				return storeError(ctx, refusedBy)
 			}
 		}
 	}
@@ -509,7 +511,7 @@ func (w *writer) drop(ctx context.Context) (int, error) {
 		Prefix: []byte(w.im.prefix), PageSize: pageSize, PageToken: []byte(w.before), Linearizable: true,
 	}))
 	if err != nil {
-		return 0, storeError(ctx)
+		return 0, storeError(ctx, err)
 	}
 	found := map[string][]byte{}
 	upTo := ""
@@ -547,39 +549,84 @@ func (w *writer) drop(ctx context.Context) (int, error) {
 	return removed, nil
 }
 
+// strays gathers what the store and the file do not have in common: how many, and up to maxNamed data keys. It goes into a refusal's
+// members, never into its text, so that a person who looks has where to start.
+type strays struct {
+	keys  []DataKey
+	count uint64
+}
+
+func (s *strays) add(k DataKey, ok bool) {
+	s.count++
+	if ok && len(s.keys) < maxNamed && (len(s.keys) == 0 || s.keys[len(s.keys)-1] != k) {
+		s.keys = append(s.keys, k)
+	}
+}
+
+// item adds an item of the store, with its data key when its key is that of a wrap or a mark.
+func (s *strays) item(prefix string, key []byte) {
+	parts := strings.Split(strings.TrimPrefix(string(key), prefix), "/")
+	var k DataKey
+	ok := len(parts) >= 4 && slices.Contains([]string{kindWrap, kindMark, kindFirstForm}, parts[0]+"/")
+	if ok {
+		k, ok = parseAddress(parts[1:4])
+	}
+	s.add(k, ok)
+}
+
+func (s *strays) refusal() error {
+	if s.count == 0 {
+		return nil
+	}
+	return &Refusal{Reason: ReasonForeign, Keys: s.keys, Count: s.count}
+}
+
 // compare holds the store to exactly what the file gives: every line that is taken, with its value, and nothing else under the prefix.
 func (im *importer) compare(ctx context.Context, f *File) error {
 	l := im.list()
-	err := f.again(func(e entry) error {
+	var other strays
+	it, found, err := l.next(ctx)
+	if err != nil {
+		return err
+	}
+	err = f.again(func(e entry) error {
 		if !e.taken {
 			return nil
 		}
-		it, found, err := l.next(ctx)
-		switch {
-		case err != nil:
-			return err
-		case !found || string(it.GetKey()) != im.prefix+e.rest:
-			return &Refusal{Reason: ReasonForeign}
-		case !same(it.GetValue(), e.value):
+		key := im.prefix + e.rest
+		for found && string(it.GetKey()) < key {
+			other.item(im.prefix, it.GetKey())
+			if it, found, err = l.next(ctx); err != nil {
+				return err
+			}
+		}
+		if !found || string(it.GetKey()) != key {
+			other.add(e.data, true)
+			return nil
+		}
+		if !same(it.GetValue(), e.value) {
 			return &Refusal{Reason: ReasonDiffers, Line: e.line}
 		}
-		return nil
+		it, found, err = l.next(ctx)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	_, found, err := l.next(ctx)
-	if err == nil && found {
-		return &Refusal{Reason: ReasonForeign}
+	for found {
+		other.item(im.prefix, it.GetKey())
+		if it, found, err = l.next(ctx); err != nil {
+			return err
+		}
 	}
-	return err
+	return other.refusal()
 }
 
 // deleteLines deletes the items that equal a line of the file, each at the version it was read at. It answers foreign when another item
 // is under the prefix.
 func (im *importer) deleteLines(ctx context.Context, f *File, report *Report) error {
 	l := im.list()
-	foreign := false
+	var other strays
 	var batch []*storev1alpha1.DriverItem
 	var marks, wraps uint64 // of the batch
 	flush := func() error {
@@ -593,7 +640,7 @@ func (im *importer) deleteLines(ctx context.Context, f *File, report *Report) er
 		}
 		if _, err := im.items.Transact(ctx, connect.NewRequest(req)); err != nil {
 			if !conflict(err) {
-				return storeError(ctx)
+				return storeError(ctx, err)
 			}
 			if err := im.held(ctx); err != nil {
 				return err
@@ -626,7 +673,7 @@ func (im *importer) deleteLines(ctx context.Context, f *File, report *Report) er
 					}
 				}
 			default:
-				foreign = true
+				other.item(im.prefix, it.GetKey())
 			}
 			if it, found, err = l.next(ctx); err != nil {
 				return err
@@ -640,8 +687,11 @@ func (im *importer) deleteLines(ctx context.Context, f *File, report *Report) er
 	if err := flush(); err != nil {
 		return err
 	}
-	if foreign || found {
-		return &Refusal{Reason: ReasonForeign}
+	for found {
+		other.item(im.prefix, it.GetKey())
+		if it, found, err = l.next(ctx); err != nil {
+			return err
+		}
 	}
-	return nil
+	return other.refusal()
 }
