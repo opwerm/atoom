@@ -26,7 +26,7 @@ var reasons = []string{
 	"schema", "scope", "seal", "seal_purpose", "sealed", "sequence_expired", "served", "shortcut", "signature", "size", "slot", "slow",
 	"spec", "stale", "store",
 	"taken", "template", "time", "token", "touch", "ttl", "typ",
-	"under_root", "unfit", "unlocked", "unsupported",
+	"under_root", "unfit", "unknown_name", "unlocked", "unsupported",
 	"value", "version",
 	"watch_limit", "window", "wrap",
 }

@@ -92,6 +92,11 @@ type Outcome struct {
 	Result Result
 	Code   string // the Connect code word, "" when ok
 	Reason string // a known reason word, "other" for an unknown one, "" for none
+	// UnknownField is set on the server's side of a request refused for a name its contract does not declare (the reason
+	// "unknown_name", record 0104): the field_path of the refusal, which is a place and at most a name or a number, never a value,
+	// and at most 256 bytes. It is "" when the refusal has none. A caller chooses the name, so a host that counts by it bounds the
+	// number of names it keeps.
+	UnknownField string
 }
 
 // Classify returns the outcome of a call from the word of its Connect code, "" when it succeeded, and the reason of its Refusal detail

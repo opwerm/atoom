@@ -45,7 +45,7 @@ func serveSealed(ctx context.Context, cfg atoomsocket.Config, decls []purpose.De
 		return 1
 	}
 	path, waiting := keyv1alpha1connect.NewKeyStoreServiceHandler(keyv1alpha1connect.UnimplementedKeyStoreServiceHandler{},
-		codec.HandlerOptions(connect.WithInterceptors(connect.UnaryInterceptorFunc(noKeysYet)))...)
+		codec.CoreHandlerOptions(connect.WithInterceptors(connect.UnaryInterceptorFunc(noKeysYet)))...)
 	h := &replaceable{}
 	h.set(waiting)
 

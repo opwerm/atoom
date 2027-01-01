@@ -1,5 +1,6 @@
-// Package codec holds the JSON codec of every Connect handler of atoom: connect-go's own, except that the error of a message it
-// cannot read holds no value of that message.
+// Package codec holds the options of every Connect handler of atoom: a JSON codec that is connect-go's own, except that the error
+// of a message it cannot read holds no value of that message, and the refusal of a request with a name the contract does not
+// declare.
 //
 // connect-go reads a request before any handler or interceptor, and answers a failure with the text of protojson, which quotes what
 // it could not read: a bytes field that is not base64 is quoted whole. Callers and proxies log errors, and a request can hold a PIN,
@@ -7,7 +8,7 @@
 //
 //	keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.HandlerOptions(opts...)...)
 //
-// The binary codec of connect-go needs no replacement: an error of the Protobuf decoder names no value.
+// The binary codec of connect-go needs no replacement for that: an error of the Protobuf decoder names no value.
 package codec
 
 import (
@@ -22,6 +23,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"atoom.id/common/internal/observed"
+	"atoom.id/common/internal/unknown"
 )
 
 // The names connect-go registers its JSON codec under: one for each content type it answers.
@@ -31,13 +33,19 @@ const (
 )
 
 // HandlerOptions returns the options of a Connect handler: the JSON codecs of this package, the hook of atoom.id/common/observe as the
-// outermost interceptor, then the host's own options. A host that registers a codec of its own under one of the JSON names replaces the
-// one of this package, and then answers for its errors.
+// outermost interceptor, the refusal of unknown names after it, then the host's own options. A handler of atoom.key.v1alpha1 or
+// atoom.seal.v1alpha1 takes [CoreHandlerOptions].
+//
+// A request that holds a field or an enum value that the contract does not declare, at any depth, in JSON or binary, is refused as
+// invalid_argument, reason [ReasonUnknownName], before the handler and the host's interceptors see it (record 0104). [IgnoreUnknown]
+// switches that off. A host that registers a codec of its own under one of the JSON names replaces the one of this package, and then
+// answers for its errors and for the names it drops; one under "proto" replaces only the reading, and what it keeps as unknown is
+// still refused.
 func HandlerOptions(opts ...connect.HandlerOption) []connect.HandlerOption {
 	return append([]connect.HandlerOption{
-		connect.WithCodec(jsonCodec{nameJSON}),
-		connect.WithCodec(jsonCodec{nameJSONCharsetUTF8}),
-		connect.WithInterceptors(observed.Interceptor()),
+		connect.WithCodec(strictJSONCodec{jsonCodec{nameJSON}}),
+		connect.WithCodec(strictJSONCodec{jsonCodec{nameJSONCharsetUTF8}}),
+		connect.WithInterceptors(observed.Interceptor(), unknown.Interceptor()),
 	}, opts...)
 }
 
@@ -83,7 +91,8 @@ func (c jsonCodec) Unmarshal(data []byte, message any) error {
 	if len(data) == 0 {
 		return errors.New("zero-length payload is not a valid JSON object")
 	}
-	// Unknown fields are discarded, as connect-go does: the two sides need not have the same version of the schema.
+	// Unknown fields are discarded, as connect-go does: this is how a client reads an answer, which may come from a newer server.
+	// A handler reads with strictJSONCodec.
 	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, m); err != nil {
 		// The error is not wrapped: its text, and whatever would unwrap it, quotes the message.
 		return fmt.Errorf("unmarshal into %T: %w", message, invalid(err))

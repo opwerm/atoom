@@ -499,7 +499,7 @@ func (s *Service) fail(why error) {
 
 // Handler returns the Connect handler of the key-store service.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.HandlerOptions(opts...)...)
+	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.CoreHandlerOptions(opts...)...)
 }
 
 // Present returns the purposes that have an adopted key, in the order of the declaration.

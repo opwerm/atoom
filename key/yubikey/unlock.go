@@ -29,7 +29,7 @@ const pinMin, pinMax = 6, 8
 // UnlockHandler returns the Connect handler of the unlock service: a host mounts it only where an administrator, or the person at the
 // card, reaches it, and never beside the key-store service for its callers.
 func (s *Service) UnlockHandler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return keyv1alpha1connect.NewUnlockServiceHandler(unlock{s: s}, codec.HandlerOptions(opts...)...)
+	return keyv1alpha1connect.NewUnlockServiceHandler(unlock{s: s}, codec.CoreHandlerOptions(opts...)...)
 }
 
 // unlock implements the unlock service over a Service: it decodes a request and calls the one implementation below, which the Go

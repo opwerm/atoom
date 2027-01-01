@@ -18,6 +18,51 @@ message Refusal {
 - **A request that cannot be read is refused with no value of it either.** The library under a server would quote what it could not read, so every Go handler is built with `codec.HandlerOptions` (`atoom.id/common/codec`), and `atoom-socket` adds `NoEcho` to every Rust service it makes. The kits send a malformed JSON request and look for its value in the answer.
 - **The wire name** of the detail is `atoom.common.v1alpha1.Refusal`. A Connect peer writes that bare name, a gRPC peer the Any type URL (`type.googleapis.com/atoom.common.v1alpha1.Refusal`); both readers accept either, and the value in padded or unpadded base64.
 
+## A name that the contract does not declare
+
+A request that holds a field or an enum value that the contract does not declare is `invalid_argument`, reason `unknown_name`, and the handler does not run ([record 0104](../../docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)). The `field_path` is the place, never a value:
+
+| What is unknown | JSON | Binary |
+| --- | --- | --- |
+| a field | the place of the message and the name, `items.1.filtr`; the name only when it is letters, digits and `_`, at most 64 | the place of the message and the number, `items.1.9` |
+| an enum value | the place of the field, `op` | the same |
+
+The key of a map is `*` in a place. Answers are read as before: a client ignores what it does not know.
+
+**Update the server before the caller.** An older server refuses a field that a newer caller sends.
+
+It is on for every contract but `atoom.key.v1alpha1` and `atoom.seal.v1alpha1` (record 0079). In Go:
+
+```go
+s.Handler()                           // refuses; key and seal read as before
+s.Handler(codec.RefuseUnknown())      // key and seal: switched on
+s.Handler(codec.IgnoreUnknown())      // the others: switched off
+```
+
+A handler of a host's own is built with `codec.HandlerOptions` (or `codec.CoreHandlerOptions` for a handler of the key or seal contract). A Rust server does not refuse yet.
+
+### What is tested
+
+The tests are in `common/codec`.
+
+| Case | What happens | Test |
+| --- | --- | --- |
+| a field at the top, nested, in a list, in a map's value, in a oneof; a new member of a oneof | refused with its place, in JSON and binary; the handler and the host's interceptor do not run | `TestAnUnknownNameIsRefusedWhereverItStands` |
+| an unknown enum word or number, also in a list and a map | refused with the place of the field | `TestAnUnknownNameIsRefusedWhereverItStands`, `TestAnUnknownEnumNumberIsRefused` |
+| an unknown name inside an `Any`; many `Any` in one another | refused | `TestAnUnknownNameInsideAnAnyIsRefused` |
+| both spellings of a declared name, map keys, `Struct` keys | served | `TestWhatIsDeclaredIsServed` |
+| the same request twice | refused twice | `TestAnUnknownNameIsRefusedWhereverItStands` |
+| a very long name, control characters, 100,000 unknown names, deep nesting | refused with a short answer | `TestAHostileRequestIsRefusedWithAShortAnswer` |
+| a request that cannot be read and has an unknown name | `invalid JSON`, as before | `TestAMalformedRequestWithAnUnknownNameIsInvalidJSON` |
+| the switch off | served | `TestTheSwitchOff`, `TestALeftAsideMessageIsAsItWasRead` |
+| key and seal, as they are and switched on | served, then refused | `TestTheCoreContractsRefuseOnlyWhenSwitchedOn` |
+| a server whose contract lacks what a newer caller sends | refused, over Connect, gRPC-Web; without the field served | `TestAnOlderServerRefusesANewerCaller` |
+| the second message of a request stream, a handler that ignores the error | the call ends with the refusal | `TestARefusedStream` |
+| an unknown name in an answer | the client ignores it | `TestAClientIgnoresAnUnknownNameInAnAnswer` |
+| the observer | told the reason and the place on the server's side | `TestTheObserverIsToldOfAnUnknownName` |
+| a handler made without the rule | the test fails | `TestEveryHandlerOfTheRepositoryHasTheRule` |
+| the case of the conformance kits | passes a server with the rule, fails one without | `TestCheckUnknownName` |
+
 ## Go
 
 ```go

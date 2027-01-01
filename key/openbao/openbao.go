@@ -250,7 +250,7 @@ func newClient(opts Options) (*client, error) {
 
 // Handler returns the Connect handler of the key-store service, to mount on a server or an in-memory transport.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.HandlerOptions(opts...)...)
+	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.CoreHandlerOptions(opts...)...)
 }
 
 // Check reads the key of every declared purpose and holds it to its declaration: it exists, has the type of the algorithm, may not be
