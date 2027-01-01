@@ -80,8 +80,9 @@ var errMac = errors.New("token: the seal block did not serve the proof of a ring
 var errFirstForm = fmt.Errorf("%w: it no longer uses proven wraps (seal.WrapsProven)", errMac)
 
 // existingHint is what a refused proof says where the block may not have a data key made: the way out is a person's.
-const existingHint = "under Entries: EntriesProven no data key is made for a ring that is in use; where the key is new or no longer " +
-	"opens, stop every instance of the ring and run it once with EntriesUnproven (docs/token-block.md, The move)"
+const existingHint = "under Entries: EntriesProven no data key is made for a ring that is in use; where the key is new or gone, " +
+	"stop every instance of the ring and run it once with EntriesUnproven; a key that does not open is put right or removed at the " +
+	"seal block first (docs/token-block.md, The move)"
 
 // checkWait is a pair the seal block could not check: the error it answered and when it is asked again.
 type checkWait struct {

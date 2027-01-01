@@ -102,6 +102,8 @@ type world struct {
 	// former are the FormerMakers of the nodes started from here on, and asked counts the reads of the list of recipients.
 	former []*ecdh.PublicKey
 	asked  atomic.Int64
+	// replace is the ReplaceUntrusted of the caller's mac purpose of the nodes started from here on.
+	replace bool
 }
 
 type node struct {
@@ -149,7 +151,7 @@ func (w *world) expire() { w.advance(seal.DefaultCacheTTL + time.Second) }
 // node starts an instance. With keys it is a restart of the instance that holds them.
 func (w *world) node(keys *fakeKeys, minGeneration uint32) *node {
 	w.t.Helper()
-	purposes := conformance.Purposes()
+	purposes := epochPurposes(w.replace)
 	for i := range purposes {
 		if purposes[i].Name == conformance.PurposeSeal {
 			purposes[i].MinGeneration, purposes[i].ScopeMinGeneration = minGeneration, w.scopeFloor
@@ -1067,6 +1069,7 @@ func TestOwnWrapsMarkThatDoesNotDecode(t *testing.T) {
 // A marked number that the caller names gets no key over an item either, and a mark that cannot be read is no absent mark.
 func TestOwnWrapsMarkedNumberOfTheCallerWithAnItem(t *testing.T) {
 	w := newWorld(t, false)
+	w.replace = true
 	a := w.node(nil, 0)
 	mark, err := proto.Marshal(&sealv1alpha1.GenerationMark{Compromised: true})
 	if err != nil {

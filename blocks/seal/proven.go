@@ -137,10 +137,10 @@ func (b *Block) soleRecipient(ctx context.Context) (bool, error) {
 	return len(recips) == 1, nil
 }
 
-// replaceUntrusted makes the key of a generation that the caller names (a purpose with CallerGeneration) over an untrusted item: there is
-// no other generation to move to. It does so only when this instance is the only recipient; with several, the item may be the wrap of a
-// node that left the list, and writing over it would lose the data, so it is refused. The write is guarded by the version of the item that
-// was found untrusted.
+// replaceUntrusted makes the key of a generation that the caller names (a purpose with CallerGeneration and ReplaceUntrusted) over an
+// untrusted item: there is no other generation to move to. It does so only when this instance is the only recipient; with several, the
+// item may be the wrap of a node that left the list, and writing over it would lose the data, so it is refused. The write is guarded by
+// the version of the item that was found untrusted.
 func (b *Block) replaceUntrusted(ctx context.Context, ref keyRef) error {
 	sole, err := b.soleRecipient(ctx)
 	if err != nil {
