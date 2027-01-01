@@ -104,6 +104,10 @@ func TestEveryReasonOfTheRepositoryIsInTheList(t *testing.T) {
 			if path != "." && (strings.HasPrefix(name, ".") || strings.HasSuffix(name, "test") || slices.Contains([]string{"gen", "target", "testdata", "tests", "node_modules"}, name)) {
 				return filepath.SkipDir
 			}
+			// Its reasons are those of a file: the library gives them to the host that called it, and no contract carries them.
+			if path == "blocks/seal/wrapsfile" {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		ext := filepath.Ext(name)
