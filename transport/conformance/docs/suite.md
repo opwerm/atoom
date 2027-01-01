@@ -10,6 +10,14 @@ The cases of `transport_suite`, in the order they run. Each one speaks the contr
 | `acknowledged_messages_do_not_come_again` | a message that is acknowledged (with an id the driver does not know beside it, and then again) is not delivered to the next stream in 1.5 seconds; an unknown id and a repeated acknowledgement are not errors |
 | `a_redelivered_or_repeated_message_is_one_message` | a message is emitted twice under one id (a retry; both emits are answered), taken by a consumer that goes away without acknowledging, and taken again by the next: it comes at least twice, every delivery carries the payload emitted, whole, and a consumer that keeps one message for each id ends with one; acknowledged under every id it came with, it does not come again |
 | `malformed_emits` | an emit with no message, with an empty id and with an empty payload is `invalid_argument`, reason `schema`, field `message`, `message.id` and `message.payload` |
+| `capabilities_names_the_emitter_of_a_delivery` | `Capabilities`, asked twice, answers the same, with a name that is not empty; a message emitted then is delivered under exactly that name |
+| `capabilities_stores_nothing` | after a message was delivered, calls of `Capabilities` alone come before the next emit, and the next delivery is that message |
+| `the_size_told_is_accepted` | a message whose encoding is exactly `max_message_bytes` is taken and delivered whole, one octet more is `invalid_argument`, reason `bound`, field `message`; skipped when the size told is 0 |
+| `the_consumer_side_refuses` | only for a driver with two sockets: `Capabilities` on the consumer's is `unimplemented` |
+
+The three cases of `Capabilities` are skipped for a driver that answers it with `unimplemented`.
+
+One case is apart, because the suite cannot start a host: `an_empty_name_is_an_unknown_caller` (`empty_name_case`) runs against a driver whose host names callers by an empty string. `Emit` and `Capabilities` (when the driver has it) are `permission_denied`, reason `caller`, and nothing is delivered.
 
 ## What the suite fixes beyond the proto comments
 
@@ -24,4 +32,4 @@ These are the choices the contract left open. Every driver makes them, and a con
 
 ## What the suite cannot test
 
-It cannot restart the driver, so that a message survives a restart of the driver (not only of the consumer) is the spool's own test. It cannot fill the driver, so the refusal of a full queue (`unavailable`/`engine`, nothing dropped) is a driver test too, and so are the rules of the backend (the sum of a frame, the torn tail, the bound). It cannot tell who the emitter should be: the name is the host's, and the suite only asks that there is one.
+It cannot restart the driver, so that a message survives a restart of the driver (not only of the consumer) is the spool's own test. It cannot fill the driver, so the refusal of a full queue (`unavailable`/`engine`, nothing dropped) is a driver test too, and so are the rules of the backend (the sum of a frame, the torn tail, the bound). It cannot tell who the emitter should be: the name is the host's, and the suite only asks that there is one, and that `Capabilities` says it. The refusal of an unknown caller and of a name over the limit, and that `Capabilities` calls no backend, are driver tests.

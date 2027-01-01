@@ -8,12 +8,13 @@ How the [transport port](../../docs/transport-port.md) maps to NATS JetStream.
 | --- | --- |
 | The transport | one stream (the log), which captures the subject the host names, and one durable pull consumer of it (the consumer's), with explicit acknowledgement. With `Create` the driver makes them when they are not there: file storage, a duplicate window of two minutes, the consumer from the first message with an ack wait of 30 seconds (`AckWait`). Without it, they are the deployment's, and the driver needs no right to make them |
 | `Emit` | a publish to the subject, with `Nats-Msg-Id` set to the message's id and the header `Atoom-Emitter` set to the emitter; the body is the message in its Protobuf encoding. The answer waits for JetStream's publish acknowledgement, so a stored message is answered, blocking or not |
-| The emitter | the host's name for the caller (`Emitter`, or `Identify` from the context of the call), never a field of the message |
+| The emitter | the host's name for the caller (`Emitter`, or `Identify` from the context of the call), never a field of the message; never empty |
+| `Capabilities` | the caller's name and `MessageMax`, with the refusals of `Emit`; no call to NATS, and no stream is made |
 | `Receive` | pulls of up to `max_batch` messages (at most 100), each waiting up to `WaitTime` (5 seconds); one stream at a time, a second one is `already_exists` |
 | The delivery id | the message's stream sequence |
 | `Ack` | an acknowledgement of each message that waits for JetStream's answer (`DoubleAck`); an id the driver does not hold is ignored |
 | A message the driver did not write | terminated (`Term`), so that JetStream does not deliver it again, and logged |
-| The role | `Role`: `RoleBoth` (the default) serves the three calls; `RoleReceive` serves `Receive` and `Ack` only, for a host that only consumes. It names no subject to publish to and no emitter (setting `Emitter` or `Identify` is refused, since it would read as a setting), and its `Emit` is `unimplemented` / `unsupported`. With `Create` it makes the consumer, and the stream only when it is given `Subject` (what the stream captures); with no subject a missing stream is a failure of the backend |
+| The role | `Role`: `RoleBoth` (the default) serves every call; `RoleReceive` serves `Receive` and `Ack` only, for a host that only consumes. It names no subject to publish to and no emitter (setting `Emitter` or `Identify` is refused, since it would read as a setting), and its `Emit` and `Capabilities` are `unimplemented` / `unsupported`. With `Create` it makes the consumer, and the stream only when it is given `Subject` (what the stream captures); with no subject a missing stream is a failure of the backend |
 
 ## At least once, and one message
 
