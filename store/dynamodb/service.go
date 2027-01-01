@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net"
 	"time"
 
@@ -308,8 +309,9 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// backoff is the wait before retry number attempt (from 0): short and growing, with no jitter source in the library (the callers of a
-// race are the jitter).
+// backoff is the wait before retry number attempt (from 0): short and growing, from half to one and a half times the step, so that
+// writers that lost one race together do not all come back together.
 func backoff(attempt int) time.Duration {
-	return time.Duration(10<<min(attempt, 6)) * time.Millisecond
+	step := time.Duration(10<<min(attempt, 6)) * time.Millisecond
+	return step/2 + rand.N(step) //nolint:gosec // a spread of waits, not a secret
 }
