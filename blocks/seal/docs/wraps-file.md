@@ -1,6 +1,6 @@
 # The file of the wraps of a store
 
-The [`seal` block](seal-block.md) keeps each data key as wraps in the store. Package `atoom.id/blocks/seal/wrapsfile` writes them to a file, checks such a file and loads it into an empty store ([record 0103](../../../docs/decisions/0103-the-wraps-of-a-store-in-a-file.md), proposed).
+The [`seal` block](seal-block.md) keeps each data key as wraps in the store. Package `atoom.id/blocks/seal/wrapsfile` writes them to a file, checks such a file and loads it into an empty store ([record 0103](../../../docs/decisions/0103-the-wraps-of-a-store-in-a-file.md)).
 
 `Export`, `Read`, `Import`, `Abort` and `State` are the package's calls. While an import is not finished, [the block refuses](seal-block.md#while-a-store-is-imported) to serve from the store.
 
