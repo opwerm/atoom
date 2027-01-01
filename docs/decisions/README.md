@@ -110,6 +110,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0102](0102-a-key-in-a-file-that-a-passphrase-locks.md) | A software key in a file that only a passphrase opens: an age file with one scrypt stanza, one key per file, the package `key/software/lockedfile` | 2026-12-30 |
 | [0103](0103-the-wraps-of-a-store-in-a-file.md) | The wraps of a store in a file: its own form, checked with no private key and no store; an export beside a running host; an import into an empty store only, behind a marker | 2027-01-02 |
 | [0104](0104-a-request-with-an-unknown-name-is-refused.md) | A request with a field or an enum value that its contract does not declare is refused (`unknown_name`), by default for every contract but key and seal | proposed |
+| [0105](0105-the-start-of-a-program-is-in-common-start.md) | The start of a program is in `common/start`: memory limit, wait, health answers and the ordered stop, and `socket.WaitFor` | proposed |
 
 0039 is not used.
 

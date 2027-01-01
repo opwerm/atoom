@@ -68,6 +68,11 @@ Libraries that changed since v0.45.0:
 - **The kits in Rust hold a driver to it too** (blob, destination, index, source, transport, store, and the thin main of the state block; `atoom_socket::check_unknown_name`): run your own driver's kit again.
 - **For authors of store drivers:** `store/conformance` has `export_refuses_an_unknown_guarantee`, for a driver's own test of its refusal of a guarantee the contract does not name, which the server now refuses first as `unknown_name`.
 
+### Added
+
+- **The start and the stop of a program: the package `atoom.id/common/start`** ([its page](common/start/README.md), [record 0105](docs/decisions/0105-the-start-of-a-program-is-in-common-start.md)): `MemoryLimit` from the cgroup, `Wait` and `Temporary` for what is not there yet, `Live` and `Ready`, and `Unit`, `HTTP` and `Run` for the ordered stop of listeners. Nothing changes for a program that does not call it.
+- `socket`: `WaitFor` returns once something listens on a UNIX socket.
+
 ### Documentation
 
 - A page explains the security repairs of 0.38.0, 0.40.1 and 0.42.0 in `blocks/seal` and `blocks/token`: [who was touched, what to do and what stays possible](docs/security-0.38-0.42.md).
