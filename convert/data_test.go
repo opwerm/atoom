@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	"atoom.id/convert"
 	convertv1alpha1 "atoom.id/convert/gen/atoom/convert/v1alpha1"
@@ -41,7 +42,7 @@ func (g gated) Convert(ctx context.Context, s *connect.ClientStream[convertv1alp
 }
 
 // send makes one call through a gate and gives the error.
-func send(t *testing.T, data *convertv1alpha1.DataFlow, src *convertv1alpha1.Source, fail error) error {
+func send(t *testing.T, data *convertv1alpha1.DataFlow, src *convertv1alpha1.Source, fail error, host ...connect.HandlerOption) error {
 	t.Helper()
 	var opts []convert.GateOption
 	if data != nil {
@@ -51,7 +52,7 @@ func send(t *testing.T, data *convertv1alpha1.DataFlow, src *convertv1alpha1.Sou
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, h := convert.NewHandler(gated{gate: gate, job: &oneJob{fail: fail}}, convert.Upload{})
+	path, h := convert.NewHandler(gated{gate: gate, job: &oneJob{fail: fail}}, convert.Upload{}, host...)
 	mux := http.NewServeMux()
 	mux.Handle(path, h)
 	srv := httptest.NewServer(mux)
@@ -77,20 +78,26 @@ func TestTheGateHoldsTheReach(t *testing.T) {
 		regions []string
 		reason  string
 		field   string
+		host    connect.HandlerOption
 	}{
 		"an earlier host, a driver that says nothing": {},
 		"an earlier host, a driver on its machine":    {data: away(machine)},
 		"an earlier host, a driver on the network":    {data: away(network), reason: "reach", field: "source.allowed_reach"},
 		"network allowed, hosted driver":              {data: away(hosted), allowed: network, reason: "reach", field: "source.allowed_reach"},
 		"hosted allowed, network driver":              {data: away(network), allowed: hosted},
-		"an unknown reach":                            {data: away(machine), allowed: 9, reason: "schema", field: "source.allowed_reach"},
+		"an unknown reach":                            {data: away(machine), allowed: 9, reason: codec.ReasonUnknownName, field: "source.allowed_reach"},
+		"an unknown reach, a host that ignores them":  {data: away(machine), allowed: 9, host: codec.IgnoreUnknown(), reason: "schema", field: "source.allowed_reach"},
 		"a region that is allowed":                    {data: away(hosted, "eu-1"), allowed: hosted, regions: []string{"eu-1", "eu-2"}},
 		"a region that is not":                        {data: away(hosted, "eu-1", "us-1"), allowed: hosted, regions: []string{"eu-1"}, reason: "reach", field: "source.allowed_regions"},
 		"regions that are not stated":                 {data: away(hosted), allowed: hosted, regions: []string{"eu-1"}, reason: "reach", field: "source.allowed_regions"},
 		"regions, and a driver that is not hosted":    {data: away(network), allowed: network, regions: []string{"eu-1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := send(t, c.data, &convertv1alpha1.Source{AllowedReach: c.allowed, AllowedRegions: c.regions}, nil)
+			var host []connect.HandlerOption
+			if c.host != nil {
+				host = append(host, c.host)
+			}
+			err := send(t, c.data, &convertv1alpha1.Source{AllowedReach: c.allowed, AllowedRegions: c.regions}, nil, host...)
 			if c.reason == "" {
 				if err != nil {
 					t.Fatal(err)
