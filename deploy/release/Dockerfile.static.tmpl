@@ -15,7 +15,7 @@ LABEL org.opencontainers.image.title="@NAME@" \
       org.opencontainers.image.url="https://github.com/opwerm/atoom" \
       org.opencontainers.image.documentation="https://github.com/opwerm/atoom/blob/master/docs/packages.md" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.vendor="Truvity B.V." \
+      org.opencontainers.image.vendor="Oleg Tsarev" \
       org.opencontainers.image.base.name="gcr.io/distroless/static-debian12:nonroot"
 COPY --chmod=0555 ${TARGETPLATFORM}/@NAME@ /usr/bin/@NAME@
 USER 65532:65532
