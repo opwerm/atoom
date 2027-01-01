@@ -25,6 +25,7 @@ use crate::call::Inherit;
 use crate::noecho::NoEcho;
 use crate::observe::client::{self as observe, Watch};
 use crate::server::DEFAULT_DEADLINE;
+use crate::unknown::UnknownNames;
 
 /// The base URI of every call: the authority is a name only, the socket is the address.
 const BASE_URI: &str = "http://unix";
@@ -89,6 +90,7 @@ pub fn dial(socket: &Path) -> Client {
 pub struct InProcessConfig {
     default_deadline: Duration,
     interceptors: Vec<Arc<dyn Interceptor>>,
+    unknown_names: UnknownNames,
 }
 
 impl Default for InProcessConfig {
@@ -104,7 +106,15 @@ impl InProcessConfig {
         Self {
             default_deadline: DEFAULT_DEADLINE,
             interceptors: Vec::new(),
+            unknown_names: UnknownNames::default(),
         }
+    }
+
+    /// The rule on a request with a name the contract does not have, as `ServerConfig::with_unknown_names` for a socket.
+    #[must_use]
+    pub fn with_unknown_names(mut self, rule: UnknownNames) -> Self {
+        self.unknown_names = rule;
+        self
     }
 
     /// The deadline of a call that carries none (as `ServerConfig::default_deadline` is for a socket). A call that carries one keeps it.
@@ -147,8 +157,12 @@ pub fn in_process_with(router: Router, cfg: InProcessConfig) -> Client {
     for i in cfg.interceptors {
         service = service.with_interceptor_arc(i);
     }
-    // Last but for NoEcho, as in `serve`: the host's rules see a call before its headers are read.
-    service = service.with_interceptor(Inherit).with_interceptor(NoEcho);
+    // Last but for NoEcho, as in `serve`: the host's rules see a call before its headers are read, and before its message is
+    // checked for unknown names.
+    service = service
+        .with_interceptor(Inherit)
+        .with_interceptor(cfg.unknown_names)
+        .with_interceptor(NoEcho);
     Client {
         transport: Transport {
             inner: Inner::InProcess(ServiceTransport::new(service)),

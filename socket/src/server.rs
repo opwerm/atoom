@@ -28,6 +28,7 @@ use crate::limits::{
 };
 use crate::net::HANDSHAKE_TIMEOUT;
 use crate::noecho::NoEcho;
+use crate::unknown::UnknownNames;
 
 /// How long a graceful shutdown waits for calls in flight.
 pub(crate) const GRACE: Duration = Duration::from_secs(5);
@@ -77,6 +78,8 @@ pub struct ServerConfig {
     pub(crate) head_timeout: Duration,
     /// The host's interceptors, run after the guard admitted a call ([`ServerConfig::with_interceptor`]).
     interceptors: Vec<Arc<dyn Interceptor>>,
+    /// The rule on a request with a name the contract does not have ([`ServerConfig::with_unknown_names`]).
+    unknown_names: UnknownNames,
 }
 
 /// The default of the most bytes a server reads of one request message, compressed or not: 4 MiB, on the UNIX socket and the network
@@ -123,6 +126,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("max_frame_size", &self.max_frame_size)
             .field("answer_timeout", &self.answer_timeout)
             .field("interceptors", &self.interceptors.len())
+            .field("unknown_names", &self.unknown_names)
             .finish()
     }
 }
@@ -146,7 +150,16 @@ impl ServerConfig {
             refusal_timeout: REFUSAL_TIMEOUT,
             head_timeout: HANDSHAKE_TIMEOUT,
             interceptors: Vec::new(),
+            unknown_names: UnknownNames::default(),
         }
+    }
+
+    /// The same configuration with another rule on a request with a name the contract does not have: by default it is refused
+    /// ([`UnknownNames`]); [`UnknownNames::accept`] turns that off.
+    #[must_use]
+    pub fn with_unknown_names(mut self, rule: UnknownNames) -> Self {
+        self.unknown_names = rule;
+        self
     }
 
     /// The same configuration with other limits of a connection: its streams at once, the largest frame read, and the time an answer
@@ -236,8 +249,12 @@ pub async fn serve(
     for i in cfg.interceptors {
         service = service.with_interceptor_arc(i);
     }
-    // After the guard, so that a refused call is refused before its headers are read. Every server hands the call down.
-    service = service.with_interceptor(Inherit).with_interceptor(NoEcho);
+    // After the guard, so that a refused call is refused before its headers are read. Every server hands the call down. The rule
+    // on unknown names comes after the host's own rules: a caller they turn away learns nothing of the contract.
+    service = service
+        .with_interceptor(Inherit)
+        .with_interceptor(cfg.unknown_names)
+        .with_interceptor(NoEcho);
     tracing::info!(socket = %cfg.socket.display(), "listening");
 
     let graceful = GracefulShutdown::new();

@@ -28,6 +28,8 @@ atoom-common = { path = "../common" }
 # workspace already link it.
 aws-lc-rs = "1"
 base64 = "0.22"
+# The descriptions of the contracts, for the rule on unknown names (record 0104); `build.rs` makes the set with `protoc`.
+buffa-descriptor = { version = "=0.9.2", features = ["reflect"] }
 bytes = "1"
 clap = { version = "4", features = ["derive", "string"], optional = true }
 connectrpc = { version = "=0.9.1", default-features = false, features = ["json", "gzip", "client", "server"] }
@@ -54,6 +56,8 @@ tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 
 [dev-dependencies]
+# To read the `Refusal` detail out of a whole answer.
+buffa = "=0.9.2"
 http-body-util = "0.1"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 tempfile = "3"

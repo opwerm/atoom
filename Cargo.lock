@@ -484,6 +484,8 @@ dependencies = [
  "atoom-common",
  "aws-lc-rs",
  "base64 0.22.1",
+ "buffa",
+ "buffa-descriptor",
  "bytes",
  "clap",
  "connectrpc",

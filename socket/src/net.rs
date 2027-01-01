@@ -41,6 +41,7 @@ use crate::limits::{
 use crate::noecho::NoEcho;
 use crate::satoken;
 use crate::server::{DEFAULT_DEADLINE, DEFAULT_READ_MAX_BYTES, Preface, limits};
+use crate::unknown::UnknownNames;
 
 /// The reason of a call whose caller the authenticator did not verify: `unauthenticated`. The client gets a new token and calls again.
 pub const REASON_TOKEN: &str = "token";
@@ -254,6 +255,8 @@ pub struct TlsConfig {
     pub(crate) refusal_timeout: Duration,
     /// The host's interceptors, run after the guard admitted a call.
     interceptors: Vec<Arc<dyn Interceptor>>,
+    /// The rule on a request with a name the contract does not have ([`TlsConfig::with_unknown_names`]).
+    unknown_names: UnknownNames,
     /// How often the certificate is read again: 30 seconds; shorter in a test.
     pub(crate) reload_every: Duration,
     /// How long a connection with no call in flight is kept: [`IDLE_TIMEOUT`]; shorter in a test.
@@ -280,6 +283,7 @@ impl fmt::Debug for TlsConfig {
             .field("max_unaccepted", &self.max_unaccepted)
             .field("accept_timeout", &self.accept_timeout)
             .field("interceptors", &self.interceptors.len())
+            .field("unknown_names", &self.unknown_names)
             .finish()
     }
 }
@@ -313,6 +317,7 @@ impl TlsConfig {
             check_allowance: CHECK_ALLOWANCE,
             refusal_timeout: REFUSAL_TIMEOUT,
             interceptors: Vec::new(),
+            unknown_names: UnknownNames::default(),
             reload_every: RELOAD_EVERY,
             idle_timeout: IDLE_TIMEOUT,
             preface_timeout: HANDSHAKE_TIMEOUT,
@@ -371,6 +376,14 @@ impl TlsConfig {
     #[must_use]
     pub fn with_interceptor(mut self, i: impl Interceptor) -> Self {
         self.interceptors.push(Arc::new(i));
+        self
+    }
+
+    /// The same configuration with another rule on a request with a name the contract does not have, as
+    /// `ServerConfig::with_unknown_names`.
+    #[must_use]
+    pub fn with_unknown_names(mut self, rule: UnknownNames) -> Self {
+        self.unknown_names = rule;
         self
     }
 
@@ -464,7 +477,10 @@ pub async fn serve_tls(
     for i in cfg.interceptors {
         service = service.with_interceptor_arc(i);
     }
-    service = service.with_interceptor(Inherit).with_interceptor(NoEcho);
+    service = service
+        .with_interceptor(Inherit)
+        .with_interceptor(cfg.unknown_names)
+        .with_interceptor(NoEcho);
     let guard = Arc::new(NetGuard {
         auth,
         rule,
