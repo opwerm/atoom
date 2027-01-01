@@ -376,7 +376,8 @@ func TestImportBetweenTheBlocksCalls(t *testing.T) {
 	}
 }
 
-// A block that has found an item and no marker does not read the marker again: the condition of each write holds the marker off.
+// A block that has found an item and no marker reads it again only before a write. A write that finds it there is refused, and the block
+// looks at the store again at every call from then on.
 func TestImportMarkerBesideARememberingBlock(t *testing.T) {
 	for name, underRoot := range map[string]bool{"wrapped": false, "under the root": true} {
 		t.Run(name, func(t *testing.T) {
@@ -384,42 +385,35 @@ func TestImportMarkerBesideARememberingBlock(t *testing.T) {
 			e.seal(t, "t-1", "p")
 			envl := e.seal(t, "t-2", "p") // the block finds an item now
 			e.items.set(importMarker)
-			// A remembering block keeps opening what it holds: every instance is stopped before an import.
+			// A settled block opens what it holds until one of its writes meets the marker.
 			if _, err := e.open("t-2", envl); err != nil {
 				t.Errorf("open with a cached key: %v", err)
 			}
-			gets := e.items.gets.Load()
-			before := withoutCounters(e.items)
+			before := values(e.items)
+			writes := e.items.transacts.Load()
 			ctx := context.Background()
 			_, err := e.client.Seal(ctx, connect.NewRequest(&sealv1alpha1.SealRequest{Purpose: conformance.PurposeSeal, Scope: "new", Address: []string{"a"}, Plaintext: []byte("p")}))
 			wantImporting(t, "seal of a new scope", err)
-			_, err = e.mac(conformance.PurposeMac, "new", 0)
-			wantImporting(t, "mac of a new scope", err)
-			_, err = e.rotate("t-1")
-			wantImporting(t, "rotate", err)
-			_, err = e.client.MarkCompromised(ctx, connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{Purpose: conformance.PurposeSeal, Scope: "t-1", Generation: 1}))
-			wantImporting(t, "mark", err)
-			_, err = e.client.Erase(ctx, connect.NewRequest(&sealv1alpha1.EraseRequest{Scope: "t-2"}))
-			wantImporting(t, "erase", err)
-			if after := withoutCounters(e.items); after != before {
+			if n := e.items.transacts.Load() - writes; n != 0 {
+				t.Errorf("the first make sent %d transactions", n)
+			}
+			_, err = e.open("t-2", envl)
+			wantImporting(t, "open with a cached key, after a write met the marker", err)
+			for call, err := range keyCalls(e, "t-1", envl) {
+				if underRoot && call == "rewrap" {
+					continue // refused as under_root whatever the store holds
+				}
+				wantImporting(t, call, err)
+			}
+			if after := values(e.items); after != before {
 				t.Errorf("the store changed:\n%s\nwas:\n%s", after, before)
 			}
-			if e.items.gets.Load() == gets {
-				t.Error("no read at all: the calls did not reach the store")
+			e.items.remove(importMarker)
+			if _, err := e.open("t-2", envl); err != nil {
+				t.Errorf("open after the marker: %v", err)
 			}
 		})
 	}
-}
-
-// withoutCounters is the items of a store without the counters of seals, which are written beside an import too.
-func withoutCounters(items *fakeItems) string {
-	var out []string
-	for line := range strings.SplitSeq(values(items), "\n") {
-		if !strings.HasPrefix(line, "seal/count") {
-			out = append(out, line)
-		}
-	}
-	return strings.Join(out, "\n")
 }
 
 // A Rewrap that writes a wrap for a new recipient, and one that removes a wrap, change nothing beside a marker.
@@ -453,10 +447,10 @@ func TestImportMarkerBesideARewrap(t *testing.T) {
 				list = []*ecdh.PublicKey{own, other.PublicKey()}
 			}
 			items.set(importMarker)
-			before := withoutCounters(items)
+			before := values(items)
 			_, err := e.client.Rewrap(context.Background(), connect.NewRequest(&sealv1alpha1.RewrapRequest{RemoveUnlisted: removing}))
 			wantImporting(t, "rewrap", err)
-			if after := withoutCounters(items); after != before {
+			if after := values(items); after != before {
 				t.Errorf("the store changed:\n%s\nwas:\n%s", after, before)
 			}
 			items.remove(importMarker)
@@ -486,8 +480,8 @@ func writesTo(req *storev1alpha1.TransactRequest, deletes bool, part string) boo
 	return false
 }
 
-// heldBack makes a call of a block that looks for the marker no more, and puts the marker just before the write that match names: that
-// write holds the condition, changes nothing, and the call is importing.
+// heldBack makes a call of a block, and puts the marker just before the transaction that match names: that transaction holds the
+// condition, changes nothing, and the call is importing.
 func heldBack(t *testing.T, e *env, match func(*storev1alpha1.TransactRequest) bool, call func() error) {
 	t.Helper()
 	var before string
@@ -519,8 +513,120 @@ func heldBack(t *testing.T, e *env, match func(*storev1alpha1.TransactRequest) b
 	}
 }
 
-// One case for each place of the block that writes.
-func TestImportEveryWriteHoldsTheCondition(t *testing.T) {
+// A write of a block that has not settled holds the condition: the first write on an empty store.
+func TestImportAWriteOfAnUnsettledBlockHoldsTheCondition(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		s   setup
+		put string
+	}{
+		"the first make of a key":           {setup{wraps: seal.WrapsProven}, "/wrap2/new/"},
+		"the first data key under the root": {setup{underRoot: true}, "/new/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := start(t, c.s)
+			heldBack(t, e, func(r *storev1alpha1.TransactRequest) bool { return writesTo(r, false, c.put) }, func() error {
+				_, err := e.client.Seal(ctx, connect.NewRequest(&sealv1alpha1.SealRequest{Purpose: conformance.PurposeSeal, Scope: "new", Address: []string{"a"}, Plaintext: []byte("p")}))
+				return err
+			})
+		})
+	}
+}
+
+// looksFirst holds that a settled block, at a write that holds no condition, reads the marker just before the write that match names.
+// build gives a settled block and the call that makes the write. The first run finds which write of the call it is, and that it holds no
+// condition on the marker; the second puts the marker before the read that belongs to it, and the third has that read fail: in both the
+// write is not made.
+func looksFirst(t *testing.T, build func(t *testing.T) (*env, func() error), match func(*storev1alpha1.TransactRequest) bool) {
+	t.Helper()
+	e, call := build(t)
+	n, at := 0, -1
+	find := func(req *storev1alpha1.TransactRequest) {
+		if at < 0 && match(req) {
+			at = n
+			for _, c := range req.GetConditions() {
+				if string(c.GetKey()) == importMarker {
+					t.Error("the write holds a condition on the marker")
+				}
+			}
+		}
+		n++
+	}
+	e.items.beforeTransact.Store(&find)
+	if err := call(); err != nil {
+		t.Fatal(err)
+	}
+	e.items.beforeTransact.Store(nil)
+	if at < 0 {
+		t.Fatal("the write did not run")
+	}
+
+	e, call = build(t)
+	reads, writes := 0, e.items.transacts.Load()
+	var before string
+	marker := func(key string) {
+		if key != importMarker {
+			return
+		}
+		if reads == at {
+			before = values(e.items)
+			e.items.set(importMarker)
+		}
+		reads++
+	}
+	e.items.beforeGet.Store(&marker)
+	err := call()
+	e.items.beforeGet.Store(nil)
+	wantImporting(t, "the call", err)
+	if got := e.items.transacts.Load() - writes; got != int64(at) {
+		t.Errorf("%d transactions, want the %d before the write", got, at)
+	}
+	e.items.remove(importMarker)
+	if after := values(e.items); after != before {
+		t.Errorf("the store changed:\n%s\nwas:\n%s", after, before)
+	}
+	// The marker took back that the block is settled: the next call asks the store for an item again.
+	queries := e.items.queries.Load()
+	if err := call(); err != nil {
+		t.Errorf("after the marker: %v", err)
+	}
+	if e.items.queries.Load() == queries {
+		t.Error("the block did not pass the gate again")
+	}
+
+	e, call = build(t)
+	reads, writes = 0, e.items.transacts.Load()
+	failing := func(key string) {
+		if key == importMarker {
+			if reads == at {
+				e.items.fail.Store(true)
+			}
+			reads++
+		}
+	}
+	e.items.beforeGet.Store(&failing)
+	err = call()
+	e.items.beforeGet.Store(nil)
+	e.items.fail.Store(false)
+	if connect.CodeOf(err) != connect.CodeUnavailable || reasonOf(err) != seal.ReasonStore {
+		t.Errorf("with the marker not read: %v, want unavailable/%s", err, seal.ReasonStore)
+	}
+	if got := e.items.transacts.Load() - writes; got != int64(at) {
+		t.Errorf("%d transactions, want the %d before the write", got, at)
+	}
+}
+
+// writes are the blocks and calls of the tests of the places that write.
+type writes struct {
+	proven     func(t *testing.T) *env
+	sealNew    func(e *env) error
+	erase      func(e *env) error
+	rewrapOnce func(e *env, remove bool) error
+	listed     func(t *testing.T, first, then bool) *env
+}
+
+func writeFixtures(t *testing.T) writes {
+	t.Helper()
 	ctx := context.Background()
 	other, err := ecdh.P384().GenerateKey(bytes.NewReader(bytes.Repeat([]byte{7}, 96)))
 	if err != nil {
@@ -560,11 +666,15 @@ func TestImportEveryWriteHoldsTheCondition(t *testing.T) {
 		return e
 	}
 
-	// createWraps
-	t.Run("the first make of a key", func(t *testing.T) {
-		e := proven(t)
-		heldBack(t, e, func(r *storev1alpha1.TransactRequest) bool { return writesTo(r, false, "/wrap2/new/") }, func() error { return sealNew(e) })
-	})
+	return writes{proven: proven, sealNew: sealNew, erase: erase, rewrapOnce: rewrapOnce, listed: listed}
+}
+
+// A write that deletes, writes over or adds to what is there holds the condition also in a settled block: one that lands while the
+// marker is there changes nothing. One case for each such place.
+func TestImportALateWriteOverWhatIsThereIsRefused(t *testing.T) {
+	f := writeFixtures(t)
+	proven, erase, rewrapOnce, listed := f.proven, f.erase, f.rewrapOnce, f.listed
+
 	// createGuarded
 	t.Run("the wraps that a Rewrap adds", func(t *testing.T) {
 		e := listed(t, false, true)
@@ -585,23 +695,6 @@ func TestImportEveryWriteHoldsTheCondition(t *testing.T) {
 		e := proven(t)
 		heldBack(t, e, func(r *storev1alpha1.TransactRequest) bool { return writesTo(r, true, "/count2/") }, func() error { return erase(e) })
 	})
-	// reserve
-	t.Run("the counter of seals", func(t *testing.T) {
-		e := start(t, setup{wraps: seal.WrapsProven, limit: conformance.SealsPerGeneration, reserve: 1})
-		e.seal(t, "t-1", "p")
-		heldBack(t, e, func(r *storev1alpha1.TransactRequest) bool { return writesTo(r, false, "/count2/") }, func() error {
-			_, err := e.client.Seal(ctx, connect.NewRequest(&sealv1alpha1.SealRequest{Purpose: conformance.PurposeSeal, Scope: "t-1", Address: []string{"a"}, Plaintext: []byte("p")}))
-			return err
-		})
-	})
-	// writeMark
-	t.Run("a mark", func(t *testing.T) {
-		e := proven(t)
-		heldBack(t, e, func(r *storev1alpha1.TransactRequest) bool { return writesTo(r, false, "/mark2/") }, func() error {
-			_, err := e.client.MarkCompromised(ctx, connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{Purpose: conformance.PurposeSeal, Scope: "t-1", Generation: 1}))
-			return err
-		})
-	})
 	// replaceUntrusted
 	t.Run("an untrusted wrap that is written over", func(t *testing.T) {
 		s := setup{wraps: seal.WrapsProven, purposes: epochPurposes(true)}
@@ -616,14 +709,130 @@ func TestImportEveryWriteHoldsTheCondition(t *testing.T) {
 			return err
 		})
 	})
+}
+
+// One case for each place of the block that writes with no condition once it is settled.
+func TestImportAWriteOfASettledBlockLooksForTheMarker(t *testing.T) {
+	ctx := context.Background()
+	f := writeFixtures(t)
+	proven, sealNew := f.proven, f.sealNew
+
+	// createWraps
+	t.Run("the first make of a key", func(t *testing.T) {
+		looksFirst(t, func(t *testing.T) (*env, func() error) {
+			e := proven(t)
+			return e, func() error { return sealNew(e) }
+		}, func(r *storev1alpha1.TransactRequest) bool { return writesTo(r, false, "/wrap2/new/") })
+	})
+	// reserve
+	t.Run("the counter of seals", func(t *testing.T) {
+		looksFirst(t, func(t *testing.T) (*env, func() error) {
+			e := start(t, setup{wraps: seal.WrapsProven, limit: conformance.SealsPerGeneration, reserve: 1})
+			e.seal(t, "t-1", "p")
+			return e, func() error {
+				_, err := e.client.Seal(ctx, connect.NewRequest(&sealv1alpha1.SealRequest{Purpose: conformance.PurposeSeal, Scope: "t-1", Address: []string{"a"}, Plaintext: []byte("p")}))
+				return err
+			}
+		}, func(r *storev1alpha1.TransactRequest) bool { return writesTo(r, false, "/count2/") })
+	})
+	// writeMark
+	t.Run("a mark", func(t *testing.T) {
+		looksFirst(t, func(t *testing.T) (*env, func() error) {
+			e := proven(t)
+			return e, func() error {
+				_, err := e.client.MarkCompromised(ctx, connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{Purpose: conformance.PurposeSeal, Scope: "t-1", Generation: 1}))
+				return err
+			}
+		}, func(r *storev1alpha1.TransactRequest) bool { return writesTo(r, false, "/mark2/") })
+	})
 	// makeRoot
 	t.Run("a data key under the root", func(t *testing.T) {
-		e := start(t, setup{underRoot: true})
-		e.seal(t, "t-1", "p")
-		heldBack(t, e, func(r *storev1alpha1.TransactRequest) bool {
+		looksFirst(t, func(t *testing.T) (*env, func() error) {
+			e := start(t, setup{underRoot: true})
+			e.seal(t, "t-1", "p")
+			return e, func() error { return sealNew(e) }
+		}, func(r *storev1alpha1.TransactRequest) bool {
 			return writesTo(r, false, "/new/") && !writesTo(r, false, "count")
-		}, func() error { return sealNew(e) })
+		})
 	})
+}
+
+// A write that meets the marker takes back that the block is settled, and what it holds of the store: when the marker is gone, a seal
+// opens its key from the store again, and makes one where the store has none.
+func TestImportAWriteThatMeetsTheMarkerDropsTheKeys(t *testing.T) {
+	ctx := context.Background()
+	for name, byCondition := range map[string]bool{"read before the write": false, "the condition of the write": true} {
+		t.Run(name, func(t *testing.T) {
+			e := start(t, setup{wraps: seal.WrapsProven})
+			e.seal(t, "t-1", "p")
+			e.seal(t, "t-2", "p")
+			if byCondition {
+				hook := func(*storev1alpha1.TransactRequest) { e.items.set(importMarker) }
+				e.items.beforeTransact.Store(&hook)
+				_, err := e.client.Erase(ctx, connect.NewRequest(&sealv1alpha1.EraseRequest{Scope: "t-2"}))
+				e.items.beforeTransact.Store(nil)
+				wantImporting(t, "erase", err)
+			} else {
+				e.items.set(importMarker)
+				_, err := e.client.MarkCompromised(ctx, connect.NewRequest(&sealv1alpha1.MarkCompromisedRequest{Purpose: conformance.PurposeSeal, Scope: "t-2", Generation: 1}))
+				wantImporting(t, "mark", err)
+			}
+			_, err := e.client.Seal(ctx, connect.NewRequest(&sealv1alpha1.SealRequest{Purpose: conformance.PurposeSeal, Scope: "t-1", Address: []string{"a"}, Plaintext: []byte("p")}))
+			wantImporting(t, "seal with a key that was cached", err)
+			// The store is another one now: nothing of the old one is in it.
+			for _, k := range e.items.keysWith("") {
+				e.items.remove(k)
+			}
+			e.seal(t, "t-1", "p")
+			if len(e.items.keysWith("seal/wrap2/t-1/")) == 0 {
+				t.Error("sealed with a key that the store does not hold")
+			}
+		})
+	}
+}
+
+// The block settles only on an item of the store that is still there after it has read that there is no marker. An Abort that ends
+// between those reads leaves an empty store, and the block remembers nothing.
+func TestImportAbortBetweenTheGatesReads(t *testing.T) {
+	made := start(t, setup{wraps: seal.WrapsProven})
+	envl := made.seal(t, "t-1", "p")
+	fence := importMarker + "/0123456789abcdef"
+	for name, c := range map[string]struct {
+		line string
+		left bool
+	}{
+		"it takes the items of the import with the marker": {line: fence},
+		"an item of the import is left":                    {line: fence, left: true},
+		"it takes the last lines and the marker":           {line: "seal/count2/x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			items := newFakeItems()
+			items.set(importMarker)
+			items.set(c.line)
+			e := start(t, setup{wraps: seal.WrapsProven, items: items, keys: made.keys})
+			ran := false
+			abort := func(key string) {
+				if key == importMarker && !ran {
+					ran = true
+					if !c.left {
+						items.remove(c.line)
+					}
+					items.remove(importMarker)
+				}
+			}
+			items.beforeGet.Store(&abort)
+			if _, err := e.open("t-1", envl); reasonOf(err) != seal.ReasonOpen {
+				t.Fatalf("open on the emptied store: %v", err)
+			}
+			if !ran {
+				t.Fatal("the Abort did not run")
+			}
+			// The next import: a block that had settled would not look for its marker.
+			items.set(importMarker)
+			_, err := e.open("t-1", envl)
+			wantImporting(t, "open", err)
+		})
+	}
 }
 
 // An import may keep further items beside its marker, under the marker's key and a slash. The block does not fall over one.
@@ -666,14 +875,14 @@ func TestImportItemBesideTheMarker(t *testing.T) {
 			}
 		})
 	}
-	// With nothing else under the prefix, and no marker: the store is not empty for the block, and it serves.
+	// With nothing else under the prefix, and no marker: the store is empty for the block, and it serves.
 	items := newFakeItems()
 	items.set(beside)
 	e := start(t, setup{items: items})
 	e.seal(t, "t-1", "p")
 }
 
-// The gate costs a block two store calls in each call until it has found an item, and none after.
+// The gate costs a block three store calls in the calls until it has found an item, and none after.
 func TestImportGateCost(t *testing.T) {
 	e := start(t, setup{wraps: seal.WrapsProven})
 	calls := func() int64 { return e.items.gets.Load() + e.items.queries.Load() + e.items.transacts.Load() }
@@ -694,6 +903,15 @@ func TestImportGateCost(t *testing.T) {
 	if n := count(func() { _, _ = e.open("t-1", s1) }); n != 0 {
 		t.Errorf("an open with a cached key: %d store calls", n)
 	}
+	// A write of a settled block that holds no condition costs one read more, of the marker: here the counter of each seal, its read,
+	// that read and its write.
+	every := start(t, setup{wraps: seal.WrapsProven, limit: conformance.SealsPerGeneration, reserve: 1})
+	every.seal(t, "t-1", "p")
+	gets, writes := every.items.gets.Load(), every.items.transacts.Load()
+	every.seal(t, "t-1", "p")
+	if g, w := every.items.gets.Load()-gets, every.items.transacts.Load()-writes; g != 2 || w != 1 {
+		t.Errorf("a reservation: %d reads and %d writes, want 2 and 1", g, w)
+	}
 	start2 := func() *env {
 		return start(t, setup{wraps: seal.WrapsProven, items: e.items, keys: e.keys})
 	}
@@ -709,15 +927,15 @@ func TestImportGateCost(t *testing.T) {
 		first := count(func() { do(b, "t-1", s1) })
 		then := count(func() { do(b, "t-2", s2) })
 		t.Logf("%s: %d store calls first, %d after", name, first, then)
-		if first-then != 2 {
-			t.Errorf("%s: %d store calls first and %d after, want two more", name, first, then)
+		if first-then != 3 {
+			t.Errorf("%s: %d store calls first and %d after, want three more", name, first, then)
 		}
 	}
 	b := start2()
 	first := count(func() { rewrap(t, b, false) })
 	then := count(func() { rewrap(t, b, false) })
 	t.Logf("rewrap: %d store calls first, %d after", first, then)
-	if first-then != 2 {
-		t.Errorf("rewrap: %d store calls first and %d after, want two more", first, then)
+	if first-then != 3 {
+		t.Errorf("rewrap: %d store calls first and %d after, want three more", first, then)
 	}
 }

@@ -187,23 +187,30 @@ The value is already ciphertext. A host gives the block a namespace of its own o
 
 [`wrapsfile.Import`](wraps-file.md#import) keeps one item, the marker `<prefix>import`, in the store from before its first wrap until the store holds exactly what the file gives. The block looks for it, so that it does not serve from a half-imported store.
 
-**Before an import, update every instance that shares the store, or stop it. Stop every one that has already used the store.** A release before this one does not look for the marker. An instance that has found an item once does not look again.
+**Stop every instance before the store is emptied, also when `Erase` empties it. Wait until no call of theirs can still be on its way. Start none until `Import` has ended without an error, or `Abort` has.** Update every instance that shares the store before an import: a release before this one does not look for the marker.
 
 - **While the marker is there**, an instance that still looks for it answers `unavailable`, reason `importing`, to a call that opens, makes, rotates, rewraps, marks or erases a data key, and changes nothing. A host ends the import with `Import` of the same file, or takes it back with `Abort`, and the next call answers again; no restart is needed. A host that would rather not start then calls [`wrapsfile.State`](wraps-file.md#import).
-- **Every write and every delete** of a wrap, a mark or a seal counter holds the condition that there is no marker, also in an instance that does not look any more: such a call is `importing` too, a `Seal` whose reserved budget has run out among them. What that instance holds in its cache, and what it only reads, it serves as before.
-- **`New` makes no store call.** The first call that needs a data key looks for an item under the prefix and then reads the marker: two store calls. When there is an item and no marker, the instance does not look again, and a call costs what it did before; it does not look again either once it has written an item. On an empty store it remembers nothing: such a call reads the store as holding no data key, whatever a later read shows, and may only make one (marks and counters it reads as they are), so every call looks until the store holds an item.
-- **The condition is one operation of each transaction**, which leaves fewer for the wraps of one key: see [the most recipients](#the-most-recipients). Over DynamoDB it also makes a transaction of a write that was one conditional write before, as the write of a seal counter, once for each `SealReservation` (1024 by default) seals under a key: a transactional write costs twice a plain one and the condition is charged as a write too.
+- **`New` makes no store call.** The first call that needs a data key looks for an item under the prefix, then reads the marker, then reads that item again: three store calls, and two on an empty store. When the item is still there and there is no marker, the instance is *settled*: it does not look again before it opens or serves, and it does not look again either once it has written an item. The items of an import itself, the marker and what lies under it, do not count. On an empty store it remembers nothing: such a call reads the store as holding no data key, whatever a later read shows, and may only make one (marks and counters it reads as they are), so every call looks until the store holds an item.
+- **A write or a delete over what is there** always holds the condition that there is no marker, as one operation of its transaction: a `Rewrap` that adds or removes wraps, an `Erase`, and the write over an untrusted wrap. While the marker is there such a call is `importing` and changes nothing, also in a settled instance.
+- **A first make, a reservation of seals and a mark** hold the same condition while the instance is not settled. A settled instance reads the marker with one `Get` just before the write and then writes without the condition: a reservation stays one conditional write, once for each `SealReservation` (1024 by default) seals under a key, and costs one read more. Where the marker is there the call is `importing`, where it cannot be read it is `unavailable`, reason `store`, and in both nothing is written.
+- **A write that meets the marker** takes back that the instance is settled and drops the data keys it holds in its cache: the next call looks at the store again.
+
+What is left open, where an instance was not stopped:
+
+- A `Seal` from the cache that needs no write makes no store call, so it sees an import only when its cache entry ends or its reservation of seals is used up. With default settings it may go on with a key it holds for up to 15 minutes (`CacheTTL`, an hour at most), also a key that the store does not hold any more; a purpose that counts seals stops sooner, when the reservation of 1024 is used up.
+- A marker that appears between the `Get` and the write, in a store that was emptied while the instance ran, is not seen. The import then ends with `foreign` for an item the block wrote, where the write lands before the import's last comparison.
+- A first make that holds no condition can land beside imported wraps if none of its recipients has an imported wrap of that number.
 
 ### The most recipients
 
-The wraps of one data key are written in one transaction, so the store's limit of a transaction bounds the recipients. The store port does not say its limit, so `New` cannot refuse a list that is too long: the call that would write the wraps is `failed_precondition`, reason `recipients`, and writes nothing.
+The wraps of one data key are written in one transaction, so the store's limit of a transaction bounds the recipients. The store port does not say its limit, so `New` cannot refuse a list that is too long: the call that would write the wraps is `failed_precondition`, reason `recipients`, and writes nothing. Where the transaction holds the [condition on the marker](#while-a-store-is-imported), the condition is one operation of it.
 
-| Store | A first make | A `Rewrap` pass, recipients of one key |
-|---|---|---|
-| DynamoDB (100 writes) | 99 | 99 |
-| a driver with the port's 256 operations | 127 | 128, and 127 where it also writes its own wrap again |
+| Store | A first make on an empty store | A first make beside a key | A `Rewrap` pass, recipients of one key |
+|---|---|---|---|
+| DynamoDB (100 writes) | 99 | 100 | 99 |
+| a driver with the port's 256 operations | 127 | 128 | 128, and 127 where it also writes its own wrap again |
 
-A `Rewrap` counts the wraps it writes, so a key that has many of them already may have more recipients than the table says. A list that is too long for a first make leaves the keys that exist as they are and serves them: take recipients out of the list, or use a store that takes more.
+**Keep a list for DynamoDB at 99 or less:** the key that is made on an empty store, and every `Rewrap`, take no more. A `Rewrap` counts the wraps it writes, so a key that has many of them already may have more recipients than the table says. A list that is too long for a first make leaves the keys that exist as they are and serves them: take recipients out of the list, or use a store that takes more.
 
 ## Data keys under the root
 

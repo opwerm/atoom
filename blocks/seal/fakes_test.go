@@ -196,6 +196,8 @@ type fakeItems struct {
 	fail  atomic.Bool
 	// beforeTransact, when set, runs before each Transact takes its lock: a test uses it to change the store between a listing and a write.
 	beforeTransact atomic.Pointer[func(*storev1alpha1.TransactRequest)]
+	// beforeGet, when set, runs before each Get is answered, with the key: a test uses it to change the store, or to have that Get fail.
+	beforeGet atomic.Pointer[func(key string)]
 	// afterGet, when set, runs after each Get has read the item and before it answers, with the key: a test uses it to change the store
 	// between a read and what the reader does with it.
 	afterGet atomic.Pointer[func(key string)]
@@ -221,6 +223,9 @@ func (f *fakeItems) down() error { return refusal.New(connect.CodeUnavailable, "
 
 func (f *fakeItems) Get(ctx context.Context, req *connect.Request[storev1alpha1.ItemGetRequest]) (*connect.Response[storev1alpha1.ItemGetResponse], error) {
 	f.gets.Add(1)
+	if hook := f.beforeGet.Load(); hook != nil {
+		(*hook)(string(req.Msg.GetKey()))
+	}
 	if f.fail.Load() {
 		return nil, f.down()
 	}

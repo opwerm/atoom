@@ -131,7 +131,7 @@ f, err := wrapsfile.Read(file, expect)
 report, err := wrapsfile.Import(ctx, items, f, wrapsfile.ImportOptions{InstancesStopped: true})
 ```
 
-`InstancesStopped` states that every instance of the block that uses the store is stopped. `Import` refuses without it. **Update every instance that shares the store before an import, or keep it stopped:** an older release does not look for the marker, and an instance that has used the store does not look again ([the block's side](seal-block.md#while-a-store-is-imported)).
+`InstancesStopped` states that every instance of the block that uses the store is stopped. `Import` refuses without it. **Update every instance that shares the store before an import, or keep it stopped:** an older release does not look for the marker, and an instance that has used the store serves what it holds without looking ([the block's side](seal-block.md#while-a-store-is-imported)).
 
 While an import is not finished, one more item is under the prefix, **the marker** `<prefix>import`: the sum of the file, the number of wraps and marks, whether the store was found empty, and a random value of the call that wrote it. The steps:
 

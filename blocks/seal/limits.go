@@ -144,7 +144,7 @@ func (b *Block) reserve(ctx context.Context, ref keyRef) (uint64, error) {
 		if version != 0 {
 			cond.Expect = &storev1alpha1.Condition_Version{Version: version}
 		}
-		_, err = b.transact(ctx, &storev1alpha1.TransactRequest{
+		_, err = b.create(ctx, &storev1alpha1.TransactRequest{
 			Conditions: []*storev1alpha1.Condition{cond},
 			Puts:       []*storev1alpha1.Put{{Key: key, Value: v}},
 		})
@@ -191,7 +191,7 @@ func (b *Block) writeMark(ctx context.Context, ref keyRef) error {
 	if err != nil {
 		return err
 	}
-	_, err = b.transact(ctx, &storev1alpha1.TransactRequest{
+	_, err = b.create(ctx, &storev1alpha1.TransactRequest{
 		Puts: []*storev1alpha1.Put{{Key: []byte(b.stateKey("mark", ref)), Value: v}},
 	})
 	if err != nil {
