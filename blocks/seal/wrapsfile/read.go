@@ -14,6 +14,9 @@ import (
 	"strconv"
 	"strings"
 
+	"google.golang.org/protobuf/proto"
+
+	sealv1alpha1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
 	"atoom.id/blocks/seal/internal/label"
 	"atoom.id/blocks/seal/internal/names"
 	"atoom.id/blocks/seal/internal/wrap"
@@ -36,11 +39,26 @@ type Expect struct {
 	Limits      Limits
 }
 
-// File is a file that Read has taken.
+// File is a file that Read has taken. It keeps the reader it was read from, which Import and Abort read again: it stays open and is not
+// used by anything else meanwhile, and a File is used by one call at a time.
 type File struct {
 	Installation string
 	Domain       string
 	Report       Report // what an import would take, what is skipped, and the sum
+
+	r      io.ReadSeeker
+	expect Expect
+	sums   [][sha256.Size]byte // of the chunks, for the later passes
+}
+
+// entry is a line of a mark or a wrap, as the item it stands for.
+type entry struct {
+	line  int
+	rest  string        // the key of the item, without its prefix
+	value proto.Message // a GenerationMark or a DataKeyWrap
+	data  DataKey       // the data key of the line
+	mark  bool
+	taken bool // an import writes it: it is not erased, revoked or for a recipient that is not configured
 }
 
 var labelPattern = regexp.MustCompile(`^[a-z2-7]{52}$`)
@@ -69,6 +87,11 @@ type reading struct {
 	covered bool
 	bare    []DataKey // the data keys with no wrap that is taken, up to maxNamed
 
+	// The data key of the last wrap line, whatever is done with it, and the lines of it.
+	last      DataKey
+	lastLines int
+
+	emit   func(entry) error // nil when only the check is wanted
 	report Report
 }
 
@@ -89,8 +112,33 @@ func Read(r io.ReadSeeker, x Expect) (*File, error) {
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return nil, fmt.Errorf("wrapsfile: read: %w", err)
 	}
+	rec := newRecorder(r)
+	report, err := scan(rec, x, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &File{Installation: x.Installation, Domain: x.Domain, Report: report, r: r, expect: x, sums: rec.done()}, nil
+}
+
+// again reads the file once more, checks it as Read did, and gives each line of a mark or a wrap to emit. No line is given from a part of
+// the file that is not the one that Read checked.
+func (f *File) again(emit func(entry) error) error {
+	if f == nil || f.r == nil {
+		return errors.New("wrapsfile: the file is not one that Read returned")
+	}
+	if _, err := f.r.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("wrapsfile: read: %w", err)
+	}
+	x := f.expect
+	x.Sum = f.Report.Sum
+	_, err := scan(&verified{r: f.r, sums: f.sums, buf: make([]byte, chunkLen)}, x, emit)
+	return err
+}
+
+// scan is one pass over a file, from where r stands.
+func scan(r io.Reader, x Expect, emit func(entry) error) (Report, error) {
 	st := &reading{
-		br: bufio.NewReaderSize(r, maxHeaderLine+1), hash: sha256.New(), limits: x.Limits.withDefaults(),
+		br: bufio.NewReaderSize(r, maxHeaderLine+1), hash: sha256.New(), limits: x.Limits.withDefaults(), emit: emit,
 		keys: map[string]bool{}, trusted: map[string]bool{}, listed: map[string]bool{}, revoked: map[string]bool{}, erased: map[Line]bool{},
 	}
 	for _, k := range x.Recipients {
@@ -108,21 +156,21 @@ func Read(r io.ReadSeeker, x Expect) (*File, error) {
 	}
 	head, err := st.header(x)
 	if err != nil {
-		return nil, err
+		return Report{}, err
 	}
 	sum, err := st.body(head)
 	if err != nil {
-		return nil, err
+		return Report{}, err
 	}
 	if x.Sum != "" && !strings.EqualFold(x.Sum, sum) {
-		return nil, st.refuse(ReasonExpectedSum)
+		return Report{}, st.refuse(ReasonExpectedSum)
 	}
 	st.closeKey()
 	if len(st.bare) > 0 {
-		return nil, &Refusal{Reason: ReasonUncovered, Keys: st.bare}
+		return Report{}, &Refusal{Reason: ReasonUncovered, Keys: st.bare}
 	}
 	st.report.Sum = sum
-	return &File{Installation: x.Installation, Domain: x.Domain, Report: st.report}, nil
+	return st.report, nil
 }
 
 func (st *reading) refuse(reason Reason) error { return &Refusal{Reason: reason, Line: st.line} }
@@ -132,6 +180,8 @@ func (st *reading) next(most int) ([]byte, error) {
 	st.line++
 	b, err := st.br.ReadSlice('\n')
 	switch {
+	case errors.Is(err, errFileChanged):
+		return nil, errFileChanged
 	case errors.Is(err, bufio.ErrBufferFull):
 		return nil, st.refuse(ReasonLimit)
 	case errors.Is(err, io.EOF):
@@ -343,6 +393,8 @@ func (st *reading) end(head header, o *strictjson.Object) (string, error) {
 	switch _, err := st.br.ReadByte(); {
 	case err == nil:
 		return "", st.refuse(ReasonTrailing)
+	case errors.Is(err, errFileChanged):
+		return "", errFileChanged
 	case !errors.Is(err, io.EOF):
 		return "", fmt.Errorf("wrapsfile: read: %w", err)
 	}
@@ -396,12 +448,16 @@ func (st *reading) mark(o *strictjson.Object) error {
 	if st.marks > st.limits.Marks {
 		return st.refuse(ReasonLimit)
 	}
-	if st.erased[Line{k.Scope, k.Purpose}] {
+	erased := st.erased[Line{k.Scope, k.Purpose}]
+	if erased {
 		st.report.Skipped.Erased++
+	} else {
+		st.report.Marks++
+	}
+	if st.emit == nil {
 		return nil
 	}
-	st.report.Marks++
-	return nil
+	return st.emit(entry{line: st.line, rest: kindMark + key, value: &sealv1alpha1.GenerationMark{Compromised: true}, data: k, mark: true, taken: !erased})
 }
 
 func (st *reading) wrap(o *strictjson.Object) error {
@@ -443,7 +499,8 @@ func (st *reading) wrap(o *strictjson.Object) error {
 	if _, err := wrap.ParsePublic(ephemeral); err != nil {
 		return st.refuse(ReasonKey)
 	}
-	if _, err := st.binary(o, "wrapped", wrappedLen); err != nil {
+	wrapped, err := st.binary(o, "wrapped", wrappedLen)
+	if err != nil {
 		return err
 	}
 	key += "/" + recipient
@@ -461,9 +518,22 @@ func (st *reading) wrap(o *strictjson.Object) error {
 	if !st.trusted[maker] && !st.revoked[maker] {
 		return st.refuse(ReasonMaker)
 	}
+	// An import writes the wraps of one data key in one transaction.
+	if k != st.last {
+		st.last, st.lastLines = k, 0
+	}
+	if st.lastLines++; st.lastLines > maxBatch {
+		return st.refuse(ReasonLimit)
+	}
+	e := entry{line: st.line, rest: kindWrap + key, data: k}
+	if st.emit != nil {
+		e.value = &sealv1alpha1.DataKeyWrap{
+			Purpose: k.Purpose, Generation: k.Generation, Recipient: recipient, Maker: maker, EphemeralPublic: ephemeral, WrappedKey: wrapped,
+		}
+	}
 	if st.erased[Line{k.Scope, k.Purpose}] {
 		st.report.Skipped.Erased++
-		return nil
+		return st.give(e)
 	}
 	if !st.open || k != st.current {
 		st.closeKey()
@@ -477,8 +547,16 @@ func (st *reading) wrap(o *strictjson.Object) error {
 	default:
 		st.report.Wraps++
 		st.covered = true
+		e.taken = true
 	}
-	return nil
+	return st.give(e)
+}
+
+func (st *reading) give(e entry) error {
+	if st.emit == nil {
+		return nil
+	}
+	return st.emit(e)
 }
 
 // closeKey notes the data key read last when none of its wraps is taken.

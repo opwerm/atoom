@@ -1,8 +1,10 @@
-// Package wrapsfile writes the wraps of a seal block's store to a file and checks such a file (blocks/seal/docs/wraps-file.md).
+// Package wrapsfile writes the wraps of a seal block's store to a file, checks such a file and loads it into an empty store
+// (blocks/seal/docs/wraps-file.md).
 //
-// The file holds the proven wraps and the marks of compromised generations. Nothing in it is opened: reading and writing need no private
-// key. Read checks a whole file against what the host's configuration says is trusted; Export writes a file and hands it out only after
-// Read has taken it. There is no import yet.
+// The file holds the proven wraps and the marks of compromised generations. Nothing in it is opened: no call needs a private key. Read
+// checks a whole file against what the host's configuration says is trusted; Export writes a file and hands it out only after Read has
+// taken it; Import writes what Read takes into an empty store, under a marker item that stays until the store holds exactly that, and
+// Abort takes an unfinished import back. The block does not read the marker yet.
 package wrapsfile
 
 import (
@@ -46,6 +48,16 @@ const (
 	ReasonExport       Reason = "export"        // no snapshot, and the options of a read in two passes are not set
 	ReasonChanged      Reason = "changed"       // between the two passes something was written over or deleted
 	ReasonStore        Reason = "store"         // a store call failed
+)
+
+// The reasons of Import and Abort beside ReasonNothing, ReasonSum and ReasonStore.
+const (
+	ReasonNotEmpty  Reason = "not_empty"  // the store holds an item under the prefix
+	ReasonImporting Reason = "importing"  // there is a marker of a form that this release does not read
+	ReasonOtherFile Reason = "other_file" // the marker is of the import of another file
+	ReasonDiffers   Reason = "differs"    // an item is there with another value than its line
+	ReasonForeign   Reason = "foreign"    // the store holds not exactly what the file gives
+	ReasonFenced    Reason = "fenced"     // another Import or Abort took over, or the marker was removed
 )
 
 // The block's defaults (seal.DefaultProvenWrapDomain, seal.DefaultKeyPrefix), which a test holds them to: this package does not link
@@ -92,6 +104,10 @@ const (
 	maxKeys         = 256
 	maxInstallation = 1024
 	maxDomain       = 64
+
+	// maxBatch is the most items that an import writes or deletes in one transaction, and so the most wraps of one data key: with the
+	// condition on the marker it is 100 writes, what the strictest driver of the port takes.
+	maxBatch = 99
 )
 
 // Limits bound a file. The same limits go to Export and to Read. A zero field is its default.
@@ -124,10 +140,12 @@ type Skipped struct {
 
 // Report counts what a call took.
 type Report struct {
-	Wraps   uint64
-	Marks   uint64
-	Skipped Skipped
-	Sum     string // the SHA-256 of the file, as its end line has it
+	Wraps      uint64 // Read and Export: wraps taken; Import: written by this call; Abort: deleted by this call
+	Marks      uint64 // the same for marks
+	WrapsThere uint64 // Import: wraps that were in the store already, from an earlier call
+	MarksThere uint64 // the same for marks
+	Skipped    Skipped
+	Sum        string // the SHA-256 of the file, as its end line has it
 }
 
 func p384(keys []*ecdh.PublicKey) error {
