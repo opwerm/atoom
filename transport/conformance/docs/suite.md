@@ -11,8 +11,8 @@ The cases of `transport_suite`, in the order they run. Each one speaks the contr
 | `a_redelivered_or_repeated_message_is_one_message` | a message is emitted twice under one id (a retry; both emits are answered), taken by a consumer that goes away without acknowledging, and taken again by the next: it comes at least twice, every delivery carries the payload emitted, whole, and a consumer that keeps one message for each id ends with one; acknowledged under every id it came with, it does not come again |
 | `malformed_emits` | an emit with no message, with an empty id and with an empty payload is `invalid_argument`, reason `schema`, field `message`, `message.id` and `message.payload` |
 | `capabilities_names_the_emitter_of_a_delivery` | `Capabilities`, asked twice, answers the same, with a name that is not empty; a message emitted then is delivered under exactly that name |
-| `capabilities_stores_nothing` | after a message was delivered, calls of `Capabilities` alone come before the next emit, and the next delivery is that message |
-| `the_size_told_is_accepted` | a message whose encoding is exactly `max_message_bytes` is taken and delivered whole, one octet more is `invalid_argument`, reason `bound`, field `message`; skipped when the size told is 0 |
+| `capabilities_stores_nothing` | after a message was delivered, calls of `Capabilities` alone come before the next emit, and the next delivery is that message; nobody else may emit into the driver meanwhile, or the case fails |
+| `the_size_told_is_accepted` | a message whose encoding is exactly `max_message_bytes` is taken and delivered whole, one octet more is `invalid_argument`, reason `bound`, field `message`; a size of 0 is "not told", and the case passes with nothing to check |
 | `the_consumer_side_refuses` | only for a driver with two sockets: `Capabilities` on the consumer's is `unimplemented` |
 
 The three cases of `Capabilities` are skipped for a driver that answers it with `unimplemented`.

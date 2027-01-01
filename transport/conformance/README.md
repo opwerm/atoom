@@ -9,6 +9,8 @@ The conformance kit of the [transport port](../docs/transport-port.md): the case
 
 The suite emits messages of its own (their id starts with `conformance-<run>-`), takes them from the driver and acknowledges them, and looks only at those: a message that another emitter left in the queue is not judged and not acknowledged. It is one consumer's suite, so run it against a driver that nobody else consumes from.
 
+One case, `capabilities_stores_nothing`, also needs that nobody else emits into the driver while the suite runs: a message of another emitter between its two messages fails it.
+
 ```sh
 cargo build -p atoom-transport-spool -p atoom-transport-conformance
 mkdir -m 0700 /tmp/spool /tmp/socks
