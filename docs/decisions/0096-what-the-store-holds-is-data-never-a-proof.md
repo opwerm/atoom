@@ -1,6 +1,6 @@
 # 0096. What the store holds is data, never a proof
 
-Status: proposed. Built, released in 0.38.0; this text was published later ([what a user reads](../security-0.38-0.42.md)). What 0.40.1 and 0.42.0 added is [below](#what-came-after). It amends [0040](0040-one-wrap-method-for-the-seal-block.md) (the form of a wrap), and [0024](0024-the-rotation-ring-of-the-token-block.md) and [0050](0050-working-keys-are-wrapped-and-the-token-blocks-ring-mints-its-own-generations.md) (what a ring believes). It keeps [0079](0079-the-key-and-seal-contracts-do-not-break.md), with one rule of it replaced (below).
+Status: accepted, 2027-01-01 (the owner's decision). Built, released in 0.38.0; this text was published later ([what a user reads](../security-0.38-0.42.md)). What 0.40.1 and 0.42.0 added is [below](#what-came-after). It amends [0040](0040-one-wrap-method-for-the-seal-block.md) (the form of a wrap), and [0024](0024-the-rotation-ring-of-the-token-block.md) and [0050](0050-working-keys-are-wrapped-and-the-token-blocks-ring-mints-its-own-generations.md) (what a ring believes). It keeps [0079](0079-the-key-and-seal-contracts-do-not-break.md), with one rule of it replaced (below).
 
 ## Context
 
