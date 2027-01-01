@@ -53,6 +53,7 @@ Both count items, not data keys: one data key has an item for each recipient. A 
 | any other line | 4096 octets, fixed |
 | keys in the header | 256, fixed |
 | installation | 1 to 1024 octets, fixed |
+| domain | 1 to 64 octets, fixed |
 | wrap lines of one data key | 99, fixed |
 
 The keys in the header are the recipients and the makers that wraps name, former ones included. A `Rewrap` with `remove_unlisted` takes recipients and former makers out of the store.
@@ -225,7 +226,7 @@ The course for the day when the store or the main key is lost. Do the steps in t
 
 1. **Stop every instance** that uses the store, and update each to the release of the program. None starts until a step below says so.
 2. **Take an empty store:** a new table, schema or database, or remove every item under the prefix with the engine's own tool. `Erase` of every scope, the installation's own included, also leaves nothing, but it takes a running instance, which is stopped again after it. Keep a copy of what was there.
-3. **Read the file** with `Sum`, `Erased`, and `Recipients` = the recovery key alone, `FormerMakers` = the old main key and every other key that made a wrap. Look at the report. A refusal `unreadable` or `first_form` says how many items the file does not have: accept it only when you know why. (Where the main key is not lost, take `Recipients` = the main key and the recovery key, import, and start the instances as before: the steps 5 to 7 are not needed.)
+3. **Read the file** with `Sum`, `Erased`, and `Recipients` = the recovery key alone, `FormerMakers` = the old main key and every other key that made a wrap. Look at the report. A refusal `unreadable` or `first_form` says how many items the file does not have: accept it only when you know why. (Where the main key is not lost, take `Recipients` = the main key and the recovery key, import, start one instance as before, open a value of every purpose, and go on at step 8.)
 4. **Import** with `InstancesStopped`. After an error, call it again with the same file, or `Abort`.
 5. **Start one instance with the recovery key as its wrapping key,** before any service calls it: `Recipients` = itself and the new main key's public key, `FormerMakers` as in step 3, no purpose with `ReplaceUntrusted`. It declares the data-key purposes; the file holds no signing key. **Open a value of every seal purpose, and make a hash of every `Mac` purpose with `existing`** and compare it with a known one.
 6. **`Rewrap` with `remove_unlisted`** on that instance. It writes the wraps for the new main key, writes the recovery key's own wraps again as its maker, and removes those of the old main key. It must answer without an error, and no `wrap.untrusted` fact may be told. Stop the instance.
