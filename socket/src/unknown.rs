@@ -8,7 +8,12 @@
 //!
 //! [`serve`](crate::serve), [`serve_tls`](crate::serve_tls) and [`in_process`](crate::in_process) add [`UnknownNames`] to every
 //! service they make; a host that makes a `ConnectRpcService` of its own adds it itself, as it adds [`NoEcho`](crate::NoEcho). It
-//! runs after the guard and after the host's own interceptors, so a caller that is not admitted learns nothing of the contract.
+//! runs after the guard, so a caller that the guard turns away learns nothing of the contract, and before the host's own
+//! interceptors, so that they decide nothing from a request that is refused. In process there is no guard: a host's rule of who
+//! may call is one of those interceptors, and does not see a call that is refused here.
+//!
+//! A `google.protobuf.Any` is not opened, in JSON or in binary: no contract of atoom has one, and a host that has one checks what
+//! it unpacks.
 
 use std::sync::{Arc, LazyLock, OnceLock};
 

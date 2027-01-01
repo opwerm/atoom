@@ -244,17 +244,16 @@ pub async fn serve(
     service = service
         .with_interceptor(NoEcho)
         .with_interceptor(Refuser)
-        .with_interceptor(Mark);
+        .with_interceptor(Mark)
+        // The rule on unknown names: after the guard, and before the host's own, so that what they decide from a request is not
+        // decided from one that is refused.
+        .with_interceptor(cfg.unknown_names);
     // The host's own, after the guard: they see only the calls it admitted.
     for i in cfg.interceptors {
         service = service.with_interceptor_arc(i);
     }
-    // After the guard, so that a refused call is refused before its headers are read. Every server hands the call down. The rule
-    // on unknown names comes after the host's own rules: a caller they turn away learns nothing of the contract.
-    service = service
-        .with_interceptor(Inherit)
-        .with_interceptor(cfg.unknown_names)
-        .with_interceptor(NoEcho);
+    // After the guard, so that a refused call is refused before its headers are read. Every server hands the call down.
+    service = service.with_interceptor(Inherit).with_interceptor(NoEcho);
     tracing::info!(socket = %cfg.socket.display(), "listening");
 
     let graceful = GracefulShutdown::new();
