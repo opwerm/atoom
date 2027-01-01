@@ -174,9 +174,9 @@ if err != nil || m != nil {
 | `importing` | there is a marker that this release does not read |
 | `fenced` | another `Import` or `Abort` took over, or the marker was removed |
 | `differs` | an item is there with another value than its line; `Refusal.Line` |
-| `foreign` | the prefix does not hold exactly what the file gives |
+| `foreign` | the prefix does not hold exactly what the file gives; `Refusal.Count` says how many items and lines, `Refusal.Keys` which data keys |
 | `sum` | the file is not the one that `Read` checked |
-| `store` | a store call failed, or its answer was lost |
+| `store` | a store call failed, or its answer was lost; `errors.Unwrap` gives the error of the call |
 
 ## What the file does not hold
 

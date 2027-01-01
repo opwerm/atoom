@@ -600,11 +600,12 @@ func TestWrapsImportForeign(t *testing.T) {
 	for _, c := range []struct {
 		name, key string
 		reason    wrapsfile.Reason
+		named     []wrapsfile.DataKey // of a foreign item
 	}{
-		{"an item of no line", "seal/wrap2/zzz/data/1/x", wrapsfile.ReasonForeign},
-		{"a counter", "seal/count2/-/data/1", wrapsfile.ReasonForeign},
-		{"a wrap of the first form", "seal/wrap/-/data/1/x", wrapsfile.ReasonForeign},
-		{"another value of a line", later, wrapsfile.ReasonDiffers},
+		{"an item of no line", "seal/wrap2/zzz/data/1/x", wrapsfile.ReasonForeign, []wrapsfile.DataKey{{Scope: "zzz", Purpose: "data", Generation: 1}}},
+		{"a counter", "seal/count2/-/data/1", wrapsfile.ReasonForeign, nil},
+		{"a wrap of the first form", "seal/wrap/-/data/1/x", wrapsfile.ReasonForeign, []wrapsfile.DataKey{{Purpose: "data", Generation: 1}}},
+		{"another value of a line", later, wrapsfile.ReasonDiffers, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			items := memoryItems(t)
@@ -618,9 +619,14 @@ func TestWrapsImportForeign(t *testing.T) {
 			if state(t, items) == nil {
 				t.Fatal("the marker is gone")
 			}
-			// Abort takes what is of the file and leaves the other item, with the marker.
+			wantStray(t, err, c.reason, c.named)
+			// Abort takes what is of the file and leaves the other item, with the marker. An item at a line's key with another value is
+			// foreign to it, and its data key is the line's.
 			_, err = doAbort(items, f)
 			wantRefusal(t, err, wrapsfile.ReasonForeign)
+			if c.reason == wrapsfile.ReasonForeign {
+				wantStray(t, err, c.reason, c.named)
+			}
 			left := dump(t, items, "seal/")
 			if len(left) != 3 || left[c.key] != "foreign" || left["seal/import"] == "" {
 				t.Fatalf("%d items left", len(left))
@@ -641,12 +647,38 @@ func TestWrapsImportForeign(t *testing.T) {
 			}
 		}}
 		_, err := doImport(h, f)
-		wantRefusal(t, err, wrapsfile.ReasonForeign)
+		var r *wrapsfile.Refusal
+		if !errors.As(err, &r) || r.Reason != wrapsfile.ReasonForeign || r.Count != 1 || len(r.Keys) != 1 || !strings.Contains(later, r.Keys[0].Scope) {
+			t.Fatal(err)
+		}
 		if _, err := doImport(items, f); err != nil {
 			t.Fatal(err)
 		}
 		holds(t, items, s.items)
 	})
+}
+
+// wantStray holds a foreign refusal to name the one item in its members and not in its text.
+func wantStray(t *testing.T, err error, reason wrapsfile.Reason, keys []wrapsfile.DataKey) {
+	t.Helper()
+	var r *wrapsfile.Refusal
+	if !errors.As(err, &r) || r.Reason != reason {
+		t.Fatal(err)
+	}
+	if reason == wrapsfile.ReasonForeign && (r.Count != 1 || !slices.Equal(r.Keys, keys) || strings.Contains(r.Error(), "zzz")) {
+		t.Fatalf("%d items, keys %v: %v", r.Count, r.Keys, r)
+	}
+}
+
+// A store call that fails keeps its cause, outside the text.
+func TestWrapsImportStoreCause(t *testing.T) {
+	s := newSource(t, 5, keysOfTests(t)...)
+	f := s.read(t)
+	_, err := doImport(&hooked{ItemServiceClient: memoryItems(t), lose: 1}, f)
+	wantRefusal(t, err, wrapsfile.ReasonStore)
+	if !errors.Is(err, errStopped) || strings.Contains(err.Error(), "stopped") {
+		t.Fatal(err)
+	}
 }
 
 // A later call takes over: the earlier one is fenced.

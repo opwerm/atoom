@@ -86,9 +86,17 @@ type Refusal struct {
 	Reason Reason
 	Line   int // the line of the file, from 1; 0 when no line is at fault
 	// Keys are up to 100 data keys at fault, with uncovered, unknown_label and unreadable (those whose item's key can be read).
-	Keys  []DataKey
-	Count uint64 // with unreadable and omitted: how many items
+	Keys []DataKey
+	// Count is how many items: with unreadable and omitted those left out, with foreign those too many and the lines that are missing (0
+	// when an item changed under an Abort). With foreign, Keys are the data keys of those items and lines, where an item's key can be read.
+	Count uint64
+	cause error // with store: the error of the store call
 }
+
+// Unwrap is the error of the store call that failed, with the reason store; nil else. It is what a driver or a transport answered: the
+// drivers of this repository answer a code and a fixed reason, and nothing of the engine's text. This package holds no private key and
+// no data key, so no call of it sends one; what another handler or transport puts into its errors is the host's to know.
+func (r *Refusal) Unwrap() error { return r.cause }
 
 func (r *Refusal) Error() string {
 	if r.Line == 0 {
