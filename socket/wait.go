@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"syscall"
 	"time"
 )
 
@@ -19,8 +20,15 @@ const waitStep = 100 * time.Millisecond
 // with nobody behind it is not listening. Each look opens a connection and closes it, and sends nothing.
 //
 // When the limit is over the error is ErrNotListening, with the error of the last look behind it. When ctx ends, it is ctx.Err().
+// An empty path, and one that the kernel does not take for its length, is an error at once: no wait repairs it.
+//
+// A listener whose queue of connections is full refuses a look, which is made again. One that never accepts is listening as long as
+// the kernel queues the connection.
 func WaitFor(ctx context.Context, path string, limit time.Duration) error {
 	var dialer net.Dialer
+	if path == "" {
+		return errors.New("socket: wait for a socket: no path")
+	}
 	begun := time.Now()
 	for {
 		if err := ctx.Err(); err != nil {
@@ -33,6 +41,9 @@ func WaitFor(ctx context.Context, path string, limit time.Duration) error {
 		}
 		if ended := ctx.Err(); ended != nil {
 			return ended
+		}
+		if errors.Is(err, syscall.EINVAL) { // the address itself: too long
+			return fmt.Errorf("socket: wait for a socket: %w", err)
 		}
 		left := limit - time.Since(begun)
 		if left <= 0 {
