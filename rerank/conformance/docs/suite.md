@@ -15,7 +15,7 @@ Two scores of one pair are the same when they differ by at most a hundredth of t
 | `a_candidate_over_a_limit_is_bound_in_its_score` | over `pair_bytes`, and over `pair_tokens` where the driver counts: `bound` in its place |
 | `a_question_over_a_limit_refuses_the_call` | over `question_bytes`, and over `pair_tokens` where the driver counts: the call is `bound` |
 | `a_call_over_a_limit_is_bound` | one candidate over `candidates`, a byte over `call_bytes` |
-| `a_wrong_request_is_schema` | no question, no candidates, no reach, an unknown reach |
+| `a_wrong_request_is_schema` | no question, no candidates, no reach; a reach that the enum does not declare is `invalid_argument` `unknown_name` |
 | `a_wider_reach_than_allowed_is_refused` | `reach`, and other regions for a hosted driver (skipped for a driver of the machine) |
 | `a_call_over_the_places_is_busy` | every place at once, and one call more is `busy` (skipped over 8 places, or when the calls are too short) |
 | `a_call_that_is_given_up_leaves_the_driver_working` | calls cancelled, more than the places |

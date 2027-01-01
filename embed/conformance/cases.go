@@ -13,6 +13,8 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"atoom.id/common/codec"
+	"atoom.id/common/refusal"
 	"atoom.id/embed"
 	embedv1alpha1 "atoom.id/embed/gen/atoom/embed/v1alpha1"
 )
@@ -353,13 +355,20 @@ func wrongRequest(r *run) {
 	for what, change := range map[string]func(*embedv1alpha1.EmbedRequest){
 		"no texts":     func(q *embedv1alpha1.EmbedRequest) { q.Texts = nil },
 		"no role":      func(q *embedv1alpha1.EmbedRequest) { q.Role = 0 },
-		"unknown role": func(q *embedv1alpha1.EmbedRequest) { q.Role = 7 },
 		"no reach":     func(q *embedv1alpha1.EmbedRequest) { q.AllowedReach = 0 },
 	} {
 		req := r.request(document, "a text")
 		change(req)
 		_, err := r.send(req)
 		r.refused(what, err, embed.ReasonSchema)
+	}
+
+	// A number that the enum does not declare is an unknown name: the server refuses it before the driver sees it.
+	req := r.request(document, "a text")
+	req.Role = 7
+	_, err := r.send(req)
+	if reason, _ := refusal.Reason(err); reason != codec.ReasonUnknownName || connect.CodeOf(err) != connect.CodeInvalidArgument {
+		r.errorf("unknown role: %v, want %s", err, codec.ReasonUnknownName)
 	}
 }
 
