@@ -330,7 +330,9 @@ func (s *Service) Capabilities(ctx context.Context, _ *connect.Request[transport
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&transportv1alpha1.CapabilitiesResponse{Emitter: name, MaxMessageBytes: uint32(min(uint64(s.max), math.MaxUint32))}), nil
+	// A host may set a bound past what the field holds: it is told as the most the field holds.
+	size := uint32(min(uint64(s.max), math.MaxUint32)) //nolint:gosec // New refuses a negative bound, and min holds it to what fits
+	return connect.NewResponse(&transportv1alpha1.CapabilitiesResponse{Emitter: name, MaxMessageBytes: size}), nil
 }
 
 // Emit publishes one message and waits for JetStream to store it.
