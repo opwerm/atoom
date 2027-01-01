@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	"atoom.id/search"
 	searchv1alpha1 "atoom.id/search/gen/atoom/search/v1alpha1"
@@ -1542,7 +1543,8 @@ func bestMatch(r *run) {
 		r.refused("the token of another order", err, connect.CodeInvalidArgument, search.ReasonArgument, "page_token")
 	}
 	_, err := r.c.Read.Search(r.ctx, connect.NewRequest(&searchv1alpha1.SearchRequest{Query: q("apple"), Order: 99}))
-	r.refused("an order that is not one", err, connect.CodeInvalidArgument, search.ReasonArgument, "order")
+	// A number that the enum does not declare is an unknown name: the server refuses it before the engine sees it.
+	r.refused("an order that is not one", err, connect.CodeInvalidArgument, codec.ReasonUnknownName, "order")
 }
 
 func bestMatchIsBounded(r *run) {
