@@ -176,7 +176,7 @@ func New(opts Options) (*Service, error) {
 
 // Handler returns the Connect handler of the key-store service, to mount on a server or an in-memory transport.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.HandlerOptions(opts...)...)
+	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.CoreHandlerOptions(opts...)...)
 }
 
 // Run serves the key-store port on the host's server until ctx ends.

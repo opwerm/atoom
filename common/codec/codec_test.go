@@ -118,11 +118,17 @@ func TestAMalformedMessageIsNotEchoed(t *testing.T) {
 	}
 }
 
-// An unknown member is left out, as before.
-func TestAnUnknownMemberIsDiscarded(t *testing.T) {
-	status, answer := post(t, server[commonv1alpha1.Refusal](t, codec.HandlerOptions()...), "application/json", []byte(`{"unknown":1}`))
-	if status != http.StatusOK {
-		t.Errorf("%d %s", status, answer)
+// An unknown member is refused (record 0104), and left out where the refusal is off, as before.
+func TestAnUnknownMemberIsRefused(t *testing.T) {
+	for _, contentType := range jsonTypes {
+		status, answer := post(t, server[commonv1alpha1.Refusal](t, codec.HandlerOptions()...), contentType, []byte(`{"unknown":1}`))
+		if status != http.StatusBadRequest || !strings.Contains(string(answer), "unknown_name") {
+			t.Errorf("%s: %d %s", contentType, status, answer)
+		}
+		status, answer = post(t, server[commonv1alpha1.Refusal](t, codec.CoreHandlerOptions()...), contentType, []byte(`{"unknown":1}`))
+		if status != http.StatusOK {
+			t.Errorf("%s, off: %d %s", contentType, status, answer)
+		}
 	}
 }
 

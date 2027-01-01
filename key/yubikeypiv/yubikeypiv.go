@@ -822,7 +822,7 @@ func (s *Service) Ecdh(ctx context.Context, req *connect.Request[keyv1alpha1.Ecd
 // Handler returns the Connect handler of the key-store service, to mount on a server or an in-memory transport. The admin service is
 // served by ServeAdmin only: it is never mounted beside this one.
 func (s *Service) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.HandlerOptions(opts...)...)
+	return keyv1alpha1connect.NewKeyStoreServiceHandler(s, codec.CoreHandlerOptions(opts...)...)
 }
 
 // Run opens the card and serves the key-store port on the host's server, the PIN release on the host's other server when it has one

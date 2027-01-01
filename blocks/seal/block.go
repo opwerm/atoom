@@ -251,7 +251,7 @@ func (s *sweeper) halt() {
 
 // Handler returns the path and the handler of SealService, to mount on a socket's mux or on an in-memory transport.
 func (b *Block) Handler(opts ...connect.HandlerOption) (string, http.Handler) {
-	return sealv1alpha1connect.NewSealServiceHandler(b, codec.HandlerOptions(opts...)...)
+	return sealv1alpha1connect.NewSealServiceHandler(b, codec.CoreHandlerOptions(opts...)...)
 }
 
 // Recipient is this instance's recipient label: the lower-case base32 of the RFC 7638 thumbprint of its wrapping key. It is empty with

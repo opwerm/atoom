@@ -197,7 +197,7 @@ func ServeAdmin(ctx context.Context, cfg AdminConfig, s *Service) error {
 	if err != nil {
 		return err
 	}
-	path, h := keyv1alpha1connect.NewUnlockServiceHandler(admin{s: s}, codec.HandlerOptions(connect.WithReadMaxBytes(adminReadLimit))...)
+	path, h := keyv1alpha1connect.NewUnlockServiceHandler(admin{s: s}, codec.CoreHandlerOptions(connect.WithReadMaxBytes(adminReadLimit))...)
 	mux := http.NewServeMux()
 	mux.Handle(path, h)
 	var protocols http.Protocols

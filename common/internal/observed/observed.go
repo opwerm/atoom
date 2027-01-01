@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/internal/unknown"
 	"atoom.id/common/observe"
 	"atoom.id/common/refusal"
 )
@@ -76,7 +77,12 @@ func outcome(err error) observe.Outcome {
 		code = connect.CodeUnknown
 	}
 	reason, _ := refusal.Reason(err)
-	return observe.Classify(code.String(), reason)
+	out := observe.Classify(code.String(), reason)
+	var refused *unknown.Refused
+	if errors.As(err, &refused) {
+		out.UnknownField = refused.Field
+	}
+	return out
 }
 
 // panicked is the outcome of a call whose handler panicked: what recovers it, further out, answers so.
