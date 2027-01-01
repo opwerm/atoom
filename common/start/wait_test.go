@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -90,20 +92,46 @@ func TestWaitGivesUp(t *testing.T) {
 		if !errors.As(err, &other) || !errors.Is(err, other) {
 			t.Fatalf("the error of try is not found: %v", err)
 		}
-		if got, want := err.Error(), "the database: not there yet, gave up after 5s"; got != want {
+		want := fmt.Sprintf("the database: not there yet, gave up after 5s and %d attempts", len(at))
+		if got := err.Error(); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
 		if n := strings.Count(out.String(), "\n"); n != len(at)-1 {
 			t.Errorf("%d log lines for %d pauses", n, len(at)-1)
 		}
-		for _, want := range []string{`what="the database"`, `reason="not there yet"`, "pause="} {
+		if n := strings.Count(out.String(), "level=WARN "); n != len(at)-1 {
+			t.Errorf("%d warnings for %d pauses: %s", n, len(at)-1, out.String())
+		}
+		for _, want := range []string{`what="the database"`, `reason="not there yet"`, "pause=1"} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("the log has no %s: %s", want, out.String())
 			}
 		}
+		t.Log(strings.SplitN(out.String(), "\n", 2)[0])
 		if strings.Contains(out.String(), "hunter2") {
 			t.Errorf("the log holds the text of the other side: %s", out.String())
 		}
+	})
+}
+
+// In a JSON log the pause is a text too, to a tenth of a second, and a program that keeps only warnings sees each one.
+func TestWaitLogLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		log := slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		at, err := attempts(t, start.Wait{Max: 2 * time.Minute, Log: log}, 1000)
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if len(lines) != len(at)-1 {
+			t.Fatalf("%d lines for %d pauses", len(lines), len(at)-1)
+		}
+		pause := regexp.MustCompile(`"level":"WARN".*"pause":"(\d+(\.\d)?s|\d00ms|0s)"`)
+		for _, line := range lines {
+			if !pause.MatchString(line) {
+				t.Errorf("%s", line)
+			}
+		}
+		t.Log(lines[1])
+		t.Log(err)
 	})
 }
 
@@ -167,6 +195,9 @@ func TestWaitOneAttempt(t *testing.T) {
 			var other *otherSide
 			if len(at) != 1 || !errors.As(err, &other) || strings.Contains(err.Error(), secret) {
 				t.Errorf("%d attempts, %v", len(at), err)
+			}
+			if got, want := err.Error(), "the database: not there yet, gave up after 0s and 1 attempt"; got != want {
+				t.Errorf("%q, want %q", got, want)
 			}
 		})
 	}
