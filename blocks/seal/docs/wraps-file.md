@@ -14,7 +14,7 @@ UTF-8, one JSON object on each line, each line ends with `\n`. The order is: the
 | --- | --- |
 | header | `format` = `atoom.seal.wraps.v1`; `installation`; `domain` (the domain of the proven wraps); `keys`: a list of `{label, public}` (97 octets, SEC1), one for each label that a wrap names; `wraps`, `marks`: the counts |
 | mark | `{"mark":{scope, purpose, generation}}` |
-| wrap | `{"wrap":{scope, purpose, generation, recipient, maker, ephemeral (97 octets), wrapped (40 octets), now (optional, only true)}}` |
+| wrap | `{"wrap":{scope, purpose, generation, recipient, maker, ephemeral (97 octets), wrapped (40 octets)}}` |
 | end | `{"end":"<SHA-256, lower-case hex, of all octets before this line>"}` |
 
 An example with made-up values, long strings cut:
@@ -26,8 +26,7 @@ An example with made-up values, long strings cut:
 {"end":"5f1c…"}
 ```
 
-A label is that of the block: the lower-case base32 of the RFC 7638 thumbprint of the key. `scope` and `purpose` pass the block's own rules for them, so no line names a key outside `wrap2/` and `mark2/`. `generation` is a plain integer, 1 to 4294967295. `now` is kept for a later use; a reader ignores it, and `Export` never writes it.
-
+A label is that of the block: the lower-case base32 of the RFC 7638 thumbprint of the key. `scope` and `purpose` pass the block's own rules for them, so no line names a key outside `wrap2/` and `mark2/`. `generation` is a plain integer, 1 to 4294967295.
 A member is never added to this form. Another form takes another `format`, which a reader of this one refuses.
 
 ## Limits

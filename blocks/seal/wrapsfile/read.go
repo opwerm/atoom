@@ -461,18 +461,8 @@ func (st *reading) mark(o *strictjson.Object) error {
 }
 
 func (st *reading) wrap(o *strictjson.Object) error {
-	required := []string{"scope", "purpose", "generation", "recipient", "maker", "ephemeral", "wrapped"}
-	for _, name := range required {
-		if _, ok := o.Get(name); !ok {
-			return st.refuse(ReasonMember)
-		}
-	}
-	now, hasNow := o.Get("now")
-	if want := len(required); len(o.Keys) != want && (!hasNow || len(o.Keys) != want+1) {
+	if !o.Exactly("scope", "purpose", "generation", "recipient", "maker", "ephemeral", "wrapped") {
 		return st.refuse(ReasonMember)
-	}
-	if hasNow && now != true {
-		return st.refuse(ReasonValue)
 	}
 	k, key, err := st.address(o)
 	if err != nil {
