@@ -36,7 +36,7 @@ path, h := svc.Handler()
 // Mount (path, h) on an in-memory transport and call it through the generated client.
 ```
 
-The transport, the deadline and the correlation id, and what is missing in process (a peer: who may call is the host's rule) are on [in process](../../../socket/docs/in-process.md#go-the-connect-handler-on-an-in-memory-transport), and `service_test.go` of the module runs the driver that way: reads, refusals, `Watch`, and the deadline and the id reaching the handler.
+The transport, the deadline and the correlation id, and what is missing in process (a peer: who may call is the host's rule) are on [in process](../../../socket/docs/in-process.md#go-socketinprocess), and `service_test.go` of the module runs the driver that way: reads, refusals, `Watch`, and the deadline and the id reaching the handler.
 
 A host that serves the handler on a server of its own uses `Run(ctx, opts, host)` with a `Host{Serve: ...}`; a host with rules of its own passes its interceptors in `Host.HandlerOptions` (or to `Handler`).
 
