@@ -84,6 +84,11 @@ const existingHint = "under Entries: EntriesProven no data key is made for a rin
 	"stop every instance of the ring and run it once with EntriesUnproven; a key that does not open is put right or removed at the " +
 	"seal block first (docs/token-block.md, The move)"
 
+// wrapHint is what a proof that was refused for reason wrap says where the block may have a data key made: the seal block writes over
+// none that is there.
+const wrapHint = "a data key of the proofs that does not open is put right or removed at the seal block; one that is not wrapped for " +
+	"it yet needs a Rewrap (docs/token-block.md, The proof of an entry)"
+
 // checkWait is a pair the seal block could not check: the error it answered and when it is asked again.
 type checkWait struct {
 	err   error
@@ -193,6 +198,9 @@ func (b *Block) mac(ctx context.Context, p Purpose, input []byte, existing bool)
 	case err != nil && existing:
 		return nil, fmt.Errorf("%w (%s): %w", errMac, existingHint, err)
 	case err != nil:
+		if reason, _ := refusal.Reason(err); reason == seal.ReasonWrap {
+			return nil, fmt.Errorf("%w (%s): %w", errMac, wrapHint, err)
+		}
 		return nil, fmt.Errorf("%w: %w", errMac, err)
 	case len(res.Msg.GetMac()) != proofLen:
 		return nil, errMac
