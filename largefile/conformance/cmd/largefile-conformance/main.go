@@ -50,6 +50,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stderr, "largefile-conformance: a_malformed_request_is_not_echoed:", err)
 			return 1
 		}
+		if err := codec.CheckUnknownName(ctx, socket.Client(*path), "http://largefile", p); err != nil {
+			_, _ = fmt.Fprintln(stderr, "largefile-conformance: an_unknown_name_is_refused:", err)
+			return 1
+		}
 	}
 	o := conformance.Options{CallTimeout: *timeout, Delete: conformance.DialDelete(*path), Deletes: *deletes}
 	code := 0
