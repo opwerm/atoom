@@ -327,10 +327,12 @@ func (s *Service) emitter(ctx context.Context) (string, error) {
 	return name, nil
 }
 
-// carried says whether a name reaches the consumer as it is: the header of a NATS message loses white space at either end and turns CR
-// and LF into spaces, and a delivery holds UTF-8 only. Every other control character is refused with them.
-func carried(name string) bool {
-	return utf8.ValidString(name) && textproto.TrimString(name) == name && !strings.ContainsFunc(name, unicode.IsControl)
+// carried says whether a header of a NATS message holds a value as it is: it loses white space at either end and turns CR and LF
+// into spaces, and a delivery holds UTF-8 only. Every other control character is refused with them. It holds the emitter's name, which
+// reaches the consumer in a header, and a message's id, by which JetStream drops a repeated publish: two ids that the header makes one
+// would be one message.
+func carried(value string) bool {
+	return utf8.ValidString(value) && textproto.TrimString(value) == value && !strings.ContainsFunc(value, unicode.IsControl)
 }
 
 // Capabilities says under which name this caller's messages are delivered and how large one may be. It makes no call to NATS. A
@@ -357,7 +359,7 @@ func (s *Service) Emit(ctx context.Context, req *connect.Request[transportv1alph
 	switch {
 	case m == nil:
 		return nil, refusal.New(connect.CodeInvalidArgument, "schema", "message")
-	case m.GetId() == "":
+	case m.GetId() == "" || !carried(m.GetId()):
 		return nil, refusal.New(connect.CodeInvalidArgument, "schema", "message.id")
 	case len(m.GetPayload()) == 0:
 		return nil, refusal.New(connect.CodeInvalidArgument, "schema", "message.payload")
