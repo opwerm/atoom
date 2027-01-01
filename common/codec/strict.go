@@ -35,7 +35,9 @@ func RefuseUnknown() connect.HandlerOption {
 }
 
 // IgnoreUnknown is the switch of a host that wants an unknown name left aside, as it was before record 0104: for its callers that
-// are updated before its servers. The handler then runs for a request that asked for more than it does.
+// are updated before its servers. The handler then runs for a request that asked for more than it does. It is for a handler built
+// with [HandlerOptions] or [CoreHandlerOptions]: its codecs leave a note for the interceptor of those, which takes it out of the
+// message again.
 func IgnoreUnknown() connect.HandlerOption {
 	return connect.WithHandlerOptions(
 		connect.WithCodec(lenientJSONCodec{jsonCodec{nameJSON}}),
