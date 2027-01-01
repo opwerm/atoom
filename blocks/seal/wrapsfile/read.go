@@ -35,7 +35,10 @@ type Expect struct {
 	// RevokedKeys are keys whose wraps are skipped, whatever else lists them.
 	RevokedKeys []*ecdh.PublicKey
 	Erased      []Line // lines that are skipped in every generation, with their marks
-	Sum         string // the sum recorded at the export, in hex; empty compares nothing
+	// Missing are data keys that may be left without a wrap for any recipient: the rest of the file is then taken, and Skipped.Missing
+	// counts them. Any other such data key still refuses the file (uncovered).
+	Missing []DataKey
+	Sum     string // the sum recorded at the export, in hex; empty compares nothing
 	// AcceptOmitted takes a file that says that items were left out of it (Report.Omitted, ExportOptions). Without it such a file is
 	// refused (omitted).
 	AcceptOmitted bool
@@ -79,6 +82,7 @@ type reading struct {
 	listed  map[string]bool
 	revoked map[string]bool
 	erased  map[Line]bool
+	missing map[DataKey]bool
 
 	wraps, marks uint64 // lines of each kind
 	lastMark     string // the store key of the last mark, without prefix and form
@@ -112,6 +116,17 @@ func Read(r io.ReadSeeker, x Expect) (*File, error) {
 			return nil, err
 		}
 	}
+	// A line or a data key that no line of a file can have would silently match nothing.
+	for _, l := range x.Erased {
+		if !possible(l.Scope, l.Purpose) {
+			return nil, errors.New("wrapsfile: Erased: a scope or a purpose that no line has (the installation's own scope is the empty one)")
+		}
+	}
+	for _, k := range x.Missing {
+		if !possible(k.Scope, k.Purpose) || k.Generation == 0 {
+			return nil, errors.New("wrapsfile: Missing: a data key that no line has (the installation's own scope is the empty one)")
+		}
+	}
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return nil, fmt.Errorf("wrapsfile: read: %w", err)
 	}
@@ -121,6 +136,11 @@ func Read(r io.ReadSeeker, x Expect) (*File, error) {
 		return nil, err
 	}
 	return &File{Installation: x.Installation, Domain: x.Domain, Report: report, r: r, expect: x, sums: rec.done()}, nil
+}
+
+// possible says whether a line of a file can name the scope and purpose, as a caller writes them.
+func possible(scope, lineOf string) bool {
+	return (scope == "" || scope != "-" && names.Scope.MatchString(scope)) && len(lineOf) <= purpose.MaxName && names.Name.MatchString(lineOf)
 }
 
 // again reads the file once more, checks it as Read did, and gives each line of a mark or a wrap to emit. No line is given from a part of
@@ -143,6 +163,10 @@ func scan(r io.Reader, x Expect, emit func(entry) error) (Report, error) {
 	st := &reading{
 		br: bufio.NewReaderSize(r, maxHeaderLine+1), hash: sha256.New(), limits: x.Limits.withDefaults(), emit: emit,
 		keys: map[string]bool{}, trusted: map[string]bool{}, listed: map[string]bool{}, revoked: map[string]bool{}, erased: map[Line]bool{},
+		missing: map[DataKey]bool{},
+	}
+	for _, k := range x.Missing {
+		st.missing[k] = true
 	}
 	for _, k := range x.Recipients {
 		st.listed[label.Recipient(k)] = true
@@ -561,7 +585,11 @@ func (st *reading) give(e entry) error {
 
 // closeKey notes the data key read last when none of its wraps is taken.
 func (st *reading) closeKey() {
-	if st.open && !st.covered && len(st.bare) < maxNamed {
+	switch {
+	case !st.open || st.covered:
+	case st.missing[st.current]:
+		st.report.Skipped.Missing++
+	case len(st.bare) < maxNamed:
 		st.bare = append(st.bare, st.current)
 	}
 	st.open = false

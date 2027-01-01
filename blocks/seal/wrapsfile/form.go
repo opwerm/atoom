@@ -139,6 +139,7 @@ type Skipped struct {
 	Erased   uint64 // Read: wraps and marks of an erased line
 	Revoked  uint64 // Read: wraps of a revoked maker
 	Unlisted uint64 // Read: wraps for a recipient that is not configured
+	Missing  uint64 // Read: data keys that are left with no wrap, as Expect.Missing allows
 	// NoWrap counts, in Export, the items that it cannot read whole: no proven wrap and no mark, or one with a field that this release does
 	// not know. A mark that the block would take for one keeps its line in the file, and is counted too.
 	NoWrap    uint64

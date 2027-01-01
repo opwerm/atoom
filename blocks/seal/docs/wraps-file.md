@@ -79,6 +79,8 @@ The installation, the domain, the recipients, the former and the revoked makers,
 - A maker is trusted when it is among `Recipients` or `FormerMakers`. A key in `RevokedKeys` is not, whatever else lists it: its wraps are skipped. A maker that is in none of the three refuses the file.
 - A wrap for a recipient that is not configured is skipped, so a removed machine does not come back.
 - A line in `Erased` (a scope and a purpose) is skipped in every generation, with its marks.
+- A data key in `Missing` (a scope, a purpose and a generation) may be left with no wrap for any recipient: the rest of the file is taken. It is the way out on the day when one data key is not covered and the others are needed. Every other such key still refuses the file. The key that is let go is not in the store after an import, so read [After an import](#after-an-import) for it as for a lost one.
+- In `Erased` and `Missing` the installation's own scope is the empty one. `Read` refuses a scope `-`, and a scope or purpose that no line can have.
 
 **Check a backup** by reading it with the recovery key as the only recipient, and the public keys of the makers in `FormerMakers`: `uncovered` says that a data key in the file has no wrap for the recovery key. It cannot see a data key that has no line at all.
 
