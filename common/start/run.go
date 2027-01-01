@@ -64,10 +64,10 @@ type outcome struct {
 // ended with no stop, or an error of a Stop. Each later failure is logged to slog.Default() with the name of its unit.
 //
 // A Stop that did not finish is not a failure: one that returned when its grace was over, with an error that is
-// context.DeadlineExceeded (or the os.ErrDeadlineExceeded of a connection) and nothing else. When there is no failure, the result wraps it and errors.Is finds
-// [ErrStopUnfinished]; a failure never answers to that. An error that is joined of the deadline and something else is a failure, and
-// so is http.ErrServerClosed joined with something else. A unit that is itself a Run, and returns its ErrStopUnfinished after a
-// stop, counts as a stop that did not finish, also when a time limit of a store is joined to it.
+// context.DeadlineExceeded (or the os.ErrDeadlineExceeded of a connection) and nothing else. When there is no failure, the result
+// wraps it and errors.Is finds [ErrStopUnfinished]; a failure never answers to that. An error that is joined of the deadline and
+// something else is a failure, and so is http.ErrServerClosed joined with something else. A unit that is itself a Run, and returns
+// its ErrStopUnfinished after a stop, counts as a stop that did not finish, also when a time limit of a store is joined to it.
 //
 // A unit with no Serve or no Stop is an error at once, before anything is served. With no unit, Run waits for the end of ctx.
 func Run(ctx context.Context, grace time.Duration, units ...Unit) error {
@@ -169,7 +169,8 @@ type verdict struct{ failure, unfinished error }
 // note sorts one outcome of the unit of that name.
 func (v *verdict) note(name string, o outcome) {
 	// The result of a Run inside the unit that says only that a stop of its own did not finish.
-	nested := errors.Is(o.err, ErrStopUnfinished) && onlyOf(o.err, ErrStopUnfinished, context.DeadlineExceeded)
+	nested := errors.Is(o.err, ErrStopUnfinished) &&
+		onlyOf(o.err, ErrStopUnfinished, context.DeadlineExceeded, os.ErrDeadlineExceeded)
 	switch {
 	case nested && !o.byItself:
 		v.notFinished(fmt.Errorf("%s: %w", name, o.err))

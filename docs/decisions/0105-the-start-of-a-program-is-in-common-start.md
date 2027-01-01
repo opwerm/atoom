@@ -31,6 +31,6 @@ Record 0053 moves a helper in at its second copy. Health answers and the stop of
 | One `Main` that owns `main` | It hides the order, which matters for a program that holds keys |
 | A retry library | The loop is short; what is worth sharing is the list of what is temporary |
 | A library for the memory limit (`github.com/KimMachineGun/automemlimit` 1.0.2, MIT, read) | It reads both cgroup versions and the parents, and leaves `GOMEMLIMIT` alone. It does not say which file set the limit, reads a second variable of its own (`AUTOMEMLIMIT`), and brings a dependency into a package that programs import before they lock their memory. Its root package sets the limit at import |
-| A library that runs a group of listeners | The grace and the binding stay ours, and what is left is some tens of lines |
+| A library that runs a group of listeners | The grace and the binding stay ours, and so does the sorting of what failed from what did not finish; what is left is a couple of hundred lines with their comments |
 | Fixed health paths | Programs in service have probes that name their own |
 | A dependency graph for stopping | The order of `defer` in `main` does it |

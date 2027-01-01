@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -143,6 +144,10 @@ func TestRun(t *testing.T) {
 			units: []fake{{name: "a", stop: nested}}, cancel: s, took: s,
 			is: []error{start.ErrStopUnfinished}, unfinished: true, text: "a: ",
 		},
+		"a Run inside did not finish reading a connection": {
+			units: []fake{{name: "a", served: unfinishedRunWith(t, os.ErrDeadlineExceeded)}}, cancel: s, took: s,
+			is: []error{start.ErrStopUnfinished, os.ErrDeadlineExceeded}, unfinished: true, text: "a: ",
+		},
 		"a Run inside did not finish, then a failure": {
 			units: []fake{{name: "a", served: nested}, {name: "b", late: s, served: broken}}, cancel: s, took: 2 * s,
 			is: []error{broken}, text: "b: broken",
@@ -207,13 +212,19 @@ func TestRun(t *testing.T) {
 // unfinishedRun is the error of a Run whose only Stop did not finish, as a unit that is itself a Run returns it.
 func unfinishedRun(t *testing.T) error {
 	t.Helper()
+	return unfinishedRunWith(t, context.DeadlineExceeded)
+}
+
+// unfinishedRunWith is unfinishedRun with a Stop that says ended when its grace is over.
+func unfinishedRunWith(t *testing.T, ended error) error {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	stopped := make(chan struct{})
 	err := start.Run(ctx, 0, start.Unit{
 		Name:  "inner",
 		Serve: func() error { <-stopped; return nil },
-		Stop:  func(ctx context.Context) error { close(stopped); <-ctx.Done(); return ctx.Err() },
+		Stop:  func(ctx context.Context) error { close(stopped); <-ctx.Done(); return ended },
 	})
 	if !errors.Is(err, start.ErrStopUnfinished) {
 		t.Fatalf("the inner Run: %v", err)
