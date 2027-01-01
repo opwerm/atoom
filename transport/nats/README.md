@@ -40,7 +40,7 @@ svc, err := nats.New(nats.Options{
 
 Giving it `Emitter` or `Identify` is refused with `ErrOptions`. `Subject` is optional: with `Create` it is what a stream the driver makes captures, and without it the driver makes the consumer only (a missing stream is then a failure of the backend). The default role, `RoleBoth`, needs and checks what it always did. The thin main's `--role receive` is the same: no `--emitter`, and `--subject` only for `--create`.
 
-**The connection is the host's.** A broker that maps a workload's identity token to a NATS user takes the token as the connection's token (`natsgo.Token`, or `natsgo.TokenHandler` to read a renewed one at each connect; the thin main's `--token-file` does that); a credentials file is `natsgo.UserCredentials` (`--creds`). The driver takes the JetStream context and knows nothing of how the connection was authorised ([record 0021](../../docs/decisions/0021-drivers-know-no-deployment-shapes.md)).
+**The connection is the host's.** A broker that maps a workload's identity token to a NATS user takes the token as the connection's token (`natsgo.Token`, or `natsgo.TokenHandler` to read a renewed one at each connect; the thin main's `--token-file` does that); a credentials file is `natsgo.UserCredentials` (`--creds`). nats.go closes a connection for good when a server refuses its login twice in a row with the same error; the thin main sets `natsgo.IgnoreAuthErrorAbort` and tries again, and a host that reads a renewed token should set it too. The driver takes the JetStream context and knows nothing of how the connection was authorised ([record 0021](../../docs/decisions/0021-drivers-know-no-deployment-shapes.md)).
 
 ## What it keeps
 
