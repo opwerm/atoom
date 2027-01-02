@@ -31,6 +31,16 @@ func (c *Clock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
+// reach moves the clock to t, and leaves it when it is past t already: several keys may share a clock, and one of them must not
+// take the time of another back.
+func (c *Clock) reach(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t.After(c.now) {
+		c.now = t
+	}
+}
+
 // Set puts the clock at t.
 func (c *Clock) Set(t time.Time) {
 	c.mu.Lock()

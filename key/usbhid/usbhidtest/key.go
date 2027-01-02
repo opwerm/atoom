@@ -12,8 +12,8 @@
 //
 // The channels, the answer to INIT, getInfo, selection, the vendor command that reads the device information, keepalives,
 // CANCEL and "busy". A touch is given by Touch or, after a number of keepalives, by Spec.TouchAfter. The faults of Spec and of
-// the methods: a key that goes silent, a touch and a CANCEL that cross, a late answer, an unplugged device, frames of other
-// channels, wrong order, too long, too short, no vendor command.
+// the methods: a key that goes silent or quiet, a dropped CANCEL, a short busy, a touch and a CANCEL that cross, a late answer,
+// an unplugged device, frames of other channels, wrong order, too long, too short, no vendor command.
 //
 // Time moves only when the host reads: a read that finds nothing due moves the clock to the next frame, or by its timeout. A
 // context is not on this clock: a test ends it itself, usually from OnFrame.
@@ -36,8 +36,17 @@ type Spec struct {
 	VendorID uint16
 	// Serial is the serial number; zero is 12345678.
 	Serial uint32
-	// Info is the CBOR answer to getInfo; nil is an empty map.
+	// Info is the CBOR answer to getInfo; nil is a map that lists the version FIDO_2_1.
 	Info []byte
+	// Version is the version of the key in the answer to INIT; zero is 5.7.0.
+	Version [3]byte
+	// Busy answers this many requests with "busy" before it takes one.
+	Busy int
+	// DropCancels ignores this many CANCELs: the key goes on with its keepalives.
+	DropCancels int
+	// Quiet: after the first keepalive of a selection the key sends nothing more and ignores CANCEL and a touch, as when its
+	// answer was lost.
+	Quiet bool
 	// Statuses are the statuses of the keepalives of a selection, in order; the last one repeats. Nil is "touch needed".
 	Statuses []byte
 	// KeepAlive is the time between keepalives; zero is 100 ms.
@@ -126,7 +135,10 @@ func NewKey(clock *Clock, spec Spec) *Key {
 		spec.Serial = 12345678
 	}
 	if spec.Info == nil {
-		spec.Info = []byte{0xA0}
+		spec.Info = append([]byte{0xA1, 0x01, 0x81, 0x68}, "FIDO_2_1"...)
+	}
+	if spec.Version == [3]byte{} {
+		spec.Version = [3]byte{5, 7, 0}
 	}
 	if spec.Statuses == nil {
 		spec.Statuses = []byte{2}
@@ -157,7 +169,7 @@ func (k *Key) Touch() {
 }
 
 func (k *Key) touch() {
-	if k.open && !k.silent {
+	if k.open && !k.silent && !k.spec.Quiet {
 		k.open = false
 		k.answer(k.openOn, hidCBOR, []byte{0x00}, 0)
 	}
@@ -295,10 +307,15 @@ func (k *Key) receive(f []byte) {
 			k.push(k.clock.Now(), frames(broadcast, hidInit, other)[0])
 		}
 		out := binary.BigEndian.AppendUint32(slices.Clone(data), k.channel)
-		out = append(out, 2, 5, 7, 0, 0x05)
+		v := k.spec.Version
+		out = append(out, 2, v[0], v[1], v[2], 0x05)
 		k.push(k.clock.Now(), frames(broadcast, hidInit, out)[0])
 	case hidCancel:
-		if !k.silent && k.open && channel == k.openOn {
+		if k.spec.DropCancels > 0 {
+			k.spec.DropCancels--
+			return
+		}
+		if !k.silent && !k.spec.Quiet && k.open && channel == k.openOn {
 			k.open = false
 			status := byte(0x2D)
 			if k.spec.CrossTouch {
@@ -307,7 +324,8 @@ func (k *Key) receive(f []byte) {
 			k.answer(channel, hidCBOR, []byte{status}, k.spec.LateAnswer)
 		}
 	case hidCBOR, hidDeviceInfo:
-		if k.open || k.occupied || k.silent {
+		if k.open || k.occupied || k.silent || k.spec.Busy > 0 {
+			k.spec.Busy = max(k.spec.Busy-1, 0)
 			k.push(k.clock.Now(), frames(channel, hidError, []byte{0x06})[0])
 			return
 		}
@@ -415,12 +433,12 @@ func (k *Key) read(p []byte, timeout time.Duration) (int, error) {
 			return 0, wire.ErrWoken
 		}
 		end := now.Add(timeout)
-		if k.open && !k.nextAlive.After(end) && (len(k.queue) == 0 || k.nextAlive.Before(k.queue[0].due)) {
-			k.clock.Set(k.nextAlive)
+		if k.open && (!k.spec.Quiet || k.alive == 0) && !k.nextAlive.After(end) && (len(k.queue) == 0 || k.nextAlive.Before(k.queue[0].due)) {
+			k.clock.reach(k.nextAlive)
 			k.keepalive()
 		}
 		if len(k.queue) == 0 || k.queue[0].due.After(end) {
-			k.clock.Set(end)
+			k.clock.reach(end)
 			return 0, wire.ErrTimeout
 		}
 	}
@@ -429,9 +447,7 @@ func (k *Key) read(p []byte, timeout time.Duration) (int, error) {
 	}
 	head := k.queue[0]
 	k.queue = k.queue[1:]
-	if head.due.After(k.clock.Now()) {
-		k.clock.Set(head.due)
-	}
+	k.clock.reach(head.due)
 	return copy(p, head.data), nil
 }
 
