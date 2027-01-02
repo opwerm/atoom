@@ -16,11 +16,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"atoom.id/key/pivattest"
 	"atoom.id/key/pivattest/pivtest"
+	"atoom.id/key/usbccid/usbccidtest"
 	"atoom.id/key/yubikey/internal/piv"
 )
 
@@ -226,6 +228,7 @@ func TestLookSaysUnclearAndNeverEmpty(t *testing.T) {
 		"the security status":           {0x69, 0x82},
 		"an answer that cannot be read": {0x01, 0x05, 0x11, 0x90, 0x00},
 		"an empty answer":               {0x90, 0x00},
+		"an object said twice":          {0x01, 0x01, 0x11, 0x01, 0x01, 0x14, 0x90, 0x00},
 	}
 	w := newWorld(t)
 	_, p := w.addTapped(pivtest.Options{})
@@ -251,24 +254,204 @@ func TestLookSaysUnclearAndNeverEmpty(t *testing.T) {
 	}
 }
 
-// A card before firmware 5.3 has no GET METADATA: everything that it would say is unclear or not known.
+// A card before firmware 5.3 has no GET METADATA: it is not sent one, and everything that it would say is unclear or not known, whatever
+// word it would answer.
 func TestLookAtACardWithoutGetMetadata(t *testing.T) {
+	for _, answer := range [][]byte{{0x6A, 0x88}, {0x6A, 0x82}} {
+		w := newWorld(t)
+		_, p := w.addTapped(pivtest.Options{Firmware: [3]byte{5, 2, 6}})
+		p.answer = func(a []byte) []byte {
+			if a[1] == 0xF7 {
+				return answer
+			}
+			return nil
+		}
+		l := look(t, w.openCard(t, CardHandleOptions{Serial: pivtest.DefaultSerial}))
+		if l.Firmware != (pivattest.Version{Major: 5, Minor: 2, Patch: 6}) || l.PINTries != (Tries{}) || l.PUKTries != (Tries{}) {
+			t.Errorf("%x: firmware %v, tries %+v %+v", answer, l.Firmware, l.PINTries, l.PUKTries)
+		}
+		for i, s := range l.List.Slots {
+			if s.Key != AnswerUnclear || s.Slot != Slot(piv.KeySlots()[i]) {
+				t.Errorf("%x: slot %s is %s", answer, s.Slot, s.Key)
+			}
+		}
+		if l.List.Clear() {
+			t.Errorf("%x: the list is called clear", answer)
+		}
+		for _, cmd := range p.sent(t) {
+			if strings.HasPrefix(cmd, "00f7") {
+				t.Errorf("%x: GET METADATA was sent: %s", answer, cmd)
+			}
+		}
+	}
+	// From 5.3.0 it is asked.
 	w := newWorld(t)
-	_, p := w.addTapped(pivtest.Options{Firmware: [3]byte{5, 2, 6}})
+	_, p := w.addTapped(pivtest.Options{Firmware: [3]byte{5, 3, 0}})
+	if l := look(t, w.openCard(t, CardHandleOptions{Serial: pivtest.DefaultSerial})); !l.List.Clear() || !slices.Contains(p.sent(t), "00f7009a") {
+		t.Errorf("firmware 5.3.0: %+v", l.List)
+	}
+}
+
+// A card that gives the serial 0 is refused, by port too: a handle that holds no serial would take any card at its next search.
+func TestACardWithoutASerialIsRefused(t *testing.T) {
+	w := newWorld(t)
+	c, p := w.addTapped(pivtest.Options{})
 	p.answer = func(a []byte) []byte {
-		if a[1] == 0xF7 {
-			return []byte{0x6D, 0x00}
+		if a[1] == 0xF8 {
+			return []byte{0, 0, 0, 0, 0x90, 0x00}
+		}
+		return nil
+	}
+	h, err := openCard(context.Background(), CardHandleOptions{PortPath: c.cand.PortPath}, w.deps())
+	if h != nil || !errors.Is(err, ErrNoSerial) {
+		t.Errorf("OpenCard: %v", err)
+	}
+}
+
+// A card that answers no more as it did, after the last slot, has not been looked at: PIV no longer selected would read as empty slots.
+func TestLookFailsWhenTheCardChangesUnderIt(t *testing.T) {
+	for name, answer := range map[string][]byte{"a status word": {0x6A, 0x82}, "another serial": {0, 0, 0, 7, 0x90, 0x00}} {
+		w := newWorld(t)
+		_, p := w.addTapped(pivtest.Options{})
+		h := w.openCard(t, CardHandleOptions{Serial: pivtest.DefaultSerial})
+		gone := false
+		p.answer = func(a []byte) []byte {
+			gone = gone || (a[1] == 0xF7 && a[3] == 0x9C)
+			if gone && (a[1] == 0xF8 || (name == "a status word" && a[1] == 0xF7)) {
+				return answer
+			}
+			return nil
+		}
+		l, err := h.Look(context.Background())
+		if l != nil || !errors.Is(err, ErrCardGone) {
+			t.Errorf("%s: %v, %v", name, l, err)
+		}
+		if h.sess != nil {
+			t.Errorf("%s: the session is kept", name)
+		}
+		p.answer = nil
+		look(t, h)
+	}
+}
+
+// An error that is not the card's answer ends the session, also one that leaves the reader usable.
+func TestAFailureOfACommandEndsTheSession(t *testing.T) {
+	w := newWorld(t)
+	c, p := w.addTapped(pivtest.Options{})
+	c.dev = usbccidtest.NewDevice(w.clock, p, usbccidtest.Spec{VendorID: VendorYubico, ProductID: productYubiKey5, ShortAPDU: true})
+	h := w.openCard(t, CardHandleOptions{Serial: pivtest.DefaultSerial})
+	for _, ins := range []byte{0xCB, 0xF7, 0xF9, 0xF8} {
+		p.answer = func(a []byte) []byte {
+			if a[1] == ins && (ins != 0xF7 || a[3] == 0x9C) {
+				return make([]byte, 400)
+			}
+			return nil
+		}
+		var err error
+		if ins == 0xF9 {
+			_, err = h.ReadAttestation(context.Background(), 0x9A)
+		} else {
+			_, err = h.Look(context.Background())
+		}
+		if !errors.Is(err, ErrCardGone) || h.sess != nil {
+			t.Errorf("%02x: %v, session kept %t", ins, err, h.sess != nil)
+		}
+		p.answer = nil
+		searches := w.bus.lists
+		look(t, h)
+		if w.bus.lists != searches+1 {
+			t.Errorf("%02x: the card was not found again", ins)
+		}
+	}
+}
+
+// A transport that fails inside the slots fails the call.
+func TestLookFailsWhenTheCardGoesAtASlot(t *testing.T) {
+	w := newWorld(t)
+	cut := &cutter{}
+	w.bus.cut = cut
+	w.addCard(pivtest.Options{}, attestAs{})
+	h := w.openCard(t, CardHandleOptions{Serial: pivtest.DefaultSerial})
+	n := 0
+	cut.Arm(func(ins byte) bool {
+		if ins == 0xF7 {
+			n++
+		}
+		return n == 5 // the PIN, the PUK, then the third slot
+	}, false)
+	if l, err := h.Look(context.Background()); l != nil || !errors.Is(err, ErrCardGone) {
+		t.Errorf("%v, %v", l, err)
+	}
+	cut.Disarm()
+	cut.Insert()
+}
+
+func TestAListIsClearOnlyWithASerialAndNoUnclearSlot(t *testing.T) {
+	l := CardList{Serial: 1}
+	if l.Clear() {
+		t.Error("unclear slots")
+	}
+	for i := range l.Slots {
+		l.Slots[i].Key = AnswerNo
+	}
+	l.Slots[3].Key = AnswerYes
+	if !l.Clear() {
+		t.Error("a clear list")
+	}
+	l.Serial = 0
+	if l.Clear() {
+		t.Error("no serial")
+	}
+	l.Serial, l.Slots[23].Key = 1, AnswerUnclear
+	if l.Clear() {
+		t.Error("the last slot unclear")
+	}
+}
+
+func TestTheZeroHandle(t *testing.T) {
+	done := make(chan error, 1)
+	go func() {
+		var h CardHandle
+		_, err := h.Look(context.Background())
+		if cerr := h.Close(); cerr != nil {
+			err = cerr
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrCardGone) {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the zero handle hangs")
+	}
+}
+
+// A count of tries with more left than in total makes no sense and is not given.
+func TestTriesThatMakeNoSense(t *testing.T) {
+	w := newWorld(t)
+	_, p := w.addTapped(pivtest.Options{})
+	p.answer = func(a []byte) []byte {
+		if a[1] == 0xF7 && a[3] == 0x80 {
+			return []byte{6, 2, 3, 200, 0x90, 0}
 		}
 		return nil
 	}
 	l := look(t, w.openCard(t, CardHandleOptions{Serial: pivtest.DefaultSerial}))
-	if l.Firmware != (pivattest.Version{Major: 5, Minor: 2, Patch: 6}) || l.PINTries != (Tries{}) || l.PUKTries != (Tries{}) {
-		t.Errorf("firmware %v, tries %+v %+v", l.Firmware, l.PINTries, l.PUKTries)
+	if l.PINTries != (Tries{}) || !l.PUKTries.Known {
+		t.Errorf("%+v %+v", l.PINTries, l.PUKTries)
 	}
-	for _, s := range l.List.Slots {
-		if s.Key != AnswerUnclear {
-			t.Errorf("slot %s is %s", s.Slot, s.Key)
-		}
+}
+
+// f9 that broke off with "not found" is not a card without f9.
+func TestF9ThatBrokeOffIsNotAbsent(t *testing.T) {
+	w := newWorld(t)
+	_, p := w.addTapped(pivtest.Options{})
+	h := w.openCard(t, CardHandleOptions{Serial: pivtest.DefaultSerial})
+	p.breakOff(piv.SWNotFound, func(a []byte) bool { return a[1] == 0xCB })
+	if l := look(t, h); l.F9Absent || l.F9Certificate != nil {
+		t.Errorf("absent %t, %d bytes", l.F9Absent, len(l.F9Certificate))
 	}
 }
 
@@ -332,8 +515,8 @@ func TestReadAttestation(t *testing.T) {
 	}
 
 	empty := Slot(0x95)
-	if _, err := h.ReadAttestation(context.Background(), empty); !errors.Is(err, ErrNoAttestation) {
-		t.Errorf("an empty slot: %v", err)
+	if _, err := h.ReadAttestation(context.Background(), empty); !errors.Is(err, ErrNoAttestation) || !strings.Contains(err.Error(), "6A") {
+		t.Errorf("an empty slot: %v", err) // the error says the card's word
 	}
 	c.card.PutShownKey(0x95, pivtest.Shown{Algorithm: piv.AlgRSA2048, Origin: 2})
 	if _, err := h.ReadAttestation(context.Background(), empty); !errors.Is(err, ErrNoAttestation) {
@@ -355,7 +538,7 @@ func TestReadAttestation(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := h.ReadAttestation(context.Background(), slot); !errors.Is(err, piv.ErrMalformed) || errors.Is(err, ErrCardGone) {
+	if _, err := h.ReadAttestation(context.Background(), slot); !errors.Is(err, ErrUnreadableAnswer) || errors.Is(err, ErrCardGone) {
 		t.Errorf("an answer without end: %v", err)
 	}
 	p.answer = nil
@@ -389,6 +572,7 @@ func TestTheHandleSendsNothingButReads(t *testing.T) {
 	for _, ref := range piv.KeySlots() {
 		want = append(want, fmt.Sprintf("00f700%02x", ref))
 	}
+	want = append(want, "00f80000") // Look: GET SERIAL once more
 	for _, ref := range piv.KeySlots() {
 		want = append(want, fmt.Sprintf("00f9%02x00", ref))
 	}
@@ -459,6 +643,23 @@ func TestOpenCardRefusals(t *testing.T) {
 	if _, err := openCard(ctx, CardHandleOptions{PortPath: c.cand.PortPath}, w.deps()); !errors.Is(err, ErrNoPIV) {
 		t.Errorf("a card without PIV in the port: %v", err)
 	}
+	for sw, none := range map[uint16]bool{0x6999: true, 0x6D00: true, 0x6B00: true, 0x6F00: false, 0x6985: false, 0x6982: false} {
+		p.answer = func(a []byte) []byte {
+			if a[1] == 0xA4 {
+				return []byte{byte(sw >> 8), byte(sw & 0xFF)}
+			}
+			return nil
+		}
+		if _, err := openCard(ctx, CardHandleOptions{PortPath: c.cand.PortPath}, w.deps()); errors.Is(err, ErrNoPIV) != none || err == nil {
+			t.Errorf("SELECT answers %04X: %v", sw, err)
+		}
+	}
+	p.answer = func(a []byte) []byte {
+		if a[1] == 0xA4 {
+			return []byte{0x6A, 0x82}
+		}
+		return nil
+	}
 	// By serial nothing says that the card without PIV is the one that was named.
 	if _, err := openCard(ctx, CardHandleOptions{Serial: pivtest.DefaultSerial}, w.deps()); !errors.Is(err, ErrNoCard) || errors.Is(err, ErrNoPIV) {
 		t.Errorf("a card without PIV, by serial: %v", err)
@@ -496,7 +697,7 @@ func TestLookStopsForACallerThatGoes(t *testing.T) {
 	w := newWorld(t)
 	_, p := w.addTapped(pivtest.Options{})
 	h := w.openCard(t, CardHandleOptions{Serial: pivtest.DefaultSerial})
-	for _, at := range []byte{0x80, 0x9A, 0x8A} {
+	for _, at := range []byte{0x80, 0x9A, 0x8A, 0x95} {
 		ctx, cancel := context.WithCancel(context.Background())
 		var last byte
 		p.answer = func(a []byte) []byte {
