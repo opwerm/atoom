@@ -5,7 +5,18 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.48.0 - 2027-01-02
+
+One version for the whole repository: every library is tagged 0.48.0, changed or not.
+
+Libraries that changed since v0.47.0:
+- `key`
+- `key/pivattest`
+- `key/usbhid`
+- `key/yubikey`
+- `socket`
+- `transport`
+- `transport/nats`
 
 ### Added
 
