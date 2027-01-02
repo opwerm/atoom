@@ -187,6 +187,9 @@ func connOptions(creds, tokenFile, tlsCA string, stderr io.Writer) []natsgo.Opti
 		// program goes on with no connection. The token and the credentials are read anew at every connect, so a login that was late is
 		// right at a later try.
 		natsgo.IgnoreAuthErrorAbort(),
+		// Without it nats.go keeps up to 8 MB of publishes while it has no connection and sends them after the reconnect, when the calls
+		// that made them have long ended. Below zero it keeps none: a publish, or a request, fails at once.
+		natsgo.ReconnectBufSize(-1),
 	}
 	switch {
 	case creds != "":
