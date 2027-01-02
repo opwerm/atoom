@@ -19,6 +19,9 @@
 // (atoom.id/socket, docs/socket-guard.md): mode 0600 and the uid of the process by default; --allow-uid names the callers,
 // and a caller outside the set is refused with the reason caller. The exit status is 0 on success, 1 on a failure, 2 on a usage error.
 //
+// A connection that nats.go closes for good (an error of the server that it does not know, for one) ends serve with status 1, after the
+// calls under way are answered, so that the supervisor starts the program again.
+//
 // The log of serve goes to stderr. Telemetry is sent only to the address the standard variables of OpenTelemetry name
 // (atoom.id/otel), and the metrics are read at /metrics only with --metrics.
 //
@@ -33,10 +36,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"sync/atomic"
 	"syscall"
 
 	natsgo "github.com/nats-io/nats.go"
@@ -153,12 +158,28 @@ func serve(args []string, stderr io.Writer) int {
 	defer stop()
 	// The driver is made inside, so that it takes the logger that sends.
 	return otel.Run(ctx, tel, &metrics, stderr, func(ctx context.Context) int {
-		nc, err := natsgo.Connect(*url, copts...)
+		// nats.go closes a connection for good on some errors of the server, and reconnects no more: the serving ends then, and the program
+		// fails, so that its supervisor starts it again. Its own Close calls the handler too.
+		ctx, end := context.WithCancelCause(ctx)
+		defer end(nil)
+		var stopping atomic.Bool
+		closed := natsgo.ClosedHandler(func(*natsgo.Conn) {
+			if stopping.Load() || ctx.Err() != nil {
+				return
+			}
+			// What the server said is not logged: it is the server's text, and may name a user.
+			slog.Error("nats: the server closed the connection for good; the program ends", "reason", "engine")
+			end(errClosed)
+		})
+		nc, err := natsgo.Connect(*url, append(copts, closed)...)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "nats: the connection:", err)
 			return 1
 		}
-		defer nc.Close()
+		defer func() {
+			stopping.Store(true)
+			nc.Close()
+		}()
 		js, err := jetstream.New(nc)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "nats: JetStream:", err)
@@ -175,9 +196,15 @@ func serve(args []string, stderr io.Writer) int {
 			}
 			return 1
 		}
+		if errors.Is(context.Cause(ctx), errClosed) {
+			return 1
+		}
 		return 0
 	})
 }
+
+// errClosed ends the serving when the connection is closed and the program did not close it.
+var errClosed = errors.New("nats: the connection is closed for good")
 
 // connOptions are the options of the program's connection: what the flags name, and how the connection is kept.
 func connOptions(creds, tokenFile, tlsCA string, stderr io.Writer) []natsgo.Option {
@@ -187,6 +214,9 @@ func connOptions(creds, tokenFile, tlsCA string, stderr io.Writer) []natsgo.Opti
 		// program goes on with no connection. The token and the credentials are read anew at every connect, so a login that was late is
 		// right at a later try.
 		natsgo.IgnoreAuthErrorAbort(),
+		// Without it nats.go keeps up to 8 MB of publishes while it has no connection and sends them after the reconnect, when the calls
+		// that made them have long ended. Below zero it keeps none: a publish, or a request, fails at once.
+		natsgo.ReconnectBufSize(-1),
 	}
 	switch {
 	case creds != "":

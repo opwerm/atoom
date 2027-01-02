@@ -414,7 +414,7 @@ func (c cardCalls) prove(ctx context.Context, verb string, sess *session, key []
 	switch {
 	case err == nil:
 		p.right = true
-	case piv.SW(err) != piv.SWSecurity:
+	case !piv.Refused(err, piv.SWSecurity):
 		return proof{}, c.failed(ctx, verb, err, notSent())
 	}
 	return p, nil

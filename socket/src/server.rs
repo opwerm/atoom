@@ -28,6 +28,7 @@ use crate::limits::{
 };
 use crate::net::HANDSHAKE_TIMEOUT;
 use crate::noecho::NoEcho;
+use crate::socket_file::SocketFile;
 use crate::unknown::UnknownNames;
 
 /// How long a graceful shutdown waits for calls in flight.
@@ -231,7 +232,7 @@ pub async fn serve(
         cfg.refusal_timeout,
         DEFAULT_MAX_CONCURRENT_STREAMS,
     )?;
-    let listener = listen(&cfg.socket, cfg.mode, cfg.socket_gid)?;
+    let (listener, file) = listen(&cfg.socket, cfg.mode, cfg.socket_gid)?;
     let mut service = ConnectRpcService::new(router)
         .with_limits(limits(cfg.read_max_bytes))
         .with_deadline_policy(DeadlinePolicy::new().with_default_timeout(cfg.default_deadline));
@@ -272,7 +273,8 @@ pub async fn serve(
     };
     drop(listener);
     // The file is ours: remove it so that the next start finds no stale socket.
-    let _ = std::fs::remove_file(&cfg.socket);
+    // A file that another has put at the path since is not ours, and stays.
+    file.remove();
     if tokio::time::timeout(GRACE, graceful.shutdown())
         .await
         .is_err()
@@ -441,7 +443,11 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Preface<S> {
 
 /// Makes the listening socket: a stale file is replaced, a symlink or a non-socket refused, and the group and the mode are set before
 /// the socket gets its final name.
-pub(crate) fn listen(path: &Path, mode: u32, gid: Option<u32>) -> anyhow::Result<UnixListener> {
+pub(crate) fn listen(
+    path: &Path,
+    mode: u32,
+    gid: Option<u32>,
+) -> anyhow::Result<(UnixListener, SocketFile)> {
     if gid == Some(0) {
         bail!("the socket group 0 is refused: use None for no group");
     }
@@ -488,10 +494,16 @@ pub(crate) fn listen(path: &Path, mode: u32, gid: Option<u32>) -> anyhow::Result
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))
             .context("set the socket mode")
     })();
-    if let Err(e) = placed {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
+    // Looked at under the temporary name, where nobody else puts a file.
+    let file =
+        placed.and_then(|()| SocketFile::made(&tmp, path.to_owned()).context("look at the socket"));
+    let file = match file {
+        Ok(file) => file,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
     std::fs::rename(&tmp, path).context("put the socket in place")?;
-    Ok(listener)
+    Ok((listener, file))
 }

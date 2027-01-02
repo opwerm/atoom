@@ -87,13 +87,15 @@ type Facts struct {
 	Default                       *bool
 	Total, Left                   *int
 	Point                         []byte // the public key of an elliptic curve
+	NoKeyWord                     uint16 // with ErrNoKey: the word that the card said it with, 6A88 or 6A82
+	Public                        []byte // what is inside the tag of the public key (04), as the card sent it; nil when it sent none
 }
 
 // Facts is GET METADATA. It sends no secret, spends no try and changes nothing. A key slot with no key is ErrNoKey.
 func (c *Card) Facts(ref byte, budget time.Duration) (Facts, error) {
 	b, err := c.do(0xF7, 0x00, ref, nil, budget)
-	if sw := SW(err); keySlot(ref) && (sw == SWNotFound || sw == SWNoReference) {
-		return Facts{}, ErrNoKey
+	if keySlot(ref) && (Refused(err, SWNotFound) || Refused(err, SWNoReference)) {
+		return Facts{NoKeyWord: SW(err)}, ErrNoKey
 	}
 	if err != nil {
 		return Facts{}, err
@@ -113,6 +115,7 @@ func (c *Card) Facts(ref byte, budget time.Duration) (Facts, error) {
 		f.Origin = &v[0]
 	}
 	if v := tags[0x04]; len(v) > 0 {
+		f.Public = v
 		if inner, err := readAll(v); err == nil {
 			f.Point = inner[0x86]
 		}
@@ -239,7 +242,7 @@ func (c *Card) SlotCertificate(slot byte, budget time.Duration) ([]byte, error) 
 		return nil, err
 	}
 	b, err := c.object(id, budget)
-	if SW(err) == SWNotFound {
+	if Refused(err, SWNotFound) {
 		return nil, ErrNoCertificate
 	}
 	if err != nil {

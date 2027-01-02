@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 )
@@ -65,8 +64,9 @@ func (m *Metrics) Serve(page http.Handler) (stop func(), err error) {
 		return nil, errors.New("metrics: there is no page to serve")
 	}
 	var ln net.Listener
+	var file socketFile
 	if m.network == "unix" {
-		ln, err = listen(m.address, 0o600, 0)
+		ln, file, err = listen(m.address, 0o600, 0)
 	} else {
 		ln, err = net.Listen(m.network, m.address)
 	}
@@ -94,7 +94,7 @@ func (m *Metrics) Serve(page http.Handler) (stop func(), err error) {
 		}
 		<-done
 		if m.network == "unix" {
-			_ = os.Remove(m.address)
+			file.remove()
 		}
 	}, nil
 }

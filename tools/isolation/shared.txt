@@ -30,6 +30,10 @@ sealedfile
 # speaks CCID over direct USB links it, and so may a consumer's second card application; it requires no atoom module.
 key/usbccid
 
+# The passkey side of a key over hidraw: which keys there are, which one a person touches, and the serial. A program that holds a card links it to
+# tell which key is which; it requires no atoom module.
+key/usbhid
+
 # What a host that keeps large files needs beside the port (record 0093): the interface of its list of files, and the work on a store. The ready
 # implementation of that interface (largefile/postgres) requires it; it requires no driver.
 largefile/keep

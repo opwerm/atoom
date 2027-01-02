@@ -6,7 +6,11 @@ package atoom.transport.v1alpha1;
 
 // TransportService carries messages from emitters to one consumer.
 service TransportService {
-  rpc Emit(EmitRequest) returns (EmitResponse);                    // emitters; caller known by peer uid
+  // Emitters; caller known by peer uid. An answer says the transport has the message. Without a good answer it is unknown whether the
+  // message is kept: after deadline_exceeded, canceled, unavailable, internal, unknown or a broken connection it may be delivered,
+  // also later. Emit it again under the same id, which the consumer counts once. Only invalid_argument, permission_denied,
+  // unauthenticated, resource_exhausted and unimplemented say that nothing was stored.
+  rpc Emit(EmitRequest) returns (EmitResponse);
   rpc Receive(ReceiveRequest) returns (stream ReceiveResponse);    // the consumer only
   rpc Ack(AckRequest) returns (AckResponse);                       // the consumer only
   rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse);  // emitters: what an Emit of this caller would meet

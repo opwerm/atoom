@@ -175,8 +175,10 @@ type Service struct {
 	wait     time.Duration
 	logger   *slog.Logger
 
-	consuming atomic.Bool
-	ready     atomic.Bool // the stream was made, or found
+	consuming    atomic.Bool
+	ready        atomic.Bool // the stream was made, or found
+	failing      atomic.Bool // an emit failed, and none has succeeded since
+	bufferWarned sync.Once
 
 	mu      sync.Mutex
 	streams uint64           // the number of the open stream (or the last)
@@ -379,15 +381,34 @@ func (s *Service) Emit(ctx context.Context, req *connect.Request[transportv1alph
 	if len(raw) > s.max {
 		return nil, refusal.New(connect.CodeInvalidArgument, "bound", "message")
 	}
-	if err := s.prepareStream(ctx); err != nil {
-		return nil, s.engine("CreateStream", err)
+	s.warnOfBuffer()
+	bctx, cancel := bounded(ctx)
+	defer cancel()
+	what := "CreateStream"
+	err = s.connected(bctx, func(ctx context.Context) error {
+		what = "CreateStream"
+		if err := s.prepareStream(ctx); err != nil {
+			return err
+		}
+		what = "Publish"
+		msg := natsgo.NewMsg(s.subject)
+		msg.Data = raw
+		msg.Header.Set(EmitterHeader, emitter)
+		_, err := s.js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.GetId()), jetstream.WithExpectStream(s.stream))
+		return err
+	})
+	if err != nil {
+		// A caller that went away is no failure of NATS.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, ctx.Err()
+		}
+		s.failed(what, err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, refusal.New(connect.CodeUnavailable, "engine", "")
 	}
-	msg := natsgo.NewMsg(s.subject)
-	msg.Data = raw
-	msg.Header.Set(EmitterHeader, emitter)
-	if _, err := s.js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.GetId()), jetstream.WithExpectStream(s.stream)); err != nil {
-		return nil, s.engine("Publish", err)
-	}
+	s.works()
 	return connect.NewResponse(&transportv1alpha1.EmitResponse{}), nil
 }
 
@@ -448,8 +469,20 @@ func (s *Service) Receive(ctx context.Context, req *connect.Request[transportv1a
 			}
 			continue
 		}
+		// While the connection is away no pull can be made: the stream stays open and waits for it.
+		if s.away() {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(firstPause):
+			}
+			continue
+		}
 		// The pull is not bound to the stream: what it brings is held even when the stream ends meanwhile, and goes on the next one.
 		res, err := cons.Fetch(batch, jetstream.FetchMaxWait(s.wait))
+		if errors.Is(err, natsgo.ErrReconnectBufExceeded) {
+			continue // lost between the look and the pull
+		}
 		if err != nil {
 			return s.engine("Fetch", err)
 		}
@@ -542,7 +575,13 @@ func (s *Service) Ack(ctx context.Context, req *connect.Request[transportv1alpha
 		if !ok {
 			continue
 		}
-		if err := m.DoubleAck(ctx); err != nil && !errors.Is(err, jetstream.ErrMsgAlreadyAckd) {
+		bctx, cancel := bounded(ctx)
+		err := s.connected(bctx, func(ctx context.Context) error { return m.DoubleAck(ctx) })
+		cancel()
+		if err != nil && !errors.Is(err, jetstream.ErrMsgAlreadyAckd) {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, s.engine("Ack", err)
 		}
 		s.mu.Lock()

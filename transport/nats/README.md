@@ -40,7 +40,11 @@ svc, err := nats.New(nats.Options{
 
 Giving it `Emitter` or `Identify` is refused with `ErrOptions`. `Subject` is optional: with `Create` it is what a stream the driver makes captures, and without it the driver makes the consumer only (a missing stream is then a failure of the backend). The default role, `RoleBoth`, needs and checks what it always did. The thin main's `--role receive` is the same: no `--emitter`, and `--subject` only for `--create`.
 
-**The connection is the host's.** A broker that maps a workload's identity token to a NATS user takes the token as the connection's token (`natsgo.Token`, or `natsgo.TokenHandler` to read a renewed one at each connect; the thin main's `--token-file` does that); a credentials file is `natsgo.UserCredentials` (`--creds`). nats.go closes a connection for good when a server refuses its login twice in a row with the same error; the thin main sets `natsgo.IgnoreAuthErrorAbort` and tries again, and a host that reads a renewed token should set it too. The driver takes the JetStream context and knows nothing of how the connection was authorised ([record 0021](../../docs/decisions/0021-drivers-know-no-deployment-shapes.md)).
+**The connection is the host's.** A broker that maps a workload's identity token to a NATS user takes the token as the connection's token (`natsgo.Token`, or `natsgo.TokenHandler` to read a renewed one at each connect; the thin main's `--token-file` does that); a credentials file is `natsgo.UserCredentials` (`--creds`). nats.go closes a connection for good when a server refuses its login twice in a row with the same error; the thin main sets `natsgo.IgnoreAuthErrorAbort` and tries again, and a host that reads a renewed token should set it too.
+
+**Set `natsgo.ReconnectBufSize(-1)` too**, as the thin main does. Without it nats.go keeps up to 8 MB of publishes while it has no connection and sends them after the reconnect, when the calls that made them have long ended: a message whose `Emit` failed would be stored. Below zero it keeps none: a publish or a request made while the connection is away fails at once with `nats.ErrReconnectBufExceeded`, that of your own code on the same connection too (an acknowledgement and a JetStream call included), and you try it again. The driver hands nats.go nothing while it sees no connection, and waits and tries again itself ([what a cut does](docs/nats.md#a-cut-of-the-connection)), but only this option closes the moment between its look and the publish; without it the driver logs one warning. It does not refuse the connection, so that a host that runs today still starts.
+
+The driver takes the JetStream context and knows nothing of how the connection was authorised ([record 0021](../../docs/decisions/0021-drivers-know-no-deployment-shapes.md)).
 
 ## What it keeps
 
@@ -48,7 +52,9 @@ Giving it `Emitter` or `Identify` is refused with `ErrOptions`. `Subject` is opt
 - **A retry is one message.** An emit publishes with `Nats-Msg-Id` set to the message's id, and JetStream drops a publish of an id it has seen within the stream's duplicate window.
 - **What it delivered, until it is acknowledged.** A message whose stream ended comes first on the next stream under its id, with no new pull; one that JetStream delivers again after the ack wait takes the place of the held one and is not delivered twice on a stream. An ack waits for JetStream's answer.
 - **Nothing on disk of its own.** The stream's storage is the server's; the held deliveries are in memory, and a restart gets them again from JetStream after the ack wait.
-- **What NATS said stays in the journal.** A refusal carries a code and the reason `engine`, never NATS's text.
+- **What NATS said stays in the journal.** A refusal carries a code and the reason `engine`, never NATS's text. Of failing emits the journal has the first (`NATS failed`) and the first that works again (`NATS works again`), not one line for each call.
+- **The thin main does not serve a dead connection.** When nats.go closes its connection for good (an error of the server that it does not know, for one), `nats serve` logs one line, answers the calls under way and exits with status 1, so that its supervisor starts it again; a host with its own connection sets `natsgo.ClosedHandler` for the same.
+- **Nothing of an `Emit` is sent after it has ended.** A message that had left before it ended may still be stored: the caller does not know ([the contract](../docs/transport-port.md#the-contract)).
 
 ## Telemetry
 

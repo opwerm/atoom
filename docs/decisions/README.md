@@ -111,6 +111,7 @@ The records were rewritten once, in a clean state, on 2026-11-21, so that each s
 | [0103](0103-the-wraps-of-a-store-in-a-file.md) | The wraps of a store in a file: its own form, checked with no private key and no store; an export beside a running host; an import into an empty store only, behind a marker | 2027-01-02 |
 | [0104](0104-a-request-with-an-unknown-name-is-refused.md) | A request with a field or an enum value that its contract does not declare is refused (`unknown_name`), by default for every contract but key and seal | 2027-01-02 |
 | [0105](0105-the-start-of-a-program-is-in-common-start.md) | The start of a program is in `common/start`: memory limit, wait, health answers and the ordered stop, and `socket.WaitFor` | 2027-01-02 |
+| [0107](0107-a-look-at-one-card-is-a-handle-in-go.md) | A look at one card is a handle in Go: no proto, it only reads, the USB port alone may name the card, and no firmware floor | 2027-01-02 |
 
 0039 is not used.
 

@@ -148,7 +148,7 @@ func TestTheFixedLimitsAreThoseOfTheList(t *testing.T) {
 		"accept_pause_longest":      ms(acceptRetryMost),
 		"log_interval":              ms(gateLogEvery),
 		"leave_time":                ms(goAwayGrace),
-		"shutdown_grace":            ms(shutdownGrace),
+		"shutdown_grace":            ms(DefaultShutdownGrace),
 	}
 	if want, got := slices.Sorted(maps.Keys(fixed)), slices.Sorted(maps.Keys(list)); !slices.Equal(want, got) {
 		t.Fatalf("the fixed limits of the list are %v, those of the test %v", got, want)

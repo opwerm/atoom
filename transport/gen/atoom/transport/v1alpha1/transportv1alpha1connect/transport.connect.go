@@ -50,6 +50,10 @@ const (
 
 // TransportServiceClient is a client for the atoom.transport.v1alpha1.TransportService service.
 type TransportServiceClient interface {
+	// Emitters; caller known by peer uid. An answer says the transport has the message. Without a good answer it is unknown whether the
+	// message is kept: after deadline_exceeded, canceled, unavailable, internal, unknown or a broken connection it may be delivered,
+	// also later. Emit it again under the same id, which the consumer counts once. Only invalid_argument, permission_denied,
+	// unauthenticated, resource_exhausted and unimplemented say that nothing was stored.
 	Emit(context.Context, *connect.Request[v1alpha1.EmitRequest]) (*connect.Response[v1alpha1.EmitResponse], error)
 	Receive(context.Context, *connect.Request[v1alpha1.ReceiveRequest]) (*connect.ServerStreamForClient[v1alpha1.ReceiveResponse], error)
 	Ack(context.Context, *connect.Request[v1alpha1.AckRequest]) (*connect.Response[v1alpha1.AckResponse], error)
@@ -125,6 +129,10 @@ func (c *transportServiceClient) Capabilities(ctx context.Context, req *connect.
 // TransportServiceHandler is an implementation of the atoom.transport.v1alpha1.TransportService
 // service.
 type TransportServiceHandler interface {
+	// Emitters; caller known by peer uid. An answer says the transport has the message. Without a good answer it is unknown whether the
+	// message is kept: after deadline_exceeded, canceled, unavailable, internal, unknown or a broken connection it may be delivered,
+	// also later. Emit it again under the same id, which the consumer counts once. Only invalid_argument, permission_denied,
+	// unauthenticated, resource_exhausted and unimplemented say that nothing was stored.
 	Emit(context.Context, *connect.Request[v1alpha1.EmitRequest]) (*connect.Response[v1alpha1.EmitResponse], error)
 	Receive(context.Context, *connect.Request[v1alpha1.ReceiveRequest], *connect.ServerStream[v1alpha1.ReceiveResponse]) error
 	Ack(context.Context, *connect.Request[v1alpha1.AckRequest]) (*connect.Response[v1alpha1.AckResponse], error)

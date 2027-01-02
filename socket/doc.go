@@ -22,6 +22,8 @@
 //     it is unauthenticated with the reason "token" (unavailable, "keys", while it cannot verify; unavailable, "not_examined", for a
 //     call that was not looked at). [AllowCaller] is the host's rule on both listeners and [CallerFromContext] the caller of a call
 //     on either; [PeerFromContext] is false on the network listener.
+//   - [AllowServiceAccounts] is that rule for a host whose callers are a few Kubernetes service accounts: a list of accounts, each
+//     with words of the host's own, which the handler reads with [WordsFromContext]. It names no procedure.
 //   - The limits of a connection are settings of Config and TLSConfig, and each has a default: MaxConcurrentStreams,
 //     MaxReadFrameSize and AnswerTimeout on both; ReceiveWindow, MaxUnaccepted and AcceptTimeout on the network listener. A host
 //     that makes its own server calls [LimitServer], and [LimitRefusal] where it refuses.

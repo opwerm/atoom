@@ -131,11 +131,35 @@ func SW(err error) uint16 {
 	return 0
 }
 
+// BrokenOff says that err is a status word that broke off an answer which the card had begun (61xx).
+func BrokenOff(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.more
+}
+
+// Declined says that err is the card's own answer to the command, with a word that says that the card did not carry it out. A word such
+// as 6F00 or 6581 does not say that.
+func Declined(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && !se.more && refusal(se.SW)
+}
+
+// Refused says that err is the card's own status word sw as its answer to the command. A word that broke off an answer that the card had
+// begun (61xx) is not: it says nothing of what the command found. What decides on a word uses this, and not SW.
+func Refused(err error, sw uint16) bool {
+	var se *StatusError
+	return errors.As(err, &se) && !se.more && se.SW == sw
+}
+
 // ErrMalformed is an answer that is not the shape the command expects.
 var ErrMalformed = errors.New("piv: the answer of the card is malformed")
 
 // MaxResponse is the most data one answer may collect over GET RESPONSE: a certificate object and its wrapping fit with room to spare.
 const MaxResponse = 16 << 10
+
+// maxGetResponse is the most GET RESPONSE that one command takes. The largest honest answer is a certificate object, at most 3072 octets:
+// 12 answers of 256, and all of MaxResponse is 64 of them. 100 still serves a card that gives that object 31 octets at a time.
+const maxGetResponse = 100
 
 // Card sends the commands of the PIV application through a Transmitter. It is not safe for concurrent use: the driver holds one call
 // at a time.
@@ -148,6 +172,7 @@ func New(t Transmitter) *Card { return &Card{t: t} }
 
 // do sends one command: CLA 00 (chained with CLA 10 when the data is longer than 255 bytes), the data and Le 00, and reads the whole
 // answer, following 61xx with GET RESPONSE. A status word other than 9000 is a *StatusError. budget bounds each exchange with the card.
+// An answer that does not end is ErrMalformed: a GET RESPONSE that brings nothing and says that more waits, or more than maxGetResponse.
 func (c *Card) do(ins, p1, p2 byte, data []byte, budget time.Duration) ([]byte, error) {
 	out, _, err := c.send(ins, p1, p2, data, true, budget)
 	return out, err
@@ -171,7 +196,8 @@ func (c *Card) send(ins, p1, p2 byte, data []byte, le bool, budget time.Duration
 	if err != nil {
 		return nil, true, err
 	}
-	for more := false; ; more = true {
+	for asked := 0; ; asked++ {
+		more := asked > 0
 		sw, body := split(resp)
 		if len(out)+len(body) > MaxResponse {
 			return nil, true, ErrMalformed
@@ -182,6 +208,9 @@ func (c *Card) send(ins, p1, p2 byte, data []byte, le bool, budget time.Duration
 				return nil, true, &StatusError{SW: sw, Command: name, more: more}
 			}
 			return out, true, nil
+		}
+		if (more && len(body) == 0) || asked == maxGetResponse {
+			return nil, true, ErrMalformed
 		}
 		resp, err = c.t.Transmit([]byte{0x00, 0xC0, 0x00, 0x00, 0x00}, budget)
 		if err != nil {
@@ -266,6 +295,10 @@ func (e *PINError) Error() string {
 // retries is the count of tries left (0: blocked).
 func (c *Card) PINStatus(budget time.Duration) (retries int, verified bool, err error) {
 	_, err = c.do(0x20, 0x00, 0x80, nil, budget)
+	var se *StatusError
+	if errors.As(err, &se) && se.more {
+		return 0, false, err // an answer that broke off says no count of tries
+	}
 	sw := SW(err)
 	switch {
 	case err == nil:
@@ -354,7 +387,7 @@ var ErrNoKey = errors.New("piv: the slot holds no key")
 // for another command or reference they stay errors. The driver writes a slot only when it is ErrNoKey.
 func (c *Card) SlotMetadata(slot byte, budget time.Duration) (Metadata, error) {
 	b, err := c.do(0xF7, 0x00, slot, nil, budget)
-	if sw := SW(err); keySlot(slot) && (sw == SWNoReference || sw == SWNotFound) {
+	if keySlot(slot) && (Refused(err, SWNoReference) || Refused(err, SWNotFound)) {
 		return Metadata{}, ErrNoKey
 	}
 	if err != nil {
