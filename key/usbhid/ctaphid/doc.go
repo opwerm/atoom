@@ -16,8 +16,8 @@
 // Do needs a context with a deadline. While the key waits it sends keepalives, and onWait is told when their status changes:
 // Processing (the key works) or TouchNeeded (the person is to touch it now). Whenever a call gives up while its request is
 // open (the context ended, the deadline passed, an error, Close from another goroutine, a panic of onWait, 2 seconds with
-// nothing from the key), it sends CANCEL and reads the final answer for CancelWait, sending CANCEL again at each keepalive that
-// follows:
+// nothing from the key), it sends CANCEL and reads the final answer for CancelWait, sending CANCEL again when a keepalive
+// follows, at most every 100 ms:
 //
 //   - The final answer is a success: the call succeeds, also when the caller had given up. The key was touched.
 //   - The final answer is "cancelled": the call returns the reason it gave up (errors.Is(err, context.Canceled),
@@ -25,6 +25,7 @@
 //   - No final answer comes: ErrStillWaiting. The key may go on waiting: ask the person to unplug it, and not to touch it.
 //   - The device is gone: ErrGone. What the key did is unknown, and the call is never a success. Some errors of the USB layer
 //     count as gone while the key is still plugged in; their text says to unplug it.
+//   - The key had gone silent and answers the CANCEL: it is free, and the error is ErrSilent.
 //   - The key had gone silent and answers nothing: ErrAnswerLost.
 //
 // The times above are not the whole time of a call. A hidraw node always reports that it can be written, and a write to it can
@@ -36,7 +37,7 @@
 //
 // # Several keys
 //
-// SelectOne asks each key what it is, runs one selection on each key that lists FIDO_2_1, cancels the others at the first touch
+// SelectOne asks each key what it is, runs one selection on each key that lists FIDO_2_1 or FIDO_2_3, cancels the others at the first touch
 // and waits for all of them. It tells while it runs which keys wait and which failed: a person should touch only a key that
 // blinks, because a touch of a key that does not can type a code into the window in front. Two touches are reported as two: the
 // caller decides.

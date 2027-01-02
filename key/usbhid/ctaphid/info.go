@@ -1,8 +1,5 @@
 package ctaphid
 
-// versionSelection is the version text of the keys that have authenticatorSelection.
-const versionSelection = "FIDO_2_1"
-
 // The CBOR major types that are read here.
 const (
 	cborText  = 3
@@ -10,9 +7,10 @@ const (
 	cborMap   = 5
 )
 
-// listsFIDO21 reports whether the answer to getInfo lists FIDO_2_1. The answer is a map in the canonical order of CTAP2, so its
-// first field is the list of versions (field 1). Anything that is not so is false: no selection goes to such a key.
-func listsFIDO21(b []byte) bool {
+// listsSelection reports whether the answer to getInfo lists FIDO_2_1 or FIDO_2_3, the versions of the keys that have
+// authenticatorSelection. The answer is a map in the canonical order of CTAP2, so its first field is the list of versions
+// (field 1). Anything that is not so is false: no selection goes to such a key.
+func listsSelection(b []byte) bool {
 	n, b, ok := cborHead(b, cborMap)
 	if !ok || n == 0 || len(b) == 0 || b[0] != 0x01 {
 		return false
@@ -27,7 +25,8 @@ func listsFIDO21(b []byte) bool {
 		if !ok || size > len(rest) {
 			return false
 		}
-		found = found || string(rest[:size]) == versionSelection
+		v := string(rest[:size])
+		found = found || v == "FIDO_2_1" || v == "FIDO_2_3"
 		b = rest[size:]
 	}
 	return found

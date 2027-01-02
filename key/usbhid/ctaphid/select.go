@@ -22,13 +22,14 @@ type Selection struct {
 // only when all have ended. Two keys touched at about the same time are two touches: the caller decides what that means, usually
 // "no choice". ctx needs a deadline. Each Key must allow CommandSelection; one that does not has ErrNotAllowed.
 //
-// Before the selection SelectOne asks each key what it is (getInfo, by itself: it needs no entry in Allow). A key that does not
-// list FIDO_2_1 gets no selection and has ErrNoBlink: it would not blink.
+// Before the selection SelectOne asks each key what it is (getInfo, by itself: it needs no entry in Allow). A key that lists
+// neither FIDO_2_1 nor FIDO_2_3 gets no selection and has ErrNoBlink: it would not blink.
 //
 // onKey, which may be nil, tells while the call runs which keys the person can touch: onKey(i, nil) means that the key at index
 // i waits for a touch, onKey(i, err) that it failed with err and does not wait (with ErrStillWaiting or ErrAnswerLost: that
-// nobody knows). A key that is cancelled after another one's touch is not told. The calls come one at a time, from other
-// goroutines, and none starts after SelectOne returned. onKey should return at once: SelectOne can wait for it.
+// nobody knows). A key that is cancelled after another one's touch is not told, and a key that was cancelled or has ended is not
+// told as waiting. The calls come one at a time, from other goroutines. A call that was already being handed over when ctx ended
+// may still run, once, after SelectOne returned; no other starts then. onKey should return at once: SelectOne can wait for it.
 func SelectOne(ctx context.Context, onKey func(i int, err error), keys ...*Key) (Selection, error) {
 	if len(keys) == 0 || slices.Contains(keys, nil) {
 		return Selection{}, ErrNoKeys
@@ -53,15 +54,18 @@ func SelectOne(ctx context.Context, onKey func(i int, err error), keys ...*Key) 
 		over    atomic.Bool
 		touched atomic.Bool
 	)
+	ended := make([]atomic.Bool, len(keys))
 	tell := func(i int, err error) {
 		if onKey == nil {
 			return
 		}
 		say.Lock()
 		defer say.Unlock()
-		if !over.Load() {
-			onKey(i, err)
+		// The call before this one may have taken long: a key that was cancelled or has ended meanwhile does not wait.
+		if over.Load() || err == nil && (ctx.Err() != nil || ended[i].Load()) {
+			return
 		}
+		onKey(i, err)
 	}
 	for i, k := range keys {
 		wg.Add(1)
@@ -84,6 +88,7 @@ func SelectOne(ctx context.Context, onKey func(i int, err error), keys ...*Key) 
 				}
 			})
 			errs[i] = err
+			ended[i].Store(true)
 			switch {
 			case err == nil:
 				touched.Store(true)
@@ -108,7 +113,7 @@ func SelectOne(ctx context.Context, onKey func(i int, err error), keys ...*Key) 
 	return s, nil
 }
 
-// blink is the selection of one key of SelectOne: only a key that lists FIDO_2_1 gets it.
+// blink is the selection of one key of SelectOne: only a key that lists a version with this command gets it.
 func (k *Key) blink(ctx context.Context, onWait func(Status)) error {
 	if !slices.Contains(k.allow, CommandSelection) {
 		return ErrNotAllowed
@@ -117,7 +122,7 @@ func (k *Key) blink(ctx context.Context, onWait func(Status)) error {
 	if err != nil {
 		return err
 	}
-	if !listsFIDO21(info) {
+	if !listsSelection(info) {
 		return ErrNoBlink
 	}
 	_, err = k.do(ctx, CommandSelection, onWait)

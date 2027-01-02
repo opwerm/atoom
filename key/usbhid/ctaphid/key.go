@@ -63,6 +63,8 @@ const (
 	// A key that says it is busy is asked again every busyPause, until busyWait has passed since the first time.
 	busyWait  = time.Second
 	busyPause = 100 * time.Millisecond
+	// cancelAgain is the least time from one CANCEL to the next of the same request.
+	cancelAgain = 100 * time.Millisecond
 	// slowWrite is a write of a second CANCEL that was slow: no further one is sent.
 	slowWrite = 500 * time.Millisecond
 	// initAnswer is the shortest answer to INIT: nonce, channel, four version bytes and the capabilities.
@@ -202,13 +204,16 @@ func (k *Key) Close() error {
 // Do sends a command and returns the data of a successful answer (for CommandInfo the CBOR map, for CommandSelection nothing).
 // ctx needs a deadline. The command takes no body: body must be empty. onWait, which may be nil, is called on a goroutine of its
 // own when the status of the key changes; only TouchNeeded means "touch it now". It is told the newest status only: one that
-// was not delivered when the next one or the answer came is dropped. It cannot stop the call or its cancel. No call of onWait
-// starts after Do returned, and a panic of it goes on in the caller of Do, after the request was cancelled.
+// was not delivered when the next one or the answer came is dropped. It cannot stop the call or its cancel. A call that was
+// already being handed over when ctx ended may still run, once, after Do returned; no other starts then. A panic of onWait goes
+// on in the caller of Do, after the request was cancelled.
 //
 // A key that says it is busy is asked again for about a second; then the error is ErrBusyElsewhere. A key that sends nothing
-// for 2 seconds is sent CANCEL, and with no final answer the error is ErrAnswerLost. Do can return some seconds after the end
-// of ctx: after CANCEL it reads for CancelWait, and a write to a hidraw node can block until the kernel's USB timeout, about 5
-// seconds.
+// for 2 seconds is sent CANCEL: when it then gives its final answer it is free and the error is ErrSilent (a success stays a
+// success), and when no answer comes it is ErrAnswerLost. Do can return some seconds after the end of ctx: after CANCEL it
+// reads for CancelWait, and a write to a hidraw node can block until the kernel's USB timeout, about 5 seconds.
+//
+// Do does not check whether the key knows the command; SelectOne does.
 //
 // On every return the key is free, unless the error is ErrStillWaiting or ErrAnswerLost (or the key is gone: then nothing is
 // known).
@@ -345,6 +350,10 @@ func (k *Key) request(ctx context.Context, cmd byte, payload []byte, n *notifier
 	var err error
 	if gaveUp != nil {
 		m, err = k.cancel(cmd, &asm)
+		// A silent key that answers the CANCEL after all is free: the answer was not lost.
+		if err == nil && errors.Is(gaveUp, ErrAnswerLost) {
+			gaveUp = ErrSilent
+		}
 		// A device that was gone gives no result, whatever else was read.
 		if errors.Is(gaveUp, ErrGone) {
 			err = gaveUp
@@ -482,15 +491,16 @@ func (k *Key) writeCancel() error {
 }
 
 // cancel sends CANCEL and reads the final answer of the request for at most CancelWait. A keepalive in that time says that the
-// key still works on the request, so CANCEL is sent again. It returns ErrStillWaiting when no final answer came, and ErrGone
-// when the device is gone.
+// key still works on the request, so CANCEL is sent again, at most once in cancelAgain. It returns ErrStillWaiting when no
+// final answer came, and ErrGone when the device is gone.
 func (k *Key) cancel(cmd byte, asm *assembler) (message, error) {
 	// A write that fails does not end this: the final answer may be there all the same.
 	if err := k.writeCancel(); errors.Is(err, ErrGone) {
 		return message{}, err
 	}
 	buf := make([]byte, frameSize+1)
-	deadline := k.clock.Now().Add(CancelWait)
+	sent := k.clock.Now()
+	deadline := sent.Add(CancelWait)
 	again := true
 	for {
 		left := deadline.Sub(k.clock.Now())
@@ -513,13 +523,14 @@ func (k *Key) cancel(cmd byte, asm *assembler) (message, error) {
 		case err != nil || !done:
 		case m.cmd == cmd || m.cmd == hidError:
 			return m, nil
-		case m.cmd == hidKeepalive && again:
+		case m.cmd == hidKeepalive && again && k.clock.Now().Sub(sent) >= cancelAgain:
 			before := k.clock.Now()
 			if err := k.writeCancel(); errors.Is(err, ErrGone) {
 				return message{}, err
 			}
+			sent = k.clock.Now()
 			// A write that blocked takes nothing from the time to read, and is not tried once more.
-			if took := k.clock.Now().Sub(before); took >= slowWrite {
+			if took := sent.Sub(before); took >= slowWrite {
 				deadline, again = deadline.Add(took), false
 			}
 		}

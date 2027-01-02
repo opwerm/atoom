@@ -17,7 +17,10 @@ var (
 var (
 	// ErrAnswerLost means that a request was open and the key sent nothing any more, and no final answer to CANCEL either.
 	ErrAnswerLost = errors.New("ctaphid: the answer was lost, the key sends nothing: do not touch it, unplug it")
-	// ErrNoBlink means that SelectOne sent no selection to a key, because it does not list FIDO_2_1.
+	// ErrSilent means that the key sent nothing for 2 seconds while a request was open, and then answered the CANCEL: it is
+	// free, and the Key can be used again.
+	ErrSilent = errors.New("ctaphid: the key was silent and was cancelled; it is free")
+	// ErrNoBlink means that SelectOne sent no selection to a key, because it lists neither FIDO_2_1 nor FIDO_2_3.
 	ErrNoBlink = errors.New("ctaphid: this key cannot blink this way")
 	// ErrStillWaiting means that the request was given up, CANCEL was sent and no final answer came: the key may go on
 	// waiting. Ask the person to unplug it, and not to touch it.
