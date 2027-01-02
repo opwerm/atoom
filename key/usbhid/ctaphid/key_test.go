@@ -30,9 +30,12 @@ func TestInfo(t *testing.T) {
 }
 
 func TestSelectionTouched(t *testing.T) {
-	k, sim := open(t, usbhidtest.Spec{TouchAfter: 3})
+	k, sim := open(t, usbhidtest.Spec{})
 	var got []ctaphid.Status
-	if _, err := k.Do(newCtx(t), ctaphid.CommandSelection, nil, func(s ctaphid.Status) { got = append(got, s) }); err != nil {
+	if _, err := k.Do(newCtx(t), ctaphid.CommandSelection, nil, func(s ctaphid.Status) {
+		got = append(got, s)
+		sim.Touch()
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(got, []ctaphid.Status{ctaphid.TouchNeeded}) {
@@ -45,9 +48,23 @@ func TestSelectionTouched(t *testing.T) {
 }
 
 func TestStatusChangesOnly(t *testing.T) {
-	k, _ := open(t, usbhidtest.Spec{Statuses: []byte{2, 2, 1, 1, 7, 2}, TouchAfter: 7})
+	k, sim := open(t, usbhidtest.Spec{Statuses: []byte{2, 2, 1, 1, 7, 2}, TouchAfter: 7})
 	var got []ctaphid.Status
-	if _, err := k.Do(newCtx(t), ctaphid.CommandSelection, nil, func(s ctaphid.Status) { got = append(got, s) }); err != nil {
+	var told atomic.Int32
+	// The keepalives are frames 4 on, and the status changes with frames 4, 6 and 9: each is told before the next is read.
+	sim.OnFrame(func(n int) {
+		want := 0
+		for _, changed := range []int{4, 6, 9} {
+			if n > changed {
+				want++
+			}
+		}
+		until(func() bool { return int(told.Load()) >= want })
+	})
+	if _, err := k.Do(newCtx(t), ctaphid.CommandSelection, nil, func(s ctaphid.Status) {
+		got = append(got, s)
+		told.Add(1)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	want := []ctaphid.Status{ctaphid.TouchNeeded, ctaphid.Processing, ctaphid.TouchNeeded}
@@ -264,9 +281,12 @@ func TestSilentKey(t *testing.T) {
 	ctx := newCtx(t)
 	seen := make(chan ctaphid.Status, 8)
 	var reads atomic.Int32
-	sim.OnFrame(func(int) {
+	sim.OnFrame(func(n int) {
 		sim.Touch()
-		// The deadline passes once both statuses were told: a status still queued then would be dropped.
+		if n == 5 { // only the newest status is kept: the first one is told before the next one is read
+			until(func() bool { return len(seen) == 1 })
+		}
+		// The deadline passes once both statuses were told: a status still waiting then would be dropped.
 		if reads.Add(1) > 20 && len(seen) == 2 {
 			ctx.end(context.DeadlineExceeded)
 		}
@@ -285,7 +305,11 @@ func TestSilentKey(t *testing.T) {
 	if _, err := k.Serial(newCtx(t)); !errors.Is(err, ctaphid.ErrStillWaiting) {
 		t.Error("a later serial:", err)
 	}
-	wantSent(t, sim, sentInit, sentCBOR, sentCancel)
+	// Each keepalive after a CANCEL brings one more, and nothing else goes out.
+	got := cmds(sim)
+	if len(got) < 3 || got[0] != sentInit || got[1] != sentCBOR || slices.ContainsFunc(got[2:], func(c byte) bool { return c != sentCancel }) {
+		t.Errorf("the host sent %#x", got)
+	}
 }
 
 func TestSilentKeyIgnoresInit(t *testing.T) {
@@ -321,7 +345,9 @@ func TestBusyForAnotherProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Nothing is cancelled: the request was refused, and CANCEL is not for another channel.
-	wantSent(t, sim, sentInit, sentCBOR, sentInfo)
+	if slices.Contains(cmds(sim), sentCancel) {
+		t.Errorf("the host sent %#x", cmds(sim))
+	}
 	sim.Occupy(false)
 	if _, err := k.Do(newCtx(t), ctaphid.CommandInfo, nil, nil); err != nil {
 		t.Error(err)
@@ -371,9 +397,12 @@ func TestUnpluggedWhileCancelling(t *testing.T) {
 }
 
 func TestFramesOfOtherChannels(t *testing.T) {
-	k, _ := open(t, usbhidtest.Spec{Foreign: true, TouchAfter: 3, Info: bytes.Repeat([]byte{7}, 150)})
+	k, sim := open(t, usbhidtest.Spec{Foreign: true, Info: bytes.Repeat([]byte{7}, 150)})
 	var got []ctaphid.Status
-	if _, err := k.Do(newCtx(t), ctaphid.CommandSelection, nil, func(s ctaphid.Status) { got = append(got, s) }); err != nil {
+	if _, err := k.Do(newCtx(t), ctaphid.CommandSelection, nil, func(s ctaphid.Status) {
+		got = append(got, s)
+		sim.Touch()
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 {

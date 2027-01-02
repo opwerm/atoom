@@ -31,7 +31,7 @@ func touchWhenAllWait(sims []*usbhidtest.Key) {
 func TestSelectOneTouch(t *testing.T) {
 	keys, sims := three(t, [3]usbhidtest.Spec{})
 	touchWhenAllWait(sims)
-	s, err := ctaphid.SelectOne(newCtx(t), keys...)
+	s, err := ctaphid.SelectOne(newCtx(t), nil, keys...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestSelectOneTouch(t *testing.T) {
 		if !errors.Is(s.Errs[i], context.Canceled) {
 			t.Errorf("key %d: %v", i, s.Errs[i])
 		}
-		wantSent(t, sims[i], sentInit, sentCBOR, sentCancel)
+		wantSent(t, sims[i], sentInit, sentCBOR, sentCBOR, sentCancel)
 		if sims[i].Waiting() {
 			t.Errorf("key %d still waits", i)
 		}
@@ -52,7 +52,7 @@ func TestSelectOneTouch(t *testing.T) {
 func TestSelectOneTwoTouchesAreTwo(t *testing.T) {
 	keys, sims := three(t, [3]usbhidtest.Spec{{}, {CrossTouch: true}, {}})
 	touchWhenAllWait(sims)
-	s, err := ctaphid.SelectOne(newCtx(t), keys...)
+	s, err := ctaphid.SelectOne(newCtx(t), nil, keys...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,12 +64,22 @@ func TestSelectOneTwoTouchesAreTwo(t *testing.T) {
 func TestSelectOneSilentKeyKeepsTheTouch(t *testing.T) {
 	keys, sims := three(t, [3]usbhidtest.Spec{{}, {Silent: true}, {}})
 	touchWhenAllWait(sims)
-	s, err := ctaphid.SelectOne(newCtx(t), keys...)
+	var o told
+	s, err := ctaphid.SelectOne(newCtx(t), o.tell, keys...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(s.Touched, []int{0}) || !errors.Is(s.Errs[1], ctaphid.ErrStillWaiting) {
 		t.Fatalf("%v %v", s.Touched, s.Errs)
+	}
+	// The key that did not answer is told, the one that was cancelled cleanly is not told as failed.
+	if got := o.m[1]; len(got) == 0 || !errors.Is(got[len(got)-1], ctaphid.ErrStillWaiting) {
+		t.Errorf("told %v", o.m)
+	}
+	for _, e := range o.m[2] {
+		if e != nil {
+			t.Errorf("told %v", o.m)
+		}
 	}
 }
 
@@ -81,7 +91,7 @@ func TestSelectOneNoTouch(t *testing.T) {
 			ctx.end(context.DeadlineExceeded)
 		}
 	})
-	s, err := ctaphid.SelectOne(ctx, keys...)
+	s, err := ctaphid.SelectOne(ctx, nil, keys...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +114,7 @@ func TestSelectOnePanicBelowCancelsTheOthers(t *testing.T) {
 				t.Errorf("recovered %v", p)
 			}
 		}()
-		_, _ = ctaphid.SelectOne(newCtx(t), keys...)
+		_, _ = ctaphid.SelectOne(newCtx(t), nil, keys...)
 	}()
 	for i, sim := range sims {
 		if sim.Waiting() {
@@ -116,11 +126,11 @@ func TestSelectOnePanicBelowCancelsTheOthers(t *testing.T) {
 func TestSelectOneArguments(t *testing.T) {
 	k, sim := open(t, usbhidtest.Spec{})
 	for name, keys := range map[string][]*ctaphid.Key{"none": nil, "nil": {k, nil}, "twice": {k, k}} {
-		if _, err := ctaphid.SelectOne(newCtx(t), keys...); !errors.Is(err, ctaphid.ErrNoKeys) {
+		if _, err := ctaphid.SelectOne(newCtx(t), nil, keys...); !errors.Is(err, ctaphid.ErrNoKeys) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := ctaphid.SelectOne(context.Background(), k); !errors.Is(err, ctaphid.ErrNoDeadline) {
+	if _, err := ctaphid.SelectOne(context.Background(), nil, k); !errors.Is(err, ctaphid.ErrNoDeadline) {
 		t.Error(err)
 	}
 	wantSent(t, sim, sentInit)

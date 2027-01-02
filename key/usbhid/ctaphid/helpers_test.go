@@ -60,6 +60,14 @@ func open(t *testing.T, spec usbhidtest.Spec) (*ctaphid.Key, *usbhidtest.Key) {
 	return k, sim
 }
 
+// until waits, on the machine's clock, for another goroutine to do its part. It gives up after a few seconds, and the test
+// then fails by what it finds.
+func until(done func() bool) {
+	for end := time.Now().Add(5 * time.Second); !done() && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // whenWaiting runs fn once, after a frame that moves while the selection is open in the key and at least one keepalive was read.
 func whenWaiting(sim *usbhidtest.Key, fn func()) {
 	var seen atomic.Int32

@@ -16,10 +16,11 @@ const tagSerial = 0x02
 
 // Serial reads the serial number of the key, the one the smart card side gives, so that a program can tell that both are one
 // key. It sends the vendor command that reads page 0 of the device information, and returns only the number: the rest of the
-// answer is not given out. A key without that command, or with an answer that is not as expected, is ErrNoSerial. ctx needs a
-// deadline, and the rules of Do on CANCEL hold.
+// answer is not given out. A key without that command, or with an answer that is not as expected, is ErrNoSerial. The command
+// is sent only from version 4.1 on, as the key gave it in its answer to INIT. ctx needs a deadline, and the rules of Do on
+// CANCEL, busy and silence hold.
 func (k *Key) Serial(ctx context.Context) (uint32, error) {
-	if k.vendor != vendorYubico {
+	if k.vendor != vendorYubico || k.major < 4 || (k.major == 4 && k.minor < 1) {
 		return 0, ErrNoSerial
 	}
 	if _, ok := ctx.Deadline(); !ok {

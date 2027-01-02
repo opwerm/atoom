@@ -47,19 +47,29 @@ const (
 )
 
 const (
-	// CancelWait is how long a call reads for the final answer after it sent CANCEL.
+	// CancelWait is how long a call reads for the final answer after it sent CANCEL. It counts from the moment the write of
+	// CANCEL returned.
 	CancelWait = time.Second
 	// openWait is how long Open waits for the answer to its INIT.
 	openWait = time.Second
-	// writeWait is how long the key has to take a frame.
+	// writeWait is the wait for the node to be writable before a frame is written. A hidraw node always is: the write itself can
+	// block until the kernel's USB timeout, about 5 seconds, and nothing here ends it earlier.
 	writeWait = time.Second
 	// readSlice is the longest one wait for a frame; the end of the context and Close wake it at once.
 	readSlice = time.Second
+	// silenceWait is how long a request waits for a frame of its channel before it takes the answer for lost. A key that works
+	// or waits for a touch sends a keepalive many times a second.
+	silenceWait = 2 * time.Second
+	// A key that says it is busy is asked again every busyPause, until busyWait has passed since the first time.
+	busyWait  = time.Second
+	busyPause = 100 * time.Millisecond
+	// slowWrite is a write of a second CANCEL that was slow: no further one is sent.
+	slowWrite = 500 * time.Millisecond
 	// initAnswer is the shortest answer to INIT: nonce, channel, four version bytes and the capabilities.
 	initAnswer = 8 + 4 + 5
 )
 
-// Clock is the clock that a Key measures CancelWait and the wait of Open with.
+// Clock is the clock that a Key measures all its waits with.
 type Clock interface{ Now() time.Time }
 
 type realClock struct{}
@@ -81,14 +91,16 @@ type Key struct {
 	link    wire.Link
 	vendor  uint16
 	channel uint32
-	allow   []Command
-	clock   Clock
+	// major and minor are the version of the key, from the answer to INIT.
+	major, minor byte
+	allow        []Command
+	clock        Clock
 
 	closing atomic.Bool
 
 	mu     sync.Mutex // held while a request is open
 	closed bool
-	dead   error // ErrGone, ErrStillWaiting or ErrProtocol: nothing more is sent
+	dead   error // ErrGone, ErrStillWaiting, ErrAnswerLost or ErrProtocol: nothing more is sent
 }
 
 // Open takes the device and asks the key for a channel of its own. It waits at most a second, and no longer than ctx. On success
@@ -164,6 +176,7 @@ func (k *Key) init(ctx context.Context) error {
 			continue
 		}
 		k.channel = binary.BigEndian.Uint32(m.data[8:12])
+		k.major, k.minor = m.data[13], m.data[14]
 		if k.channel == 0 || k.channel == broadcast {
 			return fmt.Errorf("ctaphid: open: %w", ErrProtocol)
 		}
@@ -172,7 +185,7 @@ func (k *Key) init(ctx context.Context) error {
 }
 
 // Close closes the Key and the device. A request that is open is cancelled first, and Close returns after its final answer was
-// read or given up on. It is safe to call twice.
+// read or given up on; a write that blocks holds it too (see Do). It is safe to call twice.
 func (k *Key) Close() error {
 	k.closing.Store(true)
 	k.link.Wake()
@@ -188,10 +201,17 @@ func (k *Key) Close() error {
 
 // Do sends a command and returns the data of a successful answer (for CommandInfo the CBOR map, for CommandSelection nothing).
 // ctx needs a deadline. The command takes no body: body must be empty. onWait, which may be nil, is called on a goroutine of its
-// own when the status of the key changes; only TouchNeeded means "touch it now". It cannot stop the call or its cancel. No call
-// of onWait starts after Do returned, and a panic of it goes on in the caller of Do, after the request was cancelled.
+// own when the status of the key changes; only TouchNeeded means "touch it now". It is told the newest status only: one that
+// was not delivered when the next one or the answer came is dropped. It cannot stop the call or its cancel. No call of onWait
+// starts after Do returned, and a panic of it goes on in the caller of Do, after the request was cancelled.
 //
-// On every return the key is free, unless the error is ErrStillWaiting (or the key is gone: then nothing is known).
+// A key that says it is busy is asked again for about a second; then the error is ErrBusyElsewhere. A key that sends nothing
+// for 2 seconds is sent CANCEL, and with no final answer the error is ErrAnswerLost. Do can return some seconds after the end
+// of ctx: after CANCEL it reads for CancelWait, and a write to a hidraw node can block until the kernel's USB timeout, about 5
+// seconds.
+//
+// On every return the key is free, unless the error is ErrStillWaiting or ErrAnswerLost (or the key is gone: then nothing is
+// known).
 func (k *Key) Do(ctx context.Context, c Command, body []byte, onWait func(Status)) ([]byte, error) {
 	if c != CommandInfo && c != CommandSelection {
 		return nil, ErrUnknownCommand
@@ -205,6 +225,11 @@ func (k *Key) Do(ctx context.Context, c Command, body []byte, onWait func(Status
 	if _, ok := ctx.Deadline(); !ok {
 		return nil, ErrNoDeadline
 	}
+	return k.do(ctx, c, onWait)
+}
+
+// do is Do without the checks of the arguments.
+func (k *Key) do(ctx context.Context, c Command, onWait func(Status)) ([]byte, error) {
 	n := newNotifier(onWait, k.link.Wake)
 	defer n.finish(ctx) // after the request has ended and the Key is free again
 	a, err := k.request(ctx, hidCBOR, []byte{byte(c)}, n)
@@ -296,7 +321,27 @@ func (k *Key) request(ctx context.Context, cmd byte, payload []byte, n *notifier
 		}
 	}()
 
-	m, gaveUp := k.send(ctx, &asm, cmd, payload, n)
+	var m message
+	var gaveUp error
+	first := k.clock.Now()
+	for {
+		m, gaveUp = k.send(ctx, &asm, cmd, payload, n)
+		if gaveUp != nil || !busy(m) || k.clock.Now().Sub(first) >= busyWait {
+			break
+		}
+		open = false // the key refused: nothing is open while we wait
+		if err := k.pause(ctx, n); err != nil {
+			n.drop()
+			if errors.Is(err, ErrGone) {
+				k.dead = ErrGone
+				return answer{}, fmt.Errorf("ctaphid: %w", err)
+			}
+			return answer{}, fmt.Errorf("%w (given up: %w)", ErrBusyElsewhere, err)
+		}
+		open, asm = true, assembler{}
+	}
+	// The answer is there, or the call gives up: a status that was not told yet is out of date.
+	n.drop()
 	var err error
 	if gaveUp != nil {
 		m, err = k.cancel(cmd, &asm)
@@ -311,6 +356,9 @@ func (k *Key) request(ctx context.Context, cmd byte, payload []byte, n *notifier
 	case errors.Is(err, ErrGone):
 		k.dead = ErrGone
 		return answer{}, fmt.Errorf("ctaphid: the result is unknown: %w", err)
+	case err != nil && errors.Is(gaveUp, ErrAnswerLost):
+		k.dead = ErrAnswerLost
+		return answer{}, ErrAnswerLost
 	case err != nil:
 		k.dead = ErrStillWaiting
 		if errors.Is(gaveUp, errOnWait) {
@@ -343,6 +391,36 @@ func errorAnswer(data []byte) error {
 	return ErrRefused
 }
 
+// busy reports whether the key refused a request because it works on another one.
+func busy(m message) bool {
+	return m.cmd == hidError && len(m.data) == 1 && m.data[0] == errChannelBusy
+}
+
+// pause waits busyPause on the clock of the Key, reading and leaving out what comes. No request is open meanwhile. An error is
+// why the wait ended early.
+func (k *Key) pause(ctx context.Context, n *notifier) error {
+	buf := make([]byte, frameSize+1)
+	end := k.clock.Now().Add(busyPause)
+	for {
+		switch {
+		case n.failed():
+			return errOnWait
+		case k.closing.Load():
+			return ErrClosed
+		case ctx.Err() != nil:
+			return ctx.Err()
+		}
+		left := end.Sub(k.clock.Now())
+		if left <= 0 {
+			return nil
+		}
+		_, err := k.link.ReadFrame(buf, left)
+		if err != nil && !errors.Is(err, wire.ErrWoken) && !errors.Is(err, wire.ErrTimeout) {
+			return err
+		}
+	}
+}
+
 // send writes the request and reads until its answer (the answer to cmd, or an ERROR). An error means that it stops while the
 // request may be open: the caller cancels.
 func (k *Key) send(ctx context.Context, asm *assembler, cmd byte, payload []byte, n *notifier) (message, error) {
@@ -351,6 +429,8 @@ func (k *Key) send(ctx context.Context, asm *assembler, cmd byte, payload []byte
 	}
 	var last Status
 	buf := make([]byte, frameSize+1)
+	heard := k.clock.Now()
+	silent := func() bool { return k.clock.Now().Sub(heard) >= silenceWait }
 	for {
 		switch {
 		case n.failed():
@@ -360,8 +440,11 @@ func (k *Key) send(ctx context.Context, asm *assembler, cmd byte, payload []byte
 		case ctx.Err() != nil:
 			return message{}, ctx.Err()
 		}
-		size, err := k.link.ReadFrame(buf, readSlice)
+		// A frame that waits is read also when the time is up: the program may have been stopped for a while.
+		size, err := k.link.ReadFrame(buf, max(min(readSlice, silenceWait-k.clock.Now().Sub(heard)), 0))
 		switch {
+		case errors.Is(err, wire.ErrTimeout) && silent():
+			return message{}, ErrAnswerLost
 		case errors.Is(err, wire.ErrWoken), errors.Is(err, wire.ErrTimeout):
 			continue
 		case err != nil:
@@ -369,8 +452,12 @@ func (k *Key) send(ctx context.Context, asm *assembler, cmd byte, payload []byte
 		case size != frameSize:
 			return message{}, ErrProtocol
 		case binary.BigEndian.Uint32(buf) != k.channel:
+			if silent() {
+				return message{}, ErrAnswerLost
+			}
 			continue // another program's frames
 		}
+		heard = k.clock.Now()
 		m, done, err := asm.feed(buf[:size])
 		switch {
 		case err != nil:
@@ -389,16 +476,22 @@ func (k *Key) send(ctx context.Context, asm *assembler, cmd byte, payload []byte
 	}
 }
 
-// cancel sends CANCEL and reads the final answer of the request for at most CancelWait. It returns ErrStillWaiting when none
-// came, and ErrGone when the device is gone.
+// writeCancel sends CANCEL for the request of this channel.
+func (k *Key) writeCancel() error {
+	return k.link.WriteFrame(newFrame(k.channel, hidCancel, nil), writeWait)
+}
+
+// cancel sends CANCEL and reads the final answer of the request for at most CancelWait. A keepalive in that time says that the
+// key still works on the request, so CANCEL is sent again. It returns ErrStillWaiting when no final answer came, and ErrGone
+// when the device is gone.
 func (k *Key) cancel(cmd byte, asm *assembler) (message, error) {
 	// A write that fails does not end this: the final answer may be there all the same.
-	werr := k.link.WriteFrame(newFrame(k.channel, hidCancel, nil), writeWait)
-	if errors.Is(werr, ErrGone) {
-		return message{}, werr
+	if err := k.writeCancel(); errors.Is(err, ErrGone) {
+		return message{}, err
 	}
 	buf := make([]byte, frameSize+1)
 	deadline := k.clock.Now().Add(CancelWait)
+	again := true
 	for {
 		left := deadline.Sub(k.clock.Now())
 		if left <= 0 {
@@ -416,8 +509,19 @@ func (k *Key) cancel(cmd byte, asm *assembler) (message, error) {
 			continue
 		}
 		m, done, err := asm.feed(buf[:size])
-		if err == nil && done && (m.cmd == cmd || m.cmd == hidError) {
+		switch {
+		case err != nil || !done:
+		case m.cmd == cmd || m.cmd == hidError:
 			return m, nil
+		case m.cmd == hidKeepalive && again:
+			before := k.clock.Now()
+			if err := k.writeCancel(); errors.Is(err, ErrGone) {
+				return message{}, err
+			}
+			// A write that blocked takes nothing from the time to read, and is not tried once more.
+			if took := k.clock.Now().Sub(before); took >= slowWrite {
+				deadline, again = deadline.Add(took), false
+			}
 		}
 	}
 }

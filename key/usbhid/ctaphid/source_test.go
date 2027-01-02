@@ -77,6 +77,12 @@ func TestCommandBytes(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("command bytes in the source: %v", got)
 	}
+	// The vendor command next to the one Serial sends writes to the key. It is never to be here.
+	for name, x := range got {
+		if x == 0x43 {
+			t.Errorf("%s is 0x43", name)
+		}
+	}
 	slices.Sort(frames)
 	if w := []string{"cmd", "hidCancel", "hidInit"}; !slices.Equal(frames, w) {
 		t.Errorf("frames are made for %v, want %v", frames, w)

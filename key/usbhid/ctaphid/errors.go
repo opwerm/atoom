@@ -6,18 +6,22 @@ import (
 	"atoom.id/key/usbhid"
 )
 
-// ErrGone and ErrClosed are the values of usbhid: the device is unplugged or failed, and the Key was closed.
+// ErrGone, ErrClosed and ErrBusyElsewhere are the values of usbhid: the device is unplugged or failed, the Key was closed, and
+// the key works on the request of another program (or of one that was killed).
 var (
-	ErrGone   = usbhid.ErrGone
-	ErrClosed = usbhid.ErrClosed
+	ErrGone          = usbhid.ErrGone
+	ErrClosed        = usbhid.ErrClosed
+	ErrBusyElsewhere = usbhid.ErrBusyElsewhere
 )
 
 var (
+	// ErrAnswerLost means that a request was open and the key sent nothing any more, and no final answer to CANCEL either.
+	ErrAnswerLost = errors.New("ctaphid: the answer was lost, the key sends nothing: do not touch it, unplug it")
+	// ErrNoBlink means that SelectOne sent no selection to a key, because it does not list FIDO_2_1.
+	ErrNoBlink = errors.New("ctaphid: this key cannot blink this way")
 	// ErrStillWaiting means that the request was given up, CANCEL was sent and no final answer came: the key may go on
 	// waiting. Ask the person to unplug it, and not to touch it.
 	ErrStillWaiting = errors.New("ctaphid: the key did not answer the cancel and may still be waiting: unplug it, do not touch it")
-	// ErrBusyElsewhere means that the key works on the request of another channel (another program, or one that was killed).
-	ErrBusyElsewhere = errors.New("ctaphid: the key is busy for another program: close its window, or unplug the key")
 	// ErrProtocol means that the key sent frames that the protocol does not allow.
 	ErrProtocol = errors.New("ctaphid: the key sent a frame that the protocol does not allow")
 	// ErrNoAnswer means that the key did not answer the opening of a channel.
