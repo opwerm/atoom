@@ -5,7 +5,47 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
-## Unreleased
+## v0.47.0 - 2027-01-02
+
+One version for the whole repository: every library is tagged 0.47.0, changed or not.
+
+Libraries that changed since v0.46.0:
+- `ask/conformance`
+- `blob/conformance`
+- `blob/fs`
+- `blocks/seal`
+- `blocks/state`
+- `blocks/token`
+- `common`
+- `convert`
+- `convert/conformance`
+- `describe/conformance`
+- `destination/conformance`
+- `destination/dir`
+- `directory`
+- `directory/conformance`
+- `embed/conformance`
+- `index/conformance`
+- `key/awskms`
+- `key/openbao`
+- `key/service`
+- `key/software`
+- `key/yubikey`
+- `key/yubikeypiv`
+- `largefile/conformance`
+- `notify/conformance`
+- `rerank/conformance`
+- `search/conformance`
+- `socket`
+- `source/conformance`
+- `store`
+- `store/conformance`
+- `store/memory`
+- `store/rqlite`
+- `transcribe/conformance`
+- `transport/conformance`
+- `transport/nats`
+- `transport/sqs`
 
 ### Changed
 

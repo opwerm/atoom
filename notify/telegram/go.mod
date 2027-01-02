@@ -5,19 +5,19 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/common v0.46.0
-	atoom.id/notify v0.46.0
-	atoom.id/notify/conformance v0.46.0
-	atoom.id/otel v0.46.0
-	atoom.id/sentence v0.46.0
-	atoom.id/socket v0.46.0
-	atoom.id/telegram v0.46.0
-	atoom.id/telegram/bot v0.46.0
+	atoom.id/common v0.47.0
+	atoom.id/notify v0.47.0
+	atoom.id/notify/conformance v0.47.0
+	atoom.id/otel v0.47.0
+	atoom.id/sentence v0.47.0
+	atoom.id/socket v0.47.0
+	atoom.id/telegram v0.47.0
+	atoom.id/telegram/bot v0.47.0
 	connectrpc.com/connect v1.21.1
 )
 
 require (
-	atoom.id/strictjson v0.46.0 // indirect
+	atoom.id/strictjson v0.47.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
