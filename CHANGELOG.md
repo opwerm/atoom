@@ -16,6 +16,7 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ### Fixed
 
 - `key/yubikey`: a status word that breaks off an answer which the card had begun is no longer read as the card's answer. `Describe` says "not reported" of such a slot, where it said that the slot is empty, and `Ensure`, `MakeKey`, `DeleteKey`, `ReadCertificate` and `WriteCertificate` fail and send nothing that writes.
+- `key/yubikey`: an answer of the card that does not end (61xx with nothing, or more than 100 GET RESPONSE) fails the command as malformed, where the driver kept asking.
 - `socket`: at its end a server removes the socket file only when the path still holds the file it made, in Go and in Rust, for the served socket and for the one of `--metrics`.
 
 ## v0.47.0 - 2027-01-02
