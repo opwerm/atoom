@@ -1,6 +1,6 @@
 # 0105. The start of a program is in `common/start`
 
-Status: proposed, 2027-01-01. Amends [0053](0053-a-block-moves-in-at-its-second-consumer-its-origin-adopts-it-and-an-unused-piece-leaves-the-release-table.md), section 2, for the pieces named here.
+Status: accepted, 2027-01-02 (the owner's decision). Amends [0053](0053-a-block-moves-in-at-its-second-consumer-its-origin-adopts-it-and-an-unused-piece-leaves-the-release-table.md), section 2, for the pieces named here.
 
 ## Context
 

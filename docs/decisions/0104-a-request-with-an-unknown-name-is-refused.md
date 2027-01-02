@@ -1,6 +1,6 @@
 # 0104. A request with an unknown name is refused
 
-Status: proposed, 2027-01-01. Built in Go and in Rust.
+Status: accepted, 2027-01-02 (the owner's decision). Built in Go and in Rust.
 
 ## Context
 
