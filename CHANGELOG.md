@@ -8,10 +8,13 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 ## Unreleased
 
 ### Added
+
 - **A list of callers**, `socket` (Go): `AllowServiceAccounts` admits the listed Kubernetes service accounts of a verified token, each with words of the host's own, which the handler reads with `WordsFromContext` ([socket guard](docs/socket-guard.md#a-list-of-callers-go)).
 - **The time that running calls get after the stop signal is a setting**, `socket` (Go): `Config.ShutdownGrace` and `TLSConfig.ShutdownGrace`; 0 stays 5 seconds (`DefaultShutdownGrace`), a negative value is an error at the start.
+- **`key/usbhid`: the passkey side of a security key over hidraw** ([its page](key/usbhid/README.md)), a new Go module for Linux on amd64 and arm64. `usbhid` finds the FIDO HID interfaces from sysfs and opens the hidraw node it found; `usbhid/ctaphid` asks which key a person touches (`SelectOne`), asks what a key is and reads its serial, and sends CANCEL whenever it gives up on a request; `usbhid/usbhidtest` is a simulated key. It changes nothing on a key and has no way to send any other command.
 
 ### Fixed
+
 - `socket`: at its end a server removes the socket file only when the path still holds the file it made, in Go and in Rust, for the served socket and for the one of `--metrics`.
 
 ## v0.47.0 - 2027-01-02
