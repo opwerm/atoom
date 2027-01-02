@@ -47,6 +47,26 @@ async fn the_socket_is_made_with_the_asked_mode_and_removed_at_the_end() {
 }
 
 #[tokio::test]
+async fn a_server_that_stops_leaves_the_socket_of_the_server_that_took_the_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = start(config(&dir, Allow::default())).await;
+    let socket = dir.path().join("g.sock");
+    // The file is taken away under the running server, and another serves the path.
+    std::fs::remove_file(&socket).unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let next = start(config(&dir, Allow::default())).await;
+    old.stop().await;
+    next.ask()
+        .await
+        .expect("a new connection to the new server after the old one ended");
+    next.stop().await;
+    assert!(
+        !socket.exists(),
+        "the new server's own end removes its file"
+    );
+}
+
+#[tokio::test]
 async fn a_live_listener_is_never_taken_over() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("s.sock");

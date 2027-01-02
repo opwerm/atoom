@@ -27,6 +27,8 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::socket_file::SocketFile;
+
 /// The one page of the listener.
 const PATH: &str = "/metrics";
 
@@ -98,7 +100,7 @@ impl Listener {
 pub struct MetricsServer {
     running: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
     address: Option<SocketAddr>,
-    file: Option<PathBuf>,
+    file: Option<SocketFile>,
 }
 
 impl MetricsArgs {
@@ -118,8 +120,8 @@ impl MetricsArgs {
         let listener = match &self.metrics {
             None => return Ok(server),
             Some(MetricsAddress::Unix(path)) => {
-                let listener = crate::server::listen(path, 0o600, None)?;
-                server.file = Some(path.clone());
+                let (listener, file) = crate::server::listen(path, 0o600, None)?;
+                server.file = Some(file);
                 Listener::Unix(listener)
             }
             Some(MetricsAddress::Tcp(address)) => {
@@ -156,7 +158,7 @@ impl MetricsServer {
             let _ = task.await;
         }
         if let Some(file) = self.file.take() {
-            let _ = std::fs::remove_file(file);
+            file.remove();
         }
     }
 }
@@ -313,6 +315,24 @@ mod tests {
             assert_eq!(answer.ends_with("the page\n"), status == "200", "{answer}");
         }
         server.stop().await;
+        assert!(!path.exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_metrics_leave_the_socket_of_the_one_that_took_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m");
+        let args = MetricsArgs {
+            metrics: Some(MetricsAddress::Unix(path.clone())),
+        };
+        let old = args.serve(Arc::new(String::new)).await.unwrap();
+        // The file is taken away under the running listener, and another listens at the path.
+        std::fs::remove_file(&path).unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let next = args.serve(Arc::new(String::new)).await.unwrap();
+        old.stop().await;
+        assert!(path.exists(), "the file of the new listener");
+        next.stop().await;
         assert!(!path.exists());
     }
 }

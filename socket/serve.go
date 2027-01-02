@@ -125,24 +125,24 @@ func Listen(cfg Config) (*Bound, error) {
 	if err != nil {
 		return nil, err
 	}
-	ln, err := listen(cfg.Socket, mode, cfg.GID)
+	ln, file, err := listen(cfg.Socket, mode, cfg.GID)
 	if err != nil {
 		return nil, err
 	}
 	return &Bound{
 		addr: ln.Addr(),
 		serve: func(ctx context.Context, path string, h http.Handler) error {
-			return serveUnix(ctx, cfg, ln, limit, lim, grace, path, h)
+			return serveUnix(ctx, cfg, ln, file, limit, lim, grace, path, h)
 		},
 		close: func() error {
-			err := ln.Close()
-			_ = os.Remove(cfg.Socket)
-			return err
+			// The file first: while the listener is open, no other server takes the path.
+			file.remove()
+			return ln.Close()
 		},
 	}, nil
 }
 
-func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, lim limits, grace time.Duration, path string, h http.Handler) error {
+func serveUnix(ctx context.Context, cfg Config, ln net.Listener, file socketFile, limit int64, lim limits, grace time.Duration, path string, h http.Handler) error {
 	mux := http.NewServeMux()
 	mux.Handle(path, h)
 	var protocols http.Protocols
@@ -160,7 +160,7 @@ func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, li
 	lim.apply(srv)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(newSteady(ln, logger(cfg.Logger))) }()
-	defer func() { _ = os.Remove(cfg.Socket) }()
+	defer file.remove()
 	select {
 	case err := <-errc:
 		if errors.Is(err, http.ErrServerClosed) {
@@ -268,36 +268,37 @@ func (b *stoppedBody) stop() {
 // listen makes the socket. A stale socket file is replaced; a symlink, another kind of file, or a socket that a live server holds is
 // refused. The socket is created under a temporary name, given its group and mode, and renamed to its path, so that it is never
 // reachable with the wrong mode or group.
-func listen(path string, mode os.FileMode, gid uint32) (net.Listener, error) {
+func listen(path string, mode os.FileMode, gid uint32) (net.Listener, socketFile, error) {
+	fail := func(err error) (net.Listener, socketFile, error) { return nil, socketFile{}, err }
 	fi, err := os.Lstat(path)
 	switch {
 	case err == nil:
 		switch {
 		case fi.Mode()&os.ModeSymlink != 0:
-			return nil, fmt.Errorf("socket path %q is a symlink", path)
+			return fail(fmt.Errorf("socket path %q is a symlink", path))
 		case fi.Mode()&os.ModeSocket == 0:
-			return nil, fmt.Errorf("%s exists and is not a socket", path)
+			return fail(fmt.Errorf("%s exists and is not a socket", path))
 		}
 		c, derr := net.DialTimeout("unix", path, time.Second)
 		if derr == nil {
 			_ = c.Close()
-			return nil, fmt.Errorf("%s is in use", path)
+			return fail(fmt.Errorf("%s is in use", path))
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("remove the stale socket: %w", err)
+			return fail(fmt.Errorf("remove the stale socket: %w", err))
 		}
 	case !errors.Is(err, fs.ErrNotExist):
-		return nil, fmt.Errorf("socket path %q: %w", path, err)
+		return fail(fmt.Errorf("socket path %q: %w", path, err))
 	}
 
 	var rnd [6]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
-		return nil, err
+		return fail(err)
 	}
 	tmp := path + ".tmp-" + hex.EncodeToString(rnd[:])
 	ln, err := net.Listen("unix", tmp)
 	if err != nil {
-		return nil, err
+		return fail(err)
 	}
 	ul := ln.(*net.UnixListener)
 	ul.SetUnlinkOnClose(false)
@@ -307,18 +308,25 @@ func listen(path string, mode os.FileMode, gid uint32) (net.Listener, error) {
 		if err := os.Chown(tmp, -1, int(gid)); err != nil {
 			_ = ul.Close()
 			_ = os.Remove(tmp)
-			return nil, fmt.Errorf("set the socket group: %w", err)
+			return fail(fmt.Errorf("set the socket group: %w", err))
 		}
 	}
 	if err := os.Chmod(tmp, mode); err != nil {
 		_ = ul.Close()
 		_ = os.Remove(tmp)
-		return nil, fmt.Errorf("set the socket mode: %w", err)
+		return fail(fmt.Errorf("set the socket mode: %w", err))
+	}
+	// Looked at under the temporary name, where nobody else puts a file; the rename changes neither the file nor its time.
+	made, err := os.Lstat(tmp)
+	if err != nil {
+		_ = ul.Close()
+		_ = os.Remove(tmp)
+		return fail(fmt.Errorf("look at the socket: %w", err))
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = ul.Close()
 		_ = os.Remove(tmp)
-		return nil, fmt.Errorf("put the socket in place: %w", err)
+		return fail(fmt.Errorf("put the socket in place: %w", err))
 	}
-	return ln, nil
+	return ln, socketFile{path: path, made: made}, nil
 }

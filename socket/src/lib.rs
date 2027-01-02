@@ -62,6 +62,7 @@ pub mod observe;
 pub mod restart;
 pub mod satoken;
 mod server;
+mod socket_file;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod unknown;
