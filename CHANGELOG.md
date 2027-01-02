@@ -12,12 +12,22 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - **A list of callers**, `socket` (Go): `AllowServiceAccounts` admits the listed Kubernetes service accounts of a verified token, each with words of the host's own, which the handler reads with `WordsFromContext` ([socket guard](docs/socket-guard.md#a-list-of-callers-go)).
 - **The time that running calls get after the stop signal is a setting**, `socket` (Go): `Config.ShutdownGrace` and `TLSConfig.ShutdownGrace`; 0 stays 5 seconds (`DefaultShutdownGrace`), a negative value is an error at the start.
 - **`key/usbhid`: the passkey side of a security key over hidraw** ([its page](key/usbhid/README.md)), a new Go module for Linux on amd64 and arm64. `usbhid` finds the FIDO HID interfaces from sysfs and opens the hidraw node it found; `usbhid/ctaphid` asks which key a person touches (`SelectOne`), asks what a key is and reads its serial, and sends CANCEL whenever it gives up on a request; `usbhid/usbhidtest` is a simulated key. It changes nothing on a key and has no way to send any other command.
+- **Looking at a card**, `key/yubikey` ([record 0107](docs/decisions/0107-a-look-at-one-card-is-a-handle-in-go.md)): `OpenCard` gives a `CardHandle` on one card, named by its serial or its port, with no purpose and no PIN. `Look` returns the firmware, the attestation certificate (or that the card has none), the tries of the PIN and the PUK, and each of the 24 key slots as `yes`, `no` or `unclear` with its public key; `ReadAttestation` returns the attestation of a slot. No call changes the card or spends a try. It serves cards that `New` refuses.
+- `key/pivattest/pivtest`: `PutShownKey` and `Shown`, a key in a slot that can be looked at and not used (RSA, Ed25519, X25519, imported).
 
 ### Fixed
 
 - `key/yubikey`: a status word that breaks off an answer which the card had begun is no longer read as the card's answer. `Describe` says "not reported" of such a slot, where it said that the slot is empty, and `Ensure`, `MakeKey`, `DeleteKey`, `ReadCertificate` and `WriteCertificate` fail and send nothing that writes.
 - `key/yubikey`: an answer of the card that does not end (61xx with nothing, or more than 100 GET RESPONSE) fails the command as malformed, where the driver kept asking.
 - `socket`: at its end a server removes the socket file only when the path still holds the file it made, in Go and in Rust, for the served socket and for the one of `--metrics`.
+- `transport/nats`: a message whose `Emit` had failed because there was no connection could be stored later: nats.go kept the publish and sent it after the reconnect. The driver now hands nats.go nothing while there is no connection, and the thin main keeps nothing (`ReconnectBufSize(-1)`). `Emit` waits for the connection and publishes again under the same message id until the deadline of the call (5 seconds for a call without one), so a short cut costs time and not the message; `Ack` does the same, and an open `Receive` stays open. Once `Emit` has ended, nothing more of it is sent.
+- `transport/nats`: when nats.go closed the thin main's connection for good, on an error of the server that it does not know, the program went on serving and every call failed. It now logs one line, answers the calls under way and exits with status 1.
+- `transport/nats`: of failing emits the log has one line, and one more when an emit works again; before, an emit that ran into its deadline left no line, and every other failure one each.
+
+### Documentation
+
+- `transport`: the contract says that an `Emit` without a good answer is unknown, not "not sent", and which answers say that nothing was stored.
+- `transport/nats`: a host sets `ReconnectBufSize(-1)` on its connection ([the README](transport/nats/README.md#in-process)).
 
 ## v0.47.0 - 2027-01-02
 
