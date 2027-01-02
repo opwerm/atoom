@@ -32,6 +32,7 @@ for _, c := range found {
 	defer k.Close()
 	keys = append(keys, k)
 }
+// Close each Key as soon as you are done with it (here: when the function returns, so keep the function short).
 
 // Only a key that blinks is to be touched: a touch of a dark one can type a code. So say which is which.
 s, err := ctaphid.SelectOne(ctx, func(i int, err error) {
@@ -58,7 +59,7 @@ defer cancelSerial()
 serial, err := keys[s.Touched[0]].Serial(serialCtx)
 ```
 
-A key that does not list `FIDO_2_1` in getInfo gets no selection (`ErrNoBlink`): it would not blink.
+A key that lists neither `FIDO_2_1` nor `FIDO_2_3` in getInfo gets no selection (`ErrNoBlink`): it would not blink. `Do` does not check whether the key knows the command; `SelectOne` does.
 
 For the passkey interface of a smart card candidate (`usbccid.Candidate`), give its `PortPath`, `Bus` and `Address` to the `usbhid.Filter`.
 
@@ -72,13 +73,15 @@ There is no way to send anything else: no raw frame, no WINK, no LOCK, no U2F me
 
 ## A request is never left open
 
-Whenever a call gives up while its request is open (the context ends, an error, `Close` from another goroutine, a panic of `onWait`, 2 seconds with nothing from the key), it sends CANCEL, sends it again at each keepalive that follows, and reads the final answer for one second. A success stays a success. With no final answer the error is `ErrStillWaiting`, or `ErrAnswerLost` for a key that had gone silent: ask the person to unplug the key, and not to touch it. A program that is killed cannot cancel; the next one gets `ErrBusyElsewhere`, which unplugging the key ends.
+Whenever a call gives up while its request is open (the context ends, an error, `Close` from another goroutine, a panic of `onWait`, 2 seconds with nothing from the key), it sends CANCEL, sends it again when a keepalive follows (at most every 100 ms), and reads the final answer for one second. A success stays a success. With no final answer the error is `ErrStillWaiting`, or `ErrAnswerLost` for a key that had gone silent: ask the person to unplug the key, and not to touch it. A key that had gone silent and then answers the CANCEL is free: `ErrSilent`. So a key that sends no keepalives while it works is given up after 2 seconds. A program that is killed cannot cancel; the next one gets `ErrBusyElsewhere`, which unplugging the key ends.
 
 A call can return some seconds after its deadline: a hidraw node always reports that it can be written, and a write to it can block until the kernel's USB timeout, about 5 seconds. Nothing here ends such a write.
 
 ## Other programs
 
 While a Key is open its node is locked with the advisory lock that libfido2 takes (`flock`, exclusive, not waiting); a node that is locked already is `ErrBusyElsewhere` before anything is sent. A program that takes no lock is not held back. A key that says it is busy is asked again for about a second.
+
+So close a Key soon: while it is open, other FIDO programs that take the lock, such as `ssh` with a security key, wait and then fail. The lock counts per open file, so opening one key twice in one program also says "busy for another program".
 
 ## Rights
 
