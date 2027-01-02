@@ -100,7 +100,7 @@ AWS drivers, whose six executables are gone:
 From a version before 0.38.0, in this order:
 
 1. Update every instance that shares a store, in one go, with `Options.Wraps` set to `WrapsFirstForm`; it has no default any more. Until all are updated, change no list and no least generation, and rotate only on an updated instance. Then rotate each seal purpose once in every scope that has a key, and look at `finished` in the answer. Do not rotate a MAC purpose whose hashes you keep: [a rotation changes them](../blocks/seal/docs/seal-block.md#a-rotation-changes-keyed-hashes).
-2. Change all instances to `WrapsProven` together, with a short stop.
+2. Change all instances to `WrapsProven` together, with a short stop. Your own key driver must accept its own public key in `Ecdh`: run the key kit before.
 3. Seal again the values that live long.
 
 With a token ring, follow the order under [`blocks/token`](#blockstoken). Read [Moving to proven wraps](../blocks/seal/docs/seal-block.md#moving-to-proven-wraps) before step 2: keyed hashes change, and old values need `OpenFirstFormUntil` to open.

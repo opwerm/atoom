@@ -182,9 +182,10 @@ The rights to write the store stay as narrow as before. A key whose wraps are re
 A repair at the wrong place brings back revoked keys or erased data. So, in every case below:
 
 - **Make a copy of the store first,** as it is now, and keep it until the repair has proved right.
-- **Put back single items, never the whole store:** that also brings back old rings without their later revocations, old seal counters and missing marks.
+- **Put back single items, never the whole store:** that also brings back old rings without their later revocations, old seal counters and missing marks. Never put back the item of a key ring (`token-ring/<purpose>` by default). Did it happen already? See [below](#a-key-ring-came-back-from-an-older-copy).
 - **Put a wrong setting right before you touch an item** (`Recipients`, `FormerMakers`, `Installation`, the wrap domain). The key may then open as before.
-- **Look for the fact `wrap.erase`** of the scope and purpose, from every instance. What was erased is not put back: that undoes the erasure.
+- **Look for the fact `wrap.erase`** of the scope and purpose, from every instance. What was erased is not put back: that undoes the erasure. The numbers can start again after an `Erase`, and a copy from before the last one then holds erased keys under the same numbers: use only a copy made after it. When your facts do not reach back that far, ask who may erase before you put anything back.
+- **A generation that somebody removed on purpose is not put back either,** such as a planted one or one that a lost node knew.
 
 A wrap of one instance that does not open, while another instance opens the key, needs no old item: see [above](#what-the-store-still-needs).
 
@@ -192,9 +193,9 @@ A wrap of one instance that does not open, while another instance opens the key,
 
 `Seal` and `Mac` are refused (`unavailable`, reason `rotate`), no least generation is the cause, and the items of the number that the warning names are gone.
 
-1. **The scope was erased and is used again:** put nothing back. Restart the instance that refuses; it then takes the new line.
-2. **It was not erased, and an older copy of the store has the items:** make a copy of the store as it is now. Then put back every wrap of that number (or its data key under the root), and its mark if it has one, and nothing else. What was sealed under it opens again. For a seal purpose call `Rotate` afterwards, because the counter of that number may be gone too, and its seals would be counted from 0.
-3. **No copy has them:** call `Rotate` on the instance that refuses, as [the rule](#which-generation-is-the-current-one) says. What was sealed under the missing number is lost.
+1. **The missing number was erased** (a `wrap.erase` after the last fact that made it), and the scope is used again: put nothing back. Restart the instance that refuses; it then takes the new line.
+2. **It was not erased, and an older copy of the store has the items:** make a copy of the store as it is now. Then, while the number still has no item, put back its wraps for the recipients of today (or its data key under the root), and its mark if it has one, and nothing else. If it is still refused, call `Forget`. What was sealed under it opens again. For a seal purpose call `Rotate` afterwards, because the counter of that number may be gone too, and its seals would be counted from 0.
+3. **No copy has them, or they were removed on purpose:** call `Rotate` on the instance that refuses, as [the rule](#which-generation-is-the-current-one) says. What was sealed or hashed under the missing number is lost.
 
 #### A key was written over
 
@@ -204,7 +205,7 @@ Releases 0.38.0 to 0.45.0 could write a new key over a wrap that they did not tr
 
 **For `ring-entry`, do not put the old item back.** The entries of the ring have proofs under the new key by now, so its revocations would no longer count, and a revoked key could sign again. Instead put every kid that you revoked into `Options.Revoked` on every instance of the ring. Where entries are no longer believed, follow [the token block](../../token/docs/token-block.md#the-proof-of-an-entry).
 
-**For any other purpose:**
+**For any other purpose** one number holds one key: put the old one back only when its hashes matter more to you than those made since.
 
 1. Update every instance that shares the store to 0.46.0 or later: an earlier one can write over the key again.
 2. Put the wrong setting right, if there was one.
@@ -224,9 +225,22 @@ Releases 0.17.0 to 0.45.0 could remove the wraps of recipients that were no long
 
 1. Put a wrong setting right, if there was one, and check again.
 2. Make a copy of the store as it is now.
-3. Put the one removed wrap back (`<prefix>wrap/<scope or ->/<purpose>/<generation>/<recipient>`). Remove the wraps of that key that do not open.
+3. Put the one removed wrap back (`<prefix>wrap/<scope or ->/<purpose>/<generation>/<recipient>`). Remove the wraps of the same key for the recipients of today: none of them opens, and step 4 writes only wraps that are missing.
 4. Start one instance with the wrapping key of that recipient and `WrapsFirstForm`, for this repair alone. Its own list holds that key and the recipients of today; the lists of the others stay as they are. Call `Rewrap` on it, without `remove_unlisted`, and stop it.
 5. Check on each listed instance that the key opens. Then remove the wrap of step 3 again.
+
+#### A key ring came back from an older copy
+
+A ring of [the token block](../../token/docs/token-block.md) that is older than a revocation has the revoked key as active, with a proof that holds: the key is published, verifies and signs again, and no fact warns of it. If the ring's item from before the restore is still there, use that one in place of the older one. Do the steps all the same: its revocations count only while the data key of `ring-entry` is the same.
+
+1. **Stop every instance of the ring.**
+2. **Put every kid that was ever revoked into `Options.Revoked`** on every instance, from a list kept outside the store, or from the facts `token.ring` with the change `revoked`. Then start them.
+3. **Call `Revoke` for each of these kids** that may still be in the ring. `Options.Revoked` refuses a key and does not change the ring. In a ring of wrapped pairs call it on a server; a minter without the list makes no new pair before that, so nothing signs. Tokens of pairs made since the copy no longer verify. Keep the list all the same.
+4. **Look at the answer of `Ring`,** and revoke what you do not know.
+
+**Without a complete list, make a new ring:** stop every instance, **make a new key in every slot**, remove the ring's item, and start. A new ring over the old slots takes a revoked key as a new one, and it signs. A ring of wrapped pairs has no slots, and its minter makes new pairs. Tokens signed so far no longer verify.
+
+For the data keys of a store that came back, erase again what was erased since the copy, before a service calls the block. Then do what the table under [After an import](wraps-file.md#after-an-import) says about floors, marks and counters.
 
 ### What it costs
 
