@@ -299,7 +299,7 @@ Libraries that changed since v0.41.0:
   - An item that did not open stays closed until `Forget`. One call of `Seal` or `Mac` asks the key port at most 32 times about such items.
   - A node without a wrap of the newest generation now seals under an older one that it can open, when its process has not taken the newest.
   - A rotation that the block makes at the seal limit or after a mark is refused where the line waits for a rotation.
-- **`blocks/seal`: update all instances in one go.** Until then, change no list and no least generation, and rotate only on an updated instance. Then rotate once.
+- **`blocks/seal`: update all instances in one go.** Until then, change no list and no least generation, and rotate only on an updated instance. Then rotate each seal purpose once, but not a MAC purpose whose hashes you keep: [a rotation changes them](blocks/seal/docs/seal-block.md#a-rotation-changes-keyed-hashes).
 
 ## v0.41.0 - 2026-12-30
 
