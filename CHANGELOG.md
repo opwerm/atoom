@@ -12,6 +12,8 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - **Breaking for every caller and every Go host: a request with a name that the contract does not declare is refused** ([record 0104](docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)). A field or an enum value that the contract does not have, at any depth, in JSON and binary, in unary calls and request streams, is `invalid_argument`, reason `unknown_name`, with the place in `field_path` and never a value; before, it was dropped and the request served. **Update the server before the caller.** It holds for every contract but `atoom.key.v1alpha1` and `atoom.seal.v1alpha1`, which stay as they were until the host switches it on with `codec.RefuseUnknown()`; `codec.IgnoreUnknown()` switches it off for the others. A host's own handler built with `codec.HandlerOptions` becomes strict. Clients read answers as before. See [refusals](common/docs/refusal.md#a-name-that-the-contract-does-not-declare).
 - **Breaking for every Rust host, `socket`:** `serve`, `serve_tls` and `in_process` refuse the same way, for the same contracts; `with_unknown_names(UnknownNames::accept())` turns it off. A host with a `ConnectRpcService` of its own adds `UnknownNames`, as it adds `NoEcho`, and a host's own contract is checked when it gives its descriptor set ([what a host adds](socket/docs/host.md#unknown-names-in-a-request)). The build of `atoom-socket` now runs `protoc`, as the crates of the contracts do.
 - `store/conformance`: `export_is_checked_whole_first` takes the reason `unknown_name` as well as `guarantee` for a guarantee the contract does not name.
+- `transport/sqs`: an answer to `SendMessage` is success only with a message id and the MD5 of the body equal to the driver's own. Before, an answer with status 200 and neither of them was taken as stored. Now `Emit` is `unavailable`, reason `engine`, as for a lost answer; emit again under the same id. The driver turns off the checksum step of the AWS library for this call, whose error named the message. A Go host that gives its own `sqs.API` answers with both fields ([the SQS driver](transport/sqs/docs/sqs.md#the-answer-to-an-emit)).
+- `store`: the contract of `Query` promises what every driver here already does: a page token is any valid key under the prefix, the page begins with the next greater key, and the key of the token need not exist ([the store port](store/docs/store-port.md#the-contract)). `store/conformance` has the case `query_from_any_token` and `store/scoped/scopedtest` has `query_goes_on_after_any_key_of_the_scope`: run your own driver's kit again.
 
 ### Added
 
@@ -22,6 +24,10 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 - **For authors of store drivers:** `store/conformance` has `export_refuses_an_unknown_guarantee`, for a driver's own test of its refusal of a guarantee the contract does not name, which the server now refuses first as `unknown_name`.
 - **The start and the stop of a program: the package `atoom.id/common/start`** ([its page](common/start/README.md), [record 0105](docs/decisions/0105-the-start-of-a-program-is-in-common-start.md)): `MemoryLimit` from the cgroup, `Wait` and `Temporary` for what is not there yet, `Live` and `Ready`, and `Unit`, `HTTP` and `Run` for the ordered stop of listeners. Nothing changes for a program that does not call it.
 - `socket`: `WaitFor` returns once something listens on a UNIX socket.
+
+### Fixed
+
+- `nats` (the program of `transport/nats`): a server that refuses the login twice in a row no longer closes the connection for good while the process runs on; it tries again, and reads the token or the credentials anew. A Go host that connects itself adds `natsgo.IgnoreAuthErrorAbort()` ([transport/nats](transport/nats/README.md)).
 
 ## v0.46.0 - 2027-01-02
 
