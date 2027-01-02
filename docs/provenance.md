@@ -189,7 +189,7 @@ The second half: the CCID reader, a package of the same module. Ported from the 
 
 <a id="key-usbhid"></a>
 
-New code written for atoom; no code of any library is in it. It was written from the CTAP 2.2 document of the FIDO Alliance (the CTAPHID frames and the commands authenticatorGetInfo and authenticatorSelection), from the hidraw and sysfs interfaces of Linux and the HID report descriptor items of the USB HID class, and, for the read of the serial, from the vendor's vendor command 0x42 and the fields of its device information. The discovery from sysfs and the way a node is checked before it is opened follow `key/usbccid` of this repository.
+New code written for atoom; no code of any library is in it. It was written from the CTAP 2.2 document of the FIDO Alliance (the CTAPHID frames and the commands authenticatorGetInfo and authenticatorSelection), from the hidraw and sysfs interfaces of Linux and the HID report descriptor items of the USB HID class, and, for the read of the serial, from the vendor's vendor command 0x42 and the fields of its device information. The discovery from sysfs and the way a node is checked before it is opened follow `key/usbccid` of this repository. The lock on the node is the kind that libfido2 takes, so that the two keep each other out; none of its code is here.
 
 ### key/pivattest
 
