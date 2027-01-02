@@ -185,6 +185,12 @@ The second half: the CCID reader, a package of the same module. Ported from the 
 | `fuzz_test.go`, `fuzz_qa_test.go` | new | answers of a hostile reader, a model of the answers, and descriptors |
 | `session_test.go`, the other `*_qa_test.go` | new | the drain and the sequence counter; framing, chains, the empty packet, the lost session, the budget, the packet sizes, the descriptor refusals and every error code, as tables |
 
+### key/usbhid
+
+<a id="key-usbhid"></a>
+
+New code written for atoom; no code of any library is in it. It was written from the CTAP 2.2 document of the FIDO Alliance (the CTAPHID frames and the commands authenticatorGetInfo and authenticatorSelection), from the hidraw and sysfs interfaces of Linux and the HID report descriptor items of the USB HID class, and, for the read of the serial, from the vendor's vendor command 0x42 and the fields of its device information. The discovery from sysfs and the way a node is checked before it is opened follow `key/usbccid` of this repository.
+
 ### key/pivattest
 
 <a id="key-pivattest"></a>
