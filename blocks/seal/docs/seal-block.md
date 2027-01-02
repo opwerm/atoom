@@ -107,7 +107,7 @@ A least generation is at most `MaxMinGeneration` (4294901759), so that numbers a
 
 **When a seal is refused for `rotate`.** A host that offers `Rotate` to its operator has a way out; a host that does not should. The block never rotates by itself because a generation is missing: whoever deletes items would drive the numbers up and the instances apart. It reports the missing number once for each line in a process (`generation.warning`, reason `rotate`). It ends in one of three ways:
 
-1. The item comes back. When the same bytes failed to open in this process, call `Forget` too; otherwise nothing else is needed.
+1. The item comes back. Read [A generation is missing](#a-generation-is-missing) before you put one back by hand: after an `Erase` that is wrong. When the same bytes failed to open in this process, call `Forget` too.
 2. `Rotate` **on the instance that refuses**, not on another one: another may never have opened the missing generation, and could make its number again with another key. When that instance is away, first put the missing number into the scope's least generation.
 3. For a host that offers no `Rotate`: a restart, after which the instance takes the newest that is there. What it gives up: it forgets that there was a newer generation. A restart does not help when the least generation is what refuses: the options name it again.
 
@@ -115,13 +115,19 @@ A least generation is at most `MaxMinGeneration` (4294901759), so that numbers a
 
 **Limits.** The answer of a rotation speaks of the store as it is now: an item that is put back later counts again, so rotate once more if a higher number appears. An instance that starts without a least generation has only the store to go by: when items are gone, it takes what is left. A node is taken out in the order of [Removing a recipient](#removing-a-recipient). A least generation above 1024 stays in the configuration. Two instances with different bases may use different generations; when they are at most 1024 apart, one rotation on the one that is behind brings them together. Further apart, a least generation brings the lower one up at once, or rotations on it close the distance step by step; a restart brings the higher one down. When the highest number there is is the only generation left, `Rotate` is refused, reason `generation`: the way out is a least generation of the scope (at most `MaxMinGeneration`), a restart of an instance that has taken that number, and a rotation. An instance keeps what it has taken of each line in memory with no limit; a line is there only when the instance has opened or made a key of it, so the host's rules (`MayCreate`) bound how many there are.
 
-**Updating.** Update all instances in one go. Until then, change no list and no least generation, and rotate only on an updated instance. Then one rotation of each seal purpose brings all together. Leave out a `Mac` purpose whose hashes you keep.
+**Updating.** Update all instances in one go. Until then, change no list and no least generation, and rotate only on an updated instance. Then one rotation of each seal purpose, in every scope that has a key, brings all together: look at `finished` in the answer. Leave out a `Mac` purpose whose hashes you keep.
 
 ### A rotation changes keyed hashes
 
 `Mac` without a caller's generation uses the current generation, and its answer does not say which. So after a `Rotate` of a `Mac` purpose the same input gives another hash: hashes, pseudonyms and lookup keys that were kept no longer match, with no error, and `existing` does not prevent it. Another instance changes when its cached generation ends. Rotate such a purpose only when you can accept that. A purpose with `CallerGeneration` has no `Rotate`.
 
-**If it was rotated by mistake,** the old key is still there, unless the scope was erased. Run 0.46.0 or later on every instance. Then declare the same purpose with `CallerGeneration`, on all instances together and with the same form of wraps, take away its least generations, and call `Mac` with the number from before the rotation and `existing`, so that a wrong number makes no key. Hashes made since the rotation are under the newer number: look up with both numbers, or make those hashes again. From then on every call names its generation.
+**If it was rotated by mistake,** the old key is still there, unless the scope was erased. Run 0.46.0 or later on every instance. Then declare the same purpose with `CallerGeneration`, on all instances together and with the same form of wraps, take away its least generations, and change the callers at the same moment: a call without a number is now refused (`invalid_argument`, reason `generation`).
+
+- **This counts for every scope of the purpose,** and each scope has its own numbers. A scope that was not rotated is called with its current one.
+- **The number.** The fact `data_key.rotate` and the answer of `Rotate` name the number that the rotation made; the one before it is normally the next lower number that has an item in the store.
+- **Call `Mac` with that number and `existing`,** so that a number without a key makes none, and compare with a hash that you kept: a wrong number that has a key gives another hash, with no error.
+- **Hashes made since the rotation** are under the newer number: look up with both numbers, or make those hashes again.
+- **From then on every call names its generation.** A scope that has no key yet gets one by a call with the number 1 and without `existing`, where the rules allow it.
 
 ### Moving to proven wraps
 
@@ -170,6 +176,57 @@ The rights to write the store stay as narrow as before. A key whose wraps are re
 - **An untrusted wrap at a generation that the caller names** is put right in one of two ways. When a setting is wrong, repair it: `Recipients` is read again by the block, a change of `FormerMakers` or of `Installation` takes a restart; then call `Forget` on an instance that was not restarted. The key is there as before, and so are its hashes. When the item itself is lost, remove that one item, as above. Where this instance is the only recipient and no other wrap of the number is left, the next `Mac` that the rules allow to make a key makes a new one, and the hashes made under the old key do not come back.
 - **A generation that has wraps, none for this instance, and that no instance can open** is put right by removing all items of that number. The next call reads the line again; no restart is needed for an instance that never had that number. One that has taken it needs a `Rotate`.
 - **Removing all items of a number** loses what was sealed under that number. So first seal those values again under another scope or purpose, where an instance still opens them.
+
+### Repairing the store by hand
+
+A repair at the wrong place brings back revoked keys or erased data. So, in every case below:
+
+- **Make a copy of the store first,** as it is now, and keep it until the repair has proved right.
+- **Put back single items, never the whole store:** that also brings back old rings without their later revocations, old seal counters and missing marks.
+- **Put a wrong setting right before you touch an item** (`Recipients`, `FormerMakers`, `Installation`, the wrap domain). The key may then open as before.
+- **Look for the fact `wrap.erase`** of the scope and purpose, from every instance. What was erased is not put back: that undoes the erasure.
+
+A wrap of one instance that does not open, while another instance opens the key, needs no old item: see [above](#what-the-store-still-needs).
+
+#### A generation is missing
+
+`Seal` and `Mac` are refused (`unavailable`, reason `rotate`), no least generation is the cause, and the items of the number that the warning names are gone.
+
+1. **The scope was erased and is used again:** put nothing back. Restart the instance that refuses; it then takes the new line.
+2. **It was not erased, and an older copy of the store has the items:** make a copy of the store as it is now. Then put back every wrap of that number (or its data key under the root), and its mark if it has one, and nothing else. What was sealed under it opens again. For a seal purpose call `Rotate` afterwards, because the counter of that number may be gone too, and its seals would be counted from 0.
+3. **No copy has them:** call `Rotate` on the instance that refuses, as [the rule](#which-generation-is-the-current-one) says. What was sealed under the missing number is lost.
+
+#### A key was written over
+
+Releases 0.38.0 to 0.45.0 could write a new key over a wrap that they did not trust, and a purpose with [`ReplaceUntrusted`](#proven-wraps) still does. Only purposes with `CallerGeneration` are touched (`ring-entry` of a token ring is one), only with proven wraps, and only where one instance is the only recipient.
+
+**How to see it.** Among the facts made after [the move to proven wraps](#moving-to-proven-wraps), look for `data_key.make` a second time for the same purpose, scope and generation, with no `wrap.erase` between, often just after `wrap.untrusted`. The move itself makes each key once more under a number that was there before: that is not a sign. Without such facts, hash again a value whose hash you kept, with the same purpose, scope, label and generation, and set `existing`, so that the call makes no key. Take the oldest hash that you kept from after the move: one from before the move always differs, and one from after the loss matches the new key and shows nothing. If the two differ, and the scope was not erased in between, the key is another one.
+
+**For `ring-entry`, do not put the old item back.** The entries of the ring have proofs under the new key by now, so its revocations would no longer count, and a revoked key could sign again. Instead put every kid that you revoked into `Options.Revoked` on every instance of the ring. Where entries are no longer believed, follow [the token block](../../token/docs/token-block.md#the-proof-of-an-entry).
+
+**For any other purpose:**
+
+1. Update every instance that shares the store to 0.46.0 or later: an earlier one can write over the key again.
+2. Put the wrong setting right, if there was one.
+3. Make a copy of the store as it is now.
+4. Put back, from a copy of the store from before the loss, the one item of that wrap.
+5. Call `Forget` on every instance that shares the store, or restart them all: one that still holds the new key goes on with it until its `CacheTTL` ends.
+
+Hashes made under the new key no longer match. Make them again.
+
+#### A last good wrap was removed
+
+Releases 0.17.0 to 0.45.0 could remove the wraps of recipients that were no longer listed from a key of the first form, while the wrap of the instance that ran the pass did not open.
+
+**How to see it.** `wrap.remove` names each key that lost a wrap. It does not say the form of the wrap: when in doubt, check the key. Open one value sealed under it, where the block still opens the first form (`WrapsFirstForm`, or before `OpenFirstFormUntil`). For a `Mac` purpose, hash a value whose hash you kept, with `existing`, on an instance that runs `WrapsFirstForm`, and compare: a refusal or another hash means that this instance does not open the key, or that the purpose was rotated since. Without `CallerGeneration` only the current generation can be checked so. If a listed instance opens the key, nothing is lost.
+
+**The way back** needs the removed wrap from an older copy of the store, and the wrapping key of the recipient that it was made for:
+
+1. Put a wrong setting right, if there was one, and check again.
+2. Make a copy of the store as it is now.
+3. Put the one removed wrap back (`<prefix>wrap/<scope or ->/<purpose>/<generation>/<recipient>`). Remove the wraps of that key that do not open.
+4. Start one instance with the wrapping key of that recipient and `WrapsFirstForm`, for this repair alone. Its own list holds that key and the recipients of today; the lists of the others stay as they are. Call `Rewrap` on it, without `remove_unlisted`, and stop it.
+5. Check on each listed instance that the key opens. Then remove the wrap of step 3 again.
 
 ### What it costs
 
