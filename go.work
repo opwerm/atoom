@@ -49,6 +49,7 @@ use (
 	./key/slotplan
 	./key/software
 	./key/usbccid
+	./key/usbhid
 	./key/yubikey
 	./key/yubikeypiv
 	./largefile
@@ -186,6 +187,8 @@ replace atoom.id/key/slotplan v0.47.0 => ./key/slotplan
 replace atoom.id/key/software v0.47.0 => ./key/software
 
 replace atoom.id/key/usbccid v0.47.0 => ./key/usbccid
+
+replace atoom.id/key/usbhid v0.47.0 => ./key/usbhid
 
 replace atoom.id/key/yubikey v0.47.0 => ./key/yubikey
 
