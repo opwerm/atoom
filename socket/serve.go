@@ -20,8 +20,19 @@ import (
 	"atoom.id/common/call"
 )
 
-// shutdownGrace bounds the graceful shutdown of a server.
-const shutdownGrace = 5 * time.Second
+// DefaultShutdownGrace is the ShutdownGrace of a [Config] or [TLSConfig] that sets none.
+const DefaultShutdownGrace = 5 * time.Second
+
+// shutdownGrace is the time a server gives the calls in flight, from the setting of its configuration.
+func shutdownGrace(d time.Duration) (time.Duration, error) {
+	switch {
+	case d < 0:
+		return 0, fmt.Errorf("socket: ShutdownGrace %v is negative", d)
+	case d == 0:
+		return DefaultShutdownGrace, nil
+	}
+	return d, nil
+}
 
 // Config is the configuration of one server on one socket.
 type Config struct {
@@ -56,6 +67,12 @@ type Config struct {
 	// AnswerTimeout is how long an answer may make no progress before its stream is ended: 0 means [DefaultAnswerTimeout]
 	// (2 minutes). It is not a limit of the whole answer. The answer to a refused call has 10 seconds in all.
 	AnswerTimeout time.Duration
+	// ShutdownGrace is the time the calls that are running get after the context of Serve ends: no new call is taken, and a call
+	// still running when the time is over has its connection closed. 0 means [DefaultShutdownGrace] (5 seconds); a negative value is
+	// refused at the start. Whatever runs the program gives it a time of its own to stop (systemd's TimeoutStopSec, a pod's
+	// terminationGracePeriodSeconds, the shutdown phase of AWS Lambda, which is a few seconds at most): a longer grace than that is cut
+	// off from outside.
+	ShutdownGrace time.Duration
 	// Logger is where the guard logs a refusal; nil is slog.Default(). A program that serves several sockets gives each one a logger
 	// that names it (slog.Default().With("instance", name)), so that a refusal says whose it is.
 	Logger *slog.Logger
@@ -70,14 +87,15 @@ func logger(l *slog.Logger) *slog.Logger {
 }
 
 // Serve listens on cfg.Socket, serves h at path (HTTP/1.1 and HTTP/2 without TLS) and returns when ctx ends, after a graceful
-// shutdown bounded by 5 seconds. The peer credentials of each connection are read once; every call passes the guard (cfg.Allow)
+// shutdown bounded by cfg.ShutdownGrace (5 seconds by default). The peer credentials of each connection are read once; every call passes the guard (cfg.Allow)
 // before its handler is reached, and a call from a uid that is not admitted is answered permission_denied with the reason "caller"
 // (or the reason of the host's rule, [AllowFunc]), without its message being read, and cfg.OnRefused is told of it. An admitted call
 // reads at most cfg.ReadMaxBytes (4 MiB by default) of a message, compressed or not. A handler reads the caller with [PeerFromContext]. Behind the guard, [call.Inherit] gives the context of
 // a handler the correlation id of the request (call.CorrelationID), and the Connect handler gives it the deadline of the caller
 // (Connect-Timeout-Ms), so that a handler that calls on with its own context hands both down (docs/call-context.md).
 //
-// It returns an error at once when cfg.ReadMaxBytes or a limit of the connections is out of range, or the socket cannot be made. Its signature is the Serve of the Host
+// It returns an error at once when cfg.ReadMaxBytes or a limit of the connections is out of range, cfg.ShutdownGrace is negative, or
+// the socket cannot be made. Its signature is the Serve of the Host
 // of the key and store drivers: pass a closure around it.
 func Serve(ctx context.Context, cfg Config, path string, h http.Handler) error {
 	b, err := Listen(cfg)
@@ -88,7 +106,8 @@ func Serve(ctx context.Context, cfg Config, path string, h http.Handler) error {
 }
 
 // Listen makes the socket of cfg, with its group and mode, and does not serve it yet: [Bound.Serve] does, as [Serve] would. It returns
-// an error when cfg.ReadMaxBytes or a limit of the connections is out of range, or the socket cannot be made.
+// an error when cfg.ReadMaxBytes or a limit of the connections is out of range, cfg.ShutdownGrace is negative, or the socket cannot
+// be made.
 func Listen(cfg Config) (*Bound, error) {
 	mode := cfg.Mode
 	if mode == 0 {
@@ -102,6 +121,10 @@ func Listen(cfg Config) (*Bound, error) {
 	if err != nil {
 		return nil, err
 	}
+	grace, err := shutdownGrace(cfg.ShutdownGrace)
+	if err != nil {
+		return nil, err
+	}
 	ln, err := listen(cfg.Socket, mode, cfg.GID)
 	if err != nil {
 		return nil, err
@@ -109,7 +132,7 @@ func Listen(cfg Config) (*Bound, error) {
 	return &Bound{
 		addr: ln.Addr(),
 		serve: func(ctx context.Context, path string, h http.Handler) error {
-			return serveUnix(ctx, cfg, ln, limit, lim, path, h)
+			return serveUnix(ctx, cfg, ln, limit, lim, grace, path, h)
 		},
 		close: func() error {
 			err := ln.Close()
@@ -119,7 +142,7 @@ func Listen(cfg Config) (*Bound, error) {
 	}, nil
 }
 
-func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, lim limits, path string, h http.Handler) error {
+func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, lim limits, grace time.Duration, path string, h http.Handler) error {
 	mux := http.NewServeMux()
 	mux.Handle(path, h)
 	var protocols http.Protocols
@@ -146,7 +169,7 @@ func serveUnix(ctx context.Context, cfg Config, ln net.Listener, limit int64, li
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 	}
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), grace)
 	defer cancel()
 	if err := srv.Shutdown(sctx); err != nil {
 		_ = srv.Close()

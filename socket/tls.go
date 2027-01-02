@@ -93,12 +93,15 @@ type TLSConfig struct {
 	// [DefaultAcceptTimeout] (10 seconds), a negative value no limit. The time its calls are being checked is not counted, up to
 	// 30 seconds of it.
 	AcceptTimeout time.Duration
+	// ShutdownGrace is the time the calls that are running get after the context of ServeTLS ends, as Config.ShutdownGrace is: 0
+	// means [DefaultShutdownGrace] (5 seconds), a negative value is refused at the start.
+	ShutdownGrace time.Duration
 	// Logger is where the listener logs a refusal and a reloaded certificate, as Config.Logger is; nil is slog.Default().
 	Logger *slog.Logger
 }
 
 // ServeTLS listens on cfg.Listen (or on cfg.Listener) with TLS 1.3 only, serves h at path (HTTP/2 and HTTP/1.1 by ALPN: Connect unary, Connect streaming
-// and gRPC, as on the UNIX socket) and returns when ctx ends, after a graceful shutdown bounded by 5 seconds. It is the network
+// and gRPC, as on the UNIX socket) and returns when ctx ends, after a graceful shutdown bounded by cfg.ShutdownGrace (5 seconds by default). It is the network
 // listener of record 0027, beside [Serve], behind the same guard: for every request, after the TLS handshake and before the message is
 // decoded, cfg.Authenticator says who the caller is (a refusal is unauthenticated with the reason "token", or unavailable with the
 // reason "keys" while it has no keys), then cfg.Allow, the host's rule of [AllowCaller], decides (permission_denied with the rule's
@@ -115,7 +118,7 @@ type TLSConfig struct {
 // (16 KiB). An answer that makes no progress for cfg.AnswerTimeout (2 minutes) is ended.
 //
 // It returns an error at once when the configuration is incomplete, when cfg.Allow decides by uid, when cfg.ReadMaxBytes or a limit of
-// the connections is out of range, or when the certificate cannot be read.
+// the connections is out of range, when cfg.ShutdownGrace is negative, or when the certificate cannot be read.
 func ServeTLS(ctx context.Context, cfg TLSConfig, path string, h http.Handler) error {
 	b, err := ListenTLS(cfg)
 	if err != nil {
@@ -150,6 +153,10 @@ func ListenTLS(cfg TLSConfig) (*Bound, error) {
 	if w := cfg.ReceiveWindow; w != 0 && (w < minReceiveWindow || w > maxReceiveWindow) {
 		return nil, fmt.Errorf("socket: ReceiveWindow %d is not within %d and %d", w, minReceiveWindow, maxReceiveWindow)
 	}
+	grace, err := shutdownGrace(cfg.ShutdownGrace)
+	if err != nil {
+		return nil, err
+	}
 	certs := &certReloader{certFile: cfg.CertFile, keyFile: cfg.KeyFile, log: logger(cfg.Logger), kick: make(chan struct{}, 1)}
 	if err := certs.load(); err != nil {
 		return nil, fmt.Errorf("socket: the server certificate: %w", err)
@@ -163,13 +170,13 @@ func ListenTLS(cfg TLSConfig) (*Bound, error) {
 	return &Bound{
 		addr: ln.Addr(),
 		serve: func(ctx context.Context, path string, h http.Handler) error {
-			return serveTLS(ctx, cfg, ln, certs, limit, lim, path, h)
+			return serveTLS(ctx, cfg, ln, certs, limit, lim, grace, path, h)
 		},
 		close: ln.Close,
 	}, nil
 }
 
-func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certReloader, limit int64, lim limits, path string, h http.Handler) error {
+func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certReloader, limit int64, lim limits, grace time.Duration, path string, h http.Handler) error {
 	tc := &tls.Config{
 		MinVersion:     tls.VersionTLS13,
 		GetCertificate: certs.get,
@@ -216,7 +223,7 @@ func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certRe
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 	}
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), grace)
 	defer cancel()
 	if err := srv.Shutdown(sctx); err != nil {
 		_ = srv.Close()

@@ -51,7 +51,7 @@ func serveScripted(t *testing.T, log *slog.Logger, errs ...error) (*http.Client,
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serveUnix(ctx, Config{Socket: path, Logger: log}, scripted{below, queue}, 1<<20, lim, "/x/", http.NotFoundHandler())
+		done <- serveUnix(ctx, Config{Socket: path, Logger: log}, scripted{below, queue}, 1<<20, lim, DefaultShutdownGrace, "/x/", http.NotFoundHandler())
 	}()
 	t.Cleanup(cancel)
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
