@@ -47,6 +47,9 @@ type Spec struct {
 	// Quiet: after the first keepalive of a selection the key sends nothing more and ignores CANCEL and a touch, as when its
 	// answer was lost.
 	Quiet bool
+	// Mute: after the first keepalive of a selection the key sends no more keepalives, but it still obeys CANCEL and a
+	// touch.
+	Mute bool
 	// Statuses are the statuses of the keepalives of a selection, in order; the last one repeats. Nil is "touch needed".
 	Statuses []byte
 	// KeepAlive is the time between keepalives; zero is 100 ms.
@@ -433,7 +436,8 @@ func (k *Key) read(p []byte, timeout time.Duration) (int, error) {
 			return 0, wire.ErrWoken
 		}
 		end := now.Add(timeout)
-		if k.open && (!k.spec.Quiet || k.alive == 0) && !k.nextAlive.After(end) && (len(k.queue) == 0 || k.nextAlive.Before(k.queue[0].due)) {
+		hushed := k.alive > 0 && (k.spec.Quiet || k.spec.Mute)
+		if k.open && !hushed && !k.nextAlive.After(end) && (len(k.queue) == 0 || k.nextAlive.Before(k.queue[0].due)) {
 			k.clock.reach(k.nextAlive)
 			k.keepalive()
 		}
