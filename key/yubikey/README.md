@@ -6,7 +6,7 @@ The key-port driver over the PIV application of one YubiKey, reached over direct
 | --- | --- |
 | Go module | `atoom.id/key/yubikey` |
 | Packages | `yubikey` (this page), `yubikey/internal/piv` (the PIV commands over a reader) and `yubikey/yubikeytest` (test support, below) |
-| API | `New(Options)`, `Service.Handler`, `Service.UnlockHandler`, `Service.ReleaseHandler`, `Service.Present`, `Service.Close`; `Problems`, `ErrSerial`, `ErrNoCard`, `ErrFirmwareFloor`, `FirmwareFloor`, `StoreName`. The card service: `Service.CardHandler`, `CardOptions`, `CardCall`, `ErrCardOff`, `ErrCardRule`. The same calls in Go: `Service.CardSetup`, `CardSetup`, `CardError` and `ErrCardWrongSecret` and its siblings (with `ErrCardAbsent`). The unlock service in Go: `Service.Unlocker`, `Unlocker`, `PINHold`, `PINStatus` |
+| API | `New(Options)`, `Service.Handler`, `Service.UnlockHandler`, `Service.ReleaseHandler`, `Service.Present`, `Service.Close`; `Problems`, `ErrSerial`, `ErrNoCard`, `ErrFirmwareFloor`, `FirmwareFloor`, `StoreName`. The card service: `Service.CardHandler`, `CardOptions`, `CardCall`, `ErrCardOff`, `ErrCardRule`. The same calls in Go: `Service.CardSetup`, `CardSetup`, `CardError` and `ErrCardWrongSecret` and its siblings (with `ErrCardAbsent`). The unlock service in Go: `Service.Unlocker`, `Unlocker`, `PINHold`, `PINStatus`. [Looking at a card](#looking-at-a-card): `OpenCard`, `CardHandleOptions`, `CardHandle`, `CardLook`, `CardList`, `SlotSeen`, `Slot`, `Answer`, `Tries` |
 | Platforms | Linux (amd64 and arm64): the card is found in sysfs and opened through usbfs, and the PIN is held in locked memory. On any other system it builds, and `New` fails: the USB layer answers `ErrNotSupported` |
 | Status | B17 ([plan](../../docs/plan.md)): a library with no thin main yet. The card service ([record 0066](../../docs/decisions/0066-the-card-service-sets-up-one-card-under-the-hosts-rule.md)) passed its hand test on a real card (firmware 5.8.0). The PIN release passed on a real card with the same firmware, with simulated boards on the other side ([the run of 2026-12-27](docs/research/yubikey-speed-and-pin-release-2026-12-27.md)). Not yet: RSA, closing a card |
 | Where it came from | [provenance](../../docs/provenance.md#key-yubikey) |
@@ -28,6 +28,19 @@ The key-port driver over the PIV application of one YubiKey, reached over direct
 - **Touch.** A key with touch always waits for a person; the exchange then has `Options.TouchTimeout` (30 s; the card gives up after about 15 s). A touch not given is `touch`: a PIN held for the session is kept, a PIN for one operation is spent. `Capabilities` says `touch` for each such purpose.
 - **A lost session** (unplugged, re-enumerated, a timeout or a protocol error of the reader) drops everything the driver held, the PIN included: the driver is locked, and the next call finds the card again by its serial and adopts its keys again.
 - **Bounded.** One exchange with the card at a time, a queue of `Options.Queue` calls (8) in front of it (beyond it: `busy`), a caller that goes while it waits is `canceled`, and every exchange has a budget (`Options.ExchangeTimeout`, 5 s).
+
+## Looking at a card
+
+`OpenCard` gives a handle on one card that is not the driver of the key port: it has no purposes, takes no PIN, and no method of it changes the card or spends a try. It is a Go call in the host's own process, with no service.
+
+- **One card**, named by its `Serial`, its `PortPath` or both (both must fit). With a port path no other device is opened. With a serial alone the handle looks for the card among the devices that nobody holds: **each card that it tries before it finds the right one is claimed, powered on, and gets SELECT of PIV and GET SERIAL, and nothing else.** A handle opened by a port alone keeps to the serial that it read.
+- **It serves cards that the driver refuses:** with no attestation certificate (slot f9), with firmware below 5.7, with keys of any kind. The card needs GET SERIAL (firmware 5).
+- **`Look`** reads the card anew each time: the firmware, the attestation certificate, the tries of the PIN and the PUK, and all 24 key slots. A slot is `yes`, `no` or `unclear`, and a slot that the card does not answer clearly is never `no`. Public keys of P-256, P-384, RSA, Ed25519 and X25519 are given as `SubjectPublicKeyInfo`, and each slot has the SHA-256 of the public key as the card sent it. Before firmware 5.3 the card has no GET METADATA: the slots are `unclear` and the tries are not known.
+- **`ReadAttestation`** returns what ATTEST of a slot makes. Nothing that a handle returns is verified: check an attestation with [pivattest](../pivattest/README.md).
+- **Commands:** SELECT of PIV, GET SERIAL, GET VERSION, GET METADATA of the PIN, the PUK and the key slots, GET DATA of the attestation certificate, ATTEST and GET RESPONSE. A test holds the list.
+- **Errors:** `ErrCardNotNamed`, `ErrNoCard`, `ErrNoPIV` (the card in the named port has no PIV application), `ErrInterfaceBusy`, `ErrNotKeySlot`, `ErrNoAttestation`, `ErrCardGone`.
+
+The handle holds the card's interface from `OpenCard` to `Close`: a driver on the same card cannot run in that time. How a real card answers for keys of the other kinds is not confirmed: the tests run on the simulated card.
 
 ## Tests
 

@@ -87,6 +87,7 @@ type Facts struct {
 	Default                       *bool
 	Total, Left                   *int
 	Point                         []byte // the public key of an elliptic curve
+	Public                        []byte // what is inside the tag of the public key (04), as the card sent it; nil when it sent none
 }
 
 // Facts is GET METADATA. It sends no secret, spends no try and changes nothing. A key slot with no key is ErrNoKey.
@@ -113,6 +114,7 @@ func (c *Card) Facts(ref byte, budget time.Duration) (Facts, error) {
 		f.Origin = &v[0]
 	}
 	if v := tags[0x04]; len(v) > 0 {
+		f.Public = v
 		if inner, err := readAll(v); err == nil {
 			f.Point = inner[0x86]
 		}

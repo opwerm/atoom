@@ -19,6 +19,9 @@
 // The PIN release between boards (ReleaseHandler, key/releaser) gives the PIN that is held for the session to the driver of another
 // board, and takes one from it. It is off unless the host names the keys of the other boards (Options.PeerKeys).
 //
+// CardHandle (OpenCard) is apart from the driver: it looks at one card, named by its serial or its port, with no purpose and no PIN, and
+// no method of it changes the card.
+//
 // It is a library: a host mounts Handler and UnlockHandler in its process (record 0009) or on servers of its own. It knows no
 // deployment shape (record 0021): the host declares the purposes and their policies, delivers the PIN and decides who may call.
 package yubikey

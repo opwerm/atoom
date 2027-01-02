@@ -133,7 +133,7 @@ func tryCandidate(b bus, cand usbccid.Candidate, serial uint32, budget time.Dura
 		_ = r.Close()
 		return nil, err
 	}
-	if got != serial {
+	if serial != 0 && got != serial { // 0: a handle that names its card by the port alone (look.go); the driver always has a serial
 		_ = r.Close()
 		return nil, errNotThisCard
 	}
