@@ -131,6 +131,13 @@ func SW(err error) uint16 {
 	return 0
 }
 
+// Refused says that err is the card's own status word sw as its answer to the command. A word that broke off an answer that the card had
+// begun (61xx) is not: it says nothing of what the command found. What decides on a word uses this, and not SW.
+func Refused(err error, sw uint16) bool {
+	var se *StatusError
+	return errors.As(err, &se) && !se.more && se.SW == sw
+}
+
 // ErrMalformed is an answer that is not the shape the command expects.
 var ErrMalformed = errors.New("piv: the answer of the card is malformed")
 
@@ -266,6 +273,10 @@ func (e *PINError) Error() string {
 // retries is the count of tries left (0: blocked).
 func (c *Card) PINStatus(budget time.Duration) (retries int, verified bool, err error) {
 	_, err = c.do(0x20, 0x00, 0x80, nil, budget)
+	var se *StatusError
+	if errors.As(err, &se) && se.more {
+		return 0, false, err // an answer that broke off says no count of tries
+	}
 	sw := SW(err)
 	switch {
 	case err == nil:
@@ -354,7 +365,7 @@ var ErrNoKey = errors.New("piv: the slot holds no key")
 // for another command or reference they stay errors. The driver writes a slot only when it is ErrNoKey.
 func (c *Card) SlotMetadata(slot byte, budget time.Duration) (Metadata, error) {
 	b, err := c.do(0xF7, 0x00, slot, nil, budget)
-	if sw := SW(err); keySlot(slot) && (sw == SWNoReference || sw == SWNotFound) {
+	if keySlot(slot) && (Refused(err, SWNoReference) || Refused(err, SWNotFound)) {
 		return Metadata{}, ErrNoKey
 	}
 	if err != nil {

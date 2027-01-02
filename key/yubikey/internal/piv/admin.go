@@ -92,7 +92,7 @@ type Facts struct {
 // Facts is GET METADATA. It sends no secret, spends no try and changes nothing. A key slot with no key is ErrNoKey.
 func (c *Card) Facts(ref byte, budget time.Duration) (Facts, error) {
 	b, err := c.do(0xF7, 0x00, ref, nil, budget)
-	if sw := SW(err); keySlot(ref) && (sw == SWNotFound || sw == SWNoReference) {
+	if keySlot(ref) && (Refused(err, SWNotFound) || Refused(err, SWNoReference)) {
 		return Facts{}, ErrNoKey
 	}
 	if err != nil {
@@ -239,7 +239,7 @@ func (c *Card) SlotCertificate(slot byte, budget time.Duration) ([]byte, error) 
 		return nil, err
 	}
 	b, err := c.object(id, budget)
-	if SW(err) == SWNotFound {
+	if Refused(err, SWNotFound) {
 		return nil, ErrNoCertificate
 	}
 	if err != nil {

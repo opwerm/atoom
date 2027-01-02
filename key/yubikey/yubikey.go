@@ -355,9 +355,10 @@ func (e *unreadError) Unwrap() error { return e.err }
 // verdict says that an error of GET METADATA or of ATTEST is the card's answer about the key, and not a passing failure: an answer that is
 // not of the expected shape, wrong data, nothing to attest with, or a command that the card does not know.
 func verdict(err error) bool {
-	switch piv.SW(err) {
-	case piv.SWWrongData, piv.SWNotFound, piv.SWNoReference, piv.SWUnknownINS:
-		return true
+	for _, sw := range []uint16{piv.SWWrongData, piv.SWNotFound, piv.SWNoReference, piv.SWUnknownINS} {
+		if piv.Refused(err, sw) {
+			return true
+		}
 	}
 	return errors.Is(err, piv.ErrMalformed)
 }
@@ -905,12 +906,12 @@ func (s *Service) use(ctx context.Context, method, name string, op func(*session
 	if err == nil {
 		return k, nil
 	}
-	if piv.SW(err) == piv.SWSecurity && k.needsTouch() {
+	if piv.Refused(err, piv.SWSecurity) && k.needsTouch() {
 		// The PIN was met right before (or is not needed), so the card refused for the touch: it gave up waiting for one.
 		s.log().Warn("the card gave up waiting for a touch", "method", method, "purpose", name)
 		return nil, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonTouch, "")
 	}
-	if piv.SW(err) == piv.SWSecurity {
+	if piv.Refused(err, piv.SWSecurity) {
 		// The card does not count the PIN as verified any more (another program ended it): locked, so that a person unlocks it again.
 		s.lockLocked("the card refused the key for its PIN")
 		return nil, s.refuse(ctx, method, connect.CodeFailedPrecondition, reasonLocked, "")
