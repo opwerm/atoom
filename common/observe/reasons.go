@@ -17,7 +17,7 @@ var reasons = []string{
 	"key", "keys", "killed", "kind",
 	"label", "limit", "locked", "log",
 	"management_key", "management_key_or_touch", "management_key_type", "memory", "min_generation",
-	"no_attestation", "node", "not_active",
+	"no_attestation", "node", "not_active", "not_examined",
 	"occupied", "one_time_key", "open",
 	"path", "peer", "peer_keys", "peer_public", "pin", "pin_blocked", "pin_not_blocked", "pin_refused", "pin_retries", "pin_session",
 	"plaintext", "puk", "puk_blocked", "puk_retries", "purpose",
