@@ -115,7 +115,13 @@ A least generation is at most `MaxMinGeneration` (4294901759), so that numbers a
 
 **Limits.** The answer of a rotation speaks of the store as it is now: an item that is put back later counts again, so rotate once more if a higher number appears. An instance that starts without a least generation has only the store to go by: when items are gone, it takes what is left. A node is taken out in the order of [Removing a recipient](#removing-a-recipient). A least generation above 1024 stays in the configuration. Two instances with different bases may use different generations; when they are at most 1024 apart, one rotation on the one that is behind brings them together. Further apart, a least generation brings the lower one up at once, or rotations on it close the distance step by step; a restart brings the higher one down. When the highest number there is is the only generation left, `Rotate` is refused, reason `generation`: the way out is a least generation of the scope (at most `MaxMinGeneration`), a restart of an instance that has taken that number, and a rotation. An instance keeps what it has taken of each line in memory with no limit; a line is there only when the instance has opened or made a key of it, so the host's rules (`MayCreate`) bound how many there are.
 
-**Updating.** Update all instances in one go. Until then, change no list and no least generation, and rotate only on an updated instance. Then one rotation brings all together.
+**Updating.** Update all instances in one go. Until then, change no list and no least generation, and rotate only on an updated instance. Then one rotation of each seal purpose brings all together. Leave out a `Mac` purpose whose hashes you keep.
+
+### A rotation changes keyed hashes
+
+`Mac` without a caller's generation uses the current generation, and its answer does not say which. So after a `Rotate` of a `Mac` purpose the same input gives another hash: hashes, pseudonyms and lookup keys that were kept no longer match, with no error, and `existing` does not prevent it. Another instance changes when its cached generation ends. Rotate such a purpose only when you can accept that. A purpose with `CallerGeneration` has no `Rotate`.
+
+**If it was rotated by mistake,** the old key is still there, unless the scope was erased. Run 0.46.0 or later on every instance. Then declare the same purpose with `CallerGeneration`, on all instances together and with the same form of wraps, take away its least generations, and call `Mac` with the number from before the rotation and `existing`, so that a wrong number makes no key. Hashes made since the rotation are under the newer number: look up with both numbers, or make those hashes again. From then on every call names its generation.
 
 ### Moving to proven wraps
 
@@ -264,7 +270,7 @@ A host with one recipient per node must be able to drop one: a node taken out, o
 - **Never this instance's own wrap.** The list must hold this instance's key, as for every pass that wraps; a list without it, an empty list or a list of nil keys is refused (`unavailable`, reason `wrap`) and nothing is removed. The own wrap is never among the ones removed.
 - **Former makers.** A node that left the list may have made wraps that others still hold, and without its public key they are untrusted and the keys are lost. So a node is taken out in the order below. A node that is added is in every instance's list before it makes a key, or the others do not trust what it makes.
 - **Taking a node out, in this order.**
-  1. End its access to the store. Take it off `Recipients` and put its public key into `FormerMakers`, on every instance. `Rotate` now, if the lines should leave its keys at once.
+  1. End its access to the store. Take it off `Recipients` and put its public key into `FormerMakers`, on every instance. `Rotate` now, if the lines should leave its keys at once. For a `Mac` purpose, here and in step 4, [a rotation changes its hashes](#a-rotation-changes-keyed-hashes).
   2. `Rewrap` on each instance, which writes its own wraps again, made by itself, until nothing of the node's is needed any more.
   3. Drop the node from `FormerMakers` on every instance.
   4. For each line, put the highest number that an instance has ever sealed under in it into the least generation of its scope (`ScopeMinGeneration`) on every instance. Not into `MinGeneration`: that counts for every scope, and can bring a far generation of another scope within 1024. `Rotate` (again) and look at `finished`; while it is false and `above` names a number, put that into the scope's least generation and rotate again.
@@ -296,7 +302,7 @@ AES-GCM with random 96-bit nonces may run at most 2^32 times under one key (NIST
 - **N is 1024 by default.** A seal costs a store write only once in 1024, which is noise beside the store write of the sealed value itself. An instance that stops with a reservation unused loses at most 1024 seals of the generation's budget, a part in two million of the default limit. A smaller N wastes less and writes more; a host with a high seal rate may raise it.
 - **The limit is 2^31 seals per generation by default** (`Options.SealsPerGeneration`, at most 2^32): half of the AES-GCM limit, so the chance of a repeated nonce under one key stays below 2^-34.
 - **When the counter reaches the limit, the next seal rotates:** it makes the next generation (or finds that another instance made it) and seals there. The rotation is the block's own safety and does not wait for the rules' `MayCreate`. Envelopes of older generations keep opening. The fact is a rotation with the reason `limit`.
-- A `Mac` purpose has no nonce and no limit; its `Rotate` is the host's.
+- A `Mac` purpose has no nonce and no limit; its `Rotate` is the host's, and [changes its hashes](#a-rotation-changes-keyed-hashes).
 
 ### Compromised generations
 
