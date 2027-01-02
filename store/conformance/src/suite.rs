@@ -1373,10 +1373,10 @@ impl Suite {
         puts.push(indexed(format!("{}/token0/1", self.base).as_bytes()));
         self.transact(vec![], puts, vec![]).await?;
 
-        let by_entry: (&str, &[u8]) = ("by-token", b"on");
-        let questions: [(&str, Option<(&str, &[u8])>, &[&str]); 2] = [
-            ("by prefix", None, &["b", "d", "e", "f", "h"]),
-            ("by index entry", Some(by_entry), &["b", "d", "f", "h"]),
+        let by_entry: Option<(&str, &[u8])> = Some(("by-token", b"on"));
+        let questions = [
+            ("by prefix", None, &["b", "d", "e", "f", "h"][..]),
+            ("by index entry", by_entry, &["b", "d", "f", "h"][..]),
         ];
         // The empty name makes the token the prefix itself. The others: before the first key, between two, equal to a stored
         // key, longer than a stored one, equal to the last, longer than the last and after it.
