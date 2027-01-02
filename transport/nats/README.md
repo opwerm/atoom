@@ -53,6 +53,7 @@ The driver takes the JetStream context and knows nothing of how the connection w
 - **What it delivered, until it is acknowledged.** A message whose stream ended comes first on the next stream under its id, with no new pull; one that JetStream delivers again after the ack wait takes the place of the held one and is not delivered twice on a stream. An ack waits for JetStream's answer.
 - **Nothing on disk of its own.** The stream's storage is the server's; the held deliveries are in memory, and a restart gets them again from JetStream after the ack wait.
 - **What NATS said stays in the journal.** A refusal carries a code and the reason `engine`, never NATS's text. Of failing emits the journal has the first (`NATS failed`) and the first that works again (`NATS works again`), not one line for each call.
+- **The thin main does not serve a dead connection.** When nats.go closes its connection for good (an error of the server that it does not know, for one), `nats serve` logs one line, answers the calls under way and exits with status 1, so that its supervisor starts it again; a host with its own connection sets `natsgo.ClosedHandler` for the same.
 - **Nothing of an `Emit` is sent after it has ended.** A message that had left before it ended may still be stored: the caller does not know ([the contract](../docs/transport-port.md#the-contract)).
 
 ## Telemetry
