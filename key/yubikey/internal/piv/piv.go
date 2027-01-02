@@ -144,6 +144,10 @@ var ErrMalformed = errors.New("piv: the answer of the card is malformed")
 // MaxResponse is the most data one answer may collect over GET RESPONSE: a certificate object and its wrapping fit with room to spare.
 const MaxResponse = 16 << 10
 
+// maxGetResponse is the most GET RESPONSE that one command takes. The largest honest answer is a certificate object, at most 3072 octets:
+// 12 answers of 256, and all of MaxResponse is 64 of them. 100 still serves a card that gives that object 31 octets at a time.
+const maxGetResponse = 100
+
 // Card sends the commands of the PIV application through a Transmitter. It is not safe for concurrent use: the driver holds one call
 // at a time.
 type Card struct {
@@ -155,6 +159,7 @@ func New(t Transmitter) *Card { return &Card{t: t} }
 
 // do sends one command: CLA 00 (chained with CLA 10 when the data is longer than 255 bytes), the data and Le 00, and reads the whole
 // answer, following 61xx with GET RESPONSE. A status word other than 9000 is a *StatusError. budget bounds each exchange with the card.
+// An answer that does not end is ErrMalformed: a GET RESPONSE that brings nothing and says that more waits, or more than maxGetResponse.
 func (c *Card) do(ins, p1, p2 byte, data []byte, budget time.Duration) ([]byte, error) {
 	out, _, err := c.send(ins, p1, p2, data, true, budget)
 	return out, err
@@ -178,7 +183,8 @@ func (c *Card) send(ins, p1, p2 byte, data []byte, le bool, budget time.Duration
 	if err != nil {
 		return nil, true, err
 	}
-	for more := false; ; more = true {
+	for asked := 0; ; asked++ {
+		more := asked > 0
 		sw, body := split(resp)
 		if len(out)+len(body) > MaxResponse {
 			return nil, true, ErrMalformed
@@ -189,6 +195,9 @@ func (c *Card) send(ins, p1, p2 byte, data []byte, le bool, budget time.Duration
 				return nil, true, &StatusError{SW: sw, Command: name, more: more}
 			}
 			return out, true, nil
+		}
+		if (more && len(body) == 0) || asked == maxGetResponse {
+			return nil, true, ErrMalformed
 		}
 		resp, err = c.t.Transmit([]byte{0x00, 0xC0, 0x00, 0x00, 0x00}, budget)
 		if err != nil {
