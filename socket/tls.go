@@ -185,7 +185,7 @@ func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certRe
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetHTTP2(true)
-	g := netGuard{auth: cfg.Authenticator, admit: cfg.Allow.admitCaller, onRefused: cfg.OnRefused, log: logger(cfg.Logger)}
+	g := netGuard{auth: cfg.Authenticator, admit: cfg.Allow.admitCaller, words: cfg.Allow.words, onRefused: cfg.OnRefused, log: logger(cfg.Logger)}
 	window := cfg.ReceiveWindow
 	if window == 0 {
 		window = DefaultReceiveWindow
@@ -229,6 +229,7 @@ func serveTLS(ctx context.Context, cfg TLSConfig, ln net.Listener, certs *certRe
 type netGuard struct {
 	auth      Authenticator
 	admit     func(Caller, string) string
+	words     func(Caller) []string // nil when the rule gives no words
 	onRefused func(Refused)
 	log       *slog.Logger
 }
@@ -265,7 +266,11 @@ func (g netGuard) middleware(d denyHandlers, next http.Handler) http.Handler {
 			d.serve(w, r, refusal.New(connect.CodePermissionDenied, reason, ""))
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
+		ctx := context.WithValue(r.Context(), callerKey{}, c)
+		if g.words != nil {
+			ctx = context.WithValue(ctx, wordsKey{}, g.words(c))
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

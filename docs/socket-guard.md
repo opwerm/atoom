@@ -175,6 +175,23 @@ The file mode and the group are the first wall: a process that cannot open the s
 - **The observer.** `Refused` gains `Caller` (on the network listener of kind `CallerWorkload` with the remote address, and with the workload only when the authenticator verified it, a refusal of the host's rule) and `Detail` (the authenticator's word). The guard logs each refusal with the remote address and the detail, never the token or a claim that did not verify; the client is told only the reason.
 - **The client.** `socket.DialTLS(socket.DialConfig{Address, ServerName, CAFile, TokenFile, CertFile, KeyFile})` dials `Address` with TLS 1.3 and verifies the server's certificate against `CAFile` (read again every 30 seconds) and against **`ServerName`, a name separate from the dialled address**: a client that dials `seal.<ns>.svc:8443` while the certificate names `seal.<ns>.<zone>` sets `ServerName` to the latter, and a certificate valid only for the dialled host is then refused. Without `ServerName` the certificate must name the host of `Address`. There is no switch that skips the verification. The token file is read at each call (the kubelet replaces it atomically) and sent as `Authorization: Bearer`; a missing or empty file fails the call before anything is sent (`errors.Is(err, socket.ErrTokenFile)`). `CheckToken`, when set, is asked about the token before each request that would carry it; when it returns an error the call fails and nothing is sent, so that a caller can hold a token to the audience it expects ([record 0092](decisions/0092-a-program-opens-its-sealed-keys-once-at-its-start.md)). Only an `https` URL is sent.
 
+### A list of callers (Go)
+
+A host whose callers are a few Kubernetes service accounts does not write the rule: `socket.AllowServiceAccounts(accounts)` makes the `Allow`. Each entry is a namespace, the name of a service account and one or more **words of the host's own choice**; they mean nothing to the socket.
+
+```go
+allow, err := socket.AllowServiceAccounts([]socket.ServiceAccount{
+	{Namespace: "billing", Name: "api", Words: []string{"writer"}},
+	{Namespace: "billing", Name: "report", Words: []string{"reader"}},
+})
+```
+
+- A caller that is not in the list is refused as `AllowCaller` refuses: `permission_denied`, reason `caller`. The handler of an admitted call reads `socket.WordsFromContext(ctx)`.
+- **The list names no procedure.** A listed account reaches every procedure of the handler, and what a word may call is the handler's to decide.
+- **Only the workload of a token is matched.** A process on a UNIX socket, a machine and a workload of a SPIFFE certificate are refused, also when their namespace and name read as a listed account. A SPIFFE ID cannot be listed.
+- The error is for the start, before anything listens: an empty list; a namespace or a name that is no Kubernetes name, every wildcard among them; the account `default`; an account listed twice; an account with no word; an empty word; a word twice for one account. With an error the returned `Allow` admits nobody, and `ServeTLS` refuses it.
+- Two accounts may have the same word: two accounts of one component, or the old and the new name of an account that is being renamed.
+
 ### Projected ServiceAccount tokens
 
 `socket/satoken` (standard library only) verifies a projected Kubernetes ServiceAccount token in the process; `socket.TokenAuthenticator(v)` hands it to the listener. `satoken.New(ctx, satoken.Options{Issuer, Audience, JWKSURL, JWKSCAFile, JWKSBearerFile, Skew, MaxLifetime, KeepLastGood, Now, Logger})` checks, in order, and refuses with the word in brackets:

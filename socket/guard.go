@@ -34,6 +34,7 @@ type Allow struct {
 	uids        []uint32
 	admit       func(p Peer, procedure string) (refuse string)
 	admitCaller func(c Caller, procedure string) (refuse string)
+	words       func(c Caller) []string // the words of an admitted caller ([AllowServiceAccounts]); nil under every other rule
 }
 
 // AllowSameUID admits the uid this process runs as, and no other.
