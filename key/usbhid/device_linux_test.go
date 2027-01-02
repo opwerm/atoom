@@ -5,6 +5,7 @@ package usbhid
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +59,51 @@ func TestFramesBothWays(t *testing.T) {
 		if err != nil || n != size {
 			t.Errorf("a report of %d bytes: %d, %v", size, n, err)
 		}
+	}
+}
+
+// A node that another program locked is not used, and the lock is held as long as the Device.
+func TestOpenLocksTheNode(t *testing.T) {
+	c, _ := candidate(t)
+	other, err := unix.Open(c.NodePath, unix.O_RDWR|unix.O_CLOEXEC, 0) // a regular file under t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Close(other) }()
+	if err := unix.Flock(other, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openChecked(c, aFile); !errors.Is(err, ErrBusyElsewhere) {
+		t.Fatalf("a locked node: %v", err)
+	}
+	if err := unix.Flock(other, unix.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	d, err := openChecked(c, aFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Flock(other, unix.LOCK_EX|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
+		t.Errorf("the lock of an open Device: %v", err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Flock(other, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Errorf("after Close: %v", err)
+	}
+}
+
+// A failed transfer is a device that is gone, and its text says to unplug a key that is still there.
+func TestGoneSaysUnplug(t *testing.T) {
+	for _, e := range []unix.Errno{unix.EPROTO, unix.EILSEQ, unix.EPIPE} {
+		err := gone("read", e)
+		if !errors.Is(err, ErrGone) || !errors.Is(err, e) || !strings.Contains(err.Error(), "unplug it") {
+			t.Errorf("%v: %v", e, err)
+		}
+	}
+	if err := gone("read", unix.ENODEV); !errors.Is(err, ErrGone) || strings.Contains(err.Error(), "unplug it") {
+		t.Errorf("a device that is not there: %v", err)
 	}
 }
 

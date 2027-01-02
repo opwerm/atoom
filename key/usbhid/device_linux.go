@@ -65,6 +65,14 @@ func openChecked(c Candidate, check func(*unix.Stat_t) error) (*Device, error) {
 		_ = unix.Close(fd)
 		return nil, fmt.Errorf("%w: sysfs of port %s changed", ErrWrongDevice, c.PortPath)
 	}
+	// The lock that libfido2 takes on the node, without waiting. It ends when fd is closed.
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = unix.Close(fd)
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, fmt.Errorf("%w: %s is locked", ErrBusyElsewhere, c.NodePath)
+		}
+		return nil, &os.PathError{Op: "flock", Path: c.NodePath, Err: err}
+	}
 	l, err := newLink(fd)
 	if err != nil {
 		_ = unix.Close(fd)
@@ -136,9 +144,15 @@ func poll(fds []unix.PollFd, deadline time.Time) error {
 
 // gone makes the error of a failed read or write.
 func gone(what string, err error) error {
-	for _, e := range []unix.Errno{unix.ENODEV, unix.EIO, unix.ESHUTDOWN, unix.EPROTO, unix.EILSEQ, unix.EPIPE, unix.ENXIO, unix.ECONNRESET} {
+	for _, e := range []unix.Errno{unix.ENODEV, unix.EIO, unix.ESHUTDOWN, unix.ENXIO, unix.ECONNRESET} {
 		if errors.Is(err, e) {
 			return fmt.Errorf("usbhid: %s: %w: %w", what, ErrGone, err)
+		}
+	}
+	// A failed transfer: the device may still be plugged in, and may still blink.
+	for _, e := range []unix.Errno{unix.EPROTO, unix.EILSEQ, unix.EPIPE} {
+		if errors.Is(err, e) {
+			return fmt.Errorf("usbhid: %s: %w, if the key is still plugged in unplug it and do not touch it: %w", what, ErrGone, err)
 		}
 	}
 	return fmt.Errorf("usbhid: %s: %w", what, err)
@@ -186,6 +200,8 @@ func (l *link) ReadFrame(p []byte, timeout time.Duration) (int, error) {
 }
 
 // WriteFrame implements wire.Link. The first byte of a hidraw write is the report number, zero for a device without numbers.
+// timeout is only the wait for the node to be writable, which a hidraw node always is: the write can block until the kernel's
+// USB timeout, about 5 seconds.
 func (l *link) WriteFrame(f *[wire.FrameSize]byte, timeout time.Duration) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

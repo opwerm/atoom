@@ -17,6 +17,10 @@ var ErrClosed = wire.ErrClosed
 // the Key instead).
 var ErrInUse = errors.New("usbhid: the device is held by a key")
 
+// ErrBusyElsewhere means that another program has the key: Candidate.Open found the node locked, or the key itself says that it
+// works on the request of another channel (ctaphid).
+var ErrBusyElsewhere = errors.New("usbhid: the key is busy for another program: close its window, or unplug the key")
+
 // ErrNotHIDNode is returned by Candidate.Open for a path that is not a character device with the numbers that sysfs gave: a
 // symbolic link, another kind of file, or a node that changed while it was opened. The path was not opened for use.
 var ErrNotHIDNode = errors.New("usbhid: not the hidraw node that was found")

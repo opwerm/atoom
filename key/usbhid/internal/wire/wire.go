@@ -26,7 +26,7 @@ var (
 // Link moves the frames of one open device. ReadFrame and WriteFrame are called by one goroutine at a time; Wake and Close may be
 // called from any.
 type Link interface {
-	// WriteFrame sends one output report. It waits at most timeout for the device to take it.
+	// WriteFrame sends one output report. timeout bounds the wait before the write, not the write itself, which can block.
 	WriteFrame(f *[FrameSize]byte, timeout time.Duration) error
 	// ReadFrame waits at most timeout for one input report, copies it into p and returns its length. p holds more than
 	// FrameSize bytes, so that a report of a wrong length shows as such. It returns ErrTimeout, ErrWoken, ErrGone or ErrClosed,

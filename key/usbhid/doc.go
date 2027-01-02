@@ -26,14 +26,23 @@
 // the same poll wakes that wait. Another form of this (a non-blocking file in the runtime's poller, read and written by two
 // threads) was seen to get no answer to the CANCEL of a request.
 //
+// A write has no bound of its own: a hidraw node always reports that it can be written, and the write blocks until the kernel's
+// USB timeout, about 5 seconds, when the device does not take the report.
+//
+// # Other programs
+//
+// Open takes an exclusive advisory lock (flock) on the node without waiting, as libfido2 does, and holds it until the Device is
+// closed. A node that is locked already is ErrBusyElsewhere and nothing is sent. A program that takes no lock is not held
+// back: it may use the node at the same time, and each gets a copy of every input report.
+//
 // # What it never does
 //
 // It never detaches a kernel driver, so that the key stays usable for every other program, and it never resets the device.
-// Several programs may hold the node at once; each gets a copy of every input report.
 //
 // # Errors
 //
-// ErrGone (unplugged or failed), ErrClosed, ErrInUse (the Device is held by a ctaphid.Key), ErrNotHIDNode, ErrWrongDevice and
+// ErrGone (unplugged or failed), ErrClosed, ErrBusyElsewhere, ErrInUse (the Device is held by a ctaphid.Key), ErrNotHIDNode,
+// ErrWrongDevice and
 // ErrNotSupported (any system but Linux on amd64 or arm64; the package still builds there).
 //
 // # Safety rule for tests
