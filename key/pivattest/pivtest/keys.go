@@ -12,7 +12,7 @@ import (
 )
 
 // The keys of the slots: GENERATE ASYMMETRIC KEY PAIR, a signature and a key agreement by GENERAL AUTHENTICATE, ATTEST and the metadata of
-// a slot. Elliptic-curve keys only: RSA is not part of this card.
+// a slot. The card makes and uses elliptic-curve keys only; a key of another kind can be shown and not used (shown.go).
 
 // The algorithms of a slot key, as GENERATE and GENERAL AUTHENTICATE name them.
 const (
@@ -44,11 +44,13 @@ type Statement struct {
 	Serial    uint32           // the card's
 }
 
-// slotKey is the key of one slot: always generated on the card (an imported key is never accepted: INS FE is on the tripwire).
+// slotKey is the key of one slot: generated on the card (a command that imports a key is on the tripwire: INS FE), or one that a test put
+// there to be looked at (shown, and then there is no private key).
 type slotKey struct {
 	alg        byte
 	pin, touch byte
 	priv       *ecdsa.PrivateKey
+	shown      *Shown
 }
 
 // Format prints the algorithm and the policies, and not the key, for every verb.
@@ -202,6 +204,9 @@ func (c *state) generalAuthenticate(cmd *command, justPIN bool, witness []byte) 
 	if cmd.p1 != k.alg {
 		return status(swWrongP1P2) // assumed: R42
 	}
+	if k.priv == nil {
+		return status(swWrongData) // a key that is only shown (assumed: R42)
+	}
 	resp, hasResp := it[0x82]
 	digest, isSign := it[0x81]
 	peer, isAgree := it[0x85]
@@ -272,6 +277,12 @@ func (c *state) attestSlot(cmd *command) reply {
 		return status(swWrongLength) // assumed: R8
 	}
 	k, found := c.slots[cmd.p1]
+	if found && k.shown != nil {
+		if len(k.shown.Attestation) == 0 {
+			return status(swNotFound) // assumed: R46
+		}
+		return reply{data: bytes.Clone(k.shown.Attestation), sw: swOK}
+	}
 	if !found || c.attest == nil {
 		return status(swNotFound) // assumed: R46
 	}
@@ -289,6 +300,9 @@ func (c *state) slotMetadata(slot byte) reply {
 	k, found := c.slots[slot]
 	if !found {
 		return status(swRefNotFound)
+	}
+	if k.shown != nil {
+		return k.shownMetadata()
 	}
 	return reply{sw: swOK, data: bytes.Join([][]byte{
 		tlv(tagAlgorithm, []byte{k.alg}),

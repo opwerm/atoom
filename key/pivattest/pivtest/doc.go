@@ -86,7 +86,10 @@
 // after that time, NoTouch is none, and with nothing said the wait gets none. The wait is returned from Exchange; a wait that gets none
 // lasts TouchTimeout and the command is refused with 6982.
 //
-// Moving a key, an imported key, RSA, Triple-DES and the biometric policies are not part of this card yet.
+// A key of a kind that the card does not make (RSA, Ed25519, X25519), or an imported one, can only be looked at: PutShownKey puts into a
+// slot what GET METADATA and ATTEST of it answer. GENERAL AUTHENTICATE refuses it with 6A80.
+//
+// Moving a key, a command that imports a key, the use of an RSA key, Triple-DES and the biometric policies are not part of this card yet.
 //
 // # The data objects
 //
