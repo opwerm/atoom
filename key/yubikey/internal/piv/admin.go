@@ -87,6 +87,7 @@ type Facts struct {
 	Default                       *bool
 	Total, Left                   *int
 	Point                         []byte // the public key of an elliptic curve
+	NoKeyWord                     uint16 // with ErrNoKey: the word that the card said it with, 6A88 or 6A82
 	Public                        []byte // what is inside the tag of the public key (04), as the card sent it; nil when it sent none
 }
 
@@ -94,7 +95,7 @@ type Facts struct {
 func (c *Card) Facts(ref byte, budget time.Duration) (Facts, error) {
 	b, err := c.do(0xF7, 0x00, ref, nil, budget)
 	if keySlot(ref) && (Refused(err, SWNotFound) || Refused(err, SWNoReference)) {
-		return Facts{}, ErrNoKey
+		return Facts{NoKeyWord: SW(err)}, ErrNoKey
 	}
 	if err != nil {
 		return Facts{}, err

@@ -131,6 +131,19 @@ func SW(err error) uint16 {
 	return 0
 }
 
+// BrokenOff says that err is a status word that broke off an answer which the card had begun (61xx).
+func BrokenOff(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.more
+}
+
+// Declined says that err is the card's own answer to the command, with a word that says that the card did not carry it out. A word such
+// as 6F00 or 6581 does not say that.
+func Declined(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && !se.more && refusal(se.SW)
+}
+
 // Refused says that err is the card's own status word sw as its answer to the command. A word that broke off an answer that the card had
 // begun (61xx) is not: it says nothing of what the command found. What decides on a word uses this, and not SW.
 func Refused(err error, sw uint16) bool {

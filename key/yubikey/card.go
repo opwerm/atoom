@@ -1,9 +1,9 @@
 package yubikey
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"atoom.id/key/usbccid"
@@ -37,9 +37,28 @@ func (hostBus) open(c usbccid.Candidate) (usbccid.Port, error) {
 	return p, nil
 }
 
-// searchMu makes the search of a card one at a time within the process (record 0033, rule 7): two instances in one process never take
-// each other's card while they look.
-var searchMu sync.Mutex
+// searchLock makes the search of a card one at a time within the process (record 0033, rule 7): two instances in one process never take
+// each other's card while they look. It is a channel so that a caller that goes does not wait for it.
+var searchLock = make(chan struct{}, 1)
+
+// guard gives the card an APDU only while the context of the caller lasts. The driver gives it a context that does not end.
+type guard struct {
+	r   *ccid.Reader
+	ctx context.Context
+}
+
+func (g *guard) Transmit(apdu []byte, budget time.Duration) ([]byte, error) {
+	if err := g.ctx.Err(); err != nil {
+		return nil, &callerGone{err}
+	}
+	return g.r.Transmit(apdu, budget)
+}
+
+// callerGone is an APDU that was not sent because the context of the caller had ended.
+type callerGone struct{ err error }
+
+func (e *callerGone) Error() string { return e.err.Error() }
+func (e *callerGone) Unwrap() error { return e.err }
 
 // The errors of the search.
 var (
@@ -51,6 +70,7 @@ var (
 // session is one session with the card: from the claim of its interface and the power-on to the first error that loses it. Everything it
 // holds is dropped with it.
 type session struct {
+	guard    *guard // what card sends through: a handle sets the context of each call
 	reader   *ccid.Reader
 	card     *piv.Card
 	serial   uint32
@@ -73,10 +93,15 @@ var ErrNoCard = errors.New("yubikey: no card with the serial was found")
 // find looks for the card with the serial (record 0033, rule 7). It tries each candidate that nobody holds: it claims the CCID interface,
 // powers the card on, selects PIV and reads the serial, and keeps the card only when the serial is the one it was given. A card that is
 // not its own gets those two commands and nothing else, and is released at once. A candidate whose interface another holder has is
-// skipped; when the card is not found and one was skipped, the search is errInterfaceBusy, and nothing is retried.
-func find(b bus, serial uint32, portPath string, budget time.Duration, o ccid.Options) (*session, error) {
-	searchMu.Lock()
-	defer searchMu.Unlock()
+// skipped; when the card is not found and one was skipped, the search is errInterfaceBusy, and nothing is retried. A context that ends
+// stops the wait for another search, and the search before its next candidate or APDU.
+func find(ctx context.Context, b bus, serial uint32, portPath string, budget time.Duration, o ccid.Options) (*session, error) {
+	select {
+	case searchLock <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-searchLock }()
 	cands, err := b.candidates(portPath)
 	if err != nil {
 		return nil, fmt.Errorf("yubikey: list the cards: %w", err)
@@ -84,7 +109,10 @@ func find(b bus, serial uint32, portPath string, budget time.Duration, o ccid.Op
 	busy := false
 	var last error
 	for _, cand := range cands {
-		s, err := tryCandidate(b, cand, serial, budget, o)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s, err := tryCandidate(ctx, b, cand, serial, budget, o)
 		switch {
 		case err == nil:
 			return s, nil
@@ -106,7 +134,7 @@ func find(b bus, serial uint32, portPath string, budget time.Duration, o ccid.Op
 
 var errNotThisCard = errors.New("yubikey: another card")
 
-func tryCandidate(b bus, cand usbccid.Candidate, serial uint32, budget time.Duration, o ccid.Options) (*session, error) {
+func tryCandidate(ctx context.Context, b bus, cand usbccid.Candidate, serial uint32, budget time.Duration, o ccid.Options) (*session, error) {
 	port, err := b.open(cand)
 	if err != nil {
 		return nil, err
@@ -119,11 +147,16 @@ func tryCandidate(b bus, cand usbccid.Candidate, serial uint32, budget time.Dura
 		}
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		_ = r.Close()
+		return nil, err
+	}
 	if _, err := r.PowerOn(budget); err != nil {
 		_ = r.Close()
 		return nil, err
 	}
-	card := piv.New(r)
+	g := &guard{r: r, ctx: ctx}
+	card := piv.New(g)
 	if err := card.Select(budget); err != nil {
 		_ = r.Close()
 		return nil, err
@@ -142,7 +175,7 @@ func tryCandidate(b bus, cand usbccid.Candidate, serial uint32, budget time.Dura
 		_ = r.Close()
 		return nil, err
 	}
-	return &session{reader: r, card: card, serial: got, firmware: fw}, nil
+	return &session{guard: g, reader: r, card: card, serial: got, firmware: fw}, nil
 }
 
 // lost says whether an error ends the session: the reader lost it (a timeout, a protocol error, a budget spent in the middle) or the

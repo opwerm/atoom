@@ -10,16 +10,17 @@ A person looks at a card before anything is set up: which card it is, which slot
 
 1. **`yubikey.OpenCard` gives a `CardHandle` on one card.** It is a Go call with no proto and no service. It reads only: no method of it changes the card or spends a try. It takes no PIN.
 2. **The USB port alone may name the card.** The handle then keeps to the serial that it read, and refuses a card that gives none.
-3. **No firmware floor for looking.** The firmware is reported. What an old card cannot say is "unclear", never "empty".
+3. **No firmware floor for looking.** The card must know GET SERIAL, which is firmware 5.0.3. The firmware is reported. What an old card cannot say is "unclear", never "empty".
 
 ## What it excepts
 
 - 0009: "A consumer calls a port or a block **through its generated client, always**, also when the driver runs in the same process and is written in the same language." The handle is called directly. It is no port.
 - 0033, rule 5 makes the operations on the card beyond the key port "a contract of their own: the proto package `atoom.key.card.v1alpha1`, service `CardService`", and does not take "a Go API of the driver with no proto, contrary to 0009". The handle is such an API.
 - 0026: "This driver always requires the serial". The handle may take the port.
+- 0033, rule 7: "One card for each driver instance, chosen by the card's serial". The handle may be chosen by the port alone.
 - 0026: "This driver refuses a card below it" (the firmware floor of 5.7). The handle looks at such a card.
 
-The driver and `CardService` keep all four as they are.
+The driver and `CardService` keep all five as they are.
 
 ## Why
 

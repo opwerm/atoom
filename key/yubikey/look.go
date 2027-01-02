@@ -8,7 +8,6 @@ import (
 	"fmt"
 
 	"atoom.id/key/pivattest"
-	"atoom.id/key/usbccid"
 	"atoom.id/key/usbccid/ccid"
 	"atoom.id/key/yubikey/internal/piv"
 )
@@ -30,7 +29,7 @@ type Answer uint8
 // The answers. The zero value is AnswerUnclear: a slot that was not read is never "empty".
 const (
 	AnswerUnclear Answer = iota // the card did not say: it refused the question, or its answer could not be read
-	AnswerNo                    // the card says that the slot holds no key (6A88 or 6A82)
+	AnswerNo                    // the card says that the slot holds no key (6A88; another word, 6A82 too, is unclear)
 	AnswerYes                   // the card describes a key
 )
 
@@ -65,7 +64,8 @@ type CardList struct {
 
 // Clear says that the list has a serial and that every slot of it is clear: the card said of each whether it holds a key. Equality alone is
 // not enough to say that a card holds what it held: two lists with unclear slots compare equal although nothing was seen. A caller that
-// compares two lists asks Clear of them first. Even then, a key of which the card gave no public key is told apart by its kind alone.
+// compares two lists asks Clear of them first. Even then, a key of which the card gave no public key is told apart by its kind alone, and
+// the policies of the keys, their origin, their certificates and the attestation certificate (f9) are not compared.
 func (l CardList) Clear() bool {
 	for _, s := range l.Slots {
 		if s.Key == AnswerUnclear {
@@ -81,8 +81,9 @@ type Tries struct {
 	Known       bool
 }
 
-// CardLook is a card as one call of Look found it. It is what the card says: nothing of it is verified. For proof of a key, check what
-// ReadAttestation gives against F9Certificate and the vendor's certificates (key/pivattest).
+// CardLook is a card as one call of Look found it. It is what the card says: nothing of it is verified. For evidence of a key, check what
+// ReadAttestation gives against F9Certificate and the vendor's certificates (key/pivattest), and compare the slot, the serial and the public
+// key of the evidence with the look. Even then it does not prove that the card in the port holds the key: only a fresh signature does.
 type CardLook struct {
 	List     CardList
 	Firmware pivattest.Version // reported and not refused: Look has no firmware floor
@@ -122,7 +123,7 @@ var (
 	// ErrNotKeySlot is a Slot that is no key slot. Nothing was sent.
 	ErrNotKeySlot = errors.New("yubikey: not a key slot")
 	// ErrNoAttestation is a key slot of which the card made no attestation. The error says the status word that the card answered, when
-	// it answered one; why the card made none is not known.
+	// it answered one; why the card made none is not known. It does not show that the key was imported.
 	ErrNoAttestation = errors.New("yubikey: the card made no attestation of the slot")
 	// ErrUnreadableAnswer is an answer of the card that cannot be read.
 	ErrUnreadableAnswer = errors.New("yubikey: the card's answer cannot be read")
@@ -163,25 +164,12 @@ func openCard(ctx context.Context, o CardHandleOptions, d deps) (*CardHandle, er
 	return h, nil
 }
 
-// contextBus is a bus that opens no candidate once the caller's context has ended.
-type contextBus struct {
-	bus
-	ctx context.Context
-}
-
-func (b contextBus) open(c usbccid.Candidate) (usbccid.Port, error) {
-	if err := b.ctx.Err(); err != nil {
-		return nil, err
-	}
-	return b.bus.open(c)
-}
-
 // find opens the session of the handle. The caller holds the token, or the handle is not shared yet.
 func (h *CardHandle) find(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	sess, err := find(contextBus{h.d.bus, ctx}, h.serial, h.port, DefaultExchangeTimeout,
+	sess, err := find(ctx, h.d.bus, h.serial, h.port, DefaultExchangeTimeout,
 		ccid.Options{Clock: h.d.clock, TransferTimeout: h.d.transfer})
 	if err != nil {
 		if ended := ctx.Err(); ended != nil {
@@ -249,6 +237,7 @@ func (h *CardHandle) enter(ctx context.Context) (release func(), err error) {
 		release()
 		return nil, err
 	}
+	h.sess.guard.ctx = ctx // before each APDU of this call; a stop ends the session (failed)
 	return release, nil
 }
 
@@ -261,6 +250,10 @@ func cardSays(err error) bool { return piv.SW(err) != 0 || errors.Is(err, piv.Er
 func (h *CardHandle) failed(err error) error {
 	h.sess.close()
 	h.sess = nil
+	var gone *callerGone
+	if errors.As(err, &gone) {
+		return gone.err
+	}
 	return fmt.Errorf("%w: %w", ErrCardGone, err)
 }
 
@@ -297,12 +290,9 @@ func (h *CardHandle) Look(ctx context.Context) (*CardLook, error) {
 		look.List.Slots[i].Slot = Slot(ref)
 	}
 	if atLeast(look.Firmware, metadataFirmware) {
-		if err := h.readMetadata(ctx, look); err != nil {
+		if err := h.readMetadata(look); err != nil {
 			return nil, err
 		}
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
 	}
 	// The same card, with PIV still selected: otherwise what was read is not to be believed.
 	switch got, err := card.Serial(DefaultExchangeTimeout); {
@@ -319,32 +309,28 @@ func (h *CardHandle) Look(ctx context.Context) (*CardLook, error) {
 var metadataFirmware = pivattest.Version{Major: 5, Minor: 3, Patch: 0}
 
 // readMetadata fills in what GET METADATA says of the PIN, the PUK and the key slots. The caller holds the card.
-func (h *CardHandle) readMetadata(ctx context.Context, look *CardLook) error {
+func (h *CardHandle) readMetadata(look *CardLook) error {
 	card := h.sess.card
 	for _, c := range []struct {
 		ref  byte
 		into *Tries
 	}{{piv.RefPIN, &look.PINTries}, {piv.RefPUK, &look.PUKTries}} {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		f, err := card.Facts(c.ref, DefaultExchangeTimeout)
 		switch {
 		case err != nil && !cardSays(err):
 			return h.failed(err)
-		case err == nil && f.Left != nil && *f.Left <= *f.Total:
+		case err == nil && f.Left != nil && *f.Total > 0 && *f.Left <= *f.Total:
 			*c.into = Tries{Total: *f.Total, Left: *f.Left, Known: true}
 		}
 	}
 	for i, ref := range piv.KeySlots() {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		seen := &look.List.Slots[i]
 		f, err := card.Facts(ref, DefaultExchangeTimeout)
 		switch {
 		case errors.Is(err, piv.ErrNoKey):
-			seen.Key = AnswerNo
+			if f.NoKeyWord == piv.SWNoReference { // measured; 6A82 is not
+				seen.Key = AnswerNo
+			}
 		case err != nil && !cardSays(err):
 			return h.failed(err)
 		case err == nil && f.Algorithm != nil:
@@ -376,11 +362,14 @@ func (h *CardHandle) ReadAttestation(ctx context.Context, s Slot) ([]byte, error
 	defer release()
 	der, err := h.sess.card.Attest(byte(s), DefaultExchangeTimeout)
 	switch {
-	case piv.SW(err) != 0:
+	case piv.Declined(err):
 		return nil, fmt.Errorf("%w: %w", ErrNoAttestation, err)
-	case errors.Is(err, piv.ErrMalformed):
+	case errors.Is(err, piv.ErrMalformed), piv.BrokenOff(err):
 		return nil, fmt.Errorf("%w: %w", ErrUnreadableAnswer, err)
 	case err != nil:
+		if piv.SW(err) != 0 {
+			return nil, fmt.Errorf("yubikey: the card did not make the attestation: %w", err) // a passing fault of the card
+		}
 		return nil, h.failed(err)
 	case len(der) == 0:
 		return nil, fmt.Errorf("%w: the card answered 9000 with nothing", ErrNoAttestation)

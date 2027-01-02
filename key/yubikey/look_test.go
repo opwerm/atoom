@@ -228,6 +228,7 @@ func TestLookSaysUnclearAndNeverEmpty(t *testing.T) {
 		"the security status":           {0x69, 0x82},
 		"an answer that cannot be read": {0x01, 0x05, 0x11, 0x90, 0x00},
 		"an empty answer":               {0x90, 0x00},
+		"not found, as 6A82":            {0x6A, 0x82},
 		"an object said twice":          {0x01, 0x01, 0x11, 0x01, 0x01, 0x14, 0x90, 0x00},
 	}
 	w := newWorld(t)
@@ -436,10 +437,13 @@ func TestTriesThatMakeNoSense(t *testing.T) {
 		if a[1] == 0xF7 && a[3] == 0x80 {
 			return []byte{6, 2, 3, 200, 0x90, 0}
 		}
+		if a[1] == 0xF7 && a[3] == 0x81 {
+			return []byte{6, 2, 0, 0, 0x90, 0}
+		}
 		return nil
 	}
 	l := look(t, w.openCard(t, CardHandleOptions{Serial: pivtest.DefaultSerial}))
-	if l.PINTries != (Tries{}) || !l.PUKTries.Known {
+	if l.PINTries != (Tries{}) || l.PUKTries != (Tries{}) {
 		t.Errorf("%+v %+v", l.PINTries, l.PUKTries)
 	}
 }

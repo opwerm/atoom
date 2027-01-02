@@ -280,7 +280,7 @@ func (s *Service) log() *slog.Logger {
 // session after a lost one) a key that is refused is left absent and the journal says why. The caller holds the card token, or the
 // service is not shared yet.
 func (s *Service) connect(strict bool) error {
-	sess, err := find(s.d.bus, s.serial, s.port, s.budget, ccid.Options{Clock: s.d.clock, TransferTimeout: s.d.transfer})
+	sess, err := find(context.Background(), s.d.bus, s.serial, s.port, s.budget, ccid.Options{Clock: s.d.clock, TransferTimeout: s.d.transfer})
 	if err != nil {
 		return err
 	}
