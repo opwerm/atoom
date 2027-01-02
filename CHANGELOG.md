@@ -5,6 +5,24 @@ libraries changed. `just release-prepare X.Y.Z` writes the section.
 
 <!-- release-prepare: new sections go below this line -->
 
+## Unreleased
+
+### Changed
+
+- **Breaking for every caller and every Go host: a request with a name that the contract does not declare is refused** ([record 0104](docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)). A field or an enum value that the contract does not have, at any depth, in JSON and binary, in unary calls and request streams, is `invalid_argument`, reason `unknown_name`, with the place in `field_path` and never a value; before, it was dropped and the request served. **Update the server before the caller.** It holds for every contract but `atoom.key.v1alpha1` and `atoom.seal.v1alpha1`, which stay as they were until the host switches it on with `codec.RefuseUnknown()`; `codec.IgnoreUnknown()` switches it off for the others. A host's own handler built with `codec.HandlerOptions` becomes strict. Clients read answers as before. See [refusals](common/docs/refusal.md#a-name-that-the-contract-does-not-declare).
+- **Breaking for every Rust host, `socket`:** `serve`, `serve_tls` and `in_process` refuse the same way, for the same contracts; `with_unknown_names(UnknownNames::accept())` turns it off. A host with a `ConnectRpcService` of its own adds `UnknownNames`, as it adds `NoEcho`, and a host's own contract is checked when it gives its descriptor set ([what a host adds](socket/docs/host.md#unknown-names-in-a-request)). The build of `atoom-socket` now runs `protoc`, as the crates of the contracts do.
+- `store/conformance`: `export_is_checked_whole_first` takes the reason `unknown_name` as well as `guarantee` for a guarantee the contract does not name.
+
+### Added
+
+- **A call that the network listener did not look at has the reason `not_examined`**, `socket` (`ReasonNotExamined`, in Rust `REASON_NOT_EXAMINED`): the code `unavailable` and the message are as before; the client tries once more on a new connection.
+- **`codec.CoreHandlerOptions`, `codec.RefuseUnknown`, `codec.IgnoreUnknown` and `codec.ReasonUnknownName`**, and `observe.Outcome.UnknownField`: the place of a refused name, for a host that counts them.
+- **`codec.CheckUnknownName`, a case of the conformance kits** of `ask`, `convert`, `describe`, `directory`, `embed`, `largefile`, `notify`, `rerank`, `search`, `transcribe` and the token block: run your own driver's kit again.
+- **The kits in Rust hold a driver to it too** (blob, destination, index, source, transport, store, and the thin main of the state block; `atoom_socket::check_unknown_name`): run your own driver's kit again.
+- **For authors of store drivers:** `store/conformance` has `export_refuses_an_unknown_guarantee`, for a driver's own test of its refusal of a guarantee the contract does not name, which the server now refuses first as `unknown_name`.
+- **The start and the stop of a program: the package `atoom.id/common/start`** ([its page](common/start/README.md), [record 0105](docs/decisions/0105-the-start-of-a-program-is-in-common-start.md)): `MemoryLimit` from the cgroup, `Wait` and `Temporary` for what is not there yet, `Live` and `Ready`, and `Unit`, `HTTP` and `Run` for the ordered stop of listeners. Nothing changes for a program that does not call it.
+- `socket`: `WaitFor` returns once something listens on a UNIX socket.
+
 ## v0.46.0 - 2027-01-02
 
 One version for the whole repository: every library is tagged 0.46.0, changed or not.
@@ -53,25 +71,6 @@ Libraries that changed since v0.45.0:
 - `transport-sqs` (`atoom-aws`) and `transport/sqs`: an emitter name that a message attribute cannot carry unchanged (bytes that are not UTF-8, a control character other than tab, CR and LF, U+FFFE or U+FFFF) is refused as `schema` at `emitter`, on `Emit` and `Capabilities`, before anything is sent. Before, `Emit` answered `engine` for it, or the message came under another name. With such a fixed name (`Options.Emitter`, the setting `emitter`) and no `Identify`, `New` returns an error and the program does not start.
 - `transport/spool`: the thin main does not start with an `--emitter` so long that every message would have a name over 255 bytes. Before, it started and refused every `Emit`.
 - `transport/spool`: a message too large to fit the bound of the directory at all (`--limit-bytes`, `Config::limit`) is `bound` at `message`. Before, it was `engine`, as when the spool is full, though no retry could succeed.
-
-### Changed
-
-- **Breaking for every caller and every Go host: a request with a name that the contract does not declare is refused** ([record 0104](docs/decisions/0104-a-request-with-an-unknown-name-is-refused.md)). A field or an enum value that the contract does not have, at any depth, in JSON and binary, in unary calls and request streams, is `invalid_argument`, reason `unknown_name`, with the place in `field_path` and never a value; before, it was dropped and the request served. **Update the server before the caller.** It holds for every contract but `atoom.key.v1alpha1` and `atoom.seal.v1alpha1`, which stay as they were until the host switches it on with `codec.RefuseUnknown()`; `codec.IgnoreUnknown()` switches it off for the others. A host's own handler built with `codec.HandlerOptions` becomes strict. Clients read answers as before. See [refusals](common/docs/refusal.md#a-name-that-the-contract-does-not-declare).
-- **Breaking for every Rust host, `socket`:** `serve`, `serve_tls` and `in_process` refuse the same way, for the same contracts; `with_unknown_names(UnknownNames::accept())` turns it off. A host with a `ConnectRpcService` of its own adds `UnknownNames`, as it adds `NoEcho`, and a host's own contract is checked when it gives its descriptor set ([what a host adds](socket/docs/host.md#unknown-names-in-a-request)). The build of `atoom-socket` now runs `protoc`, as the crates of the contracts do.
-- `store/conformance`: `export_is_checked_whole_first` takes the reason `unknown_name` as well as `guarantee` for a guarantee the contract does not name.
-
-### Added
-
-- **A call that the network listener did not look at has the reason `not_examined`**, `socket` (`ReasonNotExamined`, in Rust `REASON_NOT_EXAMINED`): the code `unavailable` and the message are as before; the client tries once more on a new connection.
-- **`codec.CoreHandlerOptions`, `codec.RefuseUnknown`, `codec.IgnoreUnknown` and `codec.ReasonUnknownName`**, and `observe.Outcome.UnknownField`: the place of a refused name, for a host that counts them.
-- **`codec.CheckUnknownName`, a case of the conformance kits** of `ask`, `convert`, `describe`, `directory`, `embed`, `largefile`, `notify`, `rerank`, `search`, `transcribe` and the token block: run your own driver's kit again.
-- **The kits in Rust hold a driver to it too** (blob, destination, index, source, transport, store, and the thin main of the state block; `atoom_socket::check_unknown_name`): run your own driver's kit again.
-- **For authors of store drivers:** `store/conformance` has `export_refuses_an_unknown_guarantee`, for a driver's own test of its refusal of a guarantee the contract does not name, which the server now refuses first as `unknown_name`.
-
-### Added
-
-- **The start and the stop of a program: the package `atoom.id/common/start`** ([its page](common/start/README.md), [record 0105](docs/decisions/0105-the-start-of-a-program-is-in-common-start.md)): `MemoryLimit` from the cgroup, `Wait` and `Temporary` for what is not there yet, `Live` and `Ready`, and `Unit`, `HTTP` and `Run` for the ordered stop of listeners. Nothing changes for a program that does not call it.
-- `socket`: `WaitFor` returns once something listens on a UNIX socket.
 
 ### Documentation
 
